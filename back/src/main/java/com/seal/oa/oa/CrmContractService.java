@@ -510,6 +510,8 @@ public class CrmContractService {
         requireCustomerAccess(row);
         expectRevision(row, body);
         expectStatus(row, "active", "terminated");
+        if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=? AND status NOT IN ('completed','cancelled')",Long.class,id)>0)
+            throw new ApiException(409,"仍有未结案的交付项目，请先完成项目结案");
         if (feeRows(row).stream().anyMatch(term -> money(term.get("outstandingAmount")).signum() > 0)) throw new ApiException(409, "仍有未结清收费，请先完成回款");
         if("terminated".equals(row.get("status"))) {
             if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_finance_record WHERE contract_id=? AND status IN ('approving','approved')",Long.class,id)>0)

@@ -16,6 +16,7 @@ const hrSchema = fs.readFileSync(path.join(projectDir, 'src/main/resources/hr-sc
 const hrMenu = fs.readFileSync(path.join(projectDir, 'src/main/resources/hr-menu.sql'), 'utf8')
 const customerCleanup = fs.readFileSync(path.join(projectDir, 'src/main/resources/customer-cleanup.sql'), 'utf8')
 const junkCleanup = fs.readFileSync(path.join(projectDir, 'src/main/resources/junk-cleanup.sql'), 'utf8')
+const projectManagement = fs.readFileSync(path.join(projectDir, 'src/main/resources/project-management.sql'), 'utf8')
 const commissionSchema = fs.readFileSync(path.join(projectDir, 'src/main/resources/commission.sql'), 'utf8')
   .replace(/CREATE INDEX IF NOT EXISTS (\w+) ON (\w+)([^;]+);/g, (_, index, table, columns) => `SET @commission_sql = (SELECT IF(COUNT(*)=0,'CREATE INDEX ${index} ON ${table}${columns}','SELECT 1') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='${table}' AND index_name='${index}');
 PREPARE commission_stmt FROM @commission_sql;
@@ -145,6 +146,8 @@ ${customerCleanup}
 
 ${junkCleanup}
 
+${projectManagement}
+
 ${mysqlContractLifecycle}
 
 ${approvalInbox}
@@ -154,6 +157,7 @@ SET FOREIGN_KEY_CHECKS = 1;
 
 const outputDir = path.join(projectDir, 'db/mysql')
 fs.mkdirSync(outputDir, { recursive: true })
+fs.writeFileSync(path.join(outputDir, 'project-management-upgrade.sql'), '-- Customer delivery projects; preserves existing jobs, applications and commission ownership.\n' + projectManagement)
 const noticeColumns = [
   ['tenant_id', 'BIGINT NOT NULL DEFAULT 1'],
   ['publish_status', "VARCHAR(16) NOT NULL DEFAULT 'draft'"],

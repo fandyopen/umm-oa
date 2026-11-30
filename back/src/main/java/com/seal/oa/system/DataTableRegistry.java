@@ -77,6 +77,10 @@ final class DataTableRegistry {
             oa_hr_history|人事变更历史|人事
             oa_hr_handover|离职交接事项|人事
             oa_recruit_job|招聘职位|招聘|职位管理
+            oa_delivery_project|客户交付项目|项目管理
+            oa_delivery_project_member|项目交付成员|项目管理
+            oa_delivery_project_job|项目关联职位|项目管理
+            oa_delivery_project_event|项目跟进与操作历史|项目管理
             oa_recruit_talent|人才档案|招聘|人才管理
             oa_recruit_application|招聘推荐记录|招聘|招聘进度
             oa_recruit_event|招聘变更历史|招聘

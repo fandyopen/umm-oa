@@ -6,8 +6,15 @@ export const CUSTOMER_FOLLOWUP_TODO = 'crmCustomerFollowup'
 export const OPPORTUNITY_FOLLOWUP_TODO = 'crmOpportunityFollowup'
 
 export default {
-  mixins: [withModuleContexts({ customer: crmModules.customer, opportunity: crmModules.opportunity, ...hrModules })],
+  mixins: [withModuleContexts({ customer: crmModules.customer, opportunity: crmModules.opportunity, delivery: { component: 'eos/delivery/projects/index', label: '项目台账' }, ...hrModules })],
   methods: {
+    async openDeliveryReminder(row) {
+      const id = Number(row.businessId)
+      if (!Number.isSafeInteger(id) || id <= 0) return this.$message.warning('项目编号无效，请刷新待办')
+      if (!(await this.checkModuleAction({ module: 'delivery', label: '查看待接单项目' }))) return
+      this.$emit('read')
+      await this.$router.push({ path: '/delivery/projects', query: { projectId: String(id) } }).catch(() => {})
+    },
     async openOpportunityReminder(row) {
       const businessId = Number(row.form?.businessId || row.businessId)
       if (!Number.isSafeInteger(businessId) || businessId <= 0) {

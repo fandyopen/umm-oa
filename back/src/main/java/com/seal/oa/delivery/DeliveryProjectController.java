@@ -1,0 +1,28 @@
+package com.seal.oa.delivery;
+
+import com.seal.oa.common.ApiResult;
+import com.seal.oa.recruitment.RecruitmentService;
+import com.seal.oa.web.*;
+import org.springframework.web.bind.annotation.*;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/project/delivery")
+public class DeliveryProjectController {
+    private final DeliveryProjectService service;
+    private final RecruitmentService recruitment;
+    public DeliveryProjectController(DeliveryProjectService service, RecruitmentService recruitment) { this.service=service; this.recruitment=recruitment; }
+    @GetMapping("/overview") @RequiresModuleAction(moduleId=341801,action="access")
+    public Map<String,Object> overview() { return ApiResult.ok(service.overview()); }
+    @GetMapping("/projects") @RequiresModuleAction(moduleId=341802,action="access")
+    public Map<String,Object> projects(@RequestParam Map<String,String> q) { return recruitment.page(service.projects(q),q); }
+    @GetMapping("/projects/{id}") @RequiresModuleAction(moduleId=341802,action="access")
+    public Map<String,Object> detail(@PathVariable long id) { return ApiResult.ok(service.detail(id)); }
+    @GetMapping("/projects/{id}/available-jobs") @RequiresModuleAction(moduleId=341802,action="jobs")
+    public Map<String,Object> jobs(@PathVariable long id) { return ApiResult.ok(service.availableJobs(id)); }
+    @GetMapping("/options") @RequiresModuleAction(moduleId=341802,action="access")
+    public Map<String,Object> options() { return ApiResult.ok(service.options()); }
+    @GetMapping("/people")
+    @RequiresAnyModuleAction({@ModuleActionRequirement(moduleId=341803,action="access"),@ModuleActionRequirement(moduleId=341802,action="assign"),@ModuleActionRequirement(moduleId=341802,action="jobs")})
+    public Map<String,Object> people(@RequestParam Map<String,String> q) { return recruitment.page(service.people(q),q); }
+}

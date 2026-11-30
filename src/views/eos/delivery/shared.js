@@ -1,0 +1,20 @@
+export const deliveryModules = {
+  projects: { component: 'eos/delivery/projects/index', label: '项目台账' },
+  people: { component: 'eos/delivery/people/index', label: '交付人员' },
+  overview: { component: 'eos/delivery/overview/index', label: '项目总览' },
+  jobs: { component: 'eos/recruitment/jobs/index', label: '职位管理' },
+  pipeline: { component: 'eos/recruitment/pipeline/index', label: '招聘流程' }
+}
+export const projectStatuses = [
+  { value: 'unassigned', label: '待分配', color: 'orange' },
+  { value: 'pending', label: '待接单', color: 'cyan' },
+  { value: 'active', label: '交付中', color: 'blue' },
+  { value: 'paused', label: '已暂停', color: undefined },
+  { value: 'guarantee', label: '保证期中', color: 'purple' },
+  { value: 'completed', label: '已结案', color: 'green' },
+  { value: 'cancelled', label: '已取消', color: undefined }
+]
+export const statusInfo = value => projectStatuses.find(item => item.value === value) || { label: value, color: undefined }
+export const formatTime = value => value ? String(value).replace('T', ' ').slice(0, 19) : '—'
+export const finished = row => ['completed', 'cancelled'].includes(row.status)
+export const eventLabels = { add: '建立项目', edit: '修改项目', assign: '分配 / 移交', accept: '确认接单', jobs: '关联 / 分配职位', followup: '项目跟进', status: '状态变更' }

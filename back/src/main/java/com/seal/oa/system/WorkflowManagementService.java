@@ -107,6 +107,9 @@ public class WorkflowManagementService {
         addBusinessTodo(result, moduleIndex, actionNames, 341005L, "publish", "工资条发布提醒", "业务提醒",
                 "对应员工", "工资批次审批通过并发布工资条后，为批次内员工生成待办。",
                 "工资管理中的发布工资条操作。");
+        addBusinessTodo(result, moduleIndex, actionNames, 341802L, "assign", "项目交付接单提醒", "业务提醒",
+                "项目交付主负责人", "项目分配或移交生效后创建；主负责人确认接单后自动办结，移交关闭旧负责人待接单消息。",
+                "项目台账的分配与移交操作；如配置已发布审批流程，则审批通过后才分配并发送待办。");
         addBusinessTodo(result, moduleIndex, actionNames, 341003L, "handover", "离职交接提醒", "业务提醒",
                 "部门负责人", "成员离职时存在待交接业务，系统为部门负责人生成交接待办。",
                 "人事异动中的离职处理触发，不是单独的审批流程。");

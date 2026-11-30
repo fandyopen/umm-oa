@@ -92,6 +92,7 @@ public class ActivityController {
         if (protectedTypes.contains(CustomerFollowupReminderService.BUSINESS_TYPE)) {
             throw new ApiException(409, "请进入客户列表新增跟进，跟进保存成功后待办自动完成");
         }
+        if (protectedTypes.contains("deliveryProject")) throw new ApiException(409,"请进入项目台账确认接单，接单成功后待办自动完成");
         if (protectedTypes.contains(BusinessFollowupReminderService.BUSINESS_TYPE)) {
             throw new ApiException(409, "请进入商机推进阶段，保存成功后待办自动完成");
         }
@@ -266,6 +267,13 @@ public class ActivityController {
                 row.put("taskName", "请推进商机阶段");
                 row.put("applyUserName", creatorName(source.get("createBy")));
                 row.put("lastHistoricActivity", Map.of("comment", "", "assigneeName", ""));
+                continue;
+            }
+            if ("deliveryProject".equals(type)) {
+                row.put("form",Map.of("title",value(row.get("title"),""),"businessId",row.get("businessId")));
+                row.put("formId",row.get("businessId")); row.put("processName","项目交付接单");
+                row.put("taskName","进入项目确认接单"); row.put("applyUserName","项目管理");
+                row.put("lastHistoricActivity",Map.of("comment","","assigneeName",""));
                 continue;
             }
             if (List.of("hrPayroll","hrPayslip","hrHandover").contains(type)) {

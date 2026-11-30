@@ -6,6 +6,7 @@ import java.util.Set;
 /** 已完成前端统一提交接入的动作。新增接入时在此登记；仅有接口不能视为已接入。 */
 public final class WorkflowIntegrationRegistry {
     private static final Map<Long, Set<String>> ACTIONS = Map.ofEntries(
+            Map.entry(341802L, Set.of("add", "edit", "assign", "accept", "jobs", "followup", "status")),
             Map.entry(340352L, Set.of("track")),
             Map.entry(340590L, Set.of("add", "edit")),
             Map.entry(341201L, Set.of("submit", "sign", "void", "terminate")),

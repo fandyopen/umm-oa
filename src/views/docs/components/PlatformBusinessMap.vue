@@ -34,6 +34,7 @@ export default {
         nodes: [
           { title: '客户拓展', icon: 'contacts', summary: '建档分配 → 跟进商机' },
           { title: '合同签约', icon: 'file-done', summary: '审批签署 → 明确收费' },
+          { title: '项目管理', icon: 'project', summary: '查看人员负荷 → 分配接单' },
           { title: '招聘交付', icon: 'team', summary: '职位与人才 → 入职保证期' },
           { title: '财务回款', icon: 'account-book', summary: '核对应收 → 到账对账' },
           { title: '提成核算', icon: 'calculator', summary: '按回款及交付条件核算' }

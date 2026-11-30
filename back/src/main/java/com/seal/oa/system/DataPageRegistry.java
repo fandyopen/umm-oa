@@ -10,6 +10,10 @@ final class DataPageRegistry {
                 List<Filter> filters, List<Source> sources, String note) {}
     static final Map<String, Page> PAGES = new LinkedHashMap<>();
     static {
+        page("delivery-projects", "项目管理 / 项目台账", "eos/delivery/projects/index", "/delivery/projects", "oa_delivery_project", List.of(),
+            "签约合同下的交付项目，招聘进展来自关联职位与候选人流程。", source("oa_delivery_project_member", "明细", "主负责人和协作人员"), source("oa_delivery_project_job", "关联", "项目关联职位"), source("oa_delivery_project_event", "明细", "项目跟进与分配历史"));
+        page("delivery-people", "项目管理 / 交付人员", "eos/delivery/people/index", "/delivery/people", "oa_delivery_project_member", List.of(),
+            "负荷页汇总项目成员、职位负责人、协作人和保证期，含尚未纳入项目的职位任务。", source("sys_user", "关联", "在职且有职位管理角色权限的业务成员"), source("oa_recruit_job", "计算来源", "职位负荷"));
         page("customers", "客户与合同管理 / 客户档案", "eos/crm/customer/index", "", "oa_merchant", List.of(),
             "客户名称来自主档；联系人、跟进、职位、合同和财务数据可在单条关联中定位。",
             source("oa_customer_followup", "明细", "客户跟进"), source("oa_merchant_contact", "明细", "联系人"));

@@ -130,6 +130,7 @@ export default {
   },
   methods: {
     async handleDetail(row, detailCompName) {
+      if (row.businessType === 'deliveryProject') return this.openDeliveryReminder(row)
       if (this.isHrReminder(row)) return this.openHrReminder(row)
       if (row.businessType === CUSTOMER_FOLLOWUP_TODO) return this.openCustomerReminder(row)
       if (row.businessType === OPPORTUNITY_FOLLOWUP_TODO) return this.openOpportunityReminder(row)

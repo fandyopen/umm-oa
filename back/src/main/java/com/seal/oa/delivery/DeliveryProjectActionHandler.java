@@ -1,0 +1,26 @@
+package com.seal.oa.delivery;
+
+import com.seal.oa.common.ApiException;
+import com.seal.oa.workflow.*;
+import org.springframework.stereotype.Component;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+@Component
+public class DeliveryProjectActionHandler implements WorkflowActionHandler {
+    private final DeliveryProjectService service;
+    public DeliveryProjectActionHandler(DeliveryProjectService service) { this.service=service; }
+    @Override public Set<String> handlerKeys() { return Set.of("add","edit","assign","accept","jobs","followup","status").stream().map(key -> "delivery.project."+key).collect(Collectors.toSet()); }
+    @Override public boolean supportsAction(long moduleId,String action) { return moduleId==DeliveryProjectService.LEDGER; }
+    @Override public void validate(WorkflowActionContext c) {
+        if (!supportsAction(c.moduleId(),c.actionCode()) || !handlerKeys().contains(c.handlerKey())) throw new ApiException(400,"项目执行器与页面不匹配");
+        service.validate(c);
+    }
+    @Override public void submitted(WorkflowActionContext c) { service.submitted(c); }
+    @Override public void validateCompletion(WorkflowActionContext c,String instance,String task,boolean pass,String comment,Long operator) {
+        if (pass && com.seal.oa.recruitment.RecruitmentService.num(c.payload().get("submitterId")) == operator
+                && !WorkflowApprovalContext.allowsSelfApproval(operator)) throw new ApiException(403,"不能审批本人提交的项目操作");
+        if (pass) service.validate(c);
+    }
+    @Override public Object execute(WorkflowActionContext c) { return service.execute(c); }
+}

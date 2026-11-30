@@ -911,7 +911,7 @@ export default {
         this.form(
           '新建职位',
           jobFields(this.options),
-          { customerId: Number(this.query.customerId) || undefined, ownerUserId: userId, headcount: 1, salaryMin: 0, salaryMax: 0, cycleDays: 30, minRecommendations: 3, feedbackDays: 3, collaborators: [] },
+          { customerId: Number(this.query.customerId) || undefined, contractId: Number(this.$route.query.contractId) || undefined, ownerUserId: userId, headcount: 1, salaryMin: 0, salaryMax: 0, cycleDays: 30, minRecommendations: 3, feedbackDays: 3, collaborators: [] },
           b => api('/jobs', 'post', b)
         )
       } else

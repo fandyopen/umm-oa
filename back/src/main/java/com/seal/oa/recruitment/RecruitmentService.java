@@ -158,6 +158,10 @@ public class RecruitmentService {
         if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_workflow_request WHERE id=? AND status='running'",Long.class,contract.get("lifecycleRequestId"))>0)
             throw new ApiException(409,"合同作废或终止正在审批，请先处理当前申请");
     }
+    void requireOpenProject(long jobId) {
+        if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_job pj JOIN oa_delivery_project p ON p.id=pj.project_id WHERE pj.job_id=? AND p.status IN ('completed','cancelled')",Long.class,jobId)>0)
+            throw new ApiException(409,"关联项目已结案或取消，不能新增招聘交付，请建立新项目或新职位");
+    }
     @Transactional public Map<String,Object> createJob(Map<String,Object>b){return createJobInternal(b,"create");}
     Map<String,Object> createJobInternal(Map<String,Object>b,String action){Map<String,Object>r=jobFields(b);long id=insert("""
             INSERT INTO oa_recruit_job (customer_id,contract_id,owner_user_id,title,code,city,industry,experience,salary_min,salary_max,headcount,requirements,fee_terms,collaborators_json,target_date,cycle_days,min_recommendations,feedback_days,create_by)
@@ -165,7 +169,10 @@ public class RecruitmentService {
             """,r.get("customerId"),r.get("contractId"),r.get("ownerUserId"),r.get("title"),"JOB-"+UUID.randomUUID().toString().substring(0,12).toUpperCase(Locale.ROOT),r.get("city"),r.get("industry"),r.get("experience"),r.get("salaryMin"),r.get("salaryMax"),r.get("headcount"),r.get("requirements"),r.get("feeTerms"),json(r.get("collaborators")),r.get("targetDate"),r.get("cycleDays"),r.get("minRecommendations"),r.get("feedbackDays"),AuthContext.userId());
         version(id,"新建职位",AuthContext.userId());event("job",id,action,"新建职位",Map.of());syncCustomer(num(r.get("customerId")));return jobDetail(id);}
     @Transactional public Map<String,Object> updateJob(long id,Map<String,Object>b){Map<String,Object>r=job(id,true);revision(r,b);unlocked("job",id);if(!Set.of("draft","rejected","withdrawn").contains(text(r.get("demandStatus"))))throw new ApiException(409,"已确认职位请通过“职位变更”修改需求");Map<String,Object>fields=jobFields(b);if(num(fields.get("customerId"))!=num(r.get("customerId")))throw new ApiException(400,"请新建职位变更客户");saveJobFields(id,fields);event("job",id,"edit","修改职位草稿",Map.of());return jobDetail(id);}
-    void saveJobFields(long id,Map<String,Object>f){jdbc.update("UPDATE oa_recruit_job SET contract_id=?,owner_user_id=?,title=?,city=?,industry=?,experience=?,salary_min=?,salary_max=?,headcount=?,requirements=?,fee_terms=?,collaborators_json=?,target_date=?,cycle_days=?,min_recommendations=?,feedback_days=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",
+    void saveJobFields(long id,Map<String,Object>f){
+        if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_job pj JOIN oa_delivery_project p ON p.id=pj.project_id WHERE pj.job_id=? AND p.contract_id<>?",Long.class,id,num(f.get("contractId")))>0)
+            throw new ApiException(409,"职位已关联交付项目，服务合同须与项目一致");
+        jdbc.update("UPDATE oa_recruit_job SET contract_id=?,owner_user_id=?,title=?,city=?,industry=?,experience=?,salary_min=?,salary_max=?,headcount=?,requirements=?,fee_terms=?,collaborators_json=?,target_date=?,cycle_days=?,min_recommendations=?,feedback_days=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",
             f.get("contractId"),f.get("ownerUserId"),f.get("title"),f.get("city"),f.get("industry"),f.get("experience"),f.get("salaryMin"),f.get("salaryMax"),f.get("headcount"),f.get("requirements"),f.get("feeTerms"),json(f.get("collaborators")),f.get("targetDate"),f.get("cycleDays"),f.get("minRecommendations"),f.get("feedbackDays"),id);}
     void version(long id,String reason,long actor){Map<String,Object>r=one("SELECT * FROM oa_recruit_job WHERE id=?",id);jdbc.update("INSERT INTO oa_recruit_version (job_id,version_no,snapshot_json,reason,create_by) VALUES (?,?,?,?,?)",id,r.get("versionNo"),json(r),reason,actor);}
     @Transactional public Map<String,Object> copyJob(long id){Map<String,Object>r=job(id,false);r.put("collaborators",array(r.get("collaboratorsJson")));String title=text(r.get("title"));r.put("title",title.substring(0,Math.min(title.length(),196))+"（副本）");if(AuthContext.userId()!=1L&&!system.isSuperAdminIdentity(AuthContext.userId()))r.put("ownerUserId",AuthContext.userId());return createJobInternal(r,"copy");}
@@ -175,6 +182,7 @@ public class RecruitmentService {
             jdbc.update("UPDATE oa_recruit_job SET status='deleted',revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",id);
             event("job",id,"delete","删除已关闭职位，保留招聘及财务历史",Map.of("previousStatus","closed","title",r.get("title"),"code",r.get("code")));
         }else{
+            if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_job WHERE job_id=?",Long.class,id)>0)throw new ApiException(409,"请先在项目详情解除职位关联，再删除草稿职位");
             if(!"draft".equals(r.get("status"))||!"draft".equals(r.get("demandStatus"))||jdbc.queryForObject("SELECT COUNT(*) FROM oa_recruit_application WHERE job_id=?",Long.class,id)>0)
                 throw new ApiException(409,"请先关闭职位再删除；未提交且未引用的草稿可直接删除");
             jdbc.update("DELETE FROM oa_recruit_version WHERE job_id=?",id);
@@ -184,6 +192,8 @@ public class RecruitmentService {
         syncCustomer(num(r.get("customerId")));
     }
     @Transactional public Map<String,Object> jobAction(long id,String action,Map<String,Object>b){Map<String,Object>r=job(id,true);revision(r,b);unlocked("job",id);String reason=required(b.get("reason"),2000,"原因");
+        if("status".equals(action)&&"recruiting".equals(b.get("status")))requireOpenProject(id);
+        if("assign".equals(action))jdbc.update("UPDATE oa_delivery_project_job SET custom_assignment=1 WHERE job_id=?",id);
         switch(action){case "status"->{String status=required(b.get("status"),32,"状态");if(!Set.of("draft","recruiting","paused","completed","closed").contains(status))throw new ApiException(400,"无效职位状态");if(!"approved".equals(r.get("demandStatus"))&&!Set.of("draft","closed").contains(status))throw new ApiException(409,"请先完成需求确认");if("recruiting".equals(status)&&num(r.get("contractId"))>0)requireDeliverableContract(num(r.get("contractId")),one("SELECT status,deleted,lifecycle_request_id FROM oa_crm_contract WHERE id=? FOR UPDATE",r.get("contractId")));if("recruiting".equals(status)&&num(r.get("hired"))>=num(r.get("headcount")))throw new ApiException(409,"职位名额已满，请先变更人数或核实入职状态");if("completed".equals(status)&&num(r.get("hired"))<num(r.get("headcount")))throw new ApiException(409,"入职人数尚未达到需求，请关闭职位或提交人数变更");if("draft".equals(status)&&!"draft".equals(r.get("demandStatus")))throw new ApiException(409,"已确认职位不能退为草稿");jdbc.update("UPDATE oa_recruit_job SET status=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",status,id);}
             case "assign"->{long owner=num(b.get("ownerUserId"));member(owner);jdbc.update("UPDATE oa_recruit_job SET owner_user_id=?,collaborators_json=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",owner,json(collaborators(b.get("collaborators"))),id);}
             case "warning"->jdbc.update("UPDATE oa_recruit_job SET cycle_days=?,min_recommendations=?,feedback_days=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",integer(b.get("cycleDays"),1,3650,"招聘周期"),integer(b.get("minRecommendations"),0,10000,"推荐阈值"),integer(b.get("feedbackDays"),1,365,"反馈期限"),id);

@@ -49,6 +49,8 @@ public class ContractLifecycleService {
     private void allowed(Map<String,Object> row,String action) {
         if(num(row.get("deleted"))!=0)throw new ApiException(409,"合同已删除，仅可查看历史");
         String state=text(row.get("status"));
+        if(count("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=? AND status NOT IN ('completed','cancelled')",row.get("id"))>0)
+            throw new ApiException(409,"仍有关联交付项目，请先验收结案或取消项目，再终止合同");
         if("void".equals(action)) {
             if(num(row.get("effectiveVersion"))>0)throw new ApiException(409,"合同已有生效版本，请使用终止合同");
             if(!Set.of("draft","rejected","approved").contains(state))throw new ApiException(409,"当前状态不能作废合同");
@@ -157,6 +159,7 @@ public class ContractLifecycleService {
                 &&count("SELECT COUNT(*) FROM oa_crm_contract_receipt WHERE contract_id=?",id)==0
                 &&count("SELECT COUNT(*) FROM oa_crm_contract_reminder_log WHERE contract_id=?",id)==0
                 &&count("SELECT COUNT(*) FROM oa_recruit_job WHERE contract_id=?",id)==0
+                &&count("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",id)==0
                 &&count("SELECT COUNT(*) FROM oa_finance_record WHERE contract_id=?",id)==0
                 &&count("SELECT COUNT(*) FROM oa_finance_collection WHERE contract_id=?",id)==0
                 &&count("SELECT COUNT(*) FROM oa_commission_attribution WHERE contract_id=?",id)==0

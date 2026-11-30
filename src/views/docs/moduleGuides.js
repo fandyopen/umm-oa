@@ -1,7 +1,9 @@
 import { hrGuide } from './hrGuide.js'
 import { recruitmentGuide } from './recruitmentGuide.js'
+import { deliveryGuide } from './deliveryGuide.js'
 
 export const moduleGroups = [
+  deliveryGuide,
   recruitmentGuide,
   {
     id: 'workbench',

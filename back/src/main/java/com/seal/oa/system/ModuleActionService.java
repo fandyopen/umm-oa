@@ -53,6 +53,7 @@ public class ModuleActionService {
     );
 
     private static final Set<Long> READ_ONLY_MODULES = Set.of(
+            341801L, 341803L,
             341304L,
             340341L,
             340342L,
@@ -65,6 +66,14 @@ public class ModuleActionService {
     );
 
     private static final Map<Long, List<ActionDefinition>> MODULE_ACTIONS = Map.ofEntries(
+            Map.entry(341802L, List.of(
+                    new ActionDefinition("add", "新建项目", "delivery.project.add"),
+                    new ActionDefinition("edit", "修改项目", "delivery.project.edit"),
+                    new ActionDefinition("assign", "分配与移交", "delivery.project.assign"),
+                    new ActionDefinition("accept", "确认接单", "delivery.project.accept"),
+                    new ActionDefinition("jobs", "关联与分配职位", "delivery.project.jobs"),
+                    new ActionDefinition("followup", "登记项目跟进", "delivery.project.followup"),
+                    new ActionDefinition("status", "暂停恢复与结案", "delivery.project.status"))),
             Map.entry(341600L, List.of(new ActionDefinition("approve", "代审批"))),
             Map.entry(340773L, List.of(new ActionDefinition("design", "流程设计"))),
             Map.entry(341002L, List.of(EDIT, EXPORT, new ActionDefinition("salary_view", "查看薪资与发薪账户"), new ActionDefinition("salary_manage", "维护薪资与发薪账户"), new ActionDefinition("salary_submit", "提交薪资审批", "hr.salary.submit"), new ActionDefinition("approve", "薪资审批权限"))),

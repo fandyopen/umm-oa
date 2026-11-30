@@ -128,6 +128,7 @@ public class CustomerCleanupService {
     private Plan plan(long customerId,long tenant) {
         Plan p=new Plan(customerId,tenant);
         var contracts=p.select("oa_crm_contract",r -> matches(r,"customer_id",customerId)); var contractIds=ids(contracts);
+        var projects=p.select("oa_delivery_project",r -> matches(r,"customer_id",customerId)); var projectIds=ids(projects);
         var jobs=p.select("oa_recruit_job",r -> matches(r,"customer_id",customerId)); var jobIds=ids(jobs);
         var applications=p.select("oa_recruit_application",r -> has(jobIds,r,"job_id")); var appIds=ids(applications);
         var receivables=p.select("oa_finance_receivable",r -> matches(r,"customer_id",customerId)); var receivableIds=ids(receivables);
@@ -175,6 +176,7 @@ public class CustomerCleanupService {
         Map<String,Set<String>> references=new HashMap<>();
         references.put("customerId",Set.of(String.valueOf(customerId))); references.put("merchantId",Set.of(String.valueOf(customerId)));
         references.put("contractId",contractIds);references.put("jobId",jobIds);references.put("applicationId",appIds);
+        references.put("projectId",projectIds);
         references.put("receivableId",receivableIds);references.put("financeRecordId",financeIds);
         references.put("attributionId",attributionIds);references.put("followupId",followupIds);
         // module_id disambiguates recordId/entityId: HR and finance IDs often overlap.
@@ -203,14 +205,16 @@ public class CustomerCleanupService {
                 || ("lowcode".equals(r.get("business_type"))&&has(formIds,r,"business_id"))
                 || businessMatches(r,customerId,contractIds,bizIds)
                 || ("hrPayslip".equals(r.get("business_type"))&&has(eraseItems,r,"business_id"))
-                || ("financeCollection".equals(r.get("business_type"))&&has(collectionIds,r,"business_id")));
+                || ("financeCollection".equals(r.get("business_type"))&&has(collectionIds,r,"business_id"))
+                || ("deliveryProject".equals(r.get("business_type"))&&has(projectIds,r,"business_id")));
         p.delete("oa_process_task",r -> has(instanceIds,r,"instance_id"));
         p.deleted.put("oa_process_instance",instances);
         p.delete("oa_workflow_action_submission",r -> {
             JsonNode response=parse(r.get("response_json"));
             return references(response,Map.of("requestId",requestIds,"instanceId",instanceIds))
                     || (response.path("moduleId").asLong()==341400 && (financeIds.contains(response.path("result").path("id").asText())||financeIds.contains(response.path("result").path("recordId").asText())))
-                    || (response.path("moduleId").asLong()==341301 && jobIds.contains(response.path("result").path("id").asText()));
+                    || (response.path("moduleId").asLong()==341301 && jobIds.contains(response.path("result").path("id").asText()))
+                    || (response.path("moduleId").asLong()==341802 && projectIds.contains(response.path("result").path("id").asText()));
         });
         p.deleted.put("oa_recruit_approval",recruitApprovals);
         p.deleted.put("oa_workflow_request",requests);
@@ -236,6 +240,8 @@ public class CustomerCleanupService {
         p.delete("oa_recruit_event",r -> ("job".equals(r.get("entity_type"))&&has(jobIds,r,"entity_id"))
                 || ("application".equals(r.get("entity_type"))&&has(appIds,r,"entity_id")));
         p.delete("oa_recruit_version",r -> has(jobIds,r,"job_id"));
+        for(String table:List.of("oa_delivery_project_event","oa_delivery_project_member","oa_delivery_project_job")) p.delete(table,r -> has(projectIds,r,"project_id"));
+        p.deleted.put("oa_delivery_project",projects);
         p.deleted.put("oa_recruit_application",applications);
         p.delete("oa_finance_history",r -> ("record".equals(r.get("entity_type"))&&has(financeIds,r,"entity_id"))
                 || ("receivable".equals(r.get("entity_type"))&&has(receivableIds,r,"entity_id"))

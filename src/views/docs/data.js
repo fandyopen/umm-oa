@@ -1,4 +1,10 @@
 export const routeMapEntries = [
+  ...[['overview', '项目总览', 'overview'], ['projects', '项目台账', 'project'], ['people', '交付人员', 'people']].map(([page, menu, permission]) => ({
+    group: '项目管理', menu, route: '/delivery/' + page, component: 'eos/delivery/' + page + '/index', file: 'src/views/eos/delivery/' + page + '/index.vue',
+    related: ['src/views/eos/delivery/components/DeliveryWorkspace.vue', 'src/views/eos/delivery/components/DeliveryPeople.vue'],
+    api: ['src/api/eos/delivery/index.js'], backend: ['DeliveryProjectController', 'DeliveryProjectService', 'DeliveryProjectActionHandler'],
+    permission: 'delivery:' + permission + ':list', note: '生效合同建项目，查看交付人员实际负荷后手动分配、接单、关联职位、跟进与结案。'
+  })),
   {
     group: '财务与回款管理', menu: '提成核算', route: '/finance/commission',
     component: 'eos/crm/finance/commission', file: 'src/views/eos/crm/finance/commission.vue',

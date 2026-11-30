@@ -35,7 +35,7 @@
       </a-table>
     </template>
     <hr-approval-detail v-if="row.payrollId || row.salaryId || row.eventId" :row="row" />
-    <s-descriptions v-if="formItems.length" :title="row.financeRecord ? '财务审批申请' : row.entityType ? '招聘业务审批申请' : row.contractId ? '合同审批申请' : '业务变更申请'" :formItems="formItems" :formData="normalizedRow" />
+    <s-descriptions v-if="formItems.length && !row.deliveryProject" :title="row.financeRecord ? '财务审批申请' : row.entityType ? '招聘业务审批申请' : row.contractId ? '合同审批申请' : '业务变更申请'" :formItems="formItems" :formData="normalizedRow" />
     <template v-if="row.financeRecord">
       <a-alert type="info" show-icon message="此处展示提交时冻结的财务单据。审批通过后，开票和退款仍需登记实际办理结果；回款、核销、冲销和成本按单据确认入账。" class="tw-my-4 tw-mx-0" />
       <div v-for="(file, index) in financeFiles" :key="index">
@@ -47,7 +47,7 @@
       <a-alert type="info" show-icon message="此处展示提交时冻结的招聘资料和变更内容。全部审批节点通过后执行，退回不改变正式数据。" class="tw-my-4 tw-mx-0" />
       <a-table :columns="recruitColumns" :data-source="recruitSnapshot" row-key="key" :pagination="false" size="small" />
     </template>
-    <template v-if="row.contractId && !row.financeRecord">
+    <template v-if="row.contractId && !row.financeRecord && !row.deliveryProject">
       <a-alert type="info" show-icon message="审批内容为本次提交时冻结的合同版本；完成当前节点后，按已发布流程流转。" class="tw-my-4 tw-mx-0" />
       <a-table :columns="feeColumns" :data-source="row.feeTerms || []" row-key="key" :pagination="false" size="small" />
       <a-button type="link" icon="file-text" @click="openContract">查看关联合同与流程记录</a-button>
