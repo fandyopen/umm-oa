@@ -845,6 +845,37 @@ test('talent guidance respects recruitment locks, pending approvals and recommen
   assert.equal(vm.visibleActions({ status: 'available', canRecommend: true })[0].key, 'recommendTalent')
 })
 
+test('talent contact, intent confirmation and recommendation each have a visible next entry', () => {
+  const vm = recruitmentActionsVm('talents')
+  const row = { id: 9, status: 'draft', canRecommend: false, recruitmentLocked: false }
+  const direct = record => vm.actionGroups(record).find(group => group.key === 'main').actions
+  assert.equal(vm.guidance(row).action, 'contact')
+  assert(direct(row).some(action => action.key === 'status' && action.label === '设置求职意向'))
+  const contacted = { ...row, lastContactTime: '2026-12-01 14:00:00' }
+  assert.equal(vm.guidance(contacted).action, 'status')
+  assert(direct(contacted).some(action => action.key === 'status' && action.primary))
+  const available = { ...contacted, status: 'contacting', canRecommend: true }
+  assert.equal(vm.guidance(available).action, 'recommendTalent')
+  assert(direct(available).some(action => action.key === 'recommendTalent' && action.primary))
+  const locked = { ...available, canRecommend: false, recruitmentLocked: true }
+  assert.equal(vm.guidance(locked).action, 'pipeline')
+  assert(!vm.visibleActions(locked).some(action => action.key === 'recommendTalent'))
+  const restricted = recruitmentActionsVm('talents', (module, action) => !(module === 'talents' && action === 'status'))
+  assert(!restricted.visibleActions(contacted).some(action => action.key === 'status'))
+})
+
+test('talent intent entry sends its own status permission and selected record revision', async () => {
+  let form, request
+  const run = recruitmentMethod('runAction', { api: async (...args) => { request = args }, recordPath: recruitmentPath })
+  const vm = { kind: 'talents', detail: { id: 99, revision: 1 }, allowedAction: async permission => { assert.equal(permission, 'status'); return true }, options: {}, recordStatusOptions: () => [{ value: 'contacting', label: '沟通中' }], form: (...args) => { form = args } }
+  await run.call(vm, { key: 'status', label: '设置求职意向', permission: 'status' }, { id: 9, revision: 3, status: 'draft' })
+  assert.equal(form[0], '设置求职意向')
+  assert.equal(form[1][0].label, '求职意向')
+  assert.match(form[4], /保存联系记录不会自动调整意向/)
+  await form[3]({ status: 'contacting', reason: '已联系确认本人意向' })
+  assert.deepEqual(request, ['/talents/9/actions/status', 'post', { revision: 3, status: 'contacting', reason: '已联系确认本人意向' }])
+})
+
 test('feedback, Offer and entry guidance follows actual substates and missing prerequisites', () => {
   const vm = recruitmentActionsVm('applications')
   const cases = [
@@ -927,7 +958,7 @@ test('direct lifecycle shortcuts preserve revision and require confirmation with
   const posts = []
   const run = recruitmentMethod('runAction', { recordPath: recruitmentPath, api: async (...args) => posts.push(args) })
   let save
-  const vm = { kind: 'jobs', allowedAction: async () => true, form: (title, fields, initial, callback) => { assert.ok(fields.some(field => field.key === 'reason' && field.required)); save = callback } }
+  const vm = { kind: 'jobs', allowedAction: async () => true, form: (title, fields, initial, callback) => { assert.ok(fields.some(field => field.key === 'reason' && !field.required)); save = callback } }
   for (const [key, status] of [['resume', 'recruiting'], ['completeJob', 'completed']]) {
     await run.call(vm, { key, permission: 'status' }, { id: 3, revision: 8 })
     assert.equal(posts.length, key === 'resume' ? 0 : 1)
@@ -1145,6 +1176,41 @@ test('recruitment row actions recheck current state and never use an unrelated o
   assert.equal(warnings.length, 1)
 })
 
+test('approval rejection accepts empty comments only when the server marks them optional', async () => {
+  const reject = componentMethod('src/components/Activiti/ViewVerify/index.vue', 'methods', 'handleRejectTask', ['rejectTask'], [() => {}])
+  const requests = [], errors = []
+  const vm = {
+    todoItem: { taskId: 'task', instanceId: 'instance', rejectionCommentRequired: false }, comment: '',
+    isEmpty: value => !value || !value.trim(),
+    $message: { error: message => errors.push(message), success: () => {} }, $emit: () => {},
+    submitDecision: async (data, pass) => requests.push({ data, pass })
+  }
+  await reject.call(vm)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].pass, false)
+  assert.equal(requests[0].data.comment, '')
+  for (const setting of [true, undefined]) {
+    vm.todoItem.rejectionCommentRequired = setting
+    await reject.call(vm)
+  }
+  assert.equal(requests.length, 1)
+  assert.equal(errors.length, 2)
+})
+
+test('recruitment narrative fields are optional while identities and business results remain required', async () => {
+  const fields = recruitmentFields.jobFields({ users: [], customers: [] })
+  assert.ok(!fields.find(f => f.key === 'requirements').required)
+  assert.ok(!recruitmentFields.reasonField.required)
+  for (const key of ['title', 'customerId', 'ownerUserId', 'headcount']) assert.equal(fields.find(f => f.key === key).required, true)
+  const run = recruitmentMethod('runAction', { ...recruitmentFields, recordPath: recruitmentPath })
+  let shown
+  const vm = { kind: 'talents', options: { users: [] }, allowedAction: async () => true, form: (_, fields) => { shown = fields } }
+  await run.call(vm, { key: 'task', permission: 'assign', label: '分配跟进任务' }, { id: 2, revision: 0 })
+  assert.ok(!shown.find(f => f.key === 'title').required)
+  assert.equal(shown.find(f => f.key === 'ownerUserId').required, true)
+  assert.equal(shown.find(f => f.key === 'dueDate').required, true)
+})
+
 test('recruitment offer entry and guarantee use attachments and revisions from the selected row', async () => {
   const requests = []
   const run = recruitmentMethod('runAction', { ...recruitmentFields, recordPath: recruitmentPath, api: async (...args) => requests.push(args) })
@@ -1225,13 +1291,13 @@ test('guarantee completion is selectable only after the backend permits it', () 
   assert.deepEqual(options.call({}, { availableOperations: [] }), [])
 })
 
-test('finish recommendation requires a reason and posts the selected revision without creating a followup', async () => {
+test('finish recommendation accepts an optional reason and posts the selected revision without creating a followup', async () => {
   const requests = []; let fields; let initial; let save; let text
   const run = recruitmentMethod('runAction', { recordPath: recruitmentPath, api: async (...args) => requests.push(args) })
   const vm = { kind: 'applications', allowedAction: async () => true, form: (_, f, data, callback, hint, submit) => { fields = f; initial = data; save = callback; text = submit } }
   await run.call(vm, { key: 'finishRecommendation', permission: 'exception' }, { id: 8, revision: 6 })
   assert.deepEqual(fields.map(field => field.key), ['reason'])
-  assert.equal(fields[0].required, true)
+  assert.ok(!fields[0].required)
   assert.equal(initial.reason, '')
   assert.equal(text, '确认结束')
   await save({ reason: '客户确认不再推进' })
@@ -1323,7 +1389,8 @@ test('direct interview result posts the selected application revision and keeps 
   await operate.call(vm, { id: 17 }, 'result', { id: 4, revision: 9 })
   assert.equal(title, '登记面试结果')
   assert.deepEqual(fields[0].options.map(option => option.value), ['pass', 'fail', 'pending'])
-  assert.equal(fields[1].required, true)
+  assert.equal(fields[0].required, true)
+  assert.ok(!fields[1].required)
   assert.ok(hint.includes('通过后可继续创建Offer'))
   await save({ result: 'pass', reason: '符合要求' })
   assert.deepEqual(requests, [['/applications/4/interviews/17', 'put', { result: 'pass', reason: '符合要求', revision: 9, operation: 'result' }]])

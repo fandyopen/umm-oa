@@ -3,7 +3,7 @@
     <p>合同：{{ record.name }}（{{ record.code }}）</p>
     <a-alert type="warning" show-icon :message="hint" />
     <a-form layout="vertical" class="tw-mt-4" v-if="action !== 'remove'">
-      <a-form-item label="操作原因（必填）"><a-textarea v-model="reason" :disabled="saving" :rows="4" :max-length="2000" /></a-form-item>
+      <a-form-item label="操作原因（选填）"><a-textarea v-model="reason" :disabled="saving" :rows="4" :max-length="2000" /></a-form-item>
     </a-form>
   </a-modal>
 </template>
@@ -24,7 +24,6 @@ export default {
     cancel() { if (!this.saving) this.$emit('close') },
     async save() {
       if (this.saving || !this.action) return
-      if (this.action !== 'remove' && !this.reason.trim()) return this.$message.warning('请填写操作原因')
       this.saving = true
       try {
         const payload = { contractId: this.record.id, revision: this.record.revision, reason: this.reason.trim(), title: this.title + '：' + this.record.name }

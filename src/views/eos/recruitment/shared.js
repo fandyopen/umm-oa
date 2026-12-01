@@ -69,9 +69,12 @@ export const recruitmentGuidance = (kind, row, today = new Date().toLocaleDateSt
     if (row.recruitmentLocked) return step('查看当前招聘进度', row.recommendationBlockReason || '人才正在招聘流程中或已入职，请在关联流程继续办理。', 'pipeline')
     if (Number(row.pendingApprovalCount) > 0 || (row.approvals || []).some(a => a.status === 'pending')) return step('等待档案审批', '当前存在审批申请，请先查看审批进度。', 'approvalProgress')
     if (row.canRecommend === true) return step('下一步：推荐到职位', '核对求职意向，选择匹配的招聘职位创建推荐。', 'recommendTalent')
-    if (['draft', 'uncontacted', 'contacting'].includes(row.status)) return step('下一步：联系候选人', row.recommendationBlockReason || '确认求职意向并记录联系情况，再调整为沟通中或可推荐。', 'contact')
+    if (['draft', 'uncontacted', 'contacting'].includes(row.status)) {
+      if (row.lastContactTime) return step('下一步：设置求职意向', '已记录联系，请点击“设置求职意向”，按实际情况选择“沟通中”或“可推荐”，保存后可推荐到职位。', 'status')
+      return step('下一步：联系候选人', '先记录联系，再点击“设置求职意向”；确认成“沟通中”或“可推荐”后，才可推荐到职位。', 'contact')
+    }
     if (row.status === 'merged') return step('档案已合并', '请使用合并后的保留档案继续跟进。')
-    return step('先核实求职意向', row.recommendationBlockReason || '联系候选人确认意向后，再调整状态继续推荐。', 'contact')
+    return step('先核实求职意向', '确认候选人当前意向后，通过“设置求职意向 / 重新激活”调整；仅“沟通中、可推荐”且未被占用的人选可创建推荐。', 'status')
   }
   const available = new Set(row.availableOperations || [])
   if (['recommended', 'feedback'].includes(row.stage)) {
@@ -109,7 +112,7 @@ export const label = value => statuses[value] || value || '—'
 export const choices = obj => Object.entries(obj).map(([value, label]) => ({ value, label }))
 export const optionRows = rows => (rows || []).map(row => ({ value: row.id, label: row.name }))
 export const field = (key, label, type = 'text', extra = {}) => ({ key, label, type, ...extra })
-export const reasonField = field('reason', '说明 / 原因', 'textarea', { required: true, max: 2000 })
+export const reasonField = field('reason', '说明 / 原因', 'textarea', { max: 2000 })
 
 export const jobFields = options => [
   field('title', '职位名称', 'text', { required: true, max: 200 }),
@@ -120,7 +123,7 @@ export const jobFields = options => [
   field('city', '工作地点'), field('industry', '所属行业', 'industry'), field('experience', '经验要求'),
   field('salaryMin', '月薪下限（元）', 'number'), field('salaryMax', '月薪上限（元）', 'number'),
   field('headcount', '招聘人数', 'number', { required: true, min: 1, precision: 0 }),
-  field('requirements', '岗位要求', 'textarea', { required: true, max: 16000 }),
+  field('requirements', '岗位要求', 'textarea', { max: 16000 }),
   field('feeTerms', '职位收费条件', 'textarea', { max: 2000, hint: '作为职位补充约定，保证期仍以签署合同条款为准。' }),
   field('targetDate', '目标完成日期', 'date'),
   field('cycleDays', '招聘周期（天）', 'number', { min: 1, precision: 0 }),

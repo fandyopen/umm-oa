@@ -67,9 +67,11 @@ public class DeliveryProjectService {
         if (lock) s.one("SELECT id FROM oa_delivery_project WHERE id=? AND tenant_id=? FOR UPDATE", id, tenant);
         return s.one("""
                 SELECT p.*,m.name AS customer_name,c.name AS contract_name,c.code AS contract_code,
-                    u.nick_name AS manager_name,u.dept_id AS manager_dept_id,w.status AS workflow_status
+                    u.nick_name AS manager_name,u.dept_id AS manager_dept_id,w.status AS workflow_status,
+                    m.owner_user_id AS sales_user_id,sales.nick_name AS sales_name
                 FROM oa_delivery_project p JOIN oa_merchant m ON m.id=p.customer_id
                 JOIN oa_crm_contract c ON c.id=p.contract_id LEFT JOIN sys_user u ON u.user_id=p.manager_user_id
+                LEFT JOIN sys_user sales ON sales.user_id=m.owner_user_id AND sales.tenant_id=p.tenant_id
                 LEFT JOIN oa_workflow_request w ON w.id=p.workflow_request_id WHERE p.id=? AND p.tenant_id=?
                 """, id, tenant);
     }
@@ -131,13 +133,7 @@ public class DeliveryProjectService {
         q.remove("mine"); q.remove("userId"); // The caller cannot expand the personal boundary.
         return s.rows("SELECT * FROM oa_delivery_project WHERE tenant_id=? ORDER BY create_time DESC,id DESC",tenant()).stream()
                 .filter(p -> participates(p,AuthContext.userId())).map(p -> personal(raw(num(p.get("id")),tenant(),false)))
-                .filter(p -> text(q.get("bucket")).isBlank() || switch(text(q.get("bucket"))) {
-                    case "pending" -> "pending".equals(p.get("status"));
-                    case "active" -> Set.of("unassigned","active","paused").contains(text(p.get("status")));
-                    case "guarantee" -> "guarantee".equals(p.get("status"));
-                    case "finished" -> FINISHED.contains(text(p.get("status")));
-                    default -> false;
-                }).filter(p -> matches(p,q)).toList();
+                .filter(p -> matches(p,q)).toList();
     }
     private Map<String,Object> personalProject(long id) {
         var p = raw(id,tenant(),false);
@@ -166,7 +162,7 @@ public class DeliveryProjectService {
     }
     private boolean matches(Map<String,Object> p, Map<String,String> q) {
         String keyword = text(q.get("keyword")).toLowerCase(Locale.ROOT);
-        boolean hit = List.of("name","code","customerName","contractName","ownerName","managerName").stream().anyMatch(k -> text(p.get(k)).toLowerCase(Locale.ROOT).contains(keyword));
+        boolean hit = List.of("name","code","customerName","contractName","ownerName","managerName","salesName").stream().anyMatch(k -> text(p.get(k)).toLowerCase(Locale.ROOT).contains(keyword));
         long user = num(q.get("userId"));
         boolean mine = !"1".equals(q.get("mine")) || num(p.get("managerUserId")) == AuthContext.userId()
                 || ((List<?>) p.get("members")).stream().anyMatch(v -> num(s.object(v).get("userId")) == AuthContext.userId())
@@ -281,7 +277,8 @@ public class DeliveryProjectService {
         String action = action(c);
         boolean personal = c.moduleId() == MY_PROJECTS;
         if (!system.hasModuleAccess(actor,personal ? MY_PROJECTS : LEDGER)) throw new ApiException(403,"没有项目页面访问权限");
-        if (personal && !Set.of("accept","jobs","unlink_job","assign_job","followup").contains(c.actionCode())) throw new ApiException(403,"我的项目不支持该管理操作");
+        if (personal && !Set.of("accept","jobs","unlink_job","assign_job").contains(c.actionCode())
+                && !(c.requestId() > 0 && "followup".equals(c.actionCode()))) throw new ApiException(403,"我的项目不支持该管理操作");
         if (c.requestId() == 0) b.put("submitterId", actor);
         Map<String,Object> p = null;
         if (!"add".equals(action)) {
@@ -307,7 +304,9 @@ public class DeliveryProjectService {
                     if (!scope.all() && num(contractRow.get("ownerUserId")) != actor && (scope.selfOnly() || !scope.deptIds().contains(num(contractRow.get("deptId"))))) throw new ApiException(403, "无权使用该客户合同建项目");
                     b.put("customerId",contractRow.get("customerId"));
                 }
-                member(num(b.get("managerUserId")),tenant,false);
+                long manager = num(b.get("managerUserId"));
+                if(manager>0) member(manager,tenant,false);
+                b.put("managerUserId",manager>0?manager:null);
             }
             case "assign" -> {
                 deliverable(num(p.get("contractId")),tenant);
@@ -318,7 +317,7 @@ public class DeliveryProjectService {
                 collaborators.remove(num(b.get("ownerUserId")));
                 if (collaborators.size()>50) throw new ApiException(400,"协作人最多50名");
                 b.put("collaborators",new ArrayList<>(collaborators));
-                b.put("reason",required(b.get("reason"),2000,"分配或移交说明"));
+                b.put("reason",limited(b.get("reason"),2000,"分配或移交说明"));
             }
             case "accept" -> {
                 deliverable(num(p.get("contractId")),tenant);
@@ -342,17 +341,17 @@ public class DeliveryProjectService {
                     if ("assign".equals(operation)) { member(num(b.get("ownerUserId")),tenant,true); if (!b.containsKey("jobRevision") || num(b.get("jobRevision"))!=num(job.get("revision"))) throw new ApiException(409,"职位已变更，请刷新后分配"); }
                     else if (s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_recruit_application WHERE job_id=?",Long.class,jobId)>0) throw new ApiException(409,"已有招聘记录的职位请保留项目关联");
                 } else throw new ApiException(400,"无效职位操作");
-                b.put("reason",required(b.get("reason"),2000,"关联或分配说明"));
+                b.put("reason",limited(b.get("reason"),2000,"关联或分配说明"));
             }
             case "followup" -> {
-                b.put("content",required(b.get("content"),3000,"本次进展"));
+                b.put("content",limited(b.get("content"),3000,"本次进展"));
                 b.put("blocker",limited(b.get("blocker"),1000,"遇到的问题"));
-                b.put("nextAction",required(b.get("nextAction"),1000,"下一步安排"));
+                b.put("nextAction",limited(b.get("nextAction"),1000,"下一步安排"));
                 b.put("nextDate",date(b.get("nextDate"),"下次跟进日期").toString());
             }
             case "status" -> {
                 String next = text(b.get("status")), current = text(p.get("status"));
-                b.put("reason",required(b.get("reason"),2000,"状态变更说明"));
+                b.put("reason",limited(b.get("reason"),2000,"状态变更说明"));
                 boolean valid = "paused".equals(next) && Set.of("pending","active","guarantee").contains(current)
                         || "resume".equals(next) && "paused".equals(current)
                         || "guarantee".equals(next) && "active".equals(current)

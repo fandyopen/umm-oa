@@ -20,7 +20,7 @@ public class RecruitmentApprovalService {
         if(c.requestId()>0){pending(c);return;}
         c.payload().keySet().retainAll(Set.of("entityId","revision","reason","fields","ownerUserId","collaborators","targetId","disputeId","title","actionName","_workflowDefinition"));
         Map<String,Object>r=entity(c,true);s.revision(r,c.payload());s.unlocked(type(c),num(r.get("id")));
-        c.payload().put("reason",required(c.payload().get("reason"),2000,"申请原因"));
+        c.payload().put("reason",limited(c.payload().get("reason"),2000,"申请原因"));
         switch(c.actionCode()){
             case "demand"->{if(!Set.of("draft","rejected","withdrawn").contains(text(r.get("demandStatus"))))throw new ApiException(409,"当前需求不能重复提交");if("closed".equals(r.get("status")))throw new ApiException(409,"已关闭职位不能提交确认");}
             case "change"->{if(!"approved".equals(r.get("demandStatus")))throw new ApiException(409,"请先确认职位需求");Map<String,Object>b=new LinkedHashMap<>(r);b.put("collaborators",s.array(r.get("collaboratorsJson")));Map<String,Object>change=s.object(c.payload().get("fields"));change.keySet().retainAll(Set.of("title","salaryMin","salaryMax","headcount","requirements","feeTerms","experience","city","industry","targetDate","contractId"));b.putAll(change);Map<String,Object>f=s.jobFields(b);if(num(f.get("headcount"))<num(r.get("hired")))throw new ApiException(400,"招聘人数不能小于已入职人数");c.payload().put("fields",f);}
@@ -43,7 +43,7 @@ public class RecruitmentApprovalService {
         s.event(type(c),num(r.get("id")),"submit",text(c.payload().get("reason")),Map.of("requestId",c.requestId(),"action",c.actionCode()));
     }
     Map<String,Object> pending(WorkflowActionContext c){Map<String,Object>a=s.one("SELECT * FROM oa_recruit_approval WHERE workflow_request_id=? FOR UPDATE",c.requestId());if(!"pending".equals(a.get("status")))throw new ApiException(409,"申请已结束或撤回");return a;}
-    @Transactional public void decision(WorkflowActionContext c,boolean pass,String comment,Long operator){Map<String,Object>a=pending(c);if(num(a.get("createBy"))==num(operator)&&!WorkflowApprovalContext.allowsSelfApproval(operator))throw new ApiException(403,"不能审批本人提交的招聘申请");if(!pass)required(comment,2000,"退回原因");}
+    @Transactional public void decision(WorkflowActionContext c,boolean pass,String comment,Long operator){Map<String,Object>a=pending(c);if(num(a.get("createBy"))==num(operator)&&!WorkflowApprovalContext.allowsSelfApproval(operator))throw new ApiException(403,"不能审批本人提交的招聘申请");limited(comment,2000,"审批意见");}
     @Transactional public void state(WorkflowActionContext c,String instance,String status){
         if(!"审批未通过".equals(status)){s.jdbc().update("UPDATE oa_recruit_approval SET instance_id=? WHERE workflow_request_id=?",instance,c.requestId());return;}
         Map<String,Object>a=pending(c);s.jdbc().update("UPDATE oa_recruit_approval SET status='rejected',instance_id=?,update_time=CURRENT_TIMESTAMP WHERE workflow_request_id=?",instance,c.requestId());
@@ -79,7 +79,7 @@ public class RecruitmentApprovalService {
     }
 
     @Transactional public void withdraw(String type,long id,Map<String,Object>b){
-        Map<String,Object>r="job".equals(type)?s.job(id,true):s.talent(id,true);s.revision(r,b);String reason=required(b.get("reason"),2000,"撤回原因");
+        Map<String,Object>r="job".equals(type)?s.job(id,true):s.talent(id,true);s.revision(r,b);String reason=limited(b.get("reason"),2000,"撤回原因");
         Map<String,Object>a=s.one("SELECT * FROM oa_recruit_approval WHERE entity_type=? AND entity_id=? AND status='pending' FOR UPDATE",type,id);
         if(num(a.get("createBy"))!=AuthContext.userId())throw new ApiException(403,"只有发起人可以撤回");
         Map<String,Object>w=s.one("SELECT * FROM oa_workflow_request WHERE id=? FOR UPDATE",a.get("workflowRequestId"));if(!"running".equals(w.get("status")))throw new ApiException(409,"流程已结束，不能撤回");

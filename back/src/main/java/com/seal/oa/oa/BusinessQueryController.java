@@ -239,9 +239,8 @@ public class BusinessQueryController {
         if (!allowed) {
             throw new ApiException(400, "商机只能按顺序推进到下一阶段，不允许跳级、回退或再次推进已结束的商机");
         }
-        if (value(body.get("recordTime"), "").isBlank()
-                || value(body.get("remark"), "").isBlank()) {
-            throw new ApiException(400, "请填写活动时间和活动事件");
+        if (value(body.get("recordTime"), "").isBlank()) {
+            throw new ApiException(400, "请选择活动时间");
         }
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> stages = opportunity.get("sealBusinessStages")

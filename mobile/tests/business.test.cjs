@@ -5,6 +5,23 @@ const path = require('node:path')
 const vm = require('node:vm')
 const babel = require('@babel/core')
 
+test('recruitment and customer narrative fields are optional on mobile without relaxing business fields', () => {
+  const business = environment().load(path.resolve(__dirname, '../src/services/business.js'))
+  for (const [key, action, row] of [
+    ['jobs', 'add', {}], ['jobs', 'demand', { id: 2 }],
+    ['talents', 'contact', { id: 3 }], ['applications', 'add', {}],
+    ['applications', 'feedback', { id: 4 }], ['applications', 'replacement', { id: 4 }]
+  ]) {
+    const form = business.formDefinition(key, action, row, {})
+    for (const field of form.fields.filter(f => ['reason', 'recommendation', 'requirements', 'remark'].includes(f.key))) assert.ok(!field.required, `${key}/${action}/${field.key}`)
+  }
+  const recommendation = business.formDefinition('applications', 'add', {}, {})
+  for (const key of ['jobId', 'talentId', 'consultantId']) assert.equal(recommendation.fields.find(f => f.key === key).required, true)
+  const followup = business.formDefinition('applications', 'followupManage', { exceptions: [{ id: 8, status: 'open', content: '' }] })
+  assert.ok(followup.fields.find(f => f.key === 'exceptionId').options[0].label)
+  assert.ok(!business.formDefinition('customers', 'track', { id: 9 }).fields.find(f => f.key === 'content').required)
+})
+
 test('workflow API display configuration controls which payload values are shown', () => {
   const env = environment(),
     business = env.load(path.resolve(__dirname, '../src/services/business.js'))

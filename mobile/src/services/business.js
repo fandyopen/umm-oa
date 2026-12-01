@@ -243,7 +243,7 @@ Object.assign(fields, {
 })
 const f = (key, label, type = 'text', required = false, options) => ({ key, label, type, required, options })
 const options = (values) => Object.entries(values).map(([value, label]) => ({ value, label }))
-const reason = f('reason', '说明 / 原因', 'textarea', true)
+const reason = f('reason', '说明 / 原因', 'textarea')
 const date = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 export async function loadOptions(key) {
   if (['jobs', 'talents', 'applications'].includes(key)) return (await request('/project/recruitment/options')).data || {}
@@ -271,7 +271,7 @@ export function formDefinition(key, action, row = {}, opts = {}) {
             true,
             options({ 电话: '电话', 微信: '微信', 邮件: '邮件', 拜访: '拜访', 会议: '会议', 其他: '其他' })
           ),
-          f('content', '跟进内容', 'textarea', true),
+          f('content', '跟进内容', 'textarea'),
           f('nextPlan', '下一步计划', 'textarea'),
           f('nextFollowupTime', '下次跟进时间', 'datetime')
         ],
@@ -322,7 +322,7 @@ export function formDefinition(key, action, row = {}, opts = {}) {
               .map((t) => ({ value: t.id, label: t.name }))
           ),
           f('consultantId', '交付顾问', 'select', true, userOptions(opts.users)),
-          f('recommendation', '推荐说明', 'textarea', true)
+          f('recommendation', '推荐说明', 'textarea')
         ],
         values: {}
       }
@@ -512,7 +512,7 @@ export function formDefinition(key, action, row = {}, opts = {}) {
             true,
             (row.exceptions || [])
               .filter((e) => e.status === 'open' && e.exceptionType !== 'guarantee_replacement')
-              .map((e) => ({ value: e.id, label: e.content }))
+              .map((e) => ({ value: e.id, label: e.content || ('待处理事项 #' + e.id) }))
           ),
           reason
         ],
@@ -532,7 +532,7 @@ export function formDefinition(key, action, row = {}, opts = {}) {
               .map((t) => ({ value: t.id, label: t.name }))
           ),
           f('consultantId', '交付顾问', 'select', true, userOptions(opts.users)),
-          f('recommendation', '替换推荐说明', 'textarea', true)
+          f('recommendation', '替换推荐说明', 'textarea')
         ],
         values: { ...base, consultantId: row.consultantId },
         endpoint: 'replacement'

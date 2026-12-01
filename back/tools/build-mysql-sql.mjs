@@ -17,6 +17,7 @@ const hrMenu = fs.readFileSync(path.join(projectDir, 'src/main/resources/hr-menu
 const customerCleanup = fs.readFileSync(path.join(projectDir, 'src/main/resources/customer-cleanup.sql'), 'utf8')
 const junkCleanup = fs.readFileSync(path.join(projectDir, 'src/main/resources/junk-cleanup.sql'), 'utf8')
 const projectManagement = fs.readFileSync(path.join(projectDir, 'src/main/resources/project-management.sql'), 'utf8')
+  .replace('ALTER TABLE oa_delivery_project ALTER COLUMN manager_user_id DROP NOT NULL;', 'ALTER TABLE oa_delivery_project MODIFY COLUMN manager_user_id BIGINT NULL;')
 const commissionSchema = fs.readFileSync(path.join(projectDir, 'src/main/resources/commission.sql'), 'utf8')
   .replace(/CREATE INDEX IF NOT EXISTS (\w+) ON (\w+)([^;]+);/g, (_, index, table, columns) => `SET @commission_sql = (SELECT IF(COUNT(*)=0,'CREATE INDEX ${index} ON ${table}${columns}','SELECT 1') FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='${table}' AND index_name='${index}');
 PREPARE commission_stmt FROM @commission_sql;

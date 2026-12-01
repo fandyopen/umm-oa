@@ -25,7 +25,7 @@ public class ContractLifecycleService {
     private String text(Object v) { return v==null?"":String.valueOf(v); }
     private String reason(Map<String,Object> body) {
         String value=text(body.get("reason")).trim();
-        if(value.isEmpty()||value.length()>2000)throw new ApiException(400,"请填写操作原因，最多2000字");
+        if(value.length()>2000)throw new ApiException(400,"操作原因最多2000字");
         return value;
     }
     private Map<String,Object> row(long id) {
@@ -93,7 +93,7 @@ public class ContractLifecycleService {
         var requests=jdbc.queryForList("SELECT * FROM oa_workflow_request WHERE id=? AND status='running' AND process_instance_id=? AND process_task_id=?",requestId,instance,task);
         if(requests.isEmpty())throw new ApiException(409,"审批节点已变化");
         approver(body,instance,task,operator);
-        if(!pass&&text(comment).trim().isEmpty())throw new ApiException(400,"退回时请填写原因");
+        if(text(comment).length()>2000)throw new ApiException(400,"审批意见最多2000字");
     }
     private void approver(Map<String,Object> body,String instance,String task,Long operator) {
         var users=jdbc.queryForList("SELECT t.assignee_id FROM oa_process_task t JOIN sys_user u ON u.user_id=t.assignee_id WHERE t.instance_id=? AND t.id=? AND u.status='0' AND u.del_flag='0'",Long.class,instance,task);

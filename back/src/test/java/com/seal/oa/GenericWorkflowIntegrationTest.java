@@ -271,9 +271,24 @@ class GenericWorkflowIntegrationTest {
 
     @Test void invalidBusinessDataIsNotAcceptedAsAnApprovalApplication() throws Exception {
         publish("track", true);
-        submit("track", followupPayload(""), "empty_data_0001", 400);
+        Map<String,Object> invalid = new java.util.LinkedHashMap<>(followupPayload(""));
+        invalid.remove("customerId");
+        submit("track", invalid, "empty_data_0001", 400);
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_workflow_request WHERE module_id=340352", Integer.class));
         assertFollowups(0);
+    }
+
+    @Test void optionalCustomerFollowupContentCanSaveDirectlyAndAfterApproval() throws Exception {
+        Map<String,Object> payload = new java.util.LinkedHashMap<>(followupPayload(""));
+        payload.remove("content");
+        submit("track", payload, "optional_direct_001", 200);
+        assertFollowups(1);
+        publish("track", true);
+        JsonNode flow = submit("track", followupPayload("  "), "optional_approval_001", 200);
+        assertFollowups(1);
+        complete(flow,true,200);
+        assertFollowups(2);
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM oa_customer_followup WHERE merchant_id=? AND content=''",Integer.class,CUSTOMER));
     }
 
     @Test void businessFailureRollsBackApprovalAndCanBeRetriedWithoutFalseSuccess() throws Exception {

@@ -25,9 +25,13 @@ test('mobile project pages compile and catalog routes to dedicated card and deta
   assert.equal(catalog.myProjects.component, 'eos/recruitment/myProjects/index')
   assert.equal(catalog.myProjects.page, 'projects')
   assert.equal(catalog.myProjects.detailPage, 'project')
+  const listTemplate = compiler.parseComponent(fs.readFileSync(path.join(__dirname, '../src/pages/projects/index.vue'), 'utf8')).template.content
+  const detailTemplate = compiler.parseComponent(fs.readFileSync(path.join(__dirname, '../src/pages/project/index.vue'), 'utf8')).template.content
+  assert.doesNotMatch(listTemplate, /projectBuckets|最近跟进|statusInfo\(project\.status\)/)
+  assert.doesNotMatch(detailTemplate, /登记跟进|formMode === 'followup'|statusInfo\(project\.status\)/)
 })
 
-test('mobile project action visibility respects ownership, workflow state and individual grants', () => {
+test('mobile project action visibility focuses on acceptance and recruitment progress', () => {
   const service = projects(['accept', 'jobs', 'followup'])
   const project = { status: 'pending', canAccept: true, canManageJobs: true }
   assert(service.canProjectAction(project, 'accept'))
@@ -36,20 +40,16 @@ test('mobile project action visibility respects ownership, workflow state and in
   assert(!service.canProjectAction({ ...project, canManageJobs: false }, 'jobs'))
   assert(!service.canProjectAction(project, 'unlink_job'))
   assert(!service.canProjectAction(project, 'assign_job'))
-  assert(!service.canProjectAction({ ...project, workflowStatus: 'running' }, 'followup'))
-  assert(!service.canProjectAction({ ...project, status: 'completed' }, 'followup'))
+  assert(!service.canProjectAction(project, 'followup'))
+  assert(!service.canProjectAction({ ...project, workflowStatus: 'running' }, 'accept'))
+  assert(!service.canProjectAction({ ...project, status: 'completed' }, 'jobs'))
 })
 
-test('mobile submits project action through configured flow with actual record identity and revision', async () => {
+test('mobile cannot submit project followup even if an old permission remains', async () => {
   const service = projects(['followup'])
   const project = { id: 8, revision: 3, name: '招聘交付项目', status: 'active' }
-  const response = await service.saveProjectAction(project, 'followup', { content: '进展', projectId: 999, revision: 0 })
-  assert.equal(response.data.status, 'pendingApproval')
-  assert.equal(service.calls.length, 1)
-  assert.equal(service.calls[0][0], 'myProjects')
-  assert.equal(service.calls[0][1], 'followup')
-  assert.equal(service.calls[0][2].projectId, 8)
-  assert.equal(service.calls[0][2].revision, 3)
+  await assert.rejects(service.saveProjectAction(project, 'followup', { content: '进展' }), /没有此项目的操作权限/)
+  assert.equal(service.calls.length, 0)
   await assert.rejects(service.saveProjectAction(project, 'assign_job', {}), /没有此项目的操作权限/)
-  assert.equal(service.calls.length, 1)
+  assert.equal(service.calls.length, 0)
 })

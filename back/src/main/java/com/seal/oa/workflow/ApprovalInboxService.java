@@ -173,8 +173,8 @@ public class ApprovalInboxService {
         if (!(body.get("pass") instanceof Boolean pass)) throw new ApiException(400, "请选择同意或驳回");
         String comment = text(body.get("comment")).trim();
         if (comment.length() > 2000) throw new ApiException(400, "审批意见最多2000字");
-        if (!pass && comment.isBlank()) throw new ApiException(400, "驳回时请填写审批意见");
-        if (comment.isBlank()) comment = "同意";
+        if (!pass && comment.isBlank() && workflows.rejectionCommentRequired(instance)) throw new ApiException(400, "驳回时请填写审批意见");
+        if (comment.isBlank()) comment = pass ? "同意" : "退回";
         Map<String, Object> completion = Map.of("taskId", taskId, "instanceId", instance.get("id"),
                 "variables", Map.of("pass", pass, "comment", comment));
         return WorkflowApprovalContext.decide(text(instance.get("id")), taskId, AuthContext.userId(),

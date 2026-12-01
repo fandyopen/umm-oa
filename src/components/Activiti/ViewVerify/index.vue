@@ -101,10 +101,10 @@ export default {
       }
     },
     complete(isPass) {
-      if (!isPass && this.isEmpty(this.comment)) {
+      if (!isPass && this.todoItem.rejectionCommentRequired !== false && this.isEmpty(this.comment)) {
         return this.$message.error('请填写审批意见')
       }
-      const commentTmp = isPass && this.isEmpty(this.comment) ? '同意' : this.comment
+      const commentTmp = this.isEmpty(this.comment) ? (isPass ? '同意' : '') : this.comment
       const data = {
         taskId: this.todoItem.taskId,
         instanceId: this.todoItem.instanceId,
@@ -126,13 +126,13 @@ export default {
     },
     /* 驳回请求 */
     handleRejectTask() {
-      if (this.isEmpty(this.comment)) {
+      if (this.todoItem.rejectionCommentRequired !== false && this.isEmpty(this.comment)) {
         return this.$message.error('请填写审批意见')
       }
       const data = {
         taskId: this.todoItem.taskId,
         instanceId: this.todoItem.instanceId,
-        comment: this.comment,
+        comment: this.comment || '',
         type: this.todoItem.businessType,
         dataId: this.todoItem.formId
       }

@@ -36,12 +36,13 @@
     <a-alert v-else-if="contract.signingWorkflow && contract.signingWorkflow.status === 'rejected'" type="warning" show-icon message="签署申请已退回，合同尚未生效。请在审批记录查看意见，处理后重新提交签署申请。" class="tw-mt-3" />
     <div class="detail-actions">
       <contract-approval-button :record="contract" type="primary" size="default" @changed="approvalChanged" />
-      <a-button v-if="editable && showModuleAction('contract', 'edit')" icon="edit" @click="openForm({ contractId })" :loading="!!moduleActionBusy.openForm">编辑草稿</a-button>
+      <a-button key="edit-contract" v-if="editable && showModuleAction('contract', 'edit')" icon="edit" @click="openForm({ contractId })" :loading="!!moduleActionBusy.openForm">编辑草稿</a-button>
       <a-tooltip v-if="editable && showModuleAction('contract', 'submit')" title="流程配置：合同列表 / 提交审批，动作编码 submit"
         ><a-button type="primary" @click="startAction('submit')" v-hasModuleAction="moduleActionBinding('contract', 'submit')" :loading="!!moduleActionBusy.startAction">提交审批</a-button></a-tooltip
       >
       <a-button
         v-if="canMutate && contract.status === 'approved' && !contract.signingPending && showModuleAction('contract', 'sign')"
+        key="sign-contract"
         type="primary"
         @click="startAction('sign')"
         v-hasModuleAction="moduleActionBinding('contract', 'sign')"
@@ -50,21 +51,23 @@
       >
       <a-button
         v-if="canMutate && !contract.signingPending && ['active', 'approved'].includes(contract.status) && showModuleAction('version', 'edit')"
+        key="revise-contract"
         @click="confirmAction('revision', '创建新版本', '新版本需要重新审批和签署，原生效版本继续履约。')"
         :loading="!!moduleActionBusy.confirmAction"
         >创建新版本</a-button
       >
-      <a-button v-if="canMutate && contract.effectiveVersion && showModuleAction('contract', 'add')" icon="reload" @click="renew" :loading="!!moduleActionBusy.openForm">发起续约</a-button>
+      <a-button key="renew-contract" v-if="canMutate && contract.effectiveVersion && showModuleAction('contract', 'add')" icon="reload" @click="renew" :loading="!!moduleActionBusy.openForm">发起续约</a-button>
       <a-button
         v-if="canMutate && ['active', 'terminated'].includes(contract.status) && showModuleAction('contract', 'edit')"
+        key="finish-contract"
         @click="confirmAction('finish', '合同结案', '收费全部结清后可结案，结案后停止履约提醒。')"
         :loading="!!moduleActionBusy.confirmAction"
         >合同结案</a-button
       >
-      <a-button v-if="contract.canVoid && showModuleAction('contract', 'void')" type="danger" @click="openLifecycle('void')">作废合同</a-button>
-      <a-button v-if="contract.canTerminate && showModuleAction('contract', 'terminate')" type="danger" @click="openLifecycle('terminate')">终止合同</a-button>
-      <a-button v-if="contract.canWithdraw && showModuleAction('contract', 'withdraw')" @click="openLifecycle('withdraw')">撤回审批</a-button>
-      <a-button v-if="contract.canDelete && showModuleAction('contract', 'remove')" type="danger" @click="openLifecycle('remove')">删除合同</a-button>
+      <a-button key="void-contract" v-if="contract.canVoid && showModuleAction('contract', 'void')" type="danger" @click="openLifecycle('void')">作废合同</a-button>
+      <a-button key="terminate-contract" v-if="contract.canTerminate && showModuleAction('contract', 'terminate')" type="danger" @click="openLifecycle('terminate')">终止合同</a-button>
+      <a-button key="withdraw-contract" v-if="contract.canWithdraw && showModuleAction('contract', 'withdraw')" v-hasModuleAction="moduleActionBinding('contract', 'withdraw')" @click="openLifecycle('withdraw')">撤回审批</a-button>
+      <a-button key="remove-contract" v-if="contract.canDelete && showModuleAction('contract', 'remove')" type="danger" @click="openLifecycle('remove')">删除合同</a-button>
     </div>
     <a-tabs v-model="activeTab" class="tw-mt-4">
       <a-tab-pane key="overview" tab="基本信息">

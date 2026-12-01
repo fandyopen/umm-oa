@@ -13,7 +13,7 @@
     <a-empty v-else description="未找到关联的客户或合同" />
     <a-card v-if="canReviewLegacy" title="历史在途合同审批" class="tw-mt-5">
       <p>此任务创建于统一流程接入前，仅在待办中保留办结入口。新提交的合同使用统一流程审批。</p>
-      <a-textarea v-model="comment" :rows="3" :max-length="2000" placeholder="填写审批意见，退回时必填" :disabled="saving || !!moduleActionBusy.reviewLegacy" />
+      <a-textarea v-model="comment" :rows="3" :max-length="2000" placeholder="审批意见（选填）" :disabled="saving || !!moduleActionBusy.reviewLegacy" />
       <div class="legacy-review-actions">
         <a-button type="primary" :loading="saving || !!moduleActionBusy.reviewLegacy" @click="reviewLegacy('approved')">通过</a-button>
         <a-button type="danger" ghost :disabled="saving" @click="reviewLegacy('rejected')">退回</a-button>
@@ -58,7 +58,6 @@ export default {
   methods: {
     async reviewLegacy(decision) {
       if (this.saving || !this.canReviewLegacy) return
-      if (decision === 'rejected' && !this.comment.trim()) return this.$message.warning('请填写退回原因')
       this.saving = true
       try {
         this.contract = (await approveLegacyContract(this.row.contractId, { revision: this.contract.revision, decision, comment: this.comment })).data

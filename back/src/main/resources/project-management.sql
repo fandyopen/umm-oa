@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS oa_delivery_project (
     contract_id BIGINT NOT NULL,
     code VARCHAR(64) NOT NULL UNIQUE,
     name VARCHAR(200) NOT NULL,
-    manager_user_id BIGINT NOT NULL,
+    manager_user_id BIGINT,
     status VARCHAR(32) NOT NULL DEFAULT 'unassigned',
     previous_status VARCHAR(32),
     target_date DATE NOT NULL,
@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS oa_delivery_project (
     FOREIGN KEY(customer_id) REFERENCES oa_merchant(id),
     FOREIGN KEY(contract_id) REFERENCES oa_crm_contract(id)
 );
+ALTER TABLE oa_delivery_project ALTER COLUMN manager_user_id DROP NOT NULL;
 CREATE TABLE IF NOT EXISTS oa_delivery_project_member (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     project_id BIGINT NOT NULL,

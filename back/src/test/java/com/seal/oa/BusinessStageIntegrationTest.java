@@ -64,6 +64,15 @@ class BusinessStageIntegrationTest {
     }
 
     @Test
+    void activityDescriptionIsOptionalWhileActivityTimeAndStageRemainRequired() throws Exception {
+        long id=create("OPTIONAL-ACTIVITY");
+        call(post("/project/business/stage/insert"),Map.of("businessId",id,"state","需求确认","recordTime","2026-12-01 10:00:00"),200);
+        assertEquals("需求确认",detail(id).path("stage").asText());
+        assertEquals(2,detail(id).path("sealBusinessStages").size());
+        call(post("/project/business/stage/insert"),Map.of("businessId",id,"state","方案报价"),400);
+    }
+
+    @Test
     void advancementUsesBusinessIdWhenCodesAreDuplicated() throws Exception {
         String code = "STAGE-DUPLICATE-CODE";
         long firstId = create(code);

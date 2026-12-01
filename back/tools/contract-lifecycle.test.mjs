@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
 import compiler from 'vue-template-compiler'
+import Vue from 'vue'
 
 const read = file => fs.readFileSync(new URL('../../' + file, import.meta.url), 'utf8')
 const load = (file, dependencies) => new Function(...Object.keys(dependencies), compiler.parseComponent(read(file)).script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(...Object.values(dependencies))
@@ -21,10 +22,50 @@ test('contract lifecycle templates compile', () => {
   }
 })
 
-test('void requires reason and forwards the exact revision through unified submission', async () => {
+test('signing submission replaces the sign node with a separately bound withdrawal control', () => {
+  const source = compiler.parseComponent(read('src/views/eos/crm/contract/modules/ContractDetail.vue')).template.content
+  const actions = source.slice(source.indexOf('<div class="detail-actions">'), source.indexOf('<a-tabs v-model="activeTab"')).trim()
+  const compiled = compiler.compile(actions)
+  assert.deepEqual(compiled.errors, [])
+  const calls = []
+  const vm = new Vue({
+    data: () => ({ contract: { status: 'approved', signingPending: false, canWithdraw: false }, contractId: 42, canMutate: true, editable: false, moduleActionBusy: {} }),
+    methods: {
+      showModuleAction: () => true,
+      moduleActionBinding: (_, actionCode) => ({ moduleId: 341201, actionCode }),
+      startAction: action => calls.push(action),
+      openLifecycle: action => calls.push(action),
+      approvalChanged() {}, openForm() {}, confirmAction() {}, renew() {}
+    },
+    render: new Function(compiled.render),
+    staticRenderFns: compiled.staticRenderFns.map(source => new Function(source))
+  })
+  const buttons = () => vm._render().children.filter(node => node.tag === 'a-button')
+  const sign = buttons().find(node => node.key === 'sign-contract')
+  assert.equal(sign.data.directives[0].value.actionCode, 'sign')
+  vm.contract = { status: 'approved', signingPending: true, canWithdraw: true }
+  const pending = buttons()
+  assert(!pending.some(node => node.key === 'sign-contract'))
+  const withdraw = pending.find(node => node.key === 'withdraw-contract')
+  assert(withdraw)
+  assert.notEqual(sign.key, withdraw.key)
+  assert.equal(withdraw.data.directives[0].value.actionCode, 'withdraw')
+  assert.equal(withdraw.children[0].text, '撤回审批')
+  withdraw.data.on.click()
+  assert.deepEqual(calls, ['withdraw'])
+  vm.contract = { status: 'approved', signingPending: false, canWithdraw: false }
+  assert(buttons().some(node => node.key === 'sign-contract'))
+  assert(!buttons().some(node => node.key === 'withdraw-contract'))
+  vm.$destroy()
+})
+
+test('void accepts an optional reason and forwards the exact revision through unified submission', async () => {
   const { vm, calls, events, messages } = dialog()
   await vm.save()
-  assert.equal(calls.length, 0)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][1].reason, '')
+  calls.length = 0
+  events.length = 0
   vm.reason = '  不再签约  '
   await vm.save()
   assert.equal(calls[0][0], 'void')

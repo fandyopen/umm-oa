@@ -80,8 +80,7 @@ public class ModuleActionService {
                     new ActionDefinition("accept", "确认接单", "delivery.project.accept"),
                     new ActionDefinition("jobs", "关联招聘职位", "delivery.project.jobs"),
                     new ActionDefinition("unlink_job", "解除职位关联", "delivery.project.unlink_job"),
-                    new ActionDefinition("assign_job", "分配职位负责人", "delivery.project.assign_job"),
-                    new ActionDefinition("followup", "登记项目跟进", "delivery.project.followup"))),
+                    new ActionDefinition("assign_job", "分配职位负责人", "delivery.project.assign_job"))),
             Map.entry(341600L, List.of(new ActionDefinition("approve", "代审批"))),
             Map.entry(340773L, List.of(new ActionDefinition("design", "流程设计"))),
             Map.entry(341002L, List.of(EDIT, EXPORT, new ActionDefinition("salary_view", "查看薪资与发薪账户"), new ActionDefinition("salary_manage", "维护薪资与发薪账户"), new ActionDefinition("salary_submit", "提交薪资审批", "hr.salary.submit"), new ActionDefinition("approve", "薪资审批权限"))),
@@ -215,6 +214,7 @@ public class ModuleActionService {
         }
         migrateGenericFollowup();
         migratePersonalDeliveryProjects();
+        migratePersonalProjectFollowupRemoval();
         migrateOpportunitySubmission();
         if(!migrationApplied("sales_supervision_rules_v1")) {
             insertAction(341112L,new ActionDefinition("rule_manage","维护监管规则"),"module:341112:rule_manage");
@@ -241,12 +241,12 @@ public class ModuleActionService {
         // Only seed once: revoking this page or its buttons remains authoritative on later restarts.
         jdbc.update("""
                 INSERT INTO sys_role_module(role_id,module_id)
-                SELECT DISTINCT rm.role_id,341305 FROM sys_role_module rm
+                    SELECT DISTINCT rm.role_id,341305 FROM sys_role_module rm
                 WHERE (rm.module_id IN (341301,341303) OR (rm.module_id=341802 AND EXISTS(
-                    SELECT 1 FROM sys_role_module_action a WHERE a.role_id=rm.role_id AND a.module_id=341802 AND a.action_code IN ('accept','jobs','followup'))))
+                    SELECT 1 FROM sys_role_module_action a WHERE a.role_id=rm.role_id AND a.module_id=341802 AND a.action_code IN ('accept','jobs'))))
                     AND NOT EXISTS(SELECT 1 FROM sys_role_module n WHERE n.role_id=rm.role_id AND n.module_id=341305)
                 """);
-        for (String code : List.of("accept","jobs","followup")) {
+        for (String code : List.of("accept","jobs")) {
             jdbc.update("""
                     INSERT INTO sys_role_module_action(role_id,module_id,action_code)
                     SELECT old.role_id,341305,? FROM sys_role_module_action old
@@ -255,8 +255,23 @@ public class ModuleActionService {
                         AND NOT EXISTS(SELECT 1 FROM sys_role_module_action n WHERE n.role_id=old.role_id AND n.module_id=341305 AND n.action_code=?)
                     """,code,code,code);
         }
-        for (String code : List.of("accept","jobs","unlink_job","assign_job","followup"))
+        for (String code : List.of("accept","jobs","unlink_job","assign_job"))
             copyDeliveryFlow(341802L,code,341305L,code);
+        jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES(?)",key);
+    }
+
+    private void migratePersonalProjectFollowupRemoval() {
+        String key = "delivery_personal_followup_removed_v1";
+        if (migrationApplied(key)) return;
+        jdbc.update("DELETE FROM sys_role_module_action WHERE module_id=341305 AND action_code='followup'");
+        jdbc.update("DELETE FROM oa_module_action_flow WHERE module_id=341305 AND action_code='followup'");
+        jdbc.update("""
+                UPDATE sys_module_action SET status=CASE WHEN EXISTS(
+                    SELECT 1 FROM oa_workflow_request r WHERE r.module_id=341305 AND r.action_code='followup'
+                      AND r.status='running' AND (r.handler_key IS NULL OR TRIM(r.handler_key)='')) THEN '1' ELSE '2' END,
+                    flow_design_enabled=0,update_time=CURRENT_TIMESTAMP
+                WHERE module_id=341305 AND action_code='followup'
+                """);
         jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES(?)",key);
     }
 

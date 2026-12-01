@@ -8,7 +8,7 @@
         <a-select-option v-for="item in methods" :key="item" :value="item">{{ item }}</a-select-option>
       </a-select>
     </a-form-model-item>
-    <a-form-model-item label="沟通内容" required>
+    <a-form-model-item label="沟通内容">
       <a-textarea v-model="form.content" :auto-size="{ minRows: 4, maxRows: 8 }" placeholder="记录客户需求、反馈和沟通结论" />
     </a-form-model-item>
     <a-form-model-item label="下一步计划">
@@ -53,10 +53,6 @@ export default {
   methods: {
     async submit() {
       if (this.saving || this.submitted) return
-      if (!this.form.content.trim()) {
-        this.$message.warning('请填写沟通内容')
-        return
-      }
       this.saving = true
       try {
         const response = await this.submitConfiguredAction('track', { ...this.form, customerId: this.customerId, customerName: this.customerName }, '保存跟进')

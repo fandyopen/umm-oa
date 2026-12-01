@@ -91,8 +91,7 @@ export default {
       fileList: [],
       uploadUrl: import.meta.env.VITE_APP_BASE_API + '/common/upload',
       rules: {
-        recordTime: [{ required: true, message: '请选择活动时间', trigger: 'change' }],
-        remark: [{ required: true, whitespace: true, message: '请填写活动事件', trigger: 'blur' }]
+        recordTime: [{ required: true, message: '请选择活动时间', trigger: 'change' }]
       }
     }
   },

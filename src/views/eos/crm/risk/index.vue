@@ -205,7 +205,6 @@ export default {
     async saveHandle() {
       if (this.saving || !this.handleTarget) return
       const content = this.handleContent.trim()
-      if (!content) return this.$message.warning('请填写处理内容')
       this.saving = true
       try {
         await contractAction(this.handleTarget.contractId, 'reminder-log', { taskId: this.handleTarget.taskId, content })

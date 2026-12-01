@@ -113,6 +113,8 @@
         <div slot="nextStep" slot-scope="_, row" class="next-step">
           <strong>{{ guidance(row).title }}</strong>
           <small>{{ guidance(row).description }}</small>
+          <small v-if="kind === 'talents' && !row.recruitmentLocked && !row.canRecommend && !Number(row.pendingApprovalCount) && !showModuleAction('talents', 'status')">需授权：人才库 → 变更人才状态，请联系主管确认求职意向。</small>
+          <small v-if="kind === 'talents' && row.canRecommend && (!showModuleAction('applications') || !showModuleAction('applications', 'add'))">需授权：招聘流程页面及新增推荐权限。</small>
         </div>
         <div slot="actions" slot-scope="_, row" class="row-actions">
           <div v-for="group in actionGroups(row)" :key="group.key" class="action-group" :class="{ 'main-actions': group.key === 'main' }">
@@ -631,7 +633,7 @@ export default {
       const actions = this.visibleActions(row)
       const common = {
         jobs: ['recommendTalent', 'edit', 'pipeline'],
-        talents: ['contact', 'recommendTalent', 'pipeline', 'edit'],
+        talents: row.recruitmentLocked || row.canRecommend ? ['contact', 'recommendTalent', 'pipeline', 'edit'] : ['status', 'contact', 'pipeline', 'edit'],
         applications: ['feedback', 'interviewResult', 'offer', 'interview', 'evidence', 'expectedEntry', 'interviews', 'followupManage']
       }[this.kind]
       const direct = actions.filter(action => action.primary)
@@ -716,7 +718,7 @@ export default {
         add('copy', '复制职位')
       } else if (this.kind === 'talents') {
         if (d.contactVisible) add('edit', '修改档案')
-        add('status', '状态 / 重新激活')
+        add('status', ['archived', 'disabled', 'dormant'].includes(d.status) ? '设置求职意向 / 重新激活' : '设置求职意向')
         add('contact', '记录联系')
         add('task', '分配跟进任务', 'assign')
         add('collaborators', '协作人', 'assign')
@@ -900,7 +902,7 @@ export default {
               options: talentRecommendationOptions(this.options.talents)
             }),
             field('consultantId', '负责顾问', 'select', { required: true, options: optionRows(this.options.users) }),
-            field('recommendation', '推荐说明', 'textarea', { required: true })
+            field('recommendation', '推荐说明', 'textarea', { max: 2000 })
           ],
           { jobId: Number(this.query.jobId) || undefined, talentId: Number(this.query.talentId) || undefined, consultantId: userId },
           b => api('/applications', 'post', b),
@@ -976,7 +978,7 @@ export default {
         case 'status': {
           const options = this.recordStatusOptions(d)
           if (!options.some(option => option.value === initial.status && !option.disabled)) initial.status = undefined
-          return simple([field('status', '目标状态', 'select', { required: true, options })], post('status'))
+          return simple([field('status', module === 'talents' ? '求职意向' : '目标状态', 'select', { required: true, options })], post('status'), module === 'talents' ? '按候选人实际意向选择。只有“沟通中”或“可推荐”且没有招聘占用、待审批申请的人选才能推荐到职位；保存联系记录不会自动调整意向。' : '')
         }
         case 'warning':
           return simple(
@@ -991,14 +993,14 @@ export default {
         case 'completeJob':
           return simple([], post('status', { status: action.key === 'resume' ? 'recruiting' : 'completed' }), action.key === 'resume' ? '确认需求和招聘名额后，启动或恢复招聘。' : '请确认入职人数已达到需求，完成后停止新增推荐。')
         case 'contact':
-          return simple([], post('contact'))
+          return simple([], post('contact'), '这里只记录本次联系内容。记录后请在列表点击“设置求职意向”，确认成“沟通中”或“可推荐”后，再点击“推荐到职位”。')
         case 'collaborators':
           return simple([field('collaborators', '协作人', 'multiple', { options: optionRows(this.options.users) })], post('collaborators'))
         case 'task':
           return this.form(
             '分配候选人跟进任务',
             [
-              field('title', '跟进内容', 'text', { required: true }),
+              field('title', '跟进内容', 'text', { max: 200 }),
               field('ownerUserId', '任务负责人', 'select', { required: true, options: optionRows(this.options.users) }),
               field('dueDate', '完成期限', 'date', { required: true })
             ],
@@ -1012,7 +1014,7 @@ export default {
               field('handlerUserId', '争议处理人', 'select', { required: true, options: optionRows(this.options.users) })
             ],
             b => api(base + '/disputes', 'post', { ...b, revision: d.revision }),
-            '请填写争议事实与依据。处理人必须具有归属争议权限，登记后成为协作人；核实后由其结案或发起转交。'
+            '争议事实与依据可选填。处理人必须具有归属争议权限，登记后成为协作人；核实后由其结案或发起转交。'
           )
         case 'handover':
           return simple(
@@ -1208,7 +1210,7 @@ export default {
             options: talentRecommendationOptions(this.options.talents, d.talentId)
           }),
           field('consultantId', '负责顾问', 'select', { required: true, options: optionRows(this.options.users) }),
-          field('recommendation', '推荐说明', 'textarea', { required: true })
+          field('recommendation', '推荐说明', 'textarea', { max: 2000 })
         ],
         { consultantId: d.consultantId },
         async b => {
@@ -1228,7 +1230,7 @@ export default {
     },
     async finishTask(task) {
       if (!(await this.allowedAction('contact'))) return
-      this.form('完成跟进任务', [field('result', '联系结果 / 下一步', 'textarea', { required: true })], {}, b => api('/tasks/' + task.id + '/complete', 'post', b))
+      this.form('完成跟进任务', [field('result', '联系结果 / 下一步', 'textarea', { max: 2000 })], {}, b => api('/tasks/' + task.id + '/complete', 'post', b))
     },
     async remove(id = this.detail.id) {
       if (!(await this.allowedAction('remove'))) return

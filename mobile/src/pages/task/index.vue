@@ -29,7 +29,7 @@
       </view>
       <view v-if="approvable" class="card">
         <view class="h3">审批意见</view>
-        <textarea class="control" v-model="comment" maxlength="2000" placeholder="请填写意见（退回时必填）" />
+        <textarea class="control" v-model="comment" maxlength="2000" :placeholder="task.rejectionCommentRequired === false ? '审批意见（选填）' : '请填写意见（退回时必填）'" />
         <view class="actions">
           <button class="danger" :disabled="busy" @click="complete(false)">退回</button>
           <button class="btn" :loading="busy" :disabled="busy" @click="complete(true)">同意</button>
@@ -114,7 +114,7 @@ export default {
     },
     complete(pass) {
       if (this.busy) return
-      if (!pass && !this.comment.trim()) return this.$toast('退回请填写原因')
+      if (!pass && this.task.rejectionCommentRequired !== false && !this.comment.trim()) return this.$toast('退回请填写原因')
       uni.showModal({
         confirmText: '确定',
         cancelText: '取消',

@@ -59,12 +59,19 @@ test('published approval submission refreshes server state without claiming allo
   assert.match(messages.at(-1).message, /审批，通过后生效/)
   vm.$destroy()
 })
-test('read-only history and pending approvals do not expose mutation actions', () => {
+test('my projects shows recruitment tasks only and keeps project lifecycle actions in the ledger', () => {
   const { vm } = component(workspace)
   assert.deepEqual(vm.moreActions({ status: 'completed' }), [])
   assert.deepEqual(vm.moreActions({ status: 'active', workflowStatus: 'running' }), [])
   assert(!vm.moreActions({ status: 'pending', canAccept: false }).some(action => action.key === 'accept'))
   assert(vm.moreActions({ status: 'pending', canAccept: true }).some(action => action.key === 'accept'))
+  vm.mode = 'my'
+  vm.showModuleAction = () => true
+  assert.deepEqual(vm.moreActions({ status: 'active', canManageJobs: true }), [])
+  assert.deepEqual(vm.moreActions({ status: 'pending', canAccept: true, canManageJobs: true }).map(action => action.key), ['accept'])
+  assert.deepEqual(vm.visibleEvents({ events: [{ eventType: 'followup' }, { eventType: 'accept' }] }).map(event => event.eventType), ['accept'])
+  vm.mode = 'projects'
+  assert(vm.moreActions({ status: 'active' }).some(action => action.key === 'followup'))
   vm.$destroy()
 })
 
@@ -125,6 +132,30 @@ test('automatic project loads in overview and remains editable through configure
   vm.$destroy()
 })
 
+test('opening an unassigned project keeps its manager empty even when current user is selectable', async () => {
+  const { vm } = component(workspace, { deliveryRequest: async () => ({ data: { contracts: [{ id: 12 }], managers: [{ id: 7, name: '客户销售' }], currentUserId: 7 } }) })
+  const project = { id: 8, revision: 0, name: '签约后待安排', contractId: 12, targetDate: '2027-01-01', managerUserId: null }
+  await vm.openForm('edit', project)
+  assert.equal(vm.form.managerUserId, undefined)
+  let submitted
+  vm.submit = async (action, payload) => { submitted = { action, payload }; return true }
+  await vm.save()
+  assert.equal(submitted.action, 'edit')
+  assert.equal(submitted.payload.managerUserId, undefined)
+  vm.$destroy()
+})
+
+test('shared project lists show all three responsibilities inside one column', () => {
+  const { vm } = component(workspace)
+  assert.equal(vm.projectColumns.filter(column => column.key === 'owners').length, 1)
+  const template = workspace.template.content
+  const responsibilities = template.slice(template.indexOf('<template slot="owners"'), template.indexOf('<template slot="progress"'))
+  assert.match(responsibilities, /销售负责人：.*row.salesName/)
+  assert.match(responsibilities, /项目部负责人：.*row.managerName/)
+  assert.match(responsibilities, /交付负责人：.*row.ownerName/)
+  vm.$destroy()
+})
+
 test('a delayed staff search cannot overwrite a newer search result', async () => {
   let completeOld
   const { vm } = component(people, { deliveryRequest: (_, query) => query.keyword === '旧查询' ? new Promise(resolve => { completeOld = resolve }) : Promise.resolve({ rows: [{ id: 2, name: '新查询结果' }], total: 1 }) })
@@ -160,11 +191,15 @@ test('personal project page uses its own list, detail and action module without 
   assert(!vm.canAct('assign', row))
   assert(!vm.canAct('status', row))
   assert(!vm.canAct('jobs', { ...row, canManageJobs: false }))
+  assert.deepEqual(vm.projectColumns.map(column => column.key), ['project', 'owners', 'progress', 'deadline', 'actions'])
+  assert.match(vm.pageDescription, /招聘进度/)
+  assert.doesNotMatch(vm.pageDescription, /登记跟进/)
+  assert.equal(vm.query.bucket, undefined)
   let submission
   vm.submitConfiguredAction = async (...args) => { submission = args; return { data: { status: 'pendingApproval' } } }
-  await vm.submit('followup', { projectId: 8, revision: 2, content: '本次跟进' })
-  assert.equal(submission[3], 'my')
-  assert(vm.moreActions(row).every(action => ['jobs', 'followup'].includes(action.key)))
+  assert.equal(vm.visibleEvents({ events: [{ eventType: 'followup' }, { eventType: 'accept' }] }).length, 1)
+  assert(vm.moreActions(row).every(action => ['accept'].includes(action.key)))
+  assert.doesNotMatch(workspace.template.content, /登记跟进/)
   vm.$destroy()
 })
 

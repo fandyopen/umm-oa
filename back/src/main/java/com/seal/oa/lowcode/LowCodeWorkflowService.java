@@ -587,6 +587,13 @@ public class LowCodeWorkflowService {
         }
     }
 
+    public boolean rejectionCommentRequired(Map<String, Object> instance) {
+        String key = value(instance.get("process_key"), "");
+        if (!"workflowAction".equals(value(instance.get("business_type"), "")) || !key.startsWith(BUSINESS_PREFIX)) return true;
+        long module = businessProcessKey(key).moduleId();
+        return !Set.of(340352L, 340590L, 341201L, 341301L, 341302L, 341305L, 341802L).contains(module);
+    }
+
     private Map<String, Object> view(
             Map<String, Object> instance,
             Map<String, Object> task,
@@ -633,6 +640,7 @@ public class LowCodeWorkflowService {
                         : "lowcode"
         );
         row.put("businessId", dataId);
+        row.put("rejectionCommentRequired", rejectionCommentRequired(instance));
         row.put("processName", flowName(definition));
         row.put("workflowId", task == null ? "" : Math.abs(value(task.get("id"), "").hashCode()));
         row.put("readUsers", null);

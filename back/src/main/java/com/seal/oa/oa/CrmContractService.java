@@ -362,7 +362,6 @@ public class CrmContractService {
             throw new ApiException(403, "仅当前节点的合同审批人可以办理审批，提交人不能审批自己的合同");
         }
         limited(comment, 2000, "审批意见");
-        if (!pass && blank(comment)) throw new ApiException(400, "退回时请填写原因");
     }
 
     @Transactional
@@ -377,7 +376,6 @@ public class CrmContractService {
         String decision = text(body.get("decision"));
         String comment = limited(body.get("comment"), 2000, "审批意见");
         if (!Set.of("approved", "rejected").contains(decision)) throw new ApiException(400, "审批结果无效");
-        if ("rejected".equals(decision) && blank(comment)) throw new ApiException(400, "退回时请填写原因");
         jdbc.update("UPDATE oa_crm_contract SET status = ?, approval_comment = ?, revision = revision + 1, update_time = CURRENT_TIMESTAMP WHERE id = ?", decision, comment, id);
         jdbc.update("UPDATE oa_crm_contract_version SET status = ?, approval_comment = ?, approval_time = CURRENT_TIMESTAMP WHERE contract_id = ? AND version_no = ?", decision, comment, id, row.get("versionNo"));
         jdbc.update("UPDATE oa_todo SET status = 'done' WHERE business_type = 'crmContractApproval' AND task_id = ?", approvalTask(id, number(row.get("versionNo"))));
@@ -449,7 +447,6 @@ public class CrmContractService {
                 || !taskId.equals(workflow.get("taskId"))) throw new ApiException(409, "签署审批节点已变更，请刷新后重试");
         validateSigningApprover(payload, instanceId, taskId, operatorId);
         limited(comment, 2000, "审批意见");
-        if (!pass && blank(comment)) throw new ApiException(400, "退回时请填写原因");
     }
 
     private void validateSigningApprover(Map<String, Object> payload, String instanceId, String taskId, Long operatorId) {
@@ -575,7 +572,7 @@ public class CrmContractService {
         requireCustomerAccess(row);
         String taskId = text(body.get("taskId"));
         if (reminders(true).stream().noneMatch(item -> taskId.equals(item.get("taskId")) && number(item.get("contractId")) == id)) throw new ApiException(409, "提醒已消除或不存在，请刷新");
-        String content = required(body.get("content"), 2000, "处理记录");
+        String content = limited(body.get("content"), 2000, "处理记录").trim();
         jdbc.update("INSERT INTO oa_crm_contract_reminder_log (contract_id, task_id, content, create_by) VALUES (?, ?, ?, ?)", id, taskId, content, AuthContext.username());
     }
 

@@ -373,7 +373,6 @@ public class MerchantController {
     public Map<String, Object> addFollowup(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         validateFollowup(id, body);
         String content = value(body.get("content"), "").trim();
-        if (content.isBlank()) throw new ApiException(400, "请填写跟进内容");
         Timestamp followupTime = dateTime(body.get("followupTime"));
         if (followupTime == null) {
             followupTime = Timestamp.valueOf(LocalDateTime.now());
@@ -401,7 +400,6 @@ public class MerchantController {
 
     public void validateFollowup(Long id, Map<String, Object> body) {
         requireAccessibleMerchant(id);
-        if (value(body.get("content"), "").trim().isBlank()) throw new ApiException(400, "请填写跟进内容");
         dateTime(body.get("followupTime"));
         dateTime(body.get("nextFollowupTime"));
     }

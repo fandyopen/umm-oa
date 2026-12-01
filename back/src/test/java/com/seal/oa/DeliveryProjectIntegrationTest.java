@@ -75,9 +75,9 @@ class DeliveryProjectIntegrationTest {
         return actions.execute(new LinkedHashMap<>(Map.of("moduleId",341305,"actionCode",action,"payload",new LinkedHashMap<>(payload),"submissionKey","personal_"+UUID.randomUUID())));
     }
 
-    @Test void personalPageAloneAllowsAcceptanceLinkingAndFollowupAndCannotExpandToOtherProjects() throws Exception {
+    @Test void personalPageAllowsAcceptanceAndRecruitmentProgressWithoutProjectFollowupOrStatusFilters() throws Exception {
         long project=create(), unrelated=create(); assign(project,recruiter);
-        grantPersonal("accept","jobs","followup");
+        grantPersonal("accept","jobs");
         jdbc.update("DELETE FROM sys_role_module WHERE role_id=? AND module_id=341802",deliveryRole);
         login(recruiter);
         String token="Bearer "+jwt.createToken(recruiter,"delivery"+recruiter);
@@ -90,13 +90,10 @@ class DeliveryProjectIntegrationTest {
         assertThrows(ApiException.class,()->personalCommand("followup",body(unrelated)));
         personalCommand("accept",body(project));
         assertEquals("active",projects.myDetail(project).get("status"));
-        var link=body(project); link.putAll(Map.of("jobId",job,"operation","link","reason","接单后关联招聘职位"));
+        var link=body(project); link.putAll(Map.of("jobId",job,"operation","link"));
         personalCommand("jobs",link);
-        var followup=body(project); followup.putAll(Map.of("content","已确认招聘需求","nextAction","安排首批推荐","nextDate",LocalDate.now().plusDays(1).toString()));
-        personalCommand("followup",followup);
-        assertNotNull(projects.myDetail(project).get("lastFollowupTime"));
         assertEquals(1,projects.myProjects(Map.of("bucket","active")).size());
-        assertTrue(projects.myProjects(Map.of("bucket","pending")).isEmpty());
+        assertEquals(1,projects.myProjects(Map.of("bucket","pending")).size());
         assertThrows(ApiException.class,()->personalCommand("edit",body(project)));
         assertThrows(ApiException.class,()->personalCommand("status",body(project)));
         assertThrows(ApiException.class,()->personalCommand("assign_job",body(project)));
@@ -111,7 +108,7 @@ class DeliveryProjectIntegrationTest {
         jdbc.update("INSERT INTO oa_recruit_job(customer_id,contract_id,owner_user_id,title,code,headcount,status,demand_status,create_by) VALUES (?,?,?,'其他顾问的职位','PRIVATE-JOB',1,'recruiting','approved',?)",customer,contract,outsider,manager);
         long hidden=jdbc.queryForObject("SELECT MAX(id) FROM oa_recruit_job",Long.class);
         jdbc.update("INSERT INTO oa_delivery_project_job(project_id,job_id,custom_assignment) VALUES(?,?,1)",project,hidden);
-        grantPersonal("accept","jobs","followup","assign_job","unlink_job");
+        grantPersonal("accept","jobs","assign_job","unlink_job");
         login(recruiter);
         var detail=projects.myDetail(project);
         assertEquals("jobOwner",detail.get("myRole"));
@@ -124,6 +121,20 @@ class DeliveryProjectIntegrationTest {
         jdbc.update("INSERT INTO oa_delivery_project_member(project_id,user_id,member_role) VALUES(?,?,'collaborator')",project,recruiter);
         assertEquals("collaborator",projects.myDetail(project).get("myRole"));
         assertEquals(1,projects.myProjects(Map.of()).size());
+    }
+
+    @Test void managerNarrativesAreOptionalAndStillValidateDatesStaffAndRevision() {
+        long project=create();
+        var assignment=body(project);assignment.put("ownerUserId",recruiter);command("assign",assignment);
+        login(recruiter);command("accept",body(project));
+        var followup=body(project);followup.put("nextDate",LocalDate.now().plusDays(1).toString());command("followup",followup);
+        login(manager);
+        var link=body(project);link.putAll(Map.of("operation","link","jobId",job));command("jobs",link);
+        var pause=body(project);pause.put("status","paused");command("status",pause);
+        assertEquals("paused",projects.detail(project).get("status"));
+        var resume=body(project);resume.put("status","resume");command("status",resume);
+        var invalid=body(project);invalid.put("reason","a".repeat(2001));invalid.put("status","paused");
+        assertThrows(ApiException.class,()->command("status",invalid));
     }
 
     @Test void splitJobButtonsRequireTheirOwnGrantsAndLegacyLinkCannotPerformUnlinkOrAssignment() {
@@ -155,28 +166,13 @@ class DeliveryProjectIntegrationTest {
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module_action WHERE role_id=? AND module_id=341305",Integer.class,deliveryRole));
     }
 
-    @Test void copiedPublishedFlowStillDefersPersonalFollowupUntilApproval() throws Exception {
-        long project=create();assign(project,recruiter);
-        var process=Map.of("nodes",List.of(Map.of("id","start","type","start","name","开始"),Map.of("id","approve","type","approval","name","跟进审批","approver","delivery"+free),Map.of("id","end","type","end","name","结束")),"edges",List.of(Map.of("source","start","target","approve"),Map.of("source","approve","target","end")));
-        jdbc.update("INSERT INTO oa_process_design(id,tenant_id,tenant_app_id,menu_id,menu_name,process_data,status) VALUES('personal-followup-flow',1,1,341802,'跟进审批',?,'published')",json.writeValueAsString(process));
-        jdbc.update("INSERT INTO oa_module_action_flow(module_id,action_code,process_design_id,approval_enabled) VALUES(341802,'followup','personal-followup-flow',1)");
-        jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1 WHERE module_id=341802 AND action_code='followup'");
-        jdbc.update("DELETE FROM sys_permission_migration WHERE migration_key='delivery_personal_projects_v1'");
-        moduleActions.bootstrap();
-        jdbc.update("DELETE FROM sys_role_module WHERE role_id=? AND module_id=341802",deliveryRole);
-        login(recruiter);
-        personalCommand("accept",body(project));
-        var payload=body(project);payload.putAll(Map.of("content","等待审核的跟进","nextAction","安排推荐","nextDate",LocalDate.now().plusDays(1).toString()));
-        var response=personalCommand("followup",payload);
-        assertEquals("pendingApproval",response.get("status"));
-        assertNull(projects.myDetail(project).get("lastFollowupTime"));
-        assertThrows(ApiException.class,()->personalCommand("followup",payload));
-        requests.updateWorkflowState(String.valueOf(response.get("instanceId")),((Number)response.get("requestId")).longValue(),"审批通过","","");
-        assertNotNull(projects.myDetail(project).get("lastFollowupTime"));
-        var events=(List<Map<String,Object>>)projects.myDetail(project).get("events");
-        var followup=events.stream().filter(e->"followup".equals(e.get("eventType"))).findFirst().orElseThrow();
-        assertEquals("安排推荐",followup.get("nextAction"));
-        assertFalse(followup.containsKey("payloadJson"));
+    @Test void personalFollowupActionIsRemovedWithoutChangingManagerProjectFollowup() {
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module_action WHERE module_id=341305 AND action_code='followup'",Integer.class));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_module_action_flow WHERE module_id=341305 AND action_code='followup'",Integer.class));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id=341305 AND action_code='followup' AND status='0'",Integer.class));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id=341305 AND action_code='followup' AND status='2'",Integer.class));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id=341802 AND action_code='followup' AND status='0'",Integer.class));
+        assertThrows(ApiException.class,()->personalCommand("followup",Map.of("projectId",1,"revision",0)));
     }
 
     @Test void alreadySubmittedLegacyJobAssignmentRemainsExecutableAfterPermissionSplit() {
@@ -193,7 +189,10 @@ class DeliveryProjectIntegrationTest {
         var detail = projects.detail(project);
         assertEquals("unassigned", detail.get("status"));
         assertEquals("交付合同", detail.get("name"));
-        assertEquals(manager, detail.get("managerUserId"));
+        assertNull(detail.get("managerUserId"));
+        assertNull(detail.get("managerName"));
+        assertEquals(manager,detail.get("salesUserId"));
+        assertEquals("交付测试"+manager,detail.get("salesName"));
         assertEquals(jdbc.queryForObject("SELECT end_date FROM oa_crm_contract WHERE id=?",java.sql.Date.class,contract), detail.get("targetDate"));
         assertEquals(1L, ((Map<?,?>) projects.overview().get("summary")).get("unassigned"));
         var edit = body(project);
@@ -226,15 +225,38 @@ class DeliveryProjectIntegrationTest {
         jdbc.update("UPDATE oa_crm_contract SET tenant_id=2 WHERE id=?",contract);
         long project = contractProjects.ensureProject(contract, manager);
         assertEquals(2L,jdbc.queryForObject("SELECT tenant_id FROM oa_delivery_project WHERE id=?",Long.class,project));
-        assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertNull(jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
     }
 
-    @Test void autoCreationUsesAnAvailableMemberWhenTheCustomerOwnerHasDeparted() {
+    @Test void autoCreationLeavesManagerEmptyEvenWhenCustomerOwnerHasDeparted() {
         jdbc.update("UPDATE oa_hr_employee SET employment_status='departed' WHERE user_id=?",manager);
         long project = contractProjects.ensureProject(contract, manager);
-        long replacement = jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project);
-        assertNotEquals(manager,replacement);
-        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sys_user u LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.user_id=? AND u.tenant_id=1 AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND " + com.seal.oa.system.MemberIdentity.condition("u"),Integer.class,replacement));
+        assertNull(jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+    }
+
+    @Test void automaticManagerCorrectionPreservesExplicitManagersAndDeliveryAssignments() {
+        long project=contractProjects.ensureProject(contract,manager);
+        String oldMessage="合同签署生效，自动建立待分配项目；项目经理默认客户负责人，交付期限沿用合同结束日期，可在修改项目中调整";
+        jdbc.update("UPDATE oa_delivery_project SET manager_user_id=? WHERE id=?",manager,project);
+        jdbc.update("UPDATE oa_delivery_project_event SET content=? WHERE project_id=? AND event_type='add'",oldMessage,project);
+        assign(project,recruiter);
+        contractProjects.clearLegacyAutomaticManagers();
+        assertNull(projects.detail(project).get("managerUserId"));
+        assertEquals(recruiter,projects.detail(project).get("ownerUserId"));
+        assertEquals("pending",projects.detail(project).get("status"));
+        var edit=body(project); edit.putAll(Map.of("name","明确指定负责人","managerUserId",free,"targetDate",LocalDate.now().plusDays(5).toString())); command("edit",edit);
+        contractProjects.clearLegacyAutomaticManagers();
+        assertEquals(free,projects.detail(project).get("managerUserId"));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_event WHERE project_id=? AND event_type='manager_reset'",Integer.class,project));
+    }
+
+    @Test void projectCanBeEditedWithoutAssigningManagerAndSalesReflectsCurrentCustomerOwner() {
+        long project=contractProjects.ensureProject(contract,manager);
+        var edit=body(project); edit.putAll(Map.of("name","暂不指定项目负责人","targetDate",LocalDate.now().plusDays(5).toString())); command("edit",edit);
+        assertNull(projects.detail(project).get("managerUserId"));
+        jdbc.update("UPDATE oa_merchant SET owner_user_id=? WHERE id=?",free,customer);
+        assertEquals(free,projects.detail(project).get("salesUserId"));
+        assertEquals(1,projects.projects(Map.of("keyword","交付测试"+free)).size());
     }
 
     @Test void completeAssignmentAcceptanceFollowupAndClosureRetainsRecruitmentFacts() {

@@ -1,8 +1,6 @@
 package com.seal.oa.delivery;
 
-import com.seal.oa.common.ApiException;
 import com.seal.oa.common.JdbcMaps;
-import com.seal.oa.system.MemberIdentity;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,6 +27,7 @@ public class ContractDeliveryProjectService {
 
     @EventListener(ApplicationReadyEvent.class)
     public void reconcileSignedContracts() {
+        clearLegacyAutomaticManagers();
         List<Long> ids = jdbc.queryForList("""
                 SELECT c.id FROM oa_crm_contract c
                 WHERE c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','cancelled','void','terminated')
@@ -50,18 +49,12 @@ public class ContractDeliveryProjectService {
                     || List.of("completed", "cancelled", "void", "terminated").contains(String.valueOf(contract.get("status")))) return 0L;
             if (jdbc.queryForObject("SELECT COUNT(*) FROM oa_workflow_request WHERE id=? AND status='running'", Long.class, contract.get("lifecycleRequestId")) > 0) return 0L;
             long tenant = number(contract.get("tenantId"));
-            Object owner = jdbc.queryForObject("SELECT owner_user_id FROM oa_merchant WHERE id=?", Long.class, contract.get("customerId"));
-            List<Long> managers = jdbc.queryForList("""
-                    SELECT u.user_id FROM sys_user u LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id
-                    WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0'
-                        AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND
-                    """ + MemberIdentity.condition("u") + " ORDER BY CASE WHEN u.user_id=? THEN 0 WHEN u.user_id=? THEN 1 ELSE 2 END,u.user_id LIMIT 1",
-                    Long.class, tenant, owner, contract.get("submitUserId"));
-            if (managers.isEmpty()) throw new ApiException(409, "合同所属企业没有可用项目经理，无法建立交付项目");
-            long manager = managers.get(0), actor = operatorId > 0 ? operatorId : manager;
+            // Signing hands the contract over; it does not appoint a project manager.
+            long actor = operatorId > 0 ? operatorId : number(contract.get("submitUserId"));
+            if (actor == 0) actor = number(jdbc.queryForObject("SELECT owner_user_id FROM oa_merchant WHERE id=?",Long.class,contract.get("customerId")));
             String code = "PRJ-" + UUID.randomUUID().toString().substring(0,12).toUpperCase(java.util.Locale.ROOT);
             GeneratedKeyHolder keys = new GeneratedKeyHolder();
-            Object[] values = { tenant, contract.get("customerId"), contractId, code, contract.get("name"), manager,
+            Object[] values = { tenant, contract.get("customerId"), contractId, code, contract.get("name"), null,
                     contract.get("endDate"), actor };
             jdbc.update(connection -> {
                 PreparedStatement statement = connection.prepareStatement("""
@@ -74,10 +67,32 @@ public class ContractDeliveryProjectService {
             long projectId = keys.getKey().longValue();
             jdbc.update("""
                     INSERT INTO oa_delivery_project_event(project_id,event_type,content,operator_id)
-                    VALUES(?,'add','合同签署生效，自动建立待分配项目；项目经理默认客户负责人，交付期限沿用合同结束日期，可在修改项目中调整',?)
+                    VALUES(?,'add','合同签署生效，自动建立待分配项目；项目部负责人留空，等待项目部指定；交付期限沿用合同结束日期',?)
                     """, projectId, actor);
             return projectId;
         });
+    }
+
+    /** Only undo the old automatic default when no manager edit or approval exists. */
+    public void clearLegacyAutomaticManagers() {
+        List<Long> ids=jdbc.queryForList("""
+                SELECT p.id FROM oa_delivery_project p
+                WHERE p.manager_user_id IS NOT NULL AND p.status NOT IN ('completed','cancelled')
+                  AND EXISTS(SELECT 1 FROM oa_delivery_project_event e WHERE e.project_id=p.id AND e.event_type='add'
+                    AND e.content='合同签署生效，自动建立待分配项目；项目经理默认客户负责人，交付期限沿用合同结束日期，可在修改项目中调整')
+                  AND NOT EXISTS(SELECT 1 FROM oa_delivery_project_event e WHERE e.project_id=p.id AND e.event_type IN ('edit','manager_reset'))
+                  AND NOT EXISTS(SELECT 1 FROM oa_workflow_request w WHERE w.id=p.workflow_request_id AND w.status='running')
+                """,Long.class);
+        ids.forEach(id -> transactions.execute(ignored -> {
+            var rows=jdbc.queryForList("SELECT manager_user_id,revision FROM oa_delivery_project WHERE id=? FOR UPDATE",id);
+            if(rows.isEmpty() || rows.get(0).get("manager_user_id")==null) return null;
+            if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_event WHERE project_id=? AND event_type IN ('edit','manager_reset')",Long.class,id)>0) return null;
+            if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project p JOIN oa_workflow_request w ON w.id=p.workflow_request_id WHERE p.id=? AND w.status='running'",Long.class,id)>0) return null;
+            Object previous=rows.get(0).get("manager_user_id");
+            jdbc.update("UPDATE oa_delivery_project SET manager_user_id=NULL,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",id);
+            jdbc.update("INSERT INTO oa_delivery_project_event(project_id,event_type,content,payload_json,operator_id) VALUES(?,'manager_reset','纠正旧版签约自动指定的项目部负责人，等待项目部明确分配',?,?)",id,"{\"previousManagerUserId\":"+previous+"}",previous);
+            return null;
+        }));
     }
 
     private long number(Object value) { return value == null ? 0 : ((Number)value).longValue(); }

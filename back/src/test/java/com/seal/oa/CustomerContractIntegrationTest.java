@@ -162,7 +162,7 @@ class CustomerContractIntegrationTest {
         assertEquals("crmContractApproval", task.path("businessType").asText());
         assertEquals("todo", task.path("status").asText());
         call(outsider, post(base + "/" + id + "/approve"), Map.of("revision", 1, "decision", "approved"), 403);
-        call(reviewer, post(base + "/" + id + "/approve"), Map.of("revision", 1, "decision", "rejected", "comment", ""), 400);
+        call(reviewer, post(base + "/" + id + "/approve"), Map.of("revision", 1, "decision", "invalid", "comment", ""), 400);
         JsonNode approved = call(reviewer, post(base + "/" + id + "/approve"), Map.of("revision", 1, "decision", "approved", "comment", "历史任务办结"), 200).path("data");
         assertEquals("approved", approved.path("status").asText());
         assertEquals("approved", jdbc.queryForObject("SELECT status FROM oa_crm_contract_version WHERE contract_id = ?", String.class, id));
@@ -316,8 +316,8 @@ class CustomerContractIntegrationTest {
         call(outsider, get(base + "/" + id), null, 403);
         jdbc.update("INSERT INTO sys_role_module (role_id, module_id) VALUES (991, 341203)");
         call(reviewer, post(base + "/" + id + "/receipts"), Map.of("termKey", "first", "amount", 10, "receiptDate", today.toString()), 403);
-        completeContractTask(reviewer, pending, false, "", 400);
-        JsonNode rejected = completeContract(reviewer, id, Map.of("revision", pending.path("revision").asInt(), "decision", "rejected", "comment", "请补充收费细则"));
+        completeContractTask(reviewer, pending, false, "", 200);
+        JsonNode rejected = call(admin, get(base + "/" + id), null, 200).path("data");
         assertEquals("rejected", rejected.path("status").asText());
         call(admin, delete(base + "/" + id), null, 409);
     }
@@ -423,11 +423,10 @@ class CustomerContractIntegrationTest {
         JsonNode request = call(admin, post("/workflow/action/execute"), Map.of("moduleId", 341201, "actionCode", "submit", "payload", Map.of("contractId", id, "revision", 0)), 200).path("data");
         assertEquals("pendingApproval", request.path("status").asText());
         Map<String, Object> task = Map.of("instanceId", request.path("instanceId").asText(), "taskId", request.path("taskId").asText(), "variables", Map.of("pass", false, "comment", ""));
-        call(reviewer, post("/activiti/process/complete"), task, 400);
-        call(reviewer, post("/project/activity/complete"), Map.of("instanceId", request.path("instanceId").asText(), "taskId", request.path("taskId").asText(), "variables", Map.of("pass", false, "comment", "请完善保证期")), 200);
+        call(reviewer, post("/activiti/process/complete"), task, 200);
         JsonNode rejected = call(admin, get(base + "/" + id), null, 200).path("data");
         assertEquals("rejected", rejected.path("status").asText());
-        assertEquals("请完善保证期", rejected.path("versions").get(0).path("approvalComment").asText());
+        assertEquals("", rejected.path("versions").get(0).path("approvalComment").asText());
         JsonNode originalSnapshot = rejected.path("versions").get(0).path("snapshot").deepCopy();
         JsonNode pending = action(admin, id, "submit", Map.of("revision", rejected.path("revision").asInt()));
         assertEquals(2, pending.path("versionNo").asInt());
@@ -664,8 +663,7 @@ class CustomerContractIntegrationTest {
         JsonNode pending = action(admin, id, "sign", Map.of("revision", approved.path("revision").asInt(), "signedDate", today.toString()));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?", Integer.class,id));
         completeSigning(outsider, pending.path("signingWorkflow"), true, "无权处理", 403);
-        completeSigning(reviewer, pending.path("signingWorkflow"), false, "", 400);
-        completeSigning(reviewer, pending.path("signingWorkflow"), false, "请核实签署原件", 200);
+        completeSigning(reviewer, pending.path("signingWorkflow"), false, "", 200);
         JsonNode rejected = call(admin, get(base + "/" + id), null, 200).path("data");
         assertEquals("approved", rejected.path("status").asText());
         assertEquals(0, rejected.path("effectiveVersion").asInt());
@@ -900,8 +898,14 @@ class CustomerContractIntegrationTest {
         JsonNode approved=approveDraft(createDraft(createCustomer("撤回签署客户")));long id=approved.path("id").asLong();
         publishSignFlow("17690000901");
         JsonNode signing=action(admin,id,"sign",Map.of("revision",approved.path("revision").asInt(),"signedDate",today.toString()));
+        assertTrue(signing.path("signingPending").asBoolean());
+        assertTrue(signing.path("canWithdraw").asBoolean());
         JsonNode withdrawn=action(admin,id,"withdraw",Map.of("revision",signing.path("revision").asInt(),"reason","签署日期需核实"));
         assertEquals("approved",withdrawn.path("status").asText());
+        assertFalse(withdrawn.path("signingPending").asBoolean());
+        assertFalse(withdrawn.path("canWithdraw").asBoolean());
+        assertEquals("withdrawn",withdrawn.path("signingWorkflow").path("status").asText());
+        assertEquals(0,withdrawn.path("effectiveVersion").asInt());
         completeSigning(reviewer,signing.path("signingWorkflow"),true,"过期签署",409);
         call(admin,put("/system/module/341201/actions/void"),Map.of("flowDesignEnabled",true),200);
         publishContractButtonFlow("void","17690000901");
@@ -936,11 +940,30 @@ class CustomerContractIntegrationTest {
     void lifecyclePermissionsReasonsAndRevisionsAreEnforced() throws Exception {
         JsonNode draft=createDraft(createCustomer("作废权限客户"));long id=draft.path("id").asLong();
         call(outsider,post(base+"/"+id+"/void"),Map.of("revision",0,"reason","无权操作"),403);
-        call(admin,post(base+"/"+id+"/void"),Map.of("revision",0,"reason",""),400);
+        call(admin,post(base+"/"+id+"/void"),Map.of("revision",0,"reason","a".repeat(2001)),400);
         call(admin,post(base+"/"+id+"/void"),Map.of("revision",99,"reason","旧版本"),409);
         assertTrue(call(admin,delete(base+"/"+id),Map.of("revision",0),200).path("data").path("physical").asBoolean());
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract WHERE id=?",Integer.class,id));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract_history WHERE contract_id=? AND action='delete'",Integer.class,id));
+    }
+
+    @Test
+    void contractLifecycleReasonsAndReminderNotesAreOptional() throws Exception {
+        long draft=createDraft(createCustomer("空原因作废客户")).path("id").asLong();
+        JsonNode voided=call(admin,post(base+"/"+draft+"/void"),Map.of("revision",0),200).path("data");
+        assertEquals("completed",voided.path("status").asText());
+        assertEquals("void",call(admin,get(base+"/"+draft),null,200).path("data").path("status").asText());
+        long id=createDraft(createCustomer("空原因撤回客户")).path("id").asLong();
+        JsonNode pending=action(admin,id,"submit",Map.of("revision",0));
+        JsonNode withdrawn=action(admin,id,"withdraw",Map.of("revision",pending.path("revision").asInt()));
+        assertEquals("draft",withdrawn.path("status").asText());
+        JsonNode active=activate(createDraft(createCustomer("空风险处理客户")));
+        long activeId=active.path("id").asLong();
+        jdbc.update("UPDATE oa_crm_contract SET end_date=? WHERE id=?",today.plusDays(1),activeId);
+        var reminders=contracts.reminders(false).stream().filter(r->((Number)r.get("contractId")).longValue()==activeId).toList();
+        assertFalse(reminders.isEmpty());
+        call(admin,post(base+"/"+activeId+"/reminder-log"),Map.of("taskId",reminders.get(0).get("taskId")),200);
+        assertEquals("",jdbc.queryForObject("SELECT content FROM oa_crm_contract_reminder_log WHERE contract_id=?",String.class,activeId));
     }
 
     private void cancelDeliveryProjects(long contract) throws Exception {

@@ -204,8 +204,7 @@ class RecruitmentIntegrationTest {
         assertEquals(operations(a),operations(call(admin,get(base+"/applications"),null,200).path("rows").get(0)));
         call(admin,post(base+"/applications/"+id+"/actions/recommend"),Map.of("revision",a.path("revision").asInt(),"operation","withdraw","reason","不合适无需撤回"),409);
         call(admin,post(base+"/applications/"+id+"/actions/exception"),Map.of("revision",a.path("revision").asInt(),"type","offer_reject","reason","反馈阶段不能拒绝Offer"),400);
-        call(admin,post(base+"/applications/"+id+"/actions/exception"),Map.of("revision",a.path("revision").asInt(),"operation","finish"),400);
-        a=act(a,"exception",Map.of("operation","finish"));assertEquals("ended",a.path("stage").asText());assertTrue(operations(a).isEmpty());
+        a=call(admin,post(base+"/applications/"+id+"/actions/exception"),Map.of("revision",a.path("revision").asInt(),"operation","finish"),200).path("data");assertEquals("ended",a.path("stage").asText());assertTrue(operations(a).isEmpty());
         assertEquals("rejected",a.path("feedbackStatus").asText());assertEquals("技能匹配",a.path("recommendation").asText());assertTrue(a.path("events").size()>=3);assertEquals(0,a.path("exceptions").size());
         call(admin,post(base+"/applications/"+id+"/actions/feedback"),Map.of("revision",a.path("revision").asInt(),"status","interested","reason","终结后不能普通推进"),409);
         assertEquals(1,jdbc.queryForObject("SELECT referral_count FROM oa_merchant WHERE id=?",Integer.class,customer));
@@ -215,7 +214,7 @@ class RecruitmentIntegrationTest {
         JsonNode a=schedule(act(recommend(job(),talent("轮次入口人才","13800002702")),"feedback",Map.of("status","interested")),1);long id=a.path("id").asLong(),interview=a.path("interviews").get(0).path("id").asLong();
         assertFalse(operations(a).contains("interviewManage"));assertTrue(operations(a).contains("interviewResult"));assertFalse(operations(a).contains("interview"));assertFalse(operations(a).contains("offer"));
         assertEquals(Set.of("save","notify","result","cancel"),operations(a.path("interviews").get(0)));
-        call(admin,put(base+"/applications/"+id+"/interviews/"+interview),Map.of("revision",a.path("revision").asInt(),"operation","result","result","pass"),400);
+        call(admin,put(base+"/applications/"+id+"/interviews/"+interview),Map.of("revision",a.path("revision").asInt(),"operation","result","result","invalid"),400);
         a=call(admin,put(base+"/applications/"+id+"/interviews/"+interview),Map.of("revision",a.path("revision").asInt(),"operation","notify","reason","实际已通知"),200).path("data");assertFalse(operations(a.path("interviews").get(0)).contains("notify"));
         call(admin,post(base+"/applications/"+id+"/interviews"),Map.of("revision",a.path("revision").asInt(),"reason","不能跳过当前轮次"),409);
         jdbc.update("UPDATE oa_recruit_interview SET interview_time=? WHERE id=?",LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusHours(1),interview);
@@ -432,6 +431,55 @@ class RecruitmentIntegrationTest {
         JsonNode approved=getJob(id);assertEquals("recruiting",approved.path("status").asText());assertEquals(2,approved.path("versions").size());
         call(admin,post(base+"/jobs/"+id+"/requests/change"),Map.of("revision",approved.path("revision").asInt(),"reason","增加名额","fields",Map.of("headcount",2)),200);
         assertEquals(2,getJob(id).path("headcount").asInt());
+    }
+
+    @Test void optionalNarrativesAllowJobAndPipelineProgressWithoutWeakeningBusinessValidation()throws Exception{
+        Map<String,Object> fields=jobBody();fields.remove("requirements");fields.remove("feeTerms");
+        JsonNode j=call(admin,post(base+"/jobs"),fields,200).path("data");long jobId=j.path("id").asLong();
+        assertEquals("",j.path("requirements").asText());
+        call(admin,post(base+"/jobs/"+jobId+"/requests/demand"),Map.of("revision",0),200);
+        j=getJob(jobId);
+        JsonNode t=talent("空说明推荐","13800002881");
+        JsonNode a=call(admin,post(base+"/applications"),Map.of("jobId",jobId,"talentId",t.path("id").asLong(),"consultantId",4),200).path("data");
+        assertEquals("",a.path("recommendation").asText());long id=a.path("id").asLong();
+        call(admin,post(base+"/applications/"+id+"/actions/feedback"),Map.of("revision",a.path("revision").asInt()),400);
+        a=call(admin,post(base+"/applications/"+id+"/actions/feedback"),Map.of("revision",a.path("revision").asInt(),"status","interested","reason","  "),200).path("data");
+        a=call(admin,post(base+"/applications/"+id+"/interviews"),Map.of("revision",a.path("revision").asInt(),"roundNo",1,"interviewTime",LocalDateTime.now(ZoneId.of("Asia/Shanghai")).plusDays(1).withNano(0).toString(),"location","会议室","interviewer","客户主管"),200).path("data");
+        long interview=a.path("interviews").get(0).path("id").asLong();
+        a=call(admin,put(base+"/applications/"+id+"/interviews/"+interview),Map.of("revision",a.path("revision").asInt(),"operation","result","result","pending"),200).path("data");
+        a=call(admin,post(base+"/applications/"+id+"/actions/exception"),Map.of("revision",a.path("revision").asInt(),"type","candidate_withdraw"),200).path("data");
+        assertEquals("withdrawn",a.path("stage").asText());
+        call(admin,post(base+"/jobs/"+jobId+"/actions/status"),Map.of("revision",getJob(jobId).path("revision").asInt(),"status","closed"),200);
+        Map<String,Object> oversized=jobBody();oversized.put("requirements","a".repeat(16001));
+        call(admin,post(base+"/jobs"),oversized,400);
+    }
+
+    @Test void optionalTalentContactAndTaskNarrativesAcceptMissingAndBlankValues()throws Exception{
+        JsonNode t=talent("空跟进任务","13800002882");long id=t.path("id").asLong();
+        t=call(admin,post(base+"/talents/"+id+"/actions/contact"),Map.of("revision",t.path("revision").asInt()),200).path("data");
+        assertFalse(t.path("lastContactTime").asText().isBlank());
+        call(admin,post(base+"/talents/"+id+"/actions/contact"),Map.of("revision",t.path("revision").asInt(),"reason","a".repeat(2001)),400);
+        long task=call(admin,post(base+"/talents/"+id+"/tasks"),Map.of("ownerUserId",4,"dueDate",today.toString()),200).path("data").path("id").asLong();
+        assertEquals("",jdbc.queryForObject("SELECT title FROM oa_recruit_task WHERE id=?",String.class,task));
+        call(admin,post(base+"/tasks/"+task+"/complete"),Map.of("result","  "),200);
+        assertEquals("done",jdbc.queryForObject("SELECT status FROM oa_recruit_task WHERE id=?",String.class,task));
+        assertEquals("",jdbc.queryForObject("SELECT result FROM oa_recruit_task WHERE id=?",String.class,task));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void optionalRecruitmentApprovalAndWithdrawalReasonsWorkForNormalAndDelegatedDecisions(boolean delegated)throws Exception{
+        call(admin,put("/system/module/341301/actions/demand"),Map.of("flowDesignEnabled",true),200);publish("demand");
+        long id=createJob().path("id").asLong();
+        JsonNode flow=call(admin,post(base+"/jobs/"+id+"/requests/demand"),Map.of("revision",0),200).path("data");
+        call(admin,post(base+"/jobs/"+id+"/actions/withdraw"),Map.of("revision",0),200);
+        assertEquals("withdrawn",getJob(id).path("demandStatus").asText());
+        flow=call(admin,post(base+"/jobs/"+id+"/requests/demand"),Map.of("revision",0,"reason","  "),200).path("data");
+        JsonNode detail=call(admin,get("/project/approvals/detail").param("taskId",flow.path("taskId").asText()),null,200).path("data");
+        assertFalse(detail.path("rejectionCommentRequired").asBoolean(true));
+        if(delegated)call(admin,post("/project/approvals/decision"),Map.of("taskId",flow.path("taskId").asText(),"pass",false),200);
+        else call(reviewer,post("/activiti/process/complete"),Map.of("instanceId",flow.path("instanceId").asText(),"taskId",flow.path("taskId").asText(),"variables",Map.of("pass",false,"comment","")),200);
+        assertEquals("rejected",getJob(id).path("demandStatus").asText());
     }
 
     @Test void withdrawnAndRejectedRequestsCanBeCorrectedWithoutGhostTasks()throws Exception{
