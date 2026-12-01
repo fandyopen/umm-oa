@@ -1,5 +1,10 @@
 // Component selectors resolve current platform metadata; numeric module IDs are never assumed.
 export const catalog = {
+  myProjects: {
+    title: '我的项目', group: '招聘管理', icon: '项',
+    component: 'eos/recruitment/myProjects/index',
+    list: '/project/delivery/my-projects', detail: '/project/delivery/my-projects/', page: 'projects', detailPage: 'project'
+  },
   customers: {
     title: '客户档案',
     group: '客户与合同',

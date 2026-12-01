@@ -9,7 +9,7 @@
         <text class="muted">{{ group.items.length }} 个应用</text>
       </view>
       <view class="card grid">
-        <view class="appitem" v-for="item in group.items" :key="item.key" @click="$go('list', { module: item.key })">
+        <view class="appitem" v-for="item in group.items" :key="item.key" @click="$go(item.page || 'list', { module: item.key })">
           <view class="appicon">{{ item.icon }}</view>
           {{ item.title }}
         </view>

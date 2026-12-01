@@ -10,10 +10,11 @@ import java.util.stream.Collectors;
 public class DeliveryProjectActionHandler implements WorkflowActionHandler {
     private final DeliveryProjectService service;
     public DeliveryProjectActionHandler(DeliveryProjectService service) { this.service=service; }
-    @Override public Set<String> handlerKeys() { return Set.of("add","edit","assign","accept","jobs","followup","status").stream().map(key -> "delivery.project."+key).collect(Collectors.toSet()); }
-    @Override public boolean supportsAction(long moduleId,String action) { return moduleId==DeliveryProjectService.LEDGER; }
+    @Override public Set<String> handlerKeys() { return Set.of("add","edit","assign","accept","jobs","unlink_job","assign_job","followup","status").stream().map(key -> "delivery.project."+key).collect(Collectors.toSet()); }
+    @Override public boolean supportsAction(long moduleId,String action) { return moduleId==DeliveryProjectService.LEDGER || moduleId==DeliveryProjectService.MY_PROJECTS; }
     @Override public void validate(WorkflowActionContext c) {
         if (!supportsAction(c.moduleId(),c.actionCode()) || !handlerKeys().contains(c.handlerKey())) throw new ApiException(400,"项目执行器与页面不匹配");
+        if (c.moduleId()==DeliveryProjectService.MY_PROJECTS && !Set.of("accept","jobs","unlink_job","assign_job","followup").stream().map(key -> "delivery.project."+key).collect(Collectors.toSet()).contains(c.handlerKey())) throw new ApiException(403,"我的项目不支持该管理操作");
         service.validate(c);
     }
     @Override public void submitted(WorkflowActionContext c) { service.submitted(c); }

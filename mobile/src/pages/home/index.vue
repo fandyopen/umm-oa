@@ -29,13 +29,14 @@
     </view>
     <view class="card">
       <view class="grid">
-        <view class="appitem" v-for="item in apps" :key="item.key" @click="$go('list', { module: item.key })">
+        <view class="appitem" v-for="item in apps" :key="item.key" @click="$go(item.page || 'list', { module: item.key })">
           <view class="appicon">{{ item.icon }}</view>
           {{ item.title }}
         </view>
       </view>
       <view v-if="!apps.length" class="empty">暂无已授权应用</view>
     </view>
+    <view v-if="myProjectsVisible" class="card row" @click="$go('projects')"><view><view class="h3">我的项目</view><view class="muted">接单、查看招聘进度、登记跟进</view></view><text class="link">进入 →</text></view>
     <view class="section">
       <text class="h2">待我处理</text>
       <text class="link" @click="$go('tasks', { kind: 'todo' })">查看全部 →</text>
@@ -70,6 +71,7 @@ export default {
     ]
   }),
   computed: {
+    myProjectsVisible() { return visible('myProjects') },
     user() {
       return (this.state.session && this.state.session.user) || {}
     },

@@ -281,6 +281,7 @@ public class CustomerFinanceService {
                 if (id(d.get("createUserId")) != AuthContext.userId() || !type.equals(d.get("recordType"))) throw new ApiException(409, "提交标识已使用");
                 return detail(id(d.get("id")));
             }
+            if ("receipt".equals(type) && contractId > 0) validateContractReceiptDraft(source, amount, 0);
             List<Object> args = new ArrayList<>(Arrays.asList(fields)); args.add(type); args.add(token); args.add(AuthContext.username()); args.add(AuthContext.userId());
             id = insert("""
                     INSERT INTO oa_finance_record(customer_id,contract_id,term_key,receivable_id,job_id,project_name,
@@ -289,6 +290,7 @@ public class CustomerFinanceService {
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """, args.toArray());
         } else {
+            if ("receipt".equals(type) && contractId > 0) validateContractReceiptDraft(source, amount, id);
             List<Object> args = new ArrayList<>(Arrays.asList(fields)); args.add(id);
             jdbc.update("""
                     UPDATE oa_finance_record SET customer_id=?,contract_id=?,term_key=?,receivable_id=?,job_id=?,project_name=?,
@@ -607,6 +609,7 @@ public class CustomerFinanceService {
 
     @Transactional
     public Map<String, Object> registerFromContract(long contractId, Map<String, Object> body) {
+        one("SELECT id FROM oa_crm_contract WHERE id=? FOR UPDATE", contractId);
         Map<String, Object> contract = contracts.detail(contractId);
         checkCustomer(id(contract.get("customerId")));
         if(id(contract.get("deleted"))>0)throw new ApiException(409,"合同已删除，不能新增回款申请");
@@ -614,10 +617,8 @@ public class CustomerFinanceService {
         if ("completed".equals(contract.get("status"))) throw new ApiException(409, "已结案合同不能继续登记回款申请");
         String key = required(body.get("termKey"), 64, "收费节点");
         BigDecimal amount = positiveMoney(body.get("amount"));
-        Object term = ((List<Map<String,Object>>) contract.get("effectiveFeeTerms")).stream()
-                .filter(t -> key.equals(text(t.get("key")))).findFirst().orElseThrow(() -> new ApiException(400, "收费节点不存在"));
-        Map<String,Object> selected = (Map<String,Object>) term;
-        if (amount.compareTo(money(selected.get("outstandingAmount"))) > 0) throw new ApiException(409,"回款金额超过当前待收金额");
+        Map<String,Object> source = source(Map.of("contractId", contractId, "termKey", key), false);
+        validateContractReceiptDraft(source, amount, 0);
         long id = insert("""
                 INSERT INTO oa_finance_record(record_type,customer_id,contract_id,term_key,amount,business_date,channel,
                 reference_no,remark,status,create_token,create_by,create_user_id)
@@ -627,6 +628,17 @@ public class CustomerFinanceService {
                 UUID.randomUUID().toString(), AuthContext.username(), AuthContext.userId());
         history("record", id, "合同详情登记回款申请草稿", body);
         return detail(id);
+    }
+
+    /** Both contract and finance entry points hold the same contract lock before creating a draft. */
+    private void validateContractReceiptDraft(Map<String, Object> source, BigDecimal amount, long currentId) {
+        if (money(source.get("outstandingAmount")).signum() <= 0) throw new ApiException(409, "该收费节点已收齐，无需重复登记回款");
+        if (id(source.get("contractDeleted")) > 0 || "completed".equals(source.get("contractStatus")))
+            throw new ApiException(409, "该合同已删除或结案，不能新增回款申请");
+        var pending = jdbc.queryForList("SELECT id,status FROM oa_finance_record WHERE contract_id=? AND term_key=? AND record_type='receipt' AND status IN ('draft','rejected','approving','approved') AND id<>? ORDER BY id LIMIT 1",
+                source.get("contractId"), source.get("termKey"), currentId);
+        if (!pending.isEmpty()) throw new ApiException(409, "该收费节点已有待处理回款申请 #" + pending.get(0).get("id") + "，请到回款登记继续处理或作废，不能重复登记");
+        if (amount.compareTo(money(source.get("receiptAvailable"))) > 0) throw new ApiException(409, "回款金额超过当前可登记金额，请刷新核对余额及待审申请");
     }
 
     private Map<String, Object> checkCustomer(long id) {

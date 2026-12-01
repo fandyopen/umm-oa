@@ -17,9 +17,9 @@ const col = index => {
   for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) result = String.fromCharCode(65 + ((n - 1) % 26)) + result
   return result
 }
-function dataSheet(book, name, schema) {
+function dataSheet(book, name, schema, showGridLines = false) {
   const sheet = book.worksheets.add(name)
-  sheet.showGridLines = false
+  sheet.showGridLines = showGridLines
   const last = col(schema.fields.length - 1)
   sheet.getRange(`A1:${last}501`).format.font = { name: 'Arial', size: 10 }
   sheet.getRange(`A1:${last}1`).values = [schema.fields.map(field => field.label)]
@@ -41,7 +41,7 @@ function dataSheet(book, name, schema) {
 }
 function instructions(book, schemas, memberMode = false) {
   const sheet = book.worksheets.add('填写说明')
-  sheet.showGridLines = false
+  sheet.showGridLines = memberMode
   const rows = [
     ['模板 / 报表', '说明', '字段', '要求'],
     ['通用说明', memberMode ? '本模板用于邀请成员，手机号为文本；前500行已设置文本格式。请勿填写真实人员到模板资源文件中。' : general, '', '']
@@ -96,7 +96,7 @@ if (!process.argv.includes('--business-only') && !process.argv.includes('--membe
 }
 if (!hrType && !process.argv.includes('--business-only')) {
   const members = Workbook.create()
-  dataSheet(members, '数据', member)
+  dataSheet(members, '数据', member, true)
   instructions(members, [member], true)
   await save(members, 'members/address-book.xlsx', 'address-book')
 }

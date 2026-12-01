@@ -408,10 +408,98 @@ class CustomerFinanceIntegrationTest {
                 "amount", new BigDecimal("70.00"), "businessDate", "2026-11-02", "attachment", proof(), "createToken", UUID.randomUUID().toString()));
         approveDirect(remaining, "receipt_confirm");
         jdbc.update("UPDATE oa_crm_contract SET status='completed' WHERE id=?", contract);
-        Map<String,Object> duplicate = finance.save("receipt", 0, Map.of("contractId", contract, "termKey", "fee-main",
-                "amount", new BigDecimal("5.00"), "businessDate", "2026-11-02", "attachment", proof(), "createToken", UUID.randomUUID().toString()));
-        assertTrue(text(duplicate.get("submissionBlockedReason")).contains("已收齐"));
-        assertTrue(assertThrows(ApiException.class, () -> approveDirect(duplicate, "receipt_confirm")).getMessage().contains("已收齐"));
+        assertTrue(assertThrows(ApiException.class, () -> finance.save("receipt", 0, Map.of("contractId", contract, "termKey", "fee-main",
+                "amount", new BigDecimal("5.00"), "businessDate", "2026-11-02", "attachment", proof(), "createToken", UUID.randomUUID().toString()))).getMessage().contains("已收齐"));
+    }
+
+    private long receiptContract() {
+        String terms = "[{\"key\":\"fee-main\",\"title\":\"服务费\",\"amount\":100,\"dueDate\":\"2026-12-01\"}]";
+        jdbc.update("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,amount,start_date,end_date,status,effective_version,terms_json) VALUES(?,?,?,'猎头服务',100,'2026-01-01','2027-12-31','active',1,?)",
+                customerId, "FIN-" + UUID.randomUUID(), "防重复回款合同", terms);
+        long contract = jdbc.queryForObject("SELECT MAX(id) FROM oa_crm_contract", Long.class);
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'signed',1,1)",
+                contract, "{\"amount\":100,\"endDate\":\"2027-12-31\",\"feeTerms\":" + terms + "}");
+        return contract;
+    }
+
+    @Test void contractAndFinanceEntriesShareOnePendingReceiptAndAllowEditingOrVoidingIt() {
+        long contract = receiptContract();
+        Map<String,Object> registration = Map.of("termKey", "fee-main", "amount", 40, "receiptDate", "2026-11-01");
+        Map<String,Object> first = finance.registerFromContract(contract, registration);
+        long id = number(first.get("id"));
+        Map<String,Object> body = new LinkedHashMap<>(Map.of("contractId", contract, "termKey", "fee-main", "amount", 40,
+                "businessDate", "2026-11-01", "attachment", proof(), "createToken", UUID.randomUUID().toString()));
+        for (String state : List.of("draft", "rejected", "approving", "approved")) {
+            jdbc.update("UPDATE oa_finance_record SET status=? WHERE id=?", state, id);
+            assertTrue(assertThrows(ApiException.class, () -> finance.registerFromContract(contract, registration)).getMessage().contains("已有待处理回款申请"));
+            assertThrows(ApiException.class, () -> finance.save("receipt", 0, body));
+        }
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_finance_record WHERE contract_id=?", Integer.class, contract));
+        jdbc.update("UPDATE oa_finance_record SET status='draft' WHERE id=?", id);
+        body.put("revision", finance.detail(id).get("revision"));
+        Map<String,Object> edited = finance.save("receipt", id, body);
+        var term = ((List<Map<String,Object>>) contracts.detail(contract).get("effectiveFeeTerms")).get(0);
+        assertEquals(1, term.get("pendingReceiptCount"));
+        assertEquals(id, number(term.get("pendingReceiptId")));
+        finance.operate(id, "void", Map.of("revision", edited.get("revision"), "reason", "重新登记"));
+        Map<String,Object> replacement = finance.save("receipt", 0, body);
+        assertNotEquals(id, number(replacement.get("id")));
+        assertEquals(number(replacement.get("id")), number(finance.save("receipt", 0, body).get("id")), "same token retries remain idempotent");
+        assertThrows(ApiException.class, () -> finance.registerFromContract(contract, registration));
+        approveDirect(replacement, "receipt_confirm");
+        Map<String,Object> remainder = finance.registerFromContract(contract, Map.of("termKey", "fee-main", "amount", 60, "receiptDate", "2026-11-01"));
+        assertEquals(new BigDecimal("60.00"), remainder.get("amount"));
+    }
+
+    @Test void contractReceiptRejectsSettledTermsAndAmountsReservedByPendingWriteoffs() {
+        long contract = receiptContract();
+        jdbc.update("INSERT INTO oa_finance_record(record_type,customer_id,contract_id,term_key,amount,status,create_token) VALUES('writeoff',?,?,'fee-main',70,'approving',?)", customerId, contract, UUID.randomUUID().toString());
+        assertThrows(ApiException.class, () -> finance.registerFromContract(contract, Map.of("termKey", "fee-main", "amount", 31, "receiptDate", "2026-11-01")));
+        Map<String,Object> receipt = finance.registerFromContract(contract, Map.of("termKey", "fee-main", "amount", 30, "receiptDate", "2026-11-01"));
+        assertEquals(new BigDecimal("30.00"), receipt.get("amount"));
+        jdbc.update("UPDATE oa_finance_record SET status='confirmed' WHERE contract_id=? AND record_type='writeoff'", contract);
+        jdbc.update("INSERT INTO oa_crm_contract_receipt(contract_id,term_key,amount,receipt_date) VALUES(?,'fee-main',30,'2026-11-01')", contract);
+        assertTrue(assertThrows(ApiException.class, () -> finance.registerFromContract(contract, Map.of("termKey", "fee-main", "amount", 1, "receiptDate", "2026-11-01"))).getMessage().contains("已收齐"));
+    }
+
+    @Test
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    void concurrentContractAndFinanceRegistrationCreatesOnlyOneDraft() throws Exception {
+        long contract = receiptContract();
+        var workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var ready = new java.util.concurrent.CountDownLatch(2);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try {
+            List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+            for (boolean fromContract : List.of(true, false)) results.add(workers.submit(() -> {
+                AuthContext.set(new AuthContext.CurrentUser(1L, "13610316814"));
+                ready.countDown();
+                try {
+                    if (!start.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("registration start timed out");
+                    if (fromContract) finance.registerFromContract(contract, Map.of("termKey", "fee-main", "amount", 40, "receiptDate", "2026-11-01"));
+                    else finance.save("receipt", 0, Map.of("contractId", contract, "termKey", "fee-main", "amount", 40,
+                            "businessDate", "2026-11-01", "createToken", UUID.randomUUID().toString()));
+                    return 200;
+                } catch (ApiException e) { return e.code(); }
+                finally { AuthContext.clear(); }
+            }));
+            assertTrue(ready.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            start.countDown();
+            var statuses = new java.util.ArrayList<Integer>();
+            for (var result : results) statuses.add(result.get(20, java.util.concurrent.TimeUnit.SECONDS));
+            statuses.sort(Integer::compareTo);
+            assertEquals(List.of(200, 409), statuses);
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_finance_record WHERE contract_id=?", Integer.class, contract));
+        } finally {
+            start.countDown();
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS));
+            jdbc.update("DELETE FROM oa_finance_history WHERE entity_type='record' AND entity_id IN (SELECT id FROM oa_finance_record WHERE contract_id=?)", contract);
+            jdbc.update("DELETE FROM oa_finance_record WHERE contract_id=?", contract);
+            jdbc.update("DELETE FROM oa_crm_contract_version WHERE contract_id=?", contract);
+            jdbc.update("DELETE FROM oa_crm_contract WHERE id=?", contract);
+            jdbc.update("DELETE FROM oa_merchant WHERE id=?", customerId);
+        }
     }
 
     @Test

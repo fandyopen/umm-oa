@@ -100,7 +100,7 @@
         <a-table :columns="feeColumns" :data-source="displayTerms" :pagination="false" row-key="key" size="small">
           <span slot="money" slot-scope="value">{{ money(value) }}</span>
           <span slot="feeAction" slot-scope="_, record"
-            ><a-button v-if="canMutate && contract.effectiveVersion && contract.status !== 'completed' && record.outstandingAmount > 0 && showModuleAction('fee', 'receive')" type="link" @click="startReceipt(record)"
+            ><span v-if="Number(record.outstandingAmount) <= 0">已收齐</span><span v-else-if="record.pendingReceiptCount">已有回款申请 #{{ record.pendingReceiptId }}（{{ { draft: '草稿待提交', rejected: '退回待处理', approving: '审批中', approved: '待确认' }[record.pendingReceiptStatus] || '待处理' }}）</span><a-button v-else-if="canMutate && contract.effectiveVersion && contract.status !== 'completed' && Number(record.receiptAvailable) > 0 && showModuleAction('fee', 'receive')" type="link" @click="startReceipt(record)"
               >登记回款</a-button
             ></span
           >
@@ -464,7 +464,8 @@ export default {
       this.operation = action
     },
     startReceipt(term) {
-      this.actionForm = { termKey: term.key, termTitle: term.title, maxAmount: Number(term.outstandingAmount), amount: Number(term.outstandingAmount), receiptDate: today(), remark: '' }
+      if (term.pendingReceiptCount || Number(term.receiptAvailable) <= 0) return this.$message.warning('该节点已有待处理申请或已收齐，请刷新后核对')
+      this.actionForm = { termKey: term.key, termTitle: term.title, maxAmount: Number(term.receiptAvailable), amount: Number(term.receiptAvailable), receiptDate: today(), remark: '' }
       this.operation = 'receipts'
     },
     confirmAction(action, title, content) {

@@ -74,6 +74,7 @@ export default {
     total: 0,
     keyword: '',
     customerId: '',
+    jobId: '',
     error: '',
     loading: false,
     state,
@@ -94,6 +95,7 @@ export default {
     this.key = q.module
     this.info = catalog[this.key] || {}
     this.customerId = q.customerId || ''
+    this.jobId = q.jobId || ''
   },
   onShow() {
     this.load()
@@ -135,6 +137,7 @@ export default {
             pageNum: this.page,
             pageSize: 20,
             customerId: this.customerId,
+            jobId: this.key === 'applications' ? this.jobId : undefined,
             [this.info.search || 'keyword']: this.keyword
           })
         )

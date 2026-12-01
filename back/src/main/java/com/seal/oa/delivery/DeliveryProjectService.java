@@ -18,7 +18,7 @@ import static com.seal.oa.recruitment.RecruitmentService.*;
 
 @Service
 public class DeliveryProjectService {
-    public static final long OVERVIEW = 341801, LEDGER = 341802, PEOPLE = 341803;
+    public static final long OVERVIEW = 341801, LEDGER = 341802, PEOPLE = 341803, MY_PROJECTS = 341305;
     private static final Set<String> FINISHED = Set.of("completed", "cancelled");
     private final RecruitmentService s;
     private final DataScopeService scopes;
@@ -49,6 +49,20 @@ public class DeliveryProjectService {
         if (s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_delivery_project_member WHERE project_id=? AND user_id=?", Long.class, p.get("id"), user) > 0) return true;
         return jobs(num(p.get("id"))).stream().anyMatch(j -> num(j.get("ownerUserId")) == user || s.array(j.get("collaboratorsJson")).stream().anyMatch(v -> num(v) == user));
     }
+    private boolean participates(Map<String,Object> p, long user) {
+        if (num(p.get("managerUserId")) == user) return true;
+        if (members(num(p.get("id"))).stream().anyMatch(m -> num(m.get("userId")) == user)) return true;
+        return jobs(num(p.get("id"))).stream().anyMatch(j -> num(j.get("ownerUserId")) == user
+                || s.array(j.get("collaboratorsJson")).stream().anyMatch(v -> num(v) == user));
+    }
+    private boolean leadsProject(Map<String,Object> p, long user) {
+        return num(p.get("managerUserId")) == user || members(num(p.get("id"))).stream()
+                .anyMatch(m -> "owner".equals(m.get("memberRole")) && num(m.get("userId")) == user);
+    }
+    private boolean visibleJob(Map<String,Object> j, long user) {
+        return system.hasModuleAccess(user, RecruitmentService.JOB) && (scopes.canAccess(user,j.get("ownerDeptId"),j.get("ownerUserId"))
+                || s.array(j.get("collaboratorsJson")).stream().anyMatch(v -> num(v) == user));
+    }
     private Map<String,Object> raw(long id, long tenant, boolean lock) {
         if (lock) s.one("SELECT id FROM oa_delivery_project WHERE id=? AND tenant_id=? FOR UPDATE", id, tenant);
         return s.one("""
@@ -77,7 +91,7 @@ public class DeliveryProjectService {
     private List<Map<String,Object>> jobs(long project) {
         return s.rows("""
                 SELECT j.id,j.customer_id,j.contract_id,j.title,j.code,j.owner_user_id,j.collaborators_json,j.status,j.headcount,j.target_date,j.revision,
-                    u.nick_name AS owner_name,pj.custom_assignment,
+                    u.nick_name AS owner_name,u.dept_id AS owner_dept_id,pj.custom_assignment,
                     (SELECT COUNT(*) FROM oa_recruit_application a WHERE a.job_id=j.id AND a.submitted_date IS NOT NULL AND a.stage<>'withdrawn') AS recommended,
                     (SELECT COUNT(*) FROM oa_recruit_application a WHERE a.job_id=j.id AND a.actual_entry_date IS NOT NULL AND (a.stage IN ('entered','guarantee','completed') OR (a.stage='exited' AND a.guarantee_status='completed'))) AS hired,
                     (SELECT COUNT(*) FROM oa_recruit_application a WHERE a.job_id=j.id AND a.guarantee_status='completed' AND a.actual_entry_date IS NOT NULL) AS guaranteed,
@@ -101,7 +115,49 @@ public class DeliveryProjectService {
         p.put("lastFollowupTime", followups.isEmpty() ? null : followups.get(0).get("createTime"));
         p.put("lastFollowup", followups.isEmpty() ? "" : followups.get(0).get("content"));
         p.put("canAccept", "pending".equals(p.get("status")) && num(p.get("ownerUserId")) == AuthContext.userId());
+        p.put("canManageJobs", leadsProject(p,AuthContext.userId()));
+        p.put("myRole", num(p.get("ownerUserId")) == AuthContext.userId() ? "owner" : num(p.get("managerUserId")) == AuthContext.userId() ? "manager"
+                : members.stream().anyMatch(m -> num(m.get("userId")) == AuthContext.userId()) ? "collaborator" : "jobOwner");
         return p;
+    }
+    private Map<String,Object> personal(Map<String,Object> project) {
+        Map<String,Object> p = decorate(project);
+        p.put("jobs", ((List<Map<String,Object>>) p.get("jobs")).stream().filter(j -> visibleJob(j,AuthContext.userId())).toList());
+        p.remove("managerDeptId");
+        return p;
+    }
+    public List<Map<String,Object>> myProjects(Map<String,String> query) {
+        Map<String,String> q = new LinkedHashMap<>(query);
+        q.remove("mine"); q.remove("userId"); // The caller cannot expand the personal boundary.
+        return s.rows("SELECT * FROM oa_delivery_project WHERE tenant_id=? ORDER BY create_time DESC,id DESC",tenant()).stream()
+                .filter(p -> participates(p,AuthContext.userId())).map(p -> personal(raw(num(p.get("id")),tenant(),false)))
+                .filter(p -> text(q.get("bucket")).isBlank() || switch(text(q.get("bucket"))) {
+                    case "pending" -> "pending".equals(p.get("status"));
+                    case "active" -> Set.of("unassigned","active","paused").contains(text(p.get("status")));
+                    case "guarantee" -> "guarantee".equals(p.get("status"));
+                    case "finished" -> FINISHED.contains(text(p.get("status")));
+                    default -> false;
+                }).filter(p -> matches(p,q)).toList();
+    }
+    private Map<String,Object> personalProject(long id) {
+        var p = raw(id,tenant(),false);
+        if (!participates(p,AuthContext.userId())) throw new ApiException(403,"只能访问本人参与的项目");
+        return p;
+    }
+    public Map<String,Object> myDetail(long id) {
+        var p = personal(personalProject(id));
+        var events = s.rows("SELECT e.id,e.event_type,e.content,e.payload_json,e.create_time,u.nick_name AS operator_name FROM oa_delivery_project_event e LEFT JOIN sys_user u ON u.user_id=e.operator_id WHERE project_id=? ORDER BY e.create_time DESC,e.id DESC",id);
+        for (var event : events) {
+            var payload = s.object(event.remove("payloadJson"));
+            if ("followup".equals(event.get("eventType"))) for (String field : List.of("blocker","nextAction","nextDate")) event.put(field,text(payload.get(field)));
+        }
+        p.put("events",events);
+        return p;
+    }
+    public List<Map<String,Object>> myAvailableJobs(long id) {
+        var p = personalProject(id);
+        if (!leadsProject(p,AuthContext.userId())) throw new ApiException(403,"只有项目经理或交付主负责人可以关联职位");
+        return availableJobsFor(p).stream().filter(j -> visibleJob(j,AuthContext.userId())).toList();
     }
     public List<Map<String,Object>> projects(Map<String,String> q) {
         List<Map<String,Object>> all = s.rows("SELECT p.*,u.dept_id AS manager_dept_id FROM oa_delivery_project p LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.tenant_id=? ORDER BY p.create_time DESC,p.id DESC", tenant());
@@ -136,23 +192,31 @@ public class DeliveryProjectService {
     public Map<String,Object> options() {
         long tenant = tenant(), actor = AuthContext.userId();
         List<Map<String,Object>> managers = s.rows("SELECT u.user_id AS id,u.nick_name AS name FROM sys_user u LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND " + MemberIdentity.condition("u") + " ORDER BY u.user_id", tenant);
-        List<Map<String,Object>> contracts = s.rows("""
+        return Map.of("managers", managers, "contracts", eligibleContracts(), "currentUserId", actor);
+    }
+    private List<Map<String,Object>> eligibleContracts() {
+        long actor = AuthContext.userId();
+        return s.rows("""
                 SELECT c.id,c.name,c.code,c.customer_id,m.name AS customer_name,u.dept_id,m.owner_user_id,
                     (SELECT COUNT(*) FROM oa_delivery_project p WHERE p.contract_id=c.id) AS project_count
                 FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id LEFT JOIN sys_user u ON u.user_id=m.owner_user_id
-                WHERE c.tenant_id=? AND c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','void','terminated') ORDER BY c.create_time DESC,c.id DESC
-                """, tenant).stream().filter(c -> scopes.canAccess(actor,c.get("deptId"),c.get("ownerUserId"))).map(c -> {
+                WHERE c.tenant_id=? AND c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','cancelled','void','terminated')
+                    AND NOT EXISTS(SELECT 1 FROM oa_workflow_request w WHERE w.id=c.lifecycle_request_id AND w.status='running')
+                ORDER BY c.create_time DESC,c.id DESC
+                """, tenant()).stream().filter(c -> scopes.canAccess(actor,c.get("deptId"),c.get("ownerUserId"))).map(c -> {
                     c.remove("deptId"); c.remove("ownerUserId"); return c;
                 }).toList();
-        return Map.of("managers", managers, "contracts", contracts, "currentUserId", actor);
     }
     public List<Map<String,Object>> availableJobs(long project) {
         Map<String,Object> p = accessible(project);
-        return s.rows("SELECT j.id,j.title,j.code,j.owner_user_id,u.nick_name AS owner_name,j.status,j.headcount FROM oa_recruit_job j LEFT JOIN sys_user u ON u.user_id=j.owner_user_id WHERE j.tenant_id=? AND j.customer_id=? AND j.contract_id=? AND j.status<>'deleted' AND NOT EXISTS(SELECT 1 FROM oa_delivery_project_job pj WHERE pj.job_id=j.id) ORDER BY j.create_time DESC,j.id DESC", tenant(), p.get("customerId"), p.get("contractId"));
+        return availableJobsFor(p);
+    }
+    private List<Map<String,Object>> availableJobsFor(Map<String,Object> p) {
+        return s.rows("SELECT j.id,j.title,j.code,j.owner_user_id,j.collaborators_json,u.dept_id AS owner_dept_id,u.nick_name AS owner_name,j.status,j.headcount FROM oa_recruit_job j LEFT JOIN sys_user u ON u.user_id=j.owner_user_id WHERE j.tenant_id=? AND j.customer_id=? AND j.contract_id=? AND j.status<>'deleted' AND NOT EXISTS(SELECT 1 FROM oa_delivery_project_job pj WHERE pj.job_id=j.id) ORDER BY j.create_time DESC,j.id DESC",tenant(),p.get("customerId"),p.get("contractId"));
     }
     public List<Map<String,Object>> people(Map<String,String> q) {
         long tenant = tenant(), viewer = AuthContext.userId();
-        boolean staffing = system.hasModuleAction(viewer, LEDGER, "assign");
+        boolean staffing = system.hasModuleAction(viewer, LEDGER, "assign") || system.hasModuleAction(viewer,MY_PROJECTS,"assign_job");
         DataScopeService.Scope scope = scopes.resolve(viewer);
         List<Map<String,Object>> people = s.rows("SELECT u.user_id AS id,u.nick_name AS name,u.phonenumber AS phone,COALESCE(e.employee_no,CONCAT('EMP',u.user_id)) AS employee_no,u.dept_id,d.dept_name FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND " + MemberIdentity.condition("u") + " ORDER BY u.user_id", tenant)
                 .stream().filter(u -> eligible(num(u.get("id")))).filter(u -> staffing || scope.all() || num(u.get("id")) == viewer || !scope.selfOnly() && scope.deptIds().contains(num(u.get("deptId")))).toList();
@@ -215,12 +279,17 @@ public class DeliveryProjectService {
         long actor = actor(c), tenant = actorTenant(actor);
         Map<String,Object> b = c.payload();
         String action = action(c);
-        if (!system.hasModuleAccess(actor, LEDGER)) throw new ApiException(403,"没有项目台账访问权限");
+        boolean personal = c.moduleId() == MY_PROJECTS;
+        if (!system.hasModuleAccess(actor,personal ? MY_PROJECTS : LEDGER)) throw new ApiException(403,"没有项目页面访问权限");
+        if (personal && !Set.of("accept","jobs","unlink_job","assign_job","followup").contains(c.actionCode())) throw new ApiException(403,"我的项目不支持该管理操作");
         if (c.requestId() == 0) b.put("submitterId", actor);
         Map<String,Object> p = null;
         if (!"add".equals(action)) {
             p = raw(num(b.get("projectId")), tenant, true);
             if (!canSee(p, actor)) throw new ApiException(403, "无权操作该项目");
+            if (personal && !participates(p,actor)) throw new ApiException(403,"只能操作本人参与的项目");
+            if (personal && Set.of("jobs","unlink_job","assign_job").contains(c.actionCode()) && !leadsProject(p,actor))
+                throw new ApiException(403,"只有项目经理或交付主负责人可以维护项目职位");
             s.revision(p,b);
             if ("running".equals(p.get("workflowStatus")) && num(p.get("workflowRequestId")) != c.requestId()) throw new ApiException(409, "该项目有待审批操作，请先完成审批");
             if (FINISHED.contains(text(p.get("status")))) throw new ApiException(409, "项目已结案或取消，仅可查看历史");
@@ -260,6 +329,9 @@ public class DeliveryProjectService {
                 String operation = text(b.get("operation"));
                 long jobId = num(b.get("jobId"));
                 Map<String,Object> job = s.one("SELECT * FROM oa_recruit_job WHERE id=? AND tenant_id=? FOR UPDATE",jobId,tenant);
+                Map<String,Object> jobScope = new LinkedHashMap<>(job);
+                jobScope.put("ownerDeptId",s.one("SELECT dept_id FROM sys_user WHERE user_id=?",job.get("ownerUserId")).get("deptId"));
+                if (personal && !visibleJob(jobScope,actor)) throw new ApiException(403,"无权操作该职位");
                 if (num(job.get("customerId")) != num(p.get("customerId")) || num(job.get("contractId")) != num(p.get("contractId"))) throw new ApiException(400,"职位须属于项目的同一客户和合同");
                 s.unlocked("job",jobId);
                 if ("link".equals(operation)) {
@@ -310,7 +382,18 @@ public class DeliveryProjectService {
         if ("status".equals(action)) display.add(Map.of("label","变更状态","value",Map.of("paused","暂停项目","resume","恢复项目","guarantee","转入保证期","completed","验收结案","cancelled","取消项目").get(text(b.get("status")))));
         b.put("_workflowDisplay",display);
     }
-    public static String action(WorkflowActionContext c) { return c.handlerKey().substring("delivery.project.".length()); }
+    public static String action(WorkflowActionContext c) {
+        String code = c.handlerKey().substring("delivery.project.".length());
+        String expected = switch(code) { case "jobs" -> "link"; case "unlink_job" -> "unlink"; case "assign_job" -> "assign"; default -> ""; };
+        if (!expected.isEmpty()) {
+            String supplied = text(c.payload().get("operation"));
+            boolean historic = c.moduleId() == LEDGER && c.requestId() > 0 && "jobs".equals(code);
+            if (!supplied.isBlank() && !expected.equals(supplied) && !historic) throw new ApiException(403,"职位操作与按钮权限不匹配");
+            if (!historic || supplied.isBlank()) c.payload().put("operation",expected);
+            return "jobs";
+        }
+        return code;
+    }
     @Transactional
     public void submitted(WorkflowActionContext c) {
         if (!"add".equals(action(c))) s.jdbc().update("UPDATE oa_delivery_project SET workflow_request_id=? WHERE id=?",c.requestId(),num(c.payload().get("projectId")));

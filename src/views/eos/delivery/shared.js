@@ -1,5 +1,6 @@
 export const deliveryModules = {
   projects: { component: 'eos/delivery/projects/index', label: '项目台账' },
+  my: { component: 'eos/recruitment/myProjects/index', label: '我的项目' },
   people: { component: 'eos/delivery/people/index', label: '交付人员' },
   overview: { component: 'eos/delivery/overview/index', label: '项目总览' },
   jobs: { component: 'eos/recruitment/jobs/index', label: '职位管理' },

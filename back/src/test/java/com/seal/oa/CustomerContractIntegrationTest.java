@@ -190,8 +190,10 @@ class CustomerContractIntegrationTest {
         JsonNode approved = completeContract(reviewer, id, Map.of("revision", 1, "decision", "approved", "comment", "收费与保证期已核对"));
         assertEquals("approved", approved.path("status").asText());
         call(admin, post(base + "/" + id + "/sign"), Map.of("revision", 2, "signedDate", today.plusDays(1).toString()), 400);
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?", Integer.class,id));
         JsonNode active = action(admin, id, "sign", Map.of("revision", 2, "signedDate", today.toString()));
         assertEquals(1, active.path("effectiveVersion").asInt());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=? AND status='unassigned'", Integer.class,id));
         assertEquals(new BigDecimal("1000.00"), jdbc.queryForObject("SELECT contract_amount FROM oa_merchant WHERE id = ?", BigDecimal.class, customerId));
         call(admin, post("/project/merchant/" + customerId + "/release"), null, 409);
         call(admin, put("/project/merchant"), Map.of("id", customerId, "publicPool", "1"), 409);
@@ -229,6 +231,7 @@ class CustomerContractIntegrationTest {
         assertEquals(1500, signed.path("effectiveAmount").asInt());
         assertEquals(1100, signed.path("outstandingAmount").asInt());
         assertEquals(2, signed.path("versions").size());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?", Integer.class,id));
     }
 
     @Test
@@ -251,6 +254,8 @@ class CustomerContractIntegrationTest {
         assertEquals(1, call(admin, get("/project/crm/risk/list").param("customerId", String.valueOf(customer)), null, 200).path("rows").size());
         assertEquals(1, call(admin, get(base + "/" + id), null, 200).path("data").path("reminders").size());
         assertEquals("done", jdbc.queryForObject("SELECT status FROM oa_todo WHERE task_id = ?", String.class, reminderId));
+        call(admin,post(base+"/"+id+"/finish"),Map.of("revision",active.path("revision").asInt()),409);
+        cancelDeliveryProjects(id);
         action(admin, id, "finish", Map.of("revision", active.path("revision").asInt()));
         assertEquals(0, call(admin, get("/project/crm/risk/list").param("customerId", String.valueOf(customer)), null, 200).path("rows").size());
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type = 'crmRisk' AND business_id = ? AND status = 'todo'", Integer.class, customer));
@@ -626,6 +631,7 @@ class CustomerContractIntegrationTest {
         assertEquals(adminId, jdbc.queryForObject("SELECT operator_id FROM oa_approval_decision WHERE task_id=?", Long.class, signingTask));
         call(admin, put("/system/module/341201/actions/terminate"), Map.of("flowDesignEnabled", true), 200);
         publishContractButtonFlow("terminate", "17690000901");
+        cancelDeliveryProjects(id);
         JsonNode termination = call(admin, post(base + "/" + id + "/terminate"), Map.of("revision", active.path("revision").asInt(), "reason", "测试终止流程"), 200).path("data");
         String terminationTask = termination.path("taskId").asText();
         call(admin, post("/project/approvals/decision"), Map.of("taskId", terminationTask, "pass", true, "comment", "超管代审终止"), 200);
@@ -656,6 +662,7 @@ class CustomerContractIntegrationTest {
         long id = approved.path("id").asLong();
         publishSignFlow("17690000901");
         JsonNode pending = action(admin, id, "sign", Map.of("revision", approved.path("revision").asInt(), "signedDate", today.toString()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?", Integer.class,id));
         completeSigning(outsider, pending.path("signingWorkflow"), true, "无权处理", 403);
         completeSigning(reviewer, pending.path("signingWorkflow"), false, "", 400);
         completeSigning(reviewer, pending.path("signingWorkflow"), false, "请核实签署原件", 200);
@@ -663,6 +670,7 @@ class CustomerContractIntegrationTest {
         assertEquals("approved", rejected.path("status").asText());
         assertEquals(0, rejected.path("effectiveVersion").asInt());
         assertEquals("rejected", rejected.path("signingWorkflow").path("status").asText());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?", Integer.class,id));
         JsonNode again = action(admin, id, "sign", Map.of("revision", rejected.path("revision").asInt(), "signedDate", today.toString()));
         assertNotEquals(pending.path("signingWorkflow").path("requestId"), again.path("signingWorkflow").path("requestId"));
         assertEquals(2, again.path("versions").get(0).path("signingHistory").size());
@@ -670,6 +678,7 @@ class CustomerContractIntegrationTest {
         JsonNode active = call(admin, get(base + "/" + id), null, 200).path("data");
         assertEquals("active", active.path("status").asText());
         assertEquals("rejected", active.path("versions").get(0).path("signingHistory").get(0).path("status").asText());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=? AND status='unassigned'", Integer.class,id));
     }
 
     @Test
@@ -909,6 +918,7 @@ class CustomerContractIntegrationTest {
         JsonNode revised=action(admin,id,"revision",Map.of("revision",active.path("revision").asInt()));
         call(admin,post(base+"/"+id+"/void"),Map.of("revision",revised.path("revision").asInt(),"reason","不能作废生效版本"),409);
         call(admin,delete(base+"/"+id),null,409);
+        cancelDeliveryProjects(id);
         call(admin,post(base+"/"+id+"/terminate"),Map.of("revision",revised.path("revision").asInt(),"reason","提前结束合作"),200);
         JsonNode terminated=call(admin,get(base+"/"+id),null,200).path("data");
         assertEquals("terminated",terminated.path("status").asText());
@@ -931,6 +941,13 @@ class CustomerContractIntegrationTest {
         assertTrue(call(admin,delete(base+"/"+id),Map.of("revision",0),200).path("data").path("physical").asBoolean());
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract WHERE id=?",Integer.class,id));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract_history WHERE contract_id=? AND action='delete'",Integer.class,id));
+    }
+
+    private void cancelDeliveryProjects(long contract) throws Exception {
+        for (var project : jdbc.queryForList("SELECT id,revision FROM oa_delivery_project WHERE contract_id=? AND status NOT IN ('completed','cancelled')",contract)) {
+            call(admin,post("/workflow/action/execute"),Map.of("moduleId",341802,"actionCode","status","payload",
+                    Map.of("projectId",project.get("id"),"revision",project.get("revision"),"status","cancelled","reason","合同终止或结案前结束交付")),200);
+        }
     }
 
     private JsonNode approveDraft(JsonNode draft) throws Exception {

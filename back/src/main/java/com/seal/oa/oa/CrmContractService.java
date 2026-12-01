@@ -38,6 +38,7 @@ public class CrmContractService {
     private final ModuleFlowBindingService bindings;
     private final ParityRecordService parityRecords;
     private final CustomerAccessService customerAccess;
+    private final com.seal.oa.delivery.ContractDeliveryProjectService deliveryProjects;
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final String SELECT = """
             SELECT c.*, m.name AS customer_name, m.owner_user_id, m.owner_user_name,
@@ -49,7 +50,8 @@ public class CrmContractService {
             """;
 
     public CrmContractService(JdbcTemplate jdbc, ObjectMapper mapper, DataScopeService scopes, SystemService system,
-                              ModuleFlowBindingService bindings, ParityRecordService parityRecords, CustomerAccessService customerAccess) {
+                              ModuleFlowBindingService bindings, ParityRecordService parityRecords, CustomerAccessService customerAccess,
+                              com.seal.oa.delivery.ContractDeliveryProjectService deliveryProjects) {
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.scopes = scopes;
@@ -57,6 +59,7 @@ public class CrmContractService {
         this.bindings = bindings;
         this.parityRecords = parityRecords;
         this.customerAccess = customerAccess;
+        this.deliveryProjects = deliveryProjects;
     }
 
     public List<Map<String, Object>> list(Map<String, String> query) {
@@ -488,6 +491,7 @@ public class CrmContractService {
         protectPaidTerms(id, Map.of("feeTerms", readTerms(row.get("termsJson"))));
         jdbc.update("UPDATE oa_crm_contract SET status = 'active', effective_version = version_no, revision = revision + 1, update_time = CURRENT_TIMESTAMP WHERE id = ?", id);
         jdbc.update("UPDATE oa_crm_contract_version SET status = 'active', signed_date = ? WHERE contract_id = ? AND version_no = ?", Date.valueOf(signed), id, row.get("versionNo"));
+        deliveryProjects.ensureProject(id, body.containsKey("signSubmitUserId") ? number(body.get("signSubmitUserId")) : AuthContext.userId());
         syncCustomer(number(row.get("customerId")));
         closeResolvedReminders(id);
         if (number(row.get("parentContractId")) > 0) closeResolvedReminders(number(row.get("parentContractId")));
@@ -758,6 +762,13 @@ public class CrmContractService {
             term.put("writeoffAmount", writtenOff);
             BigDecimal outstanding = money(term.get("amount")).subtract(received).subtract(writtenOff);
             term.put("outstandingAmount", outstanding);
+            var pending = JdbcMaps.camelCase(jdbc.queryForList("SELECT id,status,amount FROM oa_finance_record WHERE contract_id=? AND term_key=? AND record_type='receipt' AND status IN ('draft','rejected','approving','approved') ORDER BY id",
+                    row.get("id"), term.get("key")));
+            term.put("pendingReceiptCount", pending.size());
+            term.put("pendingReceiptId", pending.isEmpty() ? null : pending.get(0).get("id"));
+            term.put("pendingReceiptStatus", pending.isEmpty() ? null : pending.get(0).get("status"));
+            BigDecimal reserved = jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM oa_finance_record WHERE contract_id=? AND term_key=? AND record_type IN ('receipt','writeoff') AND status='approving'", BigDecimal.class, row.get("id"), term.get("key"));
+            term.put("receiptAvailable", outstanding.subtract(reserved).max(BigDecimal.ZERO));
             term.put("paymentStatus", outstanding.signum() <= 0 ? "paid" : date(term.get("dueDate"), "收费到期日").isBefore(LocalDate.now(ZONE)) ? "overdue" : "unpaid");
             term.put("rowKey", row.get("id") + "-" + term.get("key"));
         }

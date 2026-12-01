@@ -67,6 +67,64 @@ test('read-only history and pending approvals do not expose mutation actions', (
   assert(vm.moreActions({ status: 'pending', canAccept: true }).some(action => action.key === 'accept'))
   vm.$destroy()
 })
+
+test('acceptance opens the registered Ant confirmation and submits only after confirmation', async () => {
+  const { vm } = component(workspace)
+  let dialog, submitted
+  vm.$antdconfirm = options => { dialog = options }
+  vm.submit = async (...args) => { submitted = args; return true }
+  const project = { id: 8, revision: 3, name: '客户招聘项目', targetDate: '2027-01-01' }
+  await vm.runAction('accept', project)
+  assert.equal(dialog.title, '确认接单？')
+  assert.match(dialog.content, /客户招聘项目/)
+  assert.equal(submitted, undefined)
+  assert.equal(await dialog.onOk(), true)
+  assert.deepEqual(submitted, ['accept', { projectId: 8, revision: 3 }])
+  vm.$destroy()
+})
+
+test('unlinking a job confirms first and propagates rejection so the dialog remains open', async () => {
+  const { vm } = component(workspace)
+  let dialog, submitted
+  vm.detail = { id: 8, revision: 4 }
+  vm.$antdconfirm = options => { dialog = options }
+  vm.submit = async (...args) => { submitted = args; throw new Error('已有招聘记录，请保留关联') }
+  vm.unlinkJob({ id: 12 })
+  assert.equal(dialog.title, '解除职位关联？')
+  assert.equal(submitted, undefined)
+  await assert.rejects(dialog.onOk(), /已有招聘记录/)
+  assert.deepEqual(submitted, ['unlink_job', { projectId: 8, revision: 4, operation: 'unlink', jobId: 12, reason: '解除尚无招聘记录的职位关联' }])
+  vm.$destroy()
+})
+test('automatic project loads in overview and remains editable through configured actions', async () => {
+  const contract = { id: 12, name: '客户招聘合同', customerName: '客户甲', projectCount: 1 }
+  const project = { id: 8, revision: 0, name: contract.name, contractId: 12, managerUserId: 7, targetDate: '2027-01-01', status: 'unassigned' }
+  const { vm } = component(workspace, { deliveryRequest: async path => path === '/overview'
+    ? { data: { summary: { unassigned: 1 }, recent: [project] } }
+    : { data: { contracts: [contract], managers: [{ id: 7, name: '项目经理' }], currentUserId: 7 } } })
+  vm.mode = 'overview'
+  await vm.load()
+  assert.equal(vm.rows[0].id, 8)
+  assert.equal(vm.summary.unassigned, 1)
+  await vm.openForm('edit', project)
+  assert.equal(vm.form.contractId, 12)
+  assert.equal(vm.form.name, contract.name)
+  assert.equal(vm.form.projectId, 8)
+  assert.equal(vm.form.managerUserId, 7)
+  vm.form.targetDate = '2027-01-01'
+  let submitted
+  vm.submitConfiguredAction = async (...args) => { submitted = args; return { data: { status: 'pendingApproval' } } }
+  await vm.save()
+  assert.equal(submitted[0], 'edit')
+  assert.equal(submitted[1].contractId, 12)
+  assert.equal(submitted[3], 'projects')
+  assert.equal(vm.formMode, '')
+  assert(vm.moreActions({ status: 'unassigned' }).some(action => action.key === 'assign'))
+  assert(!vm.tableMoreActions({ status: 'unassigned' }).some(action => action.key === 'assign'))
+  assert(vm.tableMoreActions({ status: 'active' }).some(action => action.key === 'assign'))
+  vm.$destroy()
+})
+
 test('a delayed staff search cannot overwrite a newer search result', async () => {
   let completeOld
   const { vm } = component(people, { deliveryRequest: (_, query) => query.keyword === '旧查询' ? new Promise(resolve => { completeOld = resolve }) : Promise.resolve({ rows: [{ id: 2, name: '新查询结果' }], total: 1 }) })
@@ -78,5 +136,45 @@ test('a delayed staff search cannot overwrite a newer search result', async () =
   await old
   assert.equal(vm.rows[0].id, 2)
   assert.equal(vm.loading, false)
+  vm.$destroy()
+})
+
+test('personal project page uses its own list, detail and action module without ledger access', async () => {
+  const calls = []
+  const row = { id: 8, revision: 2, name: '我的招聘项目', status: 'active', canManageJobs: true }
+  const { vm } = component(workspace, { deliveryRequest: async (path, query) => {
+    calls.push({ path, query })
+    return path === '/my-projects' ? { rows: [row], total: 1 } : { data: row }
+  } })
+  vm.mode = 'my'
+  vm.showModuleAction = module => module !== 'projects'
+  const checked = []
+  vm.checkModuleAction = async options => { checked.push(options.module); return options.module === 'my' }
+  await vm.load()
+  await vm.openDetail(8, 'jobs')
+  assert.deepEqual(calls.map(call => call.path), ['/my-projects', '/my-projects/8'])
+  assert.equal(vm.detailTab, 'jobs')
+  assert.deepEqual(checked, ['my'])
+  assert(vm.canAct('jobs', row))
+  assert(!vm.canAct('edit', row))
+  assert(!vm.canAct('assign', row))
+  assert(!vm.canAct('status', row))
+  assert(!vm.canAct('jobs', { ...row, canManageJobs: false }))
+  let submission
+  vm.submitConfiguredAction = async (...args) => { submission = args; return { data: { status: 'pendingApproval' } } }
+  await vm.submit('followup', { projectId: 8, revision: 2, content: '本次跟进' })
+  assert.equal(submission[3], 'my')
+  assert(vm.moreActions(row).every(action => ['jobs', 'followup'].includes(action.key)))
+  vm.$destroy()
+})
+
+test('job assignment submits its separate configured button', async () => {
+  const { vm } = component(workspace)
+  vm.formMode = 'jobAssign'
+  vm.form = { projectId: 8, revision: 2, jobId: 12, jobRevision: 3, operation: 'assign', ownerUserId: 27, reason: '按职位安排负责人员' }
+  let action
+  vm.submit = async code => { action = code; return true }
+  await vm.save()
+  assert.equal(action, 'assign_job')
   vm.$destroy()
 })

@@ -10,7 +10,7 @@
         <view class="muted">{{ task.applyUserName || '' }} · {{ task.createTime }}</view>
         <view class="divider" />
         <read-only :value="task.form || task.data || task" :schema="task.fields || []" />
-        <button v-if="businessLink" class="secondary" @click="$go('detail', businessLink)">打开关联业务</button>
+        <button v-if="businessLink" class="secondary" @click="$go(businessLink.module === 'myProjects' ? 'project' : 'detail', businessLink)">打开关联业务</button>
       </view>
       <view v-if="instance" class="card">
         <view class="h3">审批进度</view>
@@ -75,6 +75,8 @@ export default {
     businessLink() {
       if (!this.task) return null
       const form = this.task.form || {}
+      if (this.task.businessType === 'deliveryProject' && positiveId(this.task.businessId)) return { module: 'myProjects', id: this.task.businessId }
+      if (form.deliveryProject && positiveId(form.projectId)) return { module: 'myProjects', id: form.projectId }
       if (positiveId(form.contractId)) return { module: 'contracts', id: form.contractId }
       if (positiveId(form.customerId)) return { module: 'customers', id: form.customerId }
       const types = { crmCustomerFollowup: 'customers', crmRisk: 'customers', recruitment: 'applications', hrPayslip: 'payslips' }

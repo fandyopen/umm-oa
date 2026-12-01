@@ -71,9 +71,17 @@ public class ModuleActionService {
                     new ActionDefinition("edit", "修改项目", "delivery.project.edit"),
                     new ActionDefinition("assign", "分配与移交", "delivery.project.assign"),
                     new ActionDefinition("accept", "确认接单", "delivery.project.accept"),
-                    new ActionDefinition("jobs", "关联与分配职位", "delivery.project.jobs"),
+                    new ActionDefinition("jobs", "关联招聘职位", "delivery.project.jobs"),
+                    new ActionDefinition("unlink_job", "解除职位关联", "delivery.project.unlink_job"),
+                    new ActionDefinition("assign_job", "分配职位负责人", "delivery.project.assign_job"),
                     new ActionDefinition("followup", "登记项目跟进", "delivery.project.followup"),
                     new ActionDefinition("status", "暂停恢复与结案", "delivery.project.status"))),
+            Map.entry(341305L, List.of(
+                    new ActionDefinition("accept", "确认接单", "delivery.project.accept"),
+                    new ActionDefinition("jobs", "关联招聘职位", "delivery.project.jobs"),
+                    new ActionDefinition("unlink_job", "解除职位关联", "delivery.project.unlink_job"),
+                    new ActionDefinition("assign_job", "分配职位负责人", "delivery.project.assign_job"),
+                    new ActionDefinition("followup", "登记项目跟进", "delivery.project.followup"))),
             Map.entry(341600L, List.of(new ActionDefinition("approve", "代审批"))),
             Map.entry(340773L, List.of(new ActionDefinition("design", "流程设计"))),
             Map.entry(341002L, List.of(EDIT, EXPORT, new ActionDefinition("salary_view", "查看薪资与发薪账户"), new ActionDefinition("salary_manage", "维护薪资与发薪账户"), new ActionDefinition("salary_submit", "提交薪资审批", "hr.salary.submit"), new ActionDefinition("approve", "薪资审批权限"))),
@@ -206,11 +214,64 @@ public class ModuleActionService {
             jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES ('contract_lifecycle_actions_v1')");
         }
         migrateGenericFollowup();
+        migratePersonalDeliveryProjects();
         migrateOpportunitySubmission();
         if(!migrationApplied("sales_supervision_rules_v1")) {
             insertAction(341112L,new ActionDefinition("rule_manage","维护监管规则"),"module:341112:rule_manage");
             jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES ('sales_supervision_rules_v1')");
         }
+    }
+
+    private void migratePersonalDeliveryProjects() {
+        String key = "delivery_personal_projects_v1";
+        if (migrationApplied(key)) return;
+        for (var action : MODULE_ACTIONS.get(341802L))
+            if (Set.of("unlink_job","assign_job").contains(action.code()))
+                insertAction(341802L, action, "delivery:project:" + action.code());
+        jdbc.update("UPDATE sys_module_action SET action_name='关联招聘职位' WHERE module_id=341802 AND action_code='jobs' AND action_name='关联与分配职位'");
+        for (String code : List.of("unlink_job","assign_job")) {
+            jdbc.update("""
+                    INSERT INTO sys_role_module_action(role_id,module_id,action_code)
+                    SELECT role_id,341802,? FROM sys_role_module_action old
+                    WHERE old.module_id=341802 AND old.action_code='jobs'
+                        AND NOT EXISTS(SELECT 1 FROM sys_role_module_action n WHERE n.role_id=old.role_id AND n.module_id=341802 AND n.action_code=?)
+                    """,code,code);
+            copyDeliveryFlow(341802L,"jobs",341802L,code);
+        }
+        // Only seed once: revoking this page or its buttons remains authoritative on later restarts.
+        jdbc.update("""
+                INSERT INTO sys_role_module(role_id,module_id)
+                SELECT DISTINCT rm.role_id,341305 FROM sys_role_module rm
+                WHERE (rm.module_id IN (341301,341303) OR (rm.module_id=341802 AND EXISTS(
+                    SELECT 1 FROM sys_role_module_action a WHERE a.role_id=rm.role_id AND a.module_id=341802 AND a.action_code IN ('accept','jobs','followup'))))
+                    AND NOT EXISTS(SELECT 1 FROM sys_role_module n WHERE n.role_id=rm.role_id AND n.module_id=341305)
+                """);
+        for (String code : List.of("accept","jobs","followup")) {
+            jdbc.update("""
+                    INSERT INTO sys_role_module_action(role_id,module_id,action_code)
+                    SELECT old.role_id,341305,? FROM sys_role_module_action old
+                    WHERE old.module_id=341802 AND old.action_code=?
+                        AND EXISTS(SELECT 1 FROM sys_role_module rm WHERE rm.role_id=old.role_id AND rm.module_id=341305)
+                        AND NOT EXISTS(SELECT 1 FROM sys_role_module_action n WHERE n.role_id=old.role_id AND n.module_id=341305 AND n.action_code=?)
+                    """,code,code,code);
+        }
+        for (String code : List.of("accept","jobs","unlink_job","assign_job","followup"))
+            copyDeliveryFlow(341802L,code,341305L,code);
+        jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES(?)",key);
+    }
+
+    private void copyDeliveryFlow(long source, String sourceCode, long target, String targetCode) {
+        jdbc.update("""
+                UPDATE sys_module_action SET flow_design_enabled=COALESCE((SELECT flow_design_enabled FROM sys_module_action WHERE module_id=? AND action_code=?),0),
+                    status=COALESCE((SELECT status FROM sys_module_action WHERE module_id=? AND action_code=?),'0')
+                WHERE module_id=? AND action_code=?
+                """,source,sourceCode,source,sourceCode,target,targetCode);
+        jdbc.update("""
+                INSERT INTO oa_module_action_flow(tenant_id,tenant_app_id,module_id,action_code,process_design_id,approval_enabled,create_by)
+                SELECT b.tenant_id,b.tenant_app_id,?,?,b.process_design_id,b.approval_enabled,b.create_by FROM oa_module_action_flow b
+                WHERE b.module_id=? AND b.action_code=? AND NOT EXISTS(
+                    SELECT 1 FROM oa_module_action_flow n WHERE n.module_id=? AND n.action_code=? AND n.tenant_app_id=b.tenant_app_id)
+                """,target,targetCode,source,sourceCode,target,targetCode);
     }
 
     private void migrateSalaryActionLabels() {
