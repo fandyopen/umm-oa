@@ -63,7 +63,7 @@ class RecruitmentMigrationTest {
         bootstrap.run(null);
         assertEquals("招聘职位配置", jdbc.queryForObject("SELECT module_name FROM sys_module WHERE module_id=341301", String.class));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_recruit_talent WHERE phone='13800001999'", Integer.class));
-        assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM sys_module WHERE parent_id=341300", Integer.class));
+        assertEquals(4, jdbc.queryForObject("SELECT COUNT(*) FROM sys_module WHERE parent_id=341300", Integer.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_recruit_job", Integer.class));
     }
 }

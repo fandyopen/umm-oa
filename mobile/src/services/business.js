@@ -294,7 +294,8 @@ export function formDefinition(key, action, row = {}, opts = {}) {
   if (action === 'add' || action === 'edit') {
     if (key === 'jobs')
       return {
-        fields: jobFields(opts).map((f) => ({ ...f, disabled: action === 'edit' && ['customerId', 'ownerUserId'].includes(f.key) })),
+        fields: action === 'add' ? [f('projectId', '所属交付项目', 'select', true, (opts.projects || []).map(p => ({ value: p.id, label: p.name }))), ...jobFields(opts).filter(f => !['customerId', 'contractId'].includes(f.key))]
+          : jobFields(opts).map((f) => ({ ...f, disabled: ['customerId', 'ownerUserId'].includes(f.key) })),
         values: { headcount: 1, collaborators: [], ...row }
       }
     if (key === 'talents')
@@ -639,6 +640,13 @@ export async function saveBusiness(key, action, row, values, opts, definition) {
   if (['receipt', 'invoice'].includes(key) && action === 'submit')
     return submitAction(key, key === 'receipt' ? 'receipt_confirm' : 'invoice_submit', { recordId: row.id, revision: row.revision })
   if (['add', 'edit'].includes(action)) {
+    if (key === 'jobs' && action === 'add') {
+      const project = (opts.projects || []).find(p => String(p.id) === String(values.projectId))
+      if (!project) throw new Error('请先选择可用的交付项目')
+      const result = await request('/project/recruitment/jobs', 'POST', { ...values, projectId: project.id, projectRevision: project.revision, customerId: project.customerId, contractId: project.contractId })
+      if (result.data && result.data.projectLinkStatus === 'pendingApproval') result.data.status = 'pendingApproval'
+      return result
+    }
     if (key === 'customers') return request('/project/merchant', action === 'edit' ? 'PUT' : 'POST', values)
     if (['jobs', 'talents', 'applications'].includes(key))
       return request('/project/recruitment/' + key + (action === 'edit' ? '/' + row.id : ''), action === 'edit' ? 'PUT' : 'POST', values)

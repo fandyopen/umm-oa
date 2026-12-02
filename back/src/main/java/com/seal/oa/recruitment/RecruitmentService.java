@@ -29,6 +29,7 @@ public class RecruitmentService {
     final ObjectMapper mapper;
     final DataScopeService scopes;
     final SystemService system;
+    final org.springframework.beans.factory.ObjectProvider<com.seal.oa.workflow.WorkflowActionService> projectActions;
     static final String JOB_SELECT = """
             SELECT j.*, m.name AS customer_name, u.nick_name AS owner_name, u.dept_id AS owner_dept_id,
                 COALESCE(s.recommendations,0) AS recommendations, COALESCE(s.interviews,0) AS interviews,
@@ -51,8 +52,9 @@ public class RecruitmentService {
             FROM oa_recruit_talent t LEFT JOIN sys_user u ON u.user_id=t.owner_user_id
             """ + TalentAvailabilityRules.SUMMARY_JOIN;
 
-    public RecruitmentService(JdbcTemplate jdbc, ObjectMapper mapper, DataScopeService scopes, SystemService system) {
-        this.jdbc=jdbc; this.mapper=mapper; this.scopes=scopes; this.system=system;
+    public RecruitmentService(JdbcTemplate jdbc, ObjectMapper mapper, DataScopeService scopes, SystemService system,
+                              org.springframework.beans.factory.ObjectProvider<com.seal.oa.workflow.WorkflowActionService> projectActions) {
+        this.jdbc=jdbc; this.mapper=mapper; this.scopes=scopes; this.system=system; this.projectActions=projectActions;
     }
 
     public JdbcTemplate jdbc(){return jdbc;}
@@ -104,14 +106,26 @@ public class RecruitmentService {
             FROM oa_recruit_event e LEFT JOIN sys_user u ON u.user_id=e.operator_id
             WHERE e.entity_type=? AND e.entity_id=? ORDER BY e.id DESC
             """,type,id);}
-    boolean visible(Map<String,Object> r){return scopes.canAccess(AuthContext.userId(),r.get("ownerDeptId"),r.get("ownerUserId"))||array(r.get("collaboratorsJson")).stream().anyMatch(v->num(v)==AuthContext.userId());}
+    boolean visible(Map<String,Object> r){return scopes.canAccess(AuthContext.userId(),r.get("ownerDeptId"),r.get("ownerUserId"))||array(r.get("collaboratorsJson")).stream().anyMatch(v->num(v)==AuthContext.userId())
+            || r.containsKey("demandStatus") && !r.containsKey("jobTitle") && (managedJob(num(r.get("id")))
+                || num(r.get("createBy"))==AuthContext.userId() && system.hasModuleAccess(AuthContext.userId(),JOB));}
+    private boolean managedJob(long id) {
+        if(!system.hasModuleAccess(AuthContext.userId(),JOB)||!system.hasModuleAccess(AuthContext.userId(),341802))return false;
+        return rows("SELECT p.manager_user_id,p.create_by,u.dept_id FROM oa_delivery_project_job pj JOIN oa_delivery_project p ON p.id=pj.project_id LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE pj.job_id=? AND p.tenant_id=1",id)
+                .stream().anyMatch(p->scopes.canAccess(AuthContext.userId(),p.get("deptId"),p.get("managerUserId"),p.get("createBy")));
+    }
+    private boolean managedCustomer(long customer, long contract) {
+        if(!system.hasModuleAccess(AuthContext.userId(),JOB)||!system.hasModuleAccess(AuthContext.userId(),341802))return false;
+        return rows("SELECT p.manager_user_id,p.create_by,u.dept_id FROM oa_delivery_project p LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.tenant_id=1 AND p.customer_id=? AND (?=0 OR p.contract_id=?) AND p.status NOT IN ('completed','cancelled')",customer,contract,contract)
+                .stream().anyMatch(p->scopes.canAccess(AuthContext.userId(),p.get("deptId"),p.get("managerUserId"),p.get("createBy")));
+    }
     Map<String,Object> accessible(Map<String,Object> r){if(!visible(r))throw new ApiException(403,"无权访问该记录");return r;}
     public Map<String,Object> member(long id){if(id==1L||system.isSuperAdminIdentity(id))throw new ApiException(400,"超级管理员是系统账号，请选择业务成员");return user(id);}
     public Map<String,Object> user(long id){return one("SELECT user_id,nick_name,dept_id FROM sys_user WHERE user_id=? AND tenant_id=1 AND status='0' AND del_flag='0'",id);}
     Map<String,Object> customer(long id){Map<String,Object> r=one("""
             SELECT m.*,u.dept_id AS owner_dept_id FROM oa_merchant m LEFT JOIN sys_user u ON u.user_id=m.owner_user_id
             WHERE m.id=? AND m.tenant_id=1 AND m.status='0'
-            """,id);if(!scopes.canAccess(AuthContext.userId(),r.get("ownerDeptId"),r.get("ownerUserId")))throw new ApiException(403,"无权访问该客户");
+            """,id);if(!scopes.canAccess(AuthContext.userId(),r.get("ownerDeptId"),r.get("ownerUserId"))&&!managedCustomer(id,0))throw new ApiException(403,"无权访问该客户");
         if(num(r.get("ownerUserId"))==0||"1".equals(text(r.get("publicPool"))))throw new ApiException(400,"请先领取或分配客户");return r;}
     public Map<String,Object> job(long id,boolean lock){
         if(lock)one("SELECT id FROM oa_recruit_job WHERE id=? AND tenant_id=1 FOR UPDATE",id);
@@ -163,11 +177,35 @@ public class RecruitmentService {
             throw new ApiException(409,"关联项目已结案或取消，不能新增招聘交付，请建立新项目或新职位");
     }
     @Transactional public Map<String,Object> createJob(Map<String,Object>b){return createJobInternal(b,"create");}
-    Map<String,Object> createJobInternal(Map<String,Object>b,String action){Map<String,Object>r=jobFields(b);long id=insert("""
+    Map<String,Object> createJobInternal(Map<String,Object>b,String action){
+        Map<String,Object> project=null;
+        if(num(b.get("projectId"))>0){
+            permission(JOB,"add");permission(341802,"jobs");
+            if(!system.hasModuleAccess(AuthContext.userId(),JOB)||!system.hasModuleAccess(AuthContext.userId(),341802))throw new ApiException(403,"请先授权项目台账和职位管理页面");
+            project=one("SELECT p.*,u.dept_id AS manager_dept_id FROM oa_delivery_project p LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.id=? AND p.tenant_id=1 FOR UPDATE",b.get("projectId"));
+            if(!scopes.canAccess(AuthContext.userId(),project.get("managerDeptId"),project.get("managerUserId"),project.get("createBy")))throw new ApiException(403,"只有项目负责人或数据范围内的 PM 可以创建项目职位");
+            if(Set.of("completed","cancelled","paused").contains(text(project.get("status"))))throw new ApiException(409,"项目已暂停或结束，不能新增 JD");
+            if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_workflow_request WHERE id=? AND status='running'",Long.class,project.get("workflowRequestId"))>0)throw new ApiException(409,"项目操作正在审批，请完成后再创建 JD");
+            if(b.containsKey("projectRevision") && num(b.get("projectRevision"))!=num(project.get("revision")))throw new ApiException(409,"项目已变更，请刷新后再创建 JD");
+            if(num(b.get("customerId"))>0 && num(b.get("customerId"))!=num(project.get("customerId")) || num(b.get("contractId"))>0 && num(b.get("contractId"))!=num(project.get("contractId")))throw new ApiException(400,"客户及合同必须与所选项目一致");
+            b=new LinkedHashMap<>(b);b.put("customerId",project.get("customerId"));b.put("contractId",project.get("contractId"));
+        }
+        Map<String,Object>r=jobFields(b);long id=insert("""
             INSERT INTO oa_recruit_job (customer_id,contract_id,owner_user_id,title,code,city,industry,experience,salary_min,salary_max,headcount,requirements,fee_terms,collaborators_json,target_date,cycle_days,min_recommendations,feedback_days,create_by)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,r.get("customerId"),r.get("contractId"),r.get("ownerUserId"),r.get("title"),"JOB-"+UUID.randomUUID().toString().substring(0,12).toUpperCase(Locale.ROOT),r.get("city"),r.get("industry"),r.get("experience"),r.get("salaryMin"),r.get("salaryMax"),r.get("headcount"),r.get("requirements"),r.get("feeTerms"),json(r.get("collaborators")),r.get("targetDate"),r.get("cycleDays"),r.get("minRecommendations"),r.get("feedbackDays"),AuthContext.userId());
-        version(id,"新建职位",AuthContext.userId());event("job",id,action,"新建职位",Map.of());syncCustomer(num(r.get("customerId")));return jobDetail(id);}
+        version(id,"新建职位",AuthContext.userId());event("job",id,action,"新建职位",Map.of());
+        Map<String,Object> linkage=Map.of();
+        if(project!=null){
+            linkage=projectActions.getObject().execute(new LinkedHashMap<>(Map.of("moduleId",341802,"actionCode","jobs",
+                    "payload",new LinkedHashMap<>(Map.of("projectId",project.get("id"),"revision",project.get("revision"),"jobId",id,
+                            "operation","link","reason","PM 新建 JD 并自动关联项目","title","项目 JD 关联："+r.get("title"))))));
+            event("job",id,"project_link","pendingApproval".equals(linkage.get("status"))?"PM 新建 JD，项目关联等待审批":"随新建 JD 自动关联交付项目",Map.of("projectId",project.get("id")));
+        }
+        syncCustomer(num(r.get("customerId")));
+        Map<String,Object> result=jobDetail(id);
+        if(project!=null){result.put("projectId",project.get("id"));result.put("projectLinkStatus",linkage.get("status"));result.put("projectLinkRequestId",linkage.get("requestId"));}
+        return result;}
     @Transactional public Map<String,Object> updateJob(long id,Map<String,Object>b){Map<String,Object>r=job(id,true);revision(r,b);unlocked("job",id);if(!Set.of("draft","rejected","withdrawn").contains(text(r.get("demandStatus"))))throw new ApiException(409,"已确认职位请通过“职位变更”修改需求");Map<String,Object>fields=jobFields(b);if(num(fields.get("customerId"))!=num(r.get("customerId")))throw new ApiException(400,"请新建职位变更客户");saveJobFields(id,fields);event("job",id,"edit","修改职位草稿",Map.of());return jobDetail(id);}
     void saveJobFields(long id,Map<String,Object>f){
         if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_job pj JOIN oa_delivery_project p ON p.id=pj.project_id WHERE pj.job_id=? AND p.contract_id<>?",Long.class,id,num(f.get("contractId")))>0)
@@ -246,10 +284,11 @@ public class RecruitmentService {
         boolean canTalents=pipeline||system.hasModuleAccess(AuthContext.userId(),TALENT);
         r.put("currentUserId",AuthContext.userId());
         r.put("users",rows("SELECT user_id AS id,nick_name AS name FROM sys_user u WHERE tenant_id=1 AND del_flag='0' AND status='0' AND "+com.seal.oa.system.MemberIdentity.condition("u")+" ORDER BY user_id"));
-        r.put("customers",canJobs?rows("SELECT m.id,m.name,m.owner_user_id,u.dept_id AS owner_dept_id FROM oa_merchant m LEFT JOIN sys_user u ON u.user_id=m.owner_user_id WHERE m.tenant_id=1 AND m.status='0' AND m.public_pool='0'").stream().filter(c->scopes.canAccess(AuthContext.userId(),c.get("ownerDeptId"),c.get("ownerUserId"))).map(c->Map.of("id",c.get("id"),"name",c.get("name"))).toList():List.of());
+        r.put("customers",canJobs?rows("SELECT m.id,m.name,m.owner_user_id,u.dept_id AS owner_dept_id FROM oa_merchant m LEFT JOIN sys_user u ON u.user_id=m.owner_user_id WHERE m.tenant_id=1 AND m.status='0' AND m.public_pool='0'").stream().filter(c->scopes.canAccess(AuthContext.userId(),c.get("ownerDeptId"),c.get("ownerUserId"))||managedCustomer(num(c.get("id")),0)).map(c->Map.of("id",c.get("id"),"name",c.get("name"))).toList():List.of());
         r.put("jobs",canJobs?jobs(Map.of()).stream().map(j->Map.of("id",j.get("id"),"name",j.get("title")+" · "+j.get("customerName"),"status",j.get("status"))).toList():List.of());
         r.put("talents",canTalents?talents(Map.of()).stream().map(t->Map.of("id",t.get("id"),"name",t.get("name"),"status",t.get("status"),"canRecommend",t.get("canRecommend"),"recruitmentLocked",t.get("recruitmentLocked"),"recruitmentAvailabilityLabel",t.get("recruitmentAvailabilityLabel"),"recommendationBlockReason",t.get("recommendationBlockReason"))).toList():List.of());
-        r.put("contracts",canJobs?rows("SELECT c.id,c.name,c.customer_id,m.owner_user_id,u.dept_id AS owner_dept_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id LEFT JOIN sys_user u ON u.user_id=m.owner_user_id WHERE c.tenant_id=1 AND c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','terminated','void')").stream().filter(c->scopes.canAccess(AuthContext.userId(),c.get("ownerDeptId"),c.get("ownerUserId"))).map(c->Map.of("id",c.get("id"),"name",c.get("name"),"customerId",c.get("customerId"))).toList():List.of());
+        r.put("contracts",canJobs?rows("SELECT c.id,c.name,c.customer_id,m.owner_user_id,u.dept_id AS owner_dept_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id LEFT JOIN sys_user u ON u.user_id=m.owner_user_id WHERE c.tenant_id=1 AND c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','terminated','void')").stream().filter(c->scopes.canAccess(AuthContext.userId(),c.get("ownerDeptId"),c.get("ownerUserId"))||managedCustomer(num(c.get("customerId")),num(c.get("id")))).map(c->Map.of("id",c.get("id"),"name",c.get("name"),"customerId",c.get("customerId"))).toList():List.of());
+        r.put("projects",system.hasModuleAccess(AuthContext.userId(),JOB)&&system.hasModuleAccess(AuthContext.userId(),341802)?rows("SELECT p.id,p.name,p.customer_id,p.contract_id,p.revision,p.manager_user_id,p.create_by,u.dept_id FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.tenant_id=1 AND p.status NOT IN ('completed','cancelled','paused') AND c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','terminated','void')").stream().filter(p->scopes.canAccess(AuthContext.userId(),p.get("deptId"),p.get("managerUserId"),p.get("createBy"))).toList():List.of());
         r.put("tags",canTalents?tags():List.of());r.put("searches",canTalents?searches():List.of());return r;
     }
     @Transactional public Map<String,Object> importRows(String type,Map<String,Object>b){List<Object>data=array(b.get("rows"));if(data.isEmpty()||data.size()>200)throw new ApiException(400,"每次导入1至200条");int i=0;for(Object row:data){i++;try{if("jobs".equals(type))jobFields(object(row));else talentFields(object(row));}catch(ApiException e){throw new ApiException(400,"第"+i+"行："+e.getMessage());}}for(Object row:data){if("jobs".equals(type))createJob(object(row));else createTalent(object(row));}return Map.of("count",i);}

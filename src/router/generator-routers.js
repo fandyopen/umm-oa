@@ -61,6 +61,7 @@ function menuRoutes(routes) {
   const paths = new Set()
   const collect = (items, parentPath = '') => {
     items.forEach(item => {
+      if (Number(item.moduleId) === 341301) item.alias = '/recruitment/jobs'
       const path = item.path && item.path.startsWith('/') ? item.path : parentPath + '/' + (item.path || '')
       paths.add(path)
       if (item.children) collect(item.children, path)
@@ -155,7 +156,8 @@ export const generator = (routerMap, parent) => {
         hidden: hidden,
         home: home
       },
-      redirect: item.redirect
+      redirect: item.redirect,
+      alias: item.alias
     }
     // 是否设置了隐藏菜单
     if (show === false) {

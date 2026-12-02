@@ -5,7 +5,6 @@ export const projectRoles = { owner: '我主负责', manager: '项目经理', co
 export function canProjectAction(row, action) {
   if (!row || !can('myProjects', action) || ['completed', 'cancelled'].includes(row.status) || row.workflowStatus === 'running') return false
   if (action === 'accept') return !!row.canAccept
-  if (['jobs', 'unlink_job', 'assign_job'].includes(action)) return !!row.canManageJobs
   return false
 }
 export function saveProjectAction(row, action, fields = {}) {

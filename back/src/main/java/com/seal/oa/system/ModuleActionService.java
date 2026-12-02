@@ -74,7 +74,6 @@ public class ModuleActionService {
                     new ActionDefinition("jobs", "关联招聘职位", "delivery.project.jobs"),
                     new ActionDefinition("unlink_job", "解除职位关联", "delivery.project.unlink_job"),
                     new ActionDefinition("assign_job", "分配职位负责人", "delivery.project.assign_job"),
-                    new ActionDefinition("followup", "登记项目跟进", "delivery.project.followup"),
                     new ActionDefinition("status", "暂停恢复与结案", "delivery.project.status"))),
             Map.entry(341305L, List.of(
                     new ActionDefinition("accept", "确认接单", "delivery.project.accept"),
@@ -215,11 +214,21 @@ public class ModuleActionService {
         migrateGenericFollowup();
         migratePersonalDeliveryProjects();
         migratePersonalProjectFollowupRemoval();
+        migrateProjectFollowupRemoval();
+        migrateProjectJobOwnership();
         migrateOpportunitySubmission();
         if(!migrationApplied("sales_supervision_rules_v1")) {
             insertAction(341112L,new ActionDefinition("rule_manage","维护监管规则"),"module:341112:rule_manage");
             jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES ('sales_supervision_rules_v1')");
         }
+    }
+
+    private void migrateProjectJobOwnership() {
+        String key="project_pm_job_management_v1";
+        if(migrationApplied(key))return;
+        jdbc.update("UPDATE sys_module SET parent_id=341800,path='jobs',module_sort=4 WHERE module_id=341301");
+        jdbc.update("UPDATE sys_module_action SET status='1',update_time=CURRENT_TIMESTAMP WHERE module_id=341305 AND action_code IN ('jobs','unlink_job','assign_job') AND status='0'");
+        jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES(?)",key);
     }
 
     private void migratePersonalDeliveryProjects() {
@@ -271,6 +280,22 @@ public class ModuleActionService {
                       AND r.status='running' AND (r.handler_key IS NULL OR TRIM(r.handler_key)='')) THEN '1' ELSE '2' END,
                     flow_design_enabled=0,update_time=CURRENT_TIMESTAMP
                 WHERE module_id=341305 AND action_code='followup'
+                """);
+        jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES(?)",key);
+    }
+
+    private void migrateProjectFollowupRemoval() {
+        String key = "delivery_project_followup_removed_v1";
+        if (migrationApplied(key)) return;
+        jdbc.update("DELETE FROM sys_role_module_action WHERE module_id=341802 AND action_code='followup'");
+        jdbc.update("DELETE FROM oa_module_action_flow WHERE module_id=341802 AND action_code='followup'");
+        // Old requests without a handler snapshot still resolve their executor from this disabled row.
+        jdbc.update("""
+                UPDATE sys_module_action SET status=CASE WHEN EXISTS(
+                    SELECT 1 FROM oa_workflow_request r WHERE r.module_id=341802 AND r.action_code='followup'
+                      AND r.status='running' AND (r.handler_key IS NULL OR TRIM(r.handler_key)='')) THEN '1' ELSE '2' END,
+                    flow_design_enabled=0,update_time=CURRENT_TIMESTAMP
+                WHERE module_id=341802 AND action_code='followup'
                 """);
         jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES(?)",key);
     }

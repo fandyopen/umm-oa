@@ -34,7 +34,7 @@ export const catalog = {
   },
   jobs: {
     title: '职位管理',
-    group: '招聘管理',
+    group: '项目管理',
     icon: '职',
     component: 'eos/recruitment/jobs/index',
     list: '/project/recruitment/jobs',

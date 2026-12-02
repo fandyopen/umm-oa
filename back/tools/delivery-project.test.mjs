@@ -3,19 +3,21 @@ import fs from 'node:fs'
 import test from 'node:test'
 import Vue from 'vue'
 import compiler from 'vue-template-compiler'
+import { jobAssignmentInfo } from '../../src/views/eos/delivery/shared.js'
 
 const read = name => compiler.parseComponent(fs.readFileSync(new URL('../../src/views/eos/delivery/components/' + name + '.vue', import.meta.url), 'utf8'))
 const workspace = read('DeliveryWorkspace')
 const people = read('DeliveryPeople')
 function component(parsed, overrides = {}) {
   const dependencies = {
-    withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), DeliveryPeople: {},
+    withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), DeliveryPeople: {}, RecruitmentForm: {},
+    jobAssignmentInfo, jobFields: () => [], recruitmentRequest: async () => ({ data: {} }),
     deliveryModules: {}, projectStatuses: [], statusInfo: value => ({ label: value }), formatTime: String,
     finished: row => ['completed', 'cancelled'].includes(row.status), eventLabels: {}, ...overrides
   }
   const options = new Function(...Object.keys(dependencies), parsed.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(...Object.values(dependencies))
   delete options.created
-  delete options.watch
+  if (!overrides.keepWatch) delete options.watch
   options.methods = { ...options.methods, showModuleAction: () => true, checkModuleAction: async () => true }
   const vm = new Vue(options)
   const messages = []
@@ -71,7 +73,11 @@ test('my projects shows recruitment tasks only and keeps project lifecycle actio
   assert.deepEqual(vm.moreActions({ status: 'pending', canAccept: true, canManageJobs: true }).map(action => action.key), ['accept'])
   assert.deepEqual(vm.visibleEvents({ events: [{ eventType: 'followup' }, { eventType: 'accept' }] }).map(event => event.eventType), ['accept'])
   vm.mode = 'projects'
-  assert(vm.moreActions({ status: 'active' }).some(action => action.key === 'followup'))
+  for (const mode of ['projects', 'overview']) {
+    vm.mode = mode
+    assert(!vm.moreActions({ status: 'active' }).some(action => action.key === 'followup'))
+    assert.deepEqual(vm.visibleEvents({ events: [{ eventType: 'followup' }, { eventType: 'accept' }] }).map(event => event.eventType), ['followup', 'accept'])
+  }
   vm.$destroy()
 })
 
@@ -186,7 +192,7 @@ test('personal project page uses its own list, detail and action module without 
   assert.deepEqual(calls.map(call => call.path), ['/my-projects', '/my-projects/8'])
   assert.equal(vm.detailTab, 'jobs')
   assert.deepEqual(checked, ['my'])
-  assert(vm.canAct('jobs', row))
+  assert(!vm.canAct('jobs', row))
   assert(!vm.canAct('edit', row))
   assert(!vm.canAct('assign', row))
   assert(!vm.canAct('status', row))
@@ -211,5 +217,119 @@ test('job assignment submits its separate configured button', async () => {
   vm.submit = async code => { action = code; return true }
   await vm.save()
   assert.equal(action, 'assign_job')
+  vm.$destroy()
+})
+
+test('PM creates a JD with fixed customer and contract and saves the project identity atomically', async () => {
+  const requests = []
+  const project = { id: 8, revision: 3, name: '客户交付项目', customerId: 4, customerName: '客户甲', contractId: 12, contractName: '招聘合同', managerUserId: 7, targetDate: '2027-01-01' }
+  const { vm, messages } = component(workspace, {
+    jobFields: () => [{ key: 'title' }, { key: 'customerId' }, { key: 'contractId' }],
+    recruitmentRequest: async (path, method, data) => {
+      requests.push({ path, method, data })
+      return path === '/options' ? { data: { customers: [], contracts: [], users: [{ id: 7, name: 'PM' }], currentUserId: 7 } } : { data: { id: 90 } }
+    }
+  })
+  vm.detail = project
+  await vm.createJob()
+  assert.equal(vm.jobEditor.projectId, 8)
+  assert.equal(vm.jobEditor.initial.customerId, 4)
+  assert.equal(vm.jobEditor.initial.contractId, 12)
+  assert(vm.jobEditor.fields.filter(f => ['customerId', 'contractId'].includes(f.key)).every(f => f.disabled))
+  const refreshes = []
+  vm.load = async () => refreshes.push('list')
+  vm.openDetail = async (id, tab) => refreshes.push({ id, tab })
+  await vm.saveProjectJob({ title: '门店运营', headcount: 3 })
+  assert.equal(requests.at(-1).path, '/jobs')
+  assert.equal(requests.at(-1).data.projectId, 8)
+  assert.equal(requests.at(-1).data.projectRevision, 3)
+  assert.deepEqual(refreshes, ['list', { id: 8, tab: 'jobs' }])
+  assert.equal(vm.jobEditor, null)
+  assert.match(messages.at(-1).message, /自动关联/)
+  vm.$destroy()
+})
+
+test('unfinished JD sends PM to job preparation before allocating staff, while demand confirmation uses the job module', async () => {
+  const { vm } = component(workspace)
+  let detail, submission
+  vm.openDetail = async (...args) => { detail = args }
+  await vm.openForm('assign', { id: 8, status: 'unassigned', readyForAssignment: false, assignmentBlockedReason: '请先确认 JD' })
+  assert.deepEqual(detail, [8, 'jobs'])
+  assert.equal(vm.formMode, '')
+  vm.detail = { id: 8 }
+  vm.load = async () => {}
+  vm.submitConfiguredAction = async (...args) => { submission = args; return { data: { status: 'pendingApproval' } } }
+  await vm.confirmDemand({ id: 90, revision: 2, title: '门店运营' })
+  assert.equal(submission[0], 'demand')
+  assert.equal(submission[1].entityId, 90)
+  assert.equal(submission[1].revision, 2)
+  assert.equal(submission[3], 'jobs')
+  vm.$destroy()
+})
+
+test('choosing a project in the standalone JD form keeps both its customer and contract', async () => {
+  const form = compiler.parseComponent(fs.readFileSync(new URL('../../src/views/eos/recruitment/components/RecruitmentForm.vue', import.meta.url), 'utf8'))
+  const { vm } = component(form, { IndustrySelect: {}, keepWatch: true })
+  vm.fields = [{ key: 'projectId', type: 'project', required: true, options: [{ id: 8, customerId: 4, contractId: 12, name: '客户交付项目' }] }, { key: 'customerId', required: true }, { key: 'contractId', required: true }]
+  vm.$set(vm.form, 'projectId', 8)
+  await Vue.nextTick()
+  assert.equal(vm.form.customerId, 4)
+  assert.equal(vm.form.contractId, 12)
+  let submitted
+  vm.$on('submit', values => { submitted = values })
+  vm.submit()
+  assert.equal(submitted.projectId, 8)
+  assert.equal(submitted.customerId, 4)
+  assert.equal(submitted.contractId, 12)
+  vm.form.projectId = undefined
+  await Vue.nextTick()
+  assert.equal(vm.form.customerId, undefined)
+  assert.equal(vm.form.contractId, undefined)
+  vm.$destroy()
+})
+
+
+test('project assignment is the prerequisite for per-job overrides, with a single link entry in detail', async () => {
+  const { vm, messages } = component(workspace)
+  const job = { id: 12, revision: 3, ownerUserId: 7, ownerName: 'PM', status: 'recruiting' }
+  vm.detail = { id: 8, revision: 2, status: 'unassigned', ownerUserId: 0 }
+  assert.equal(vm.canAssignJob(job), false)
+  assert.deepEqual(vm.jobAssignmentInfo(job, vm.detail), { label: '待分配', ownerName: '' })
+  await vm.openJobAssign(job)
+  assert.equal(vm.formMode, '')
+  assert.equal(messages.at(-1).type, 'warning')
+  assert(!vm.detailActions(vm.detail).some(action => action.key === 'jobs'))
+  vm.detail = { ...vm.detail, status: 'pending', ownerUserId: 27, ownerName: '张三' }
+  assert.equal(vm.canAssignJob(job), true)
+  assert.equal(vm.jobAssignmentInfo({ ...job, ownerName: '张三' }, vm.detail).label, '跟随项目')
+  await vm.openJobAssign(job)
+  assert.equal(vm.formMode, 'jobAssign')
+  assert.equal(vm.form.assignmentMode, 'individual')
+  assert.equal(vm.form.jobRevision, 3)
+  assert.equal(vm.canAssignJob({ ...job, status: 'closed' }), false)
+  vm.detail.status = 'paused'
+  assert.equal(vm.canAssignJob(job), false)
+  vm.$destroy()
+})
+
+test('restoring a job follows the existing assignment button and waits for confirmation', async () => {
+  const { vm } = component(workspace)
+  vm.detail = { id: 8, revision: 2, status: 'active', ownerUserId: 27, ownerName: '张三' }
+  const job = { id: 12, revision: 3, status: 'recruiting', title: '店长', customAssignment: 1, ownerName: '王五' }
+  assert.deepEqual(vm.jobAssignmentInfo(job, vm.detail), { label: '单独指定', ownerName: '王五' })
+  let dialog, submitted
+  vm.$antdconfirm = options => { dialog = options }
+  vm.submit = async (...args) => { submitted = args; return true }
+  vm.restoreJobAssignment({ ...job, customAssignment: 0 })
+  assert.equal(dialog, undefined)
+  vm.restoreJobAssignment(job)
+  assert.equal(submitted, undefined)
+  assert.match(dialog.content, /张三/)
+  await dialog.onOk()
+  assert.equal(submitted[0], 'assign_job')
+  assert.equal(submitted[1].assignmentMode, 'project')
+  assert.equal(submitted[1].operation, 'assign')
+  assert.equal(submitted[1].jobRevision, 3)
+  assert.equal(submitted[1].ownerUserId, undefined)
   vm.$destroy()
 })

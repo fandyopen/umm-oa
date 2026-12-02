@@ -872,7 +872,7 @@ export default {
         const r = await this.formSave(body)
         if (r === null || r === false) return
         this.formVisible = false
-        this.$message.success(r && r.data && r.data.status === 'pendingApproval' ? '已提交审批，请在我的发起跟踪' : '保存成功')
+        this.$message.success(r?.data?.projectLinkStatus === 'pendingApproval' ? 'JD 已创建，项目关联已提交审批，通过后生效' : r && r.data && r.data.status === 'pendingApproval' ? '已提交审批，请在我的发起跟踪' : '保存成功')
         await this.load()
         await this.loadOptions()
         if (this.detailVisible) {
@@ -912,9 +912,9 @@ export default {
       } else if (this.kind === 'jobs') {
         this.form(
           '新建职位',
-          jobFields(this.options),
-          { customerId: Number(this.query.customerId) || undefined, contractId: Number(this.$route.query.contractId) || undefined, ownerUserId: userId, headcount: 1, salaryMin: 0, salaryMax: 0, cycleDays: 30, minRecommendations: 3, feedbackDays: 3, collaborators: [] },
-          b => api('/jobs', 'post', b)
+          [field('projectId', '所属交付项目', 'project', { required: true, options: this.options.projects || [], hint: '选择项目后自动带入客户和合同，保存时自动关联项目。' }), ...jobFields(this.options).map(f => ({ ...f, disabled: ['customerId', 'contractId'].includes(f.key) }))],
+          { projectId: undefined, customerId: undefined, contractId: undefined, ownerUserId: userId, headcount: 1, salaryMin: 0, salaryMax: 0, cycleDays: 30, minRecommendations: 3, feedbackDays: 3, collaborators: [] },
+          b => api('/jobs', 'post', { ...b, projectRevision: (this.options.projects || []).find(p => p.id === b.projectId)?.revision })
         )
       } else
         this.form(

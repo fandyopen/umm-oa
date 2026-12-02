@@ -18,4 +18,9 @@ export const projectStatuses = [
 export const statusInfo = value => projectStatuses.find(item => item.value === value) || { label: value, color: undefined }
 export const formatTime = value => value ? String(value).replace('T', ' ').slice(0, 19) : '—'
 export const finished = row => ['completed', 'cancelled'].includes(row.status)
+export const jobAssignmentInfo = (job, project) => {
+  if (Number(job.customAssignment) === 1) return { label: '单独指定', ownerName: job.ownerName || '—' }
+  if (!project.ownerUserId || project.status === 'unassigned') return { label: '待分配', ownerName: '' }
+  return { label: '跟随项目', ownerName: job.ownerName || project.ownerName || '—' }
+}
 export const eventLabels = { manager_reset: '纠正默认项目部负责人', add: '建立项目', edit: '修改项目', assign: '分配 / 移交', accept: '确认接单', jobs: '关联 / 分配职位', followup: '项目跟进', status: '状态变更' }

@@ -22,7 +22,7 @@ final class DataPageRegistry {
         page("contracts", "客户与合同管理 / 合同列表", "eos/crm/contract/index", "", "oa_crm_contract",
             List.of(eq("deleted", "0")), "费用和收费节点在版本快照内；逻辑删除合同可在原始表模式中查看。",
             source("oa_crm_contract_version", "明细", "合同版本及收费条款快照"), source("oa_crm_contract_receipt", "明细", "实际到账流水"));
-        page("jobs", "招聘管理 / 职位管理", "eos/recruitment/jobs/index", "", "oa_recruit_job",
+        page("jobs", "项目管理 / 职位管理", "eos/recruitment/jobs/index", "", "oa_recruit_job",
             List.of(new Filter("status", "ne", List.of("deleted"))), "不包含已逻辑删除职位。", source("oa_recruit_version", "明细", "职位版本"));
         page("talents", "招聘管理 / 人才库", "eos/recruitment/talents/index", "", "oa_recruit_talent", List.of(),
             "人才状态、简历与推荐记录分别保存。", source("oa_recruit_resume", "明细", "简历版本"));

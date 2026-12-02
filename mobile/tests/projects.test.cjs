@@ -35,7 +35,7 @@ test('mobile project action visibility focuses on acceptance and recruitment pro
   const service = projects(['accept', 'jobs', 'followup'])
   const project = { status: 'pending', canAccept: true, canManageJobs: true }
   assert(service.canProjectAction(project, 'accept'))
-  assert(service.canProjectAction(project, 'jobs'))
+  assert(!service.canProjectAction(project, 'jobs'))
   assert(!service.canProjectAction({ ...project, canAccept: false }, 'accept'))
   assert(!service.canProjectAction({ ...project, canManageJobs: false }, 'jobs'))
   assert(!service.canProjectAction(project, 'unlink_job'))

@@ -7,7 +7,7 @@
       >
       <industry-select v-if="item.type === 'industry'" v-model="form[item.key]" :disabled="item.disabled" :placeholder="'请选择' + item.label" />
       <a-select
-        v-else-if="['select', 'multiple', 'contract'].includes(item.type)"
+        v-else-if="['select', 'multiple', 'contract', 'project'].includes(item.type)"
         v-model="form[item.key]"
         :mode="item.type === 'multiple' ? 'multiple' : 'default'"
         show-search
@@ -54,8 +54,14 @@ export default {
     return { form }
   },
   watch: {
+    'form.projectId'(value) {
+      const item = this.fields.find(f => f.key === 'projectId')
+      const project = item && (item.options || []).find(p => p.id === value)
+      this.$set(this.form, 'customerId', project ? project.customerId : undefined)
+      this.$set(this.form, 'contractId', project ? project.contractId : undefined)
+    },
     'form.customerId'(value, old) {
-      if (value !== old) this.$set(this.form, 'contractId', undefined)
+      if (value !== old && !this.form.projectId) this.$set(this.form, 'contractId', undefined)
     }
   },
   methods: {
@@ -63,6 +69,7 @@ export default {
       return String(option.componentOptions.children[0].text).toLowerCase().includes(input.toLowerCase())
     },
     optionsFor(item) {
+      if (item.type === 'project') return (item.options || []).map(p => ({ value: p.id, label: p.name }))
       return item.type === 'contract' ? item.options.filter(c => c.customerId === this.form.customerId).map(c => ({ value: c.id, label: c.name })) : item.options || []
     },
     submit() {
