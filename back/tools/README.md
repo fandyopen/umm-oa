@@ -66,6 +66,43 @@ node tools/build-mysql-sql.mjs
 - `deploy_remote.py`：完整部署
 - `deploy_remote.py <command>`：在服务器执行单条维护命令
 
-部署脚本不会自动执行。实际同步服务器前必须先确认目标、备份和发布窗口。
+### 从本地推送到腾讯云
+
+在 Windows PowerShell 的项目根目录运行。先确认 `.env.development` 的 API 代理地址为 `https://oa.ouopen.com`，再构建前端并推送：
+
+```powershell
+npm run audit:source
+npm run build
+$env:UMM_OA_SSH_HOST = "119.45.125.62"
+$env:UMM_OA_SSH_USER = "root"
+python back/tools/deploy_remote.py
+```
+
+脚本会在本机收集后端运行源码和 `dist`，通过 SSH 上传至 `/tmp`，在服务器使用 Java 17 构建后端并运行 Maven 验证，然后先备份线上 JAR、H2 数据和前端文件，再执行数据库脚本、替换文件、重启服务并检查接口。部署备份写入 `/data/backups/umm-oa/`，每次新版本也会将旧 `dist` 保留为 `dist.previous-时间戳`。
+
+首次连接会提示输入 SSH 密码。推荐先为服务器配置 SSH 密钥，避免重复输入密码：
+
+```powershell
+ssh-keygen -t ed25519 -C "umm-oa-deploy"
+Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | ssh root@119.45.125.62 "umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys"
+$env:UMM_OA_SSH_KEY = "$env:USERPROFILE\.ssh\id_ed25519"
+```
+
+密钥登录配置好后重复运行 `python back/tools/deploy_remote.py` 即可。
+
+当前工作区已知有若干后端集成测试失败。默认部署会先执行完整验证并在失败时停止发布。确认当前变更允许跳过测试时，可以临时设置：
+
+```powershell
+$env:UMM_OA_DEPLOY_SKIP_TESTS = "1"
+python back/tools/deploy_remote.py
+Remove-Item Env:UMM_OA_DEPLOY_SKIP_TESTS
+```
+
+跳过测试只构建发布 JAR，不运行后端测试。发布前仍建议先执行 `npm run audit:source`、前端测试和 `npm run build`。部署脚本不会自动执行，需由操作者在本地明确运行。
+
+### 服务器主动拉取
+
+服务器也可以通过 Git 拉取指定分支，然后在服务器构建和发布。服务器需要预先配置 GitHub SSH key、Node.js/npm 与 Java 17，并制定数据库备份和进程重启步骤。当前项目提供的是本地推送脚本，服务器拉取方式需要单独配置服务器端脚本和 GitHub 仓库权限。
+
 完整部署不会上传 `back/tools`、`back/docs`、`db/source` 或
 `db/mysql/source`，服务器只接收运行时文件和最终 SQL。
