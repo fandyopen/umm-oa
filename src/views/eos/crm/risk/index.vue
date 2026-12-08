@@ -61,6 +61,7 @@
         <div slot="reason" slot-scope="text, record">
           <div>{{ text }}</div>
           <div v-if="riskRule(record)" class="risk-rule">规则：{{ riskRule(record) }}</div>
+          <div v-if="pendingReceiptHint(record)" class="risk-payment-note">{{ pendingReceiptHint(record) }}</div>
         </div>
         <span slot="action" slot-scope="text, record">
           <a-button v-if="record.contractId" type="link" @click="openContract(record)">处理合同</a-button>
@@ -176,6 +177,16 @@ export default {
         no_payment: '有未收款且60–89天未回款为中风险，满90天为高风险。'
       }
       return rules[record.riskType] || ''
+    },
+    pendingReceiptHint(record) {
+      if (!record || !record.pendingReceiptCount) return ''
+      const status = {
+        draft: '草稿，尚未提交',
+        rejected: '审批已退回，尚未确认入账',
+        approving: '审批中，尚未确认入账',
+        approved: '审批已通过，尚未登记实际回款'
+      }[record.pendingReceiptStatus] || '尚未确认入账'
+      return `有 ${record.pendingReceiptCount} 笔回款记录处于${status}；确认入账后才会冲减待收金额。`
     },
     readRoute() {
       this.customerId = normalizeContractId(this.$route.query.customerId) || undefined
@@ -330,6 +341,12 @@ export default {
 .risk-rule {
   margin-top: 4px;
   color: #8c8c8c;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.risk-payment-note {
+  margin-top: 4px;
+  color: #ad6800;
   font-size: 12px;
   line-height: 1.5;
 }

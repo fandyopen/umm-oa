@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -239,8 +240,17 @@ class CustomerContractIntegrationTest {
         long customer = createCustomer("风险闭环客户");
         JsonNode active = activate(createDraft(customer));
         long id = active.path("id").asLong();
+        JsonNode receiptDraft = call(admin, post("/project/crm/finance/receipt"), Map.of("contractId", id, "termKey", "first", "amount", 100,
+                "businessDate", today.toString(), "createToken", UUID.randomUUID().toString()), 200).path("data");
         JsonNode risks = call(admin, get("/project/crm/risk/list").param("customerId", String.valueOf(customer)), null, 200);
         assertEquals(2, risks.path("rows").size());
+        JsonNode overdue = java.util.stream.StreamSupport.stream(risks.path("rows").spliterator(), false)
+                .filter(row -> "payment_overdue".equals(row.path("riskType").asText())).findFirst().orElseThrow();
+        assertEquals("high", overdue.path("level").asText());
+        assertEquals("draft", overdue.path("pendingReceiptStatus").asText());
+        assertEquals(1, overdue.path("pendingReceiptCount").asInt());
+        call(admin, post("/project/crm/finance/receipt/" + receiptDraft.path("id").asLong() + "/void"),
+                Map.of("revision", receiptDraft.path("revision").asInt(), "reason", "移除测试用回款草稿"), 200);
         call(admin, get("/project/crm/risk/list").param("customerId", String.valueOf(customer)), null, 200);
         assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type = 'crmRisk' AND business_id = ? AND status = 'todo'", Integer.class, customer));
         String reminderId = "crm-contract-" + id + "-fee-first";

@@ -81,6 +81,29 @@ test('my projects shows recruitment tasks only and keeps project lifecycle actio
   vm.$destroy()
 })
 
+test('project ledger exposes job linking beside edit and moves JD preparation into the linking dialog', async () => {
+  const row = { id: 8, revision: 3, name: '签约交付项目', status: 'unassigned' }
+  const { vm } = component(workspace, { deliveryRequest: async path => ({ data: path === '/projects/8' ? { ...row, customerId: 4, contractId: 12 } : [] }) })
+  const template = workspace.template.content
+  assert.match(template, /canAct\('jobs', row\).*openForm\('jobs', row\).*新增职位/)
+  assert.match(template, /新增职位<\/a><a v-if="canAct\('edit', row\)" @click="openForm\('edit', row\)">修改/)
+  assert.doesNotMatch(template, />准备 JD<\/a>/)
+  assert.match(template, /association-empty/)
+  assert.match(template, /@click="prepareJobFromAssociation"[^>]*>新建 JD 并关联/)
+  assert.match(workspace.script.content, /import RecruitmentForm from '\.\.\/\.\.\/recruitment\/components\/RecruitmentForm\.vue'/)
+  assert(!vm.moreActions(row).some(action => action.key === 'jobs'))
+
+  let prepared
+  vm.formRow = row
+  vm.formMode = 'jobs'
+  vm.createJob = async () => { prepared = vm.detail }
+  await vm.prepareJobFromAssociation()
+  assert.equal(vm.formMode, '')
+  assert.equal(prepared.id, row.id)
+  assert.equal(prepared.contractId, 12)
+  vm.$destroy()
+})
+
 test('acceptance opens the registered Ant confirmation and submits only after confirmation', async () => {
   const { vm } = component(workspace)
   let dialog, submitted
@@ -159,6 +182,10 @@ test('shared project lists show all three responsibilities inside one column', (
   assert.match(responsibilities, /销售负责人：.*row.salesName/)
   assert.match(responsibilities, /项目部负责人：.*row.managerName/)
   assert.match(responsibilities, /交付负责人：.*row.ownerName/)
+  assert(vm.projectColumns.some(column => column.key === 'associatedJobs' && column.title === '关联职位'))
+  assert.match(template, /v-for="job in row.jobs"/)
+  assert.match(template, /class="unlinked-job">未关联职位/)
+  assert.match(template, /已关联职位（无查看权限）/)
   vm.$destroy()
 })
 
@@ -197,7 +224,7 @@ test('personal project page uses its own list, detail and action module without 
   assert(!vm.canAct('assign', row))
   assert(!vm.canAct('status', row))
   assert(!vm.canAct('jobs', { ...row, canManageJobs: false }))
-  assert.deepEqual(vm.projectColumns.map(column => column.key), ['project', 'owners', 'progress', 'deadline', 'actions'])
+  assert.deepEqual(vm.projectColumns.map(column => column.key), ['project', 'owners', 'progress', 'associatedJobs', 'deadline', 'actions'])
   assert.match(vm.pageDescription, /招聘进度/)
   assert.doesNotMatch(vm.pageDescription, /登记跟进/)
   assert.equal(vm.query.bucket, undefined)

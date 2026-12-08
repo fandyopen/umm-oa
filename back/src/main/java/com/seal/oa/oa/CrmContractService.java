@@ -559,6 +559,9 @@ public class CrmContractService {
                             dueDays < 0 ? "收费逾期" : "收费即将到期", dueDays < 0 ? "high" : "medium",
                             term.get("title") + "，待收 " + term.get("outstandingAmount") + " 元，" + (dueDays < 0 ? "逾期 " + (-dueDays) + " 天" : "距到期 " + dueDays + " 天"), due);
                     reminder.put("termKey", term.get("key"));
+                    reminder.put("pendingReceiptCount", term.get("pendingReceiptCount"));
+                    reminder.put("pendingReceiptId", term.get("pendingReceiptId"));
+                    reminder.put("pendingReceiptStatus", term.get("pendingReceiptStatus"));
                     result.add(reminder);
                 }
             }
