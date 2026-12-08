@@ -169,12 +169,12 @@ public class ModuleActionService {
             );
         }
         jdbc.update("""
-                DELETE FROM sys_role_module_action rma
+                DELETE FROM sys_role_module_action
                 WHERE NOT EXISTS (
                     SELECT 1
                     FROM sys_module_action ma
-                    WHERE ma.module_id = rma.module_id
-                      AND ma.action_code = rma.action_code
+                    WHERE ma.module_id = sys_role_module_action.module_id
+                      AND ma.action_code = sys_role_module_action.action_code
                 )
                 """);
         backfillRoleActions();
