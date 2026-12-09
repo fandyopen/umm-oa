@@ -1,0 +1,92 @@
+name: Build and deploy UMM OA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: umm-oa-production
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Build frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Test and package backend
+        working-directory: back
+        run: ./mvnw -B clean verify
+
+      - name: Assemble release bundle
+        run: |
+          jar_path="$(find back/target -maxdepth 1 -type f -name 'umm-oa-back-*.jar' ! -name '*.original' -print -quit)"
+          test -n "$jar_path"
+          test -s dist/index.html
+          mkdir -p release/package/back
+          cp -a dist release/package/dist
+          cp "$jar_path" release/package/back/umm-oa-back.jar
+          tar -czf release/umm-oa-release.tgz -C release/package .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: umm-oa-release
+          path: release/umm-oa-release.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: umm-oa-release
+          path: release
+
+      - name: Configure SSH
+        env:
+          DEPLOY_KEY: ${{ secrets.UMM_OA_DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.UMM_OA_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/umm-oa-deploy
+          chmod 600 ~/.ssh/umm-oa-deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Upload and activate release
+        env:
+          DEPLOY_HOST: ${{ secrets.UMM_OA_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.UMM_OA_DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.UMM_OA_DEPLOY_PORT }}
+          RELEASE_ID: ${{ github.sha }}
+        run: |
+          test -n "$DEPLOY_HOST"
+          test -n "$DEPLOY_USER"
+          ssh_options=(-i ~/.ssh/umm-oa-deploy -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=yes)
+          scp "${ssh_options[@]}" release/umm-oa-release.tgz "${DEPLOY_USER}@${DEPLOY_HOST}:incoming-${RELEASE_ID}.tgz"
+          ssh "${ssh_options[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "sudo -n /usr/local/sbin/oa-umm-release '${RELEASE_ID}'"

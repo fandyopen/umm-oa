@@ -1,5 +1,6 @@
 target/
 data/recruit-private/
+data/*.mv.db
 data/*.trace.db
 data/*.lock.db
 data/uploads/
