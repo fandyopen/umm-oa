@@ -51,7 +51,7 @@ if ! systemctl restart "$service"; then
   exit 4
 fi
 for _ in $(seq 1 45); do
-  if curl -fsS http://127.0.0.1:8080/captchaImage >/dev/null; then
+  if curl -fsS http://127.0.0.1:18080/captchaImage >/dev/null; then
     rm -f -- "$incoming"
     echo "Deployed ${release_id}; backup: ${backup}"
     exit 0

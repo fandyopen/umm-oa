@@ -36,9 +36,9 @@ Get-ChildItem back\target\umm-oa-back-*.jar | Where-Object { $_.Name -notlike '*
 
 1. 在宝塔为 `oa.ummtec.com` 单独创建站点和 HTTPS 证书，Nginx 静态目录指向 `/www/wwwroot/oa.ummtec.com/src/dist`。该目录和站点配置只属于此新站点。
 2. 安装并确认 Java 17、MySQL 8、Nginx 可用。创建专用应用数据库和低权限数据库账号；应用账号不要使用 MySQL 管理员账号。
-3. 创建非公开数据目录、`/etc/umm-oa/back.env` 和 systemd 服务。生产环境至少设置 `SPRING_PROFILES_ACTIVE=mysql`、`DB_URL`、`DB_USERNAME`、`DB_PASSWORD`、`JWT_SECRET`、`CAPTCHA_VALIDATE=true`、`CAPTCHA_INCLUDE_CODE=false`、`UPLOAD_DIR`、`APP_RECRUIT_PRIVATE_DIR`。`DB_BOOTSTRAP_ENABLED` 保持关闭。
+3. 创建非公开数据目录、`/etc/umm-oa/back.env` 和 systemd 服务。生产环境至少设置 `SPRING_PROFILES_ACTIVE=mysql`、`SERVER_PORT=18080`、`DB_URL`、`DB_USERNAME`、`DB_PASSWORD`、`JWT_SECRET`、`CAPTCHA_VALIDATE=true`、`CAPTCHA_INCLUDE_CODE=false`、`UPLOAD_DIR`、`APP_RECRUIT_PRIVATE_DIR`。`DB_BOOTSTRAP_ENABLED` 保持关闭。
 4. 本地 H2 和附件不迁移。首次安装前确认目标 MySQL 库是新建的空库，再初始化该库。
-5. 配置 Nginx 将 `/api-qs/`、`/flow-api/` 和 `/profile/` 按项目实际接口转发到后端 `127.0.0.1:8080`。不要把上传或私有附件目录设为静态站点目录。H5 如需单独发布，按项目实际构建产物另设站点或路径。
+5. 配置 Nginx 将 `/api-qs/`、`/flow-api/` 和 `/profile/` 按项目实际接口转发到后端 `127.0.0.1:18080`。不要把上传或私有附件目录设为静态站点目录。H5 如需单独发布，按项目实际构建产物另设站点或路径。
 
 ## 后续自动发布
 
