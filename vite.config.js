@@ -70,7 +70,7 @@ const onProxyError = proxy => {
 
 export default ({ mode }) => {
   const env = loadEnv(mode, process.cwd())
-  const proxyUrl = (env.VITE_APP_PROXY_URL || 'https://oa.ouopen.com').replace(/\/+$/, '')
+  const proxyUrl = (env.VITE_APP_PROXY_URL || 'https://oa.ummtec.com').replace(/\/+$/, '')
   const isLocalProxy = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/.test(proxyUrl)
   const websocketProxyUrl = proxyUrl.replace(/^http/, 'ws')
   const rewriteLocalApiPrefix = path => {

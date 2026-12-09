@@ -57,6 +57,8 @@ public class WebConfig implements WebMvcConfigurer {
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/**")
                 .allowedOriginPatterns(
+                        "https://oa.ummtec.com",
+                        "http://oa.ummtec.com",
                         "https://oa.ouopen.com",
                         "http://oa.ouopen.com",
                         "http://localhost:*",

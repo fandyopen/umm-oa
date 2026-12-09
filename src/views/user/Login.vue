@@ -3,7 +3,7 @@
     <template v-if="isNext">
       <form v-if="isLogin" class="loginForm" novalidate @submit.prevent="handleSubmit">
         <p class="form-eyebrow">WELCOME TO UMM</p>
-        <h2 class="title">登录协同工作台</h2>
+        <h2 class="title">登录协同工作台111</h2>
         <p class="user-login-text">欢迎回来，继续推进每一份招聘托付。</p>
         <div v-if="isLoginError" class="login-error" role="alert">{{ loginErrorInfo }}</div>
 

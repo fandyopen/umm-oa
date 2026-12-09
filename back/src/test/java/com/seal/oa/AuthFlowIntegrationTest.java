@@ -39,6 +39,14 @@ class AuthFlowIntegrationTest {
     private JdbcTemplate jdbc;
 
     @Test
+    void captchaSupportsTheProductionOrigin() throws Exception {
+        mockMvc.perform(get("/captchaImage").header("Origin", "https://oa.ummtec.com"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .header().string("Access-Control-Allow-Origin", "https://oa.ummtec.com"));
+    }
+
+    @Test
     void loginAndReadRemainingCoreResources() throws Exception {
         String authorization = "Bearer " + login("13610316814");
 

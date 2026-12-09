@@ -32,6 +32,18 @@ Get-ChildItem back\target\umm-oa-back-*.jar | Where-Object { $_.Name -notlike '*
 
 本地构建只产生前后端程序。不要把 `back/data`、`.env`、数据库密码、JWT 密钥或附件目录放入发布包。
 
+## 本地发布
+
+在开发机安装 Node.js/npm 和 Python 3.8+（需带 pip）。项目不要求预先安装 Java、Paramiko 或配置 `JAVA_HOME`：首次发布时脚本会将 Paramiko 安装到当前用户缓存目录，并下载经过 SHA-256 校验的 Java 17 JDK；后续发布复用缓存。JDK 路径只传给本次构建子进程，不修改系统或用户环境变量。然后在项目根目录运行：
+
+```powershell
+npm run deploy:production
+```
+
+命令会重新构建前端和后端，提示输入 SSH 密码（也可通过当前终端的 `UMM_OA_SSH_PASSWORD` 环境变量提供），上传到 `8.138.221.191`，备份当前 `src/dist` 和后端 JAR 到 `/www/server/umm-oa-backups/`，再更新并重启 `oa-umm-back`。健康检查失败会恢复上一版应用文件。该发布只替换应用文件，不会导入或清理数据库，也不改上传附件和 Nginx 配置。
+
+服务器地址、SSH 用户和端口可分别通过 `UMM_OA_SSH_HOST`、`UMM_OA_SSH_USER`、`UMM_OA_SSH_PORT` 环境变量覆盖。密码只用于当前命令，不要写入项目文件或提交到 Git。
+
 ## 首次部署前准备
 
 1. 在宝塔为 `oa.ummtec.com` 单独创建站点和 HTTPS 证书，Nginx 静态目录指向 `/www/wwwroot/oa.ummtec.com/src/dist`。该目录和站点配置只属于此新站点。

@@ -9,6 +9,8 @@ lerna-debug.log*
 
 # Dependency libraries and their caches stay local; junk cleanup must preserve them.
 node_modules
+__pycache__/
+*.py[cod]
 dist
 dist-ssr
 *.local
