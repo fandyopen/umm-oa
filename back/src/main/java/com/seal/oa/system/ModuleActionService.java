@@ -301,11 +301,18 @@ public class ModuleActionService {
     }
 
     private void copyDeliveryFlow(long source, String sourceCode, long target, String targetCode) {
+        List<Map<String, Object>> sourceActions = jdbc.queryForList("""
+                SELECT flow_design_enabled, status
+                FROM sys_module_action WHERE module_id=? AND action_code=?
+                """, source, sourceCode);
+        int flowDesignEnabled = sourceActions.isEmpty()
+                ? 0 : ((Number) sourceActions.get(0).get("flow_design_enabled")).intValue();
+        String status = sourceActions.isEmpty()
+                ? "0" : String.valueOf(sourceActions.get(0).get("status"));
         jdbc.update("""
-                UPDATE sys_module_action SET flow_design_enabled=COALESCE((SELECT flow_design_enabled FROM sys_module_action WHERE module_id=? AND action_code=?),0),
-                    status=COALESCE((SELECT status FROM sys_module_action WHERE module_id=? AND action_code=?),'0')
+                UPDATE sys_module_action SET flow_design_enabled=?, status=?
                 WHERE module_id=? AND action_code=?
-                """,source,sourceCode,source,sourceCode,target,targetCode);
+                """, flowDesignEnabled, status, target, targetCode);
         jdbc.update("""
                 INSERT INTO oa_module_action_flow(tenant_id,tenant_app_id,module_id,action_code,process_design_id,approval_enabled,create_by)
                 SELECT b.tenant_id,b.tenant_app_id,?,?,b.process_design_id,b.approval_enabled,b.create_by FROM oa_module_action_flow b
