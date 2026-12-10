@@ -6,12 +6,15 @@ import store from './store/index.js'
 import i18n from './locales/index.js'
 import bootstrap from './plugins/global/bootstrap.js'
 import { loadApplicationRuntime } from './plugins/runtime/application.js'
+import storage from 'store'
+import { ACCESS_TOKEN } from './store/mutation-types.js'
 
 Vue.config.productionTip = false
 
 async function startApplication() {
   const isLoginPage = /\/user\/login(?:\/|$)/.test(window.location.pathname)
-  if (!isLoginPage) {
+  const hasSessionToken = Boolean(storage.get(ACCESS_TOKEN))
+  if (!isLoginPage && hasSessionToken) {
     await loadApplicationRuntime()
   }
 

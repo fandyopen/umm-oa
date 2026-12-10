@@ -3,7 +3,7 @@
     <template v-if="isNext">
       <form v-if="isLogin" class="loginForm" novalidate @submit.prevent="handleSubmit">
         <p class="form-eyebrow">WELCOME TO UMM</p>
-        <h2 class="title">登录协同工作台111</h2>
+        <h2 class="title">登录协同工作台</h2>
         <p class="user-login-text">欢迎回来，继续推进每一份招聘托付。</p>
         <div v-if="isLoginError" class="login-error" role="alert">{{ loginErrorInfo }}</div>
 
@@ -23,7 +23,7 @@
           </div>
         </div>
         <div class="form-options"><label class="remember-option"><input v-model="loginForm.rememberMe" type="checkbox" /><span>记住账号</span></label><span class="password-help">忘记密码请联系管理员</span></div>
-        <button class="confirmBtn" type="submit" :disabled="logining">{{ logining ? '正在登录…' : '进入工作台' }}<svg v-if="!logining" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5" /></svg></button>
+        <button class="confirmBtn" type="submit" :disabled="logining">{{ logining ? (preparingWorkspace ? '正在加载工作台…' : '正在登录…') : '进入工作台' }}<svg v-if="!logining" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5" /></svg></button>
         <p class="form-bottom">还没有企业账号？<button class="toggle" type="button" @click="registered">注册企业</button></p>
       </form>
 
@@ -80,6 +80,7 @@ export default {
         code: ''
       },
       logining: false,
+      preparingWorkspace: false,
       isLogin: true,
       isNext: true,
       RegForm: {
@@ -157,15 +158,20 @@ export default {
         })
     },
     async loginSuccess() {
-      await loadApplicationRuntime()
-      this.$router.push({ path: '/' })
-      setTimeout(() => {
-        this.$notification.success({
-          message: '欢迎',
-          description: `${timeFix()}，欢迎回来`
-        })
-      }, 1000)
-      this.handleCloseLoginError()
+      this.preparingWorkspace = true
+      try {
+        await loadApplicationRuntime()
+        this.$router.push({ path: '/' })
+        setTimeout(() => {
+          this.$notification.success({
+            message: '欢迎',
+            description: `${timeFix()}，欢迎回来`
+          })
+        }, 1000)
+        this.handleCloseLoginError()
+      } finally {
+        this.preparingWorkspace = false
+      }
     },
     requestFailed(err) {
       this.showError(String(err || '登录失败'))

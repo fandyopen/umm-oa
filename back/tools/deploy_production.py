@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import getpass
 import hashlib
 import json
@@ -108,9 +109,16 @@ def ensure_java_17() -> pathlib.Path:
     return home
 
 
-def build() -> pathlib.Path:
+def build(include_frontend: bool, include_backend: bool) -> pathlib.Path | None:
     npm = "npm.cmd" if os.name == "nt" else "npm"
-    subprocess.run([npm, "run", "build"], cwd=PROJECT_DIR, check=True)
+    if include_frontend:
+        subprocess.run([npm, "run", "build"], cwd=PROJECT_DIR, check=True)
+        if not (DIST_DIR / "index.html").is_file():
+            raise RuntimeError("Frontend build artifact is missing: dist/index.html")
+
+    if not include_backend:
+        return None
+
     java_home = ensure_java_17()
     build_env = os.environ.copy()
     build_env["JAVA_HOME"] = str(java_home)
@@ -118,8 +126,8 @@ def build() -> pathlib.Path:
     wrapper = str(BACK_DIR / "mvnw.cmd") if os.name == "nt" else "./mvnw"
     subprocess.run([wrapper, "-q", "-DskipTests", "package"], cwd=BACK_DIR, check=True, env=build_env)
     jars = [p for p in (BACK_DIR / "target").glob("umm-oa-back-*.jar") if not p.name.endswith(".original")]
-    if not jars or not (DIST_DIR / "index.html").is_file():
-        raise RuntimeError("Frontend or backend build artifact is missing")
+    if not jars:
+        raise RuntimeError("Backend build artifact is missing")
     return max(jars, key=lambda p: p.stat().st_mtime)
 
 
@@ -131,9 +139,25 @@ def connect() -> paramiko.SSHClient:
         "hostname": HOST, "port": PORT, "username": USER,
         "timeout": 20, "banner_timeout": 20, "auth_timeout": 20,
     }
-    key = os.environ.get("UMM_OA_SSH_KEY")
-    options["key_filename" if key else "password"] = key or os.environ.get("UMM_OA_SSH_PASSWORD") or getpass.getpass(f"SSH password for {USER}@{HOST}: ")
-    client.connect(**options)
+    ssh_dir = pathlib.Path.home() / ".ssh"
+    configured_key = os.environ.get("UMM_OA_SSH_KEY")
+    key = configured_key or next((str(path) for path in (
+        ssh_dir / "umm-oa-deploy",
+        ssh_dir / "id_ed25519",
+        ssh_dir / "id_rsa",
+    ) if path.is_file()), None)
+    if key:
+        options["key_filename"] = key
+
+    password = os.environ.get("UMM_OA_SSH_PASSWORD")
+    try:
+        if password:
+            options["password"] = password
+        client.connect(**options)
+    except paramiko.AuthenticationException:
+        if password:
+            raise
+        client.connect(**options, password=getpass.getpass(f"SSH password for {USER}@{HOST}: "))
     return client
 
 
@@ -161,14 +185,26 @@ def remote_run(client: paramiko.SSHClient, command: str, timeout: int = 300) -> 
 
 
 def main() -> None:
-    jar = build()
+    parser = argparse.ArgumentParser(description="Build and deploy UMM OA to production")
+    components = parser.add_mutually_exclusive_group()
+    components.add_argument("--frontend-only", action="store_true", help="deploy only the frontend")
+    components.add_argument("--backend-only", action="store_true", help="deploy only the backend")
+    args = parser.parse_args()
+    include_frontend = not args.backend_only
+    include_backend = not args.frontend_only
+
+    jar = build(include_frontend, include_backend)
     release = time.strftime("%Y%m%d%H%M%S")
     remote_archive = f"/tmp/umm-oa-release-{release}.tgz"
     with tempfile.TemporaryDirectory(prefix="umm-oa-release-") as temp:
         archive_path = pathlib.Path(temp) / "release.tgz"
         with tarfile.open(archive_path, "w:gz") as archive:
-            archive.add(DIST_DIR, arcname="dist")
-            archive.add(jar, arcname=f"back/{JAR_NAME}")
+            if include_frontend:
+                archive.add(DIST_DIR, arcname="dist")
+            if include_backend:
+                if jar is None:
+                    raise RuntimeError("Backend build did not produce a JAR")
+                archive.add(jar, arcname=f"back/{JAR_NAME}")
         client = connect()
         try:
             sftp = client.open_sftp()
@@ -185,49 +221,63 @@ archive={q(remote_archive)}
 stage="/tmp/umm-oa-stage-$release"
 backup="/www/server/umm-oa-backups/$release"
 service=oa-umm-back
+deploy_frontend={1 if include_frontend else 0}
+deploy_backend={1 if include_backend else 0}
 live_dist="$base/src/dist"
 live_jar="$base/back/{JAR_NAME}"
 rollback_done=0
 mkdir -p "$stage" "$backup" "$base/src" "$base/back"
 tar -xzf "$archive" -C "$stage"
-test -s "$stage/dist/index.html"
-test -s "$stage/back/{JAR_NAME}"
-if [ -d "$live_dist" ]; then cp -a "$live_dist" "$backup/dist"; fi
-if [ -f "$live_jar" ]; then cp -a "$live_jar" "$backup/{JAR_NAME}"; fi
+if [ "$deploy_frontend" = 1 ]; then test -s "$stage/dist/index.html"; fi
+if [ "$deploy_backend" = 1 ]; then test -s "$stage/back/{JAR_NAME}"; fi
+if [ "$deploy_frontend" = 1 ] && [ -d "$live_dist" ]; then cp -a "$live_dist" "$backup/dist"; fi
+if [ "$deploy_backend" = 1 ] && [ -f "$live_jar" ]; then cp -a "$live_jar" "$backup/{JAR_NAME}"; fi
 rollback() {{
   [ "$rollback_done" = 0 ] || return 0
   rollback_done=1
   echo 'Health check failed; restoring previous application files' >&2
-  systemctl stop "$service" || true
-  rm -rf -- "$live_dist"
-  if [ -d "$backup/dist" ]; then cp -a "$backup/dist" "$live_dist"; fi
-  if [ -f "$backup/{JAR_NAME}" ]; then install -m 0644 "$backup/{JAR_NAME}" "$live_jar"; chown www:www "$live_jar"; fi
-  systemctl start "$service" || true
+  if [ "$deploy_backend" = 1 ]; then systemctl stop "$service" || true; fi
+  if [ "$deploy_frontend" = 1 ]; then
+    rm -rf -- "$live_dist"
+    if [ -d "$backup/dist" ]; then cp -a "$backup/dist" "$live_dist"; fi
+  fi
+  if [ "$deploy_backend" = 1 ]; then
+    if [ -f "$backup/{JAR_NAME}" ]; then install -m 0644 "$backup/{JAR_NAME}" "$live_jar"; chown www:www "$live_jar"; fi
+    systemctl start "$service" || true
+  fi
 }}
 trap 'rc=$?; if [ "$rc" != 0 ]; then rollback; fi' EXIT
-systemctl stop "$service" || true
-rm -rf -- "$base/src/.dist-new"
-cp -a "$stage/dist" "$base/src/.dist-new"
-rm -rf -- "$live_dist"
-mv "$base/src/.dist-new" "$live_dist"
-install -m 0644 "$stage/back/{JAR_NAME}" "$live_jar"
-chown -R www:www "$live_dist"
-chown www:www "$live_jar"
-if ! systemctl start "$service"; then rollback; exit 4; fi
-healthy=0
-for _ in $(seq 1 45); do
-  if curl -fsS http://127.0.0.1:18080/captchaImage >/dev/null; then healthy=1; break; fi
-  sleep 2
-done
-if [ "$healthy" != 1 ]; then rollback; exit 5; fi
-if ! curl -fk -sS --max-time 20 https://oa.ummtec.com/api-qs/captchaImage >/dev/null; then rollback; exit 6; fi
+if [ "$deploy_backend" = 1 ]; then systemctl stop "$service" || true; fi
+if [ "$deploy_frontend" = 1 ]; then
+  rm -rf -- "$base/src/.dist-new"
+  cp -a "$stage/dist" "$base/src/.dist-new"
+  rm -rf -- "$live_dist"
+  mv "$base/src/.dist-new" "$live_dist"
+  chown -R www:www "$live_dist"
+fi
+if [ "$deploy_backend" = 1 ]; then
+  install -m 0644 "$stage/back/{JAR_NAME}" "$live_jar"
+  chown www:www "$live_jar"
+  if ! systemctl start "$service"; then rollback; exit 4; fi
+  healthy=0
+  for _ in $(seq 1 45); do
+    if curl -fsS http://127.0.0.1:18080/captchaImage >/dev/null; then healthy=1; break; fi
+    sleep 2
+  done
+  if [ "$healthy" != 1 ]; then rollback; exit 5; fi
+  if ! curl -fk -sS --max-time 20 https://oa.ummtec.com/api-qs/captchaImage >/dev/null; then rollback; exit 6; fi
+fi
+if [ "$deploy_frontend" = 1 ] && ! curl -fk -sS --max-time 20 https://oa.ummtec.com/ -o /dev/null; then rollback; exit 7; fi
 rm -f -- "$archive"
 rm -rf -- "$stage"
 trap - EXIT
 echo "Release $release is healthy. Backup: $backup"
 """
             remote_run(client, "bash -lc " + q(script), timeout=180)
-            remote_run(client, "systemctl show oa-umm-back -p ActiveState -p SubState; curl -fk -sS --max-time 20 -o /dev/null -w 'public_api_http=%{http_code}\\n' https://oa.ummtec.com/api-qs/captchaImage", timeout=45)
+            if include_backend:
+                remote_run(client, "systemctl show oa-umm-back -p ActiveState -p SubState; curl -fk -sS --max-time 20 -o /dev/null -w 'public_api_http=%{http_code}\\n' https://oa.ummtec.com/api-qs/captchaImage", timeout=45)
+            if include_frontend:
+                remote_run(client, "curl -fk -sS --max-time 20 -o /dev/null -w 'frontend_http=%{http_code}\\n' https://oa.ummtec.com/", timeout=45)
         finally:
             client.close()
 

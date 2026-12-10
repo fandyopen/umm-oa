@@ -1,4 +1,5 @@
 target/
+.env.database
 data/recruit-private/
 data/*.mv.db
 data/*.trace.db

@@ -18,6 +18,8 @@
 
 要求 JDK 17。Maven 通过项目自带的 Wrapper 获取。
 
+`start-local.bat` 会读取本机的 `back/.env.database`，默认连接开发库 `umm_oa_dev`。切换数据库时把其中的 `DB_TARGET=dev` 改为 `DB_TARGET=prod`；连接账号和密码只保存在这个 Git 忽略文件中。其他电脑首次使用时，从 `.env.database.example` 复制一份为 `.env.database` 并填写该电脑可用的数据库连接信息。
+
 ```powershell
 cd E:\www\umm-oa\back
 .\mvnw.cmd spring-boot:run

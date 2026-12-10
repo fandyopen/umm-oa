@@ -40,9 +40,18 @@ Get-ChildItem back\target\umm-oa-back-*.jar | Where-Object { $_.Name -notlike '*
 npm run deploy:production
 ```
 
-命令会重新构建前端和后端，提示输入 SSH 密码（也可通过当前终端的 `UMM_OA_SSH_PASSWORD` 环境变量提供），上传到 `8.138.221.191`，备份当前 `src/dist` 和后端 JAR 到 `/www/server/umm-oa-backups/`，再更新并重启 `oa-umm-back`。健康检查失败会恢复上一版应用文件。该发布只替换应用文件，不会导入或清理数据库，也不改上传附件和 Nginx 配置。
+命令会重新构建前端和后端，连接 `8.138.221.191`，备份当前 `src/dist` 和后端 JAR 到 `/www/server/umm-oa-backups/`，再更新并重启 `oa-umm-back`。脚本优先使用 `UMM_OA_SSH_KEY` 指定的私钥、本机 `~/.ssh/umm-oa-deploy`、SSH Agent 或默认 SSH 密钥；密钥认证失败时才提示输入密码。健康检查失败会恢复上一版应用文件。该发布只替换应用文件，不会导入或清理数据库，也不改上传附件和 Nginx 配置。
 
-服务器地址、SSH 用户和端口可分别通过 `UMM_OA_SSH_HOST`、`UMM_OA_SSH_USER`、`UMM_OA_SSH_PORT` 环境变量覆盖。密码只用于当前命令，不要写入项目文件或提交到 Git。
+需要只发布一个部分时，可以运行：
+
+```powershell
+npm run deploy:production:frontend # 只构建并发布前端，备份旧静态文件，不重启后端
+npm run deploy:production:backend  # 只构建并发布后端，备份旧 JAR，重启服务并检查接口
+```
+
+原来的 `deploy:production` 仍然是前后端一起构建和发布。`package.json` 的 `scriptDescriptions` 字段集中列出所有 npm 命令的中文用途；JSON 格式不支持在 `scripts` 字段中直接写行尾注释。
+
+服务器地址、SSH 用户和端口可分别通过 `UMM_OA_SSH_HOST`、`UMM_OA_SSH_USER`、`UMM_OA_SSH_PORT` 环境变量覆盖。新电脑需要单独生成 SSH 密钥，并将对应公钥追加到服务器部署账号的 `~/.ssh/authorized_keys`；不要把私钥提交到 Git。
 
 ## 首次部署前准备
 

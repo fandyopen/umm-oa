@@ -6,6 +6,44 @@ $wrapper = Join-Path $projectDir 'mvnw.cmd'
 $port = 8080
 
 try {
+    $databaseConfigPath = Join-Path $projectDir '.env.database'
+    if (Test-Path -LiteralPath $databaseConfigPath) {
+        $databaseSettings = @{}
+        foreach ($line in Get-Content -LiteralPath $databaseConfigPath) {
+            $trimmed = $line.Trim()
+            if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
+            if ($trimmed -notmatch '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+                throw "Invalid database config line in $databaseConfigPath. Use KEY=VALUE format."
+            }
+            $databaseSettings[$Matches[1]] = $Matches[2].Trim()
+        }
+
+        $databaseTarget = [string]$databaseSettings['DB_TARGET']
+        if ($databaseTarget -notin @('dev', 'prod')) {
+            throw "DB_TARGET in $databaseConfigPath must be 'dev' or 'prod'."
+        }
+        foreach ($requiredSetting in @('DB_HOST', 'DB_PORT', 'DB_USERNAME', 'DB_PASSWORD')) {
+            if (-not $databaseSettings.ContainsKey($requiredSetting)) {
+                throw "Missing $requiredSetting in $databaseConfigPath."
+            }
+        }
+        $databasePort = 0
+        if (-not [int]::TryParse([string]$databaseSettings['DB_PORT'], [ref]$databasePort) -or $databasePort -lt 1 -or $databasePort -gt 65535) {
+            throw "DB_PORT in $databaseConfigPath must be between 1 and 65535."
+        }
+
+        $databaseName = if ($databaseTarget -eq 'prod') { 'umm_oa_prod' } else { 'umm_oa_dev' }
+        $databaseHost = [string]$databaseSettings['DB_HOST']
+        $env:SPRING_PROFILES_ACTIVE = 'mysql'
+        $env:DB_URL = "jdbc:mysql://${databaseHost}:${databasePort}/${databaseName}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false"
+        $env:DB_USERNAME = [string]$databaseSettings['DB_USERNAME']
+        $env:DB_PASSWORD = [string]$databaseSettings['DB_PASSWORD']
+        $env:DB_BOOTSTRAP_ENABLED = 'false'
+        Write-Host "[INFO] Database target: $databaseTarget ($databaseName on ${databaseHost}:$databasePort)"
+    } else {
+        Write-Host '[WARN] back/.env.database was not found; using inherited environment or the default local H2 database.' -ForegroundColor Yellow
+    }
+
     if ($env:SERVER_PORT) {
         if (-not [int]::TryParse($env:SERVER_PORT, [ref]$port) -or $port -lt 1 -or $port -gt 65535) {
             throw 'SERVER_PORT must be a number between 1 and 65535.'
