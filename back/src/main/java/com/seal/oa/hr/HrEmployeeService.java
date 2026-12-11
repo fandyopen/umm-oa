@@ -22,29 +22,35 @@ public class HrEmployeeService {
     private final CustomerFollowupReminderService reminders;
     private final TransactionTemplate transactions;
     private final HrWorkLocations workLocations;
+    private final EmployeeNumberGenerator employeeNumbers;
 
     public HrEmployeeService(
             HrData d,
             CrmContractService contracts,
             CustomerFollowupReminderService reminders,
             PlatformTransactionManager transactionManager,
-            HrWorkLocations workLocations) {
+            HrWorkLocations workLocations,
+            EmployeeNumberGenerator employeeNumbers) {
         this.d = d;
         this.contracts = contracts;
         this.reminders = reminders;
         this.transactions = new TransactionTemplate(transactionManager);
         this.workLocations = workLocations;
+        this.employeeNumbers = employeeNumbers;
     }
 
     public void ensure(long user) {
         if (user == 1L || d.system.isSuperAdminIdentity(user)) return;
-        d.jdbc.update(
-                "INSERT INTO oa_hr_employee(user_id,employee_no,employment_status) SELECT"
-                    + " user_id,CONCAT('EMP',user_id),CASE WHEN del_flag='2' THEN 'departed' ELSE"
-                    + " 'active' END FROM sys_user WHERE user_id=? AND NOT EXISTS(SELECT 1 FROM"
-                    + " oa_hr_employee WHERE user_id=?)",
-                user,
-                user);
+        var rows = d.rows("SELECT del_flag FROM sys_user WHERE user_id=?", user);
+        if (rows.isEmpty()) return;
+        var existing = d.rows("SELECT employee_no FROM oa_hr_employee WHERE user_id=?", user);
+        if (existing.isEmpty()) {
+            d.jdbc.update("INSERT INTO oa_hr_employee(user_id,employee_no,employment_status) VALUES(?,?,?)",
+                    user, employeeNumbers.next(), "2".equals(text(rows.get(0).get("delFlag"))) ? "departed" : "active");
+        } else if (!employeeNumbers.valid(text(existing.get(0).get("employeeNo")))) {
+            d.jdbc.update("UPDATE oa_hr_employee SET employee_no=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE user_id=?",
+                    employeeNumbers.next(), user);
+        }
     }
 
     @Transactional
@@ -226,8 +232,9 @@ public class HrEmployeeService {
         d.require(EMPLOYEES, "edit");
         var old = d.employee(user);
         d.revision(old, b);
-        String no = required(b.get("employeeNo"), "员工编号", 64),
-                ding = limited(b.get("dingtalkUserId"), 128);
+        String no = text(old.get("employeeNo")), ding = limited(b.get("dingtalkUserId"), 128);
+        if (b.containsKey("employeeNo") && !text(b.get("employeeNo")).equals(no))
+            throw new ApiException(400, "员工编号由系统自动生成，不能手动修改");
         String province = text(b.getOrDefault("workProvince", old.get("workProvince"))),
                 city = text(b.getOrDefault("workCity", old.get("workCity")));
         workLocations.validate(province, city);
@@ -343,17 +350,41 @@ public class HrEmployeeService {
         d.require(EMPLOYEES, "edit");
         Set<Long> seen = new HashSet<>();
         for (var row : d.records(b.get("rows"))) {
-            long user = match(row);
+            long user = matchProfile(row);
             if (!seen.add(user)) throw new ApiException(400, "导入包含重复员工");
             var current = detail(user);
-            if (text(row.get("revision")).isEmpty()
-                    || id(row.get("revision")) != id(current.get("revision")))
-                throw new ApiException(409, "员工" + current.get("employeeNo") + "档案版本缺失或已变化，请重新导出档案后导入");
+            if (!text(row.get("revision")).isEmpty()
+                    && id(row.get("revision")) != id(current.get("revision")))
+                throw new ApiException(409, "员工" + current.get("employeeNo") + "档案版本已变化，请重新导出后导入");
             row.forEach((key, value) -> {
-                if (!text(value).isEmpty()) current.put(key, value);
+                if (!"employeeNo".equals(key) && !text(value).isEmpty()) current.put(key, value);
             });
             save(user, current);
         }
+    }
+
+    private long matchProfile(Map<String, Object> row) {
+        String phone = text(row.get("phonenumber"));
+        String name = text(row.get("employeeName"));
+        String department = text(row.get("deptName"));
+        if (phone.isEmpty() || name.isEmpty() || department.isEmpty())
+            throw new ApiException(400, "员工档案导入必须填写手机号、姓名和部门");
+        var users = d.rows("SELECT user_id,nick_name,dept_id FROM sys_user WHERE phonenumber=? AND del_flag IN ('0','2')",
+                phone);
+        if (users.isEmpty()) throw new ApiException(400, "手机号未匹配到已有成员：" + phone);
+        if (users.size() > 1) throw new ApiException(400, "手机号对应多个成员，无法唯一匹配：" + phone);
+        var user = users.get(0);
+        if (!name.equals(text(user.get("nickName"))))
+            throw new ApiException(400, "姓名与手机号对应的成员不一致：" + phone);
+        long deptId = id(user.get("deptId"));
+        var departments = d.rows("SELECT dept_id,dept_name FROM sys_dept WHERE dept_id=? AND status='0' AND del_flag='0'",
+                deptId);
+        if (departments.isEmpty() || !department.equals(text(departments.get(0).get("deptName"))))
+            throw new ApiException(400, "部门不存在、已停用或与该成员当前部门不一致：" + department);
+        long userId = id(user.get("userId"));
+        ensure(userId);
+        d.employee(userId);
+        return userId;
     }
 
     long match(Map<String, Object> r) {

@@ -71,7 +71,7 @@
                   <a-select v-else-if="field.key === 'workCity'" v-model="employee.workCity" show-search option-filter-prop="children" placeholder="请选择工作城市" :disabled="!workCities.length">
                     <a-select-option v-for="city in workCities" :key="city" :value="city">{{ city }}</a-select-option>
                   </a-select>
-                  <a-input v-else v-model="employee[field.key]" :max-length="field.max || 100"
+                  <a-input v-else v-model="employee[field.key]" :max-length="field.max || 100" :disabled="field.key === 'employeeNo'"
                 /></a-form-model-item></div></a-form-model
             ><a-alert v-if="locationsError" type="error" :message="locationsError" class="tw-mb-4"><a slot="description" @click="loadLocations">点击重新加载工作地选项</a></a-alert><a-button v-if="showModuleAction('employees', 'edit')" type="primary" :loading="saving" @click="save">保存档案</a-button></a-tab-pane
           >
@@ -183,7 +183,7 @@ export default {
     statusNames,
     eventNames,
     profileFields: [
-      { key: 'employeeNo', label: '员工编号', max: 64 },
+      { key: 'employeeNo', label: '员工编号（系统自动生成）', max: 9 },
       { key: 'dingtalkUserId', label: '钉钉人员ID', max: 128 },
       { key: 'email', label: '邮箱', max: 128 },
       { key: 'entryDate', label: '入职日期', date: true },

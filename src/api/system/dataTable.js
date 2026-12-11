@@ -11,5 +11,7 @@ export const getDataTableStructure = table => request({ url: url(table, 'structu
 export const getDataTableRows = (table, params) => request({ url: url(table, 'rows'), method: 'get', params })
 export const getDataTableHistory = (table, params) => request({ url: url(table, 'history'), method: 'get', params })
 export const getDataTableImpact = (table, data) => request({ url: url(table, 'impact'), method: 'post', data })
+export const previewDataTableClear = (table, data) => request({ url: url(table, 'clear/preview'), method: 'post', data })
+export const clearDataTable = (table, data) => request({ url: url(table, 'clear'), method: 'delete', data })
 export const saveDataTableRow = (table, data, create) => request({ url: url(table, 'rows'), method: create ? 'post' : 'put', data })
 export const deleteDataTableRow = (table, data) => request({ url: url(table, 'rows'), method: 'delete', data })

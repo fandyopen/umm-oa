@@ -474,6 +474,100 @@ public class DataTableService {
         String block = maintenanceBlock(t,row); if (!block.isEmpty()) throw new ApiException(409,block);
         return references(t,row);
     }
+    private record ClearSelection(String where, List<Object> args) {}
+    private ClearSelection clearSelection(Table t, Map<String,Object> body) {
+        String where = requiredScope(t);
+        List<Object> args = new ArrayList<>();
+        String pageKey = Objects.toString(body.get("pageKey"), "");
+        if (!pageKey.isBlank()) where += fixedFilters(t, page(pageKey,t).filters(), args);
+        String relationContext = Objects.toString(body.get("relationContext"), "");
+        if (!relationContext.isBlank()) {
+            Related relation = relatedScope(t, relationContext);
+            where += " AND d." + q(relation.column) + "=?";
+            args.add(convert(t.columns.get(relation.column), relation.value));
+            where += fixedFilters(t, relation.filters, args);
+        }
+        Object rawFilters = body.get("filters");
+        if (rawFilters instanceof List<?> filters) {
+            if (filters.size() > 8) throw new ApiException(400, "最多设置8个筛选条件");
+            for (Object raw : filters) {
+                if (!(raw instanceof Map<?,?> filter)) throw new ApiException(400, "筛选格式错误");
+                Column column = visibleColumn(t, Objects.toString(filter.get("field"), ""));
+                String col = "d." + q(column.name);
+                String op = Objects.toString(filter.get("op"), "eq");
+                if (op.equals("null") || op.equals("notnull")) {
+                    where += " AND " + col + (op.equals("null") ? " IS NULL" : " IS NOT NULL");
+                } else if (op.equals("contains")) {
+                    if (!Set.of("string", "text").contains(kind(column))) throw new ApiException(400, "包含筛选仅支持文本字段");
+                    String value = Objects.toString(filter.get("value"), "").replace("!", "!!").replace("%", "!%").replace("_", "!_");
+                    where += " AND " + col + " LIKE ? ESCAPE '!'";
+                    args.add("%" + value + "%");
+                } else {
+                    String operator = switch (op) { case "eq" -> "="; case "ne" -> "<>"; case "gt" -> ">"; case "ge" -> ">="; case "lt" -> "<"; case "le" -> "<="; default -> throw new ApiException(400, "筛选操作无效"); };
+                    where += " AND " + col + operator + "?";
+                    args.add(convert(column, filter.get("value")));
+                }
+            }
+        }
+        return new ClearSelection(where, args);
+    }
+    private List<Map<String,Object>> clearCandidates(Table t, Map<String,Object> body, boolean lock) {
+        ClearSelection selection = clearSelection(t, body);
+        List<Object> args = new ArrayList<>(selection.args());
+        return jdbc.queryForList("SELECT " + select(t) + " FROM " + q(t.name) + " d WHERE " + selection.where()
+                + " ORDER BY " + t.keys.stream().map(k -> "d." + q(k)).collect(Collectors.joining(","))
+                + " LIMIT 5001" + (lock ? " FOR UPDATE" : ""), args.toArray());
+    }
+    private Map<String,Object> clearCheck(Table t, Map<String,Object> body, boolean lock) {
+        if (!fullMaintenance() || !canDelete(t, true)) throw new ApiException(403, "整表清理仅限完整数据维护账号使用");
+        if (t.name.equals("sys_data_table_history")) throw new ApiException(409, "数据表维护审计记录不可清理");
+        requiredScope(t);
+        List<Map<String,Object>> candidates = clearCandidates(t, body, lock);
+        if (candidates.size() > 5000) throw new ApiException(409, "匹配记录超过5000条，请先增加筛选条件再清理");
+        List<Map<String,Object>> blockers = new ArrayList<>();
+        Map<String,Long> references = new TreeMap<>();
+        for (Map<String,Object> row : candidates) {
+            String block = maintenanceBlock(t, row);
+            if (!block.isBlank()) blockers.add(Map.of("key", primaryKey(t,row), "reason", block));
+            for (Map<String,Object> reference : references(t,row)) {
+                String tableName = Objects.toString(reference.get("table"), "");
+                references.merge(tableName, ((Number)reference.get("count")).longValue(), Long::sum);
+            }
+        }
+        return Map.of("total", candidates.size(), "blocked", blockers.size() + references.values().stream().mapToLong(Long::longValue).sum(),
+                "businessLocked", blockers.size(), "references", references, "examples", blockers.stream().limit(10).toList());
+    }
+    private Map<String,Object> primaryKey(Table t, Map<String,Object> row) {
+        Map<String,Object> key = new LinkedHashMap<>();
+        t.keys.forEach(field -> key.put(field, scalar(row.get(field))));
+        return key;
+    }
+    public Map<String,Object> clearPreview(String name, Map<String,Object> body) {
+        Table t = table(name);
+        return clearCheck(t, body, false);
+    }
+    @Transactional
+    public int clear(String name, Map<String,Object> body) {
+        Table t = table(name);
+        String reason = reason(body);
+        Map<String,Object> check = clearCheck(t, body, true);
+        if (((Number)check.get("blocked")).longValue() > 0L)
+            throw new ApiException(409, "存在业务锁定记录或关联数据，已取消整批清理；请先在业务页面处理关联后重试");
+        List<Map<String,Object>> candidates = clearCandidates(t, body, true);
+        if (candidates.size() > 5000) throw new ApiException(409, "匹配记录超过5000条，请先增加筛选条件再清理");
+        int deleted = 0;
+        for (Map<String,Object> row : candidates) {
+            Map<String,Object> packed = pack(t,row);
+            Map<String,Object> deleteBody = new LinkedHashMap<>();
+            deleteBody.putAll(body);
+            deleteBody.put("key", packed.get("key"));
+            deleteBody.put("version", packed.get("version"));
+            deleteBody.put("reason", reason);
+            delete(name, deleteBody);
+            deleted++;
+        }
+        return deleted;
+    }
     private List<Map<String,Object>> references(Table t, Map<String,Object> row) {
         List<Map<String,Object>> result = new ArrayList<>();
         for (var r : catalog().relations) if (r.target().equals(t.name) && row.get(r.targetColumn()) != null) {

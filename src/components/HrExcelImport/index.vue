@@ -166,13 +166,12 @@ export default {
           const value = column === '__ZERO__' ? 0 : column === '' || column === undefined ? '' : this.raw[i][Number(column)]
           try {
             const converted = f.key === 'employmentType' ? normalizeEmploymentType(value, employmentTypes) : convertCell(value, f)
-            if (converted === '' && f.required && f.key !== 'employeeNo') errors.push('第' + (this.headerRow + i + 1) + '行缺少' + f.label)
+            if (converted === '' && f.required) errors.push('第' + (this.headerRow + i + 1) + '行缺少' + f.label)
             if (converted !== '') row[f.key] = converted
           } catch (error) {
             errors.push('第' + (this.headerRow + i + 1) + '行：' + error.message)
           }
         }
-        if (this.schema.fields.some(f => f.key === 'employeeNo' && f.required) && !row.employeeNo && !row.dingtalkUserId) errors.push('第' + (this.headerRow + i + 1) + '行缺少员工编号或钉钉人员ID')
         rows.push(row)
       }
       if (!rows.length || rows.length > 5000) errors.push('每次导入1至5000行')

@@ -76,6 +76,7 @@
                   <a-input v-model="filterValue" placeholder="筛选值" :disabled="['null', 'notnull'].includes(filterOp)" style="width: 180px" @pressEnter="search" />
                   <a-button type="primary" icon="search" :disabled="!selected.readable" @click="search">查询</a-button><a-button @click="reset">重置</a-button>
                   <a-button v-if="structure.createAllowed && !activePage && !activeRelation" type="primary" icon="plus" :disabled="loading" @click="openEditor()">新增数据</a-button>
+                  <a-button v-if="structure.fullMaintenance && structure.deleteAllowed" type="danger" icon="delete" :disabled="loading || !total" @click="openClear">一键清理</a-button>
                   <a-select v-model="shownFields" mode="multiple" placeholder="显示字段" :max-tag-count="0" :max-tag-placeholder="() => '选择显示字段'" style="width: 160px">
                     <a-select-option v-for="field in visibleFields" :key="field.name" :value="field.name">{{ field.label }}</a-select-option>
                   </a-select>
@@ -197,12 +198,33 @@
       >
       <a-alert v-if="saveError" type="error" show-icon :message="saveError" style="margin-top: 16px" />
     </a-modal>
+    <a-modal title="一键清理数据" :visible="clearVisible" :width="600" :confirm-loading="clearLoading" :ok-button-props="{ props: { disabled: !clearCanConfirm } }" ok-text="确认清理" cancel-text="取消" :mask-closable="false" @ok="commitClear" @cancel="clearVisible = false">
+      <a-alert type="error" show-icon message="该操作会删除当前表中符合范围的全部记录，且无法撤销。" :description="clearScopeDescription" />
+      <a-spin :spinning="clearLoading">
+        <div v-if="clearSummary" class="dt-clear-summary">
+          <p>匹配记录：<strong>{{ clearSummary.total }}</strong> 条</p>
+          <p>关联数据：<strong>{{ referenceTotal }}</strong> 条，涉及 {{ Object.keys(clearSummary.references || {}).length }} 张表</p>
+          <p v-for="(count, table) in clearSummary.references" :key="table" class="dt-clear-reference">{{ tableLabel(table) }}（{{ table }}）：{{ count }} 条</p>
+          <p>业务锁定记录：<strong>{{ clearSummary.businessLocked }}</strong> 条</p>
+          <a-alert v-if="clearSummary.blocked" type="warning" show-icon message="检测到关联数据或业务锁定记录，整批清理会被拒绝。请先处理关联后再重试。" />
+          <a-alert v-else-if="clearSummary.total" type="warning" show-icon message="没有发现关联阻断，可以清理以上记录。每条删除都会写入修改记录。" />
+          <a-empty v-else description="当前范围没有可清理的数据" />
+        </div>
+        <a-form layout="vertical" class="dt-clear-form">
+          <a-form-item label="清理原因（必填）"><a-textarea v-model="clearReason" :rows="2" :max-length="500" placeholder="说明清理原因" /></a-form-item>
+          <a-form-item :label="'输入表名 ' + (selected && selected.name) + ' 确认操作'">
+            <a-input v-model="clearConfirmation" :placeholder="selected && selected.name" autocomplete="off" />
+          </a-form-item>
+        </a-form>
+      </a-spin>
+      <a-alert v-if="clearError" type="error" show-icon :message="clearError" />
+    </a-modal>
   </page-header-wrapper>
 </template>
 
 <script>
 import { Empty } from 'ant-design-vue'
-import { listDataTables, listDataPages, getDataTableRelated, getDataTableStructure, getDataTableRows, getDataTableHistory, getDataTableImpact, saveDataTableRow, deleteDataTableRow } from '/src/api/system/dataTable'
+import { listDataTables, listDataPages, getDataTableRelated, getDataTableStructure, getDataTableRows, getDataTableHistory, getDataTableImpact, saveDataTableRow, deleteDataTableRow, previewDataTableClear, clearDataTable } from '/src/api/system/dataTable'
 
 const diffColumns = [
   { title: '字段', dataIndex: 'label', width: 220 },
@@ -269,6 +291,12 @@ export default {
       viewerReason: '',
       viewerDiff: [],
       previewDiff: [],
+      clearVisible: false,
+      clearLoading: false,
+      clearSummary: null,
+      clearReason: '',
+      clearConfirmation: '',
+      clearError: '',
       diffColumns,
       operations: [
         { value: 'eq', label: '等于' },
@@ -344,6 +372,17 @@ export default {
     dataWidth() {
       const operationWidth = this.structure.deleteAllowed ? 290 : this.structure.editAllowed ? 230 : 180
       return Math.max(600, this.shownFields.length * 160 + operationWidth + (this.shownFields.length + 1) * 32)
+    },
+    referenceTotal() {
+      return Object.values((this.clearSummary && this.clearSummary.references) || {}).reduce((sum, count) => sum + Number(count || 0), 0)
+    },
+    clearCanConfirm() {
+      return !!(this.clearSummary && this.clearSummary.total > 0 && !this.clearSummary.blocked && this.clearReason.trim() && this.selected && this.clearConfirmation.trim() === this.selected.name)
+    },
+    clearScopeDescription() {
+      if (this.activePage) return `作用范围：${this.pageTitle(this.activePage)} 当前业务页面过滤后的 ${this.selected && this.selected.name} 数据。`
+      if (this.activeRelation) return `作用范围：当前关联定位下的 ${this.selected && this.selected.name} 数据。`
+      return `作用范围：当前企业可访问的 ${this.selected && this.selected.name} 表数据，并遵循当前筛选条件。`
     },
     pagination() {
       return { current: this.page, pageSize: this.size, total: this.total, showSizeChanger: true, pageSizeOptions: ['10', '20', '50', '100'], showTotal: n => '共 ' + n + ' 条' }
@@ -636,6 +675,38 @@ export default {
         this.$message.error(e.message || '关联检查失败')
       }
     },
+    async openClear() {
+      if (!this.selected || !this.structure.fullMaintenance || !this.structure.deleteAllowed) return
+      this.clearVisible = true
+      this.clearLoading = true
+      this.clearSummary = null
+      this.clearReason = ''
+      this.clearConfirmation = ''
+      this.clearError = ''
+      try {
+        const { data } = await previewDataTableClear(this.selected.name, { ...this.contextParams(), filters: this.appliedFilters })
+        this.clearSummary = data
+      } catch (e) {
+        this.clearError = e.message || '清理范围检查失败'
+      } finally {
+        this.clearLoading = false
+      }
+    },
+    async commitClear() {
+      if (this.clearLoading || !this.clearCanConfirm) return
+      this.clearLoading = true
+      this.clearError = ''
+      try {
+        const { data } = await clearDataTable(this.selected.name, { ...this.contextParams(), filters: this.appliedFilters, reason: this.clearReason })
+        this.$message.success(`已清理 ${data.deleted} 条数据，修改记录已保留`)
+        this.clearVisible = false
+        await this.refresh()
+      } catch (e) {
+        this.clearError = e.message || '整批清理失败，数据未清理'
+      } finally {
+        this.clearLoading = false
+      }
+    },
     async commit() {
       if (this.saving) return
       if (!this.reason.trim()) return this.$message.warning('请填写操作原因')
@@ -845,6 +916,16 @@ export default {
   overflow: auto;
   padding-right: 10px;
 }
+.dt-clear-summary {
+  margin-top: 16px;
+  padding: 12px 16px;
+  background: #f7f9fc;
+  border: 1px solid #e8edf3;
+  border-radius: 6px;
+  p { margin-bottom: 8px; }
+}
+.dt-clear-reference { padding-left: 16px; color: #c0392b; }
+.dt-clear-form { margin-top: 16px; }
 @media (max-width: 1100px) {
   .dt-layout {
     grid-template-columns: 230px minmax(0, 1fr);

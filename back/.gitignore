@@ -6,6 +6,7 @@ data/*.trace.db
 data/*.lock.db
 data/uploads/
 data/backups/
+data/database-backups/
 data/customer-cleanup-backups/
 .idea/
 *.iml

@@ -18,7 +18,7 @@
         </a-col>
         <a-col :xs="24" :md="12">
           <a-form-model-item label="客户编号">
-            <a-input v-model="form.serial" placeholder="留空自动生成" />
+            <a-input v-model="form.serial" placeholder="系统自动生成" disabled />
           </a-form-model-item>
         </a-col>
         <a-col :xs="24" :md="12">

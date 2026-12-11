@@ -68,6 +68,7 @@ public class LocalDatabaseBootstrap implements ApplicationRunner {
             "data-table-management.sql",
             "customer-cleanup.sql",
             "junk-cleanup.sql",
+            "database-backup.sql",
             "project-management.sql",
             "mobile.sql"
     );

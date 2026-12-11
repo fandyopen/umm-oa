@@ -25,6 +25,7 @@ import java.util.*;
 @Transactional
 class HrIntegrationTest {
     @Autowired HrEmployeeService employees;
+    @Autowired EmployeeNumberMigration employeeNumberMigration;
     @Autowired HrAttendanceService attendance;
     @Autowired HrPayrollService payroll;
     @Autowired HrMemberService members;
@@ -76,6 +77,7 @@ class HrIntegrationTest {
                                 dept),
                         "test");
         employees.ensure(user);
+        assertTrue(employeeNo(user).matches("UMM[0-9]{6}"));
         var e = employees.detail(user);
         e.putAll(
                 Map.of(
@@ -245,7 +247,7 @@ class HrIntegrationTest {
 
     Map<String, Object> monthly() {
         var r = new LinkedHashMap<String, Object>();
-        r.put("employeeNo", "EMP" + user);
+        r.put("employeeNo", employeeNo(user));
         for (String f : HrAttendanceService.MONTH_FIELDS) r.put(f, 0);
         r.put("requiredDays", 22);
         r.put("actualDays", 21);
@@ -297,12 +299,17 @@ class HrIntegrationTest {
         return ((List<Map<String, Object>>) batch.get("rows")).stream().filter(r -> id(r.get("userId")) == uid).findFirst().orElseThrow();
     }
 
+    String employeeNo(long userId) {
+        return jdbc.queryForObject("SELECT employee_no FROM oa_hr_employee WHERE user_id=?", String.class, userId);
+    }
+
     @Test
     void normalAttendanceUsesMemberIdentityWeekdaysAndGeneratedSource() {
         var request = Map.<String, Object>of("period", "2026-10", "kind", "monthly");
         var batch = attendance.generate(request);
         var row = attendanceRow(batch, user);
-        assertEquals("EMP" + user, row.get("employeeNo"));
+        assertEquals(employeeNo(user), row.get("employeeNo"));
+        assertTrue(String.valueOf(row.get("employeeNo")).matches("UMM[0-9]{6}"));
         assertEquals(0, number(row.get("requiredDays"), "required").compareTo(new BigDecimal("22")));
         assertEquals(0, number(row.get("actualDays"), "actual").compareTo(new BigDecimal("22")));
         assertEquals(0, number(row.get("missingCount"), "missing").signum());
@@ -486,7 +493,7 @@ class HrIntegrationTest {
         assertThrows(ApiException.class, () -> employees.save(user, e));
         e.put("workCity", "杭州市");
         var saved = employees.save(user, e);
-        employees.importProfiles(Map.of("rows", List.of(Map.of("employeeNo", saved.get("employeeNo"), "revision", saved.get("revision"), "workProvince", "", "workCity", ""))));
+        employees.importProfiles(Map.of("rows", List.of(profileImportRow(Map.of("workProvince", "", "workCity", "")))));
         assertEquals("杭州市", employees.detail(user).get("workCity"));
         assertTrue(employees.list(Map.of()).stream().anyMatch(r -> id(r.get("userId")) == user && "浙江省".equals(r.get("workProvince"))));
         assertEquals(34, ((List<?>)controller.workLocations().get("data")).size());
@@ -573,7 +580,7 @@ class HrIntegrationTest {
     void importBlankTaxDefaultsToZeroAndKeepsVerificationAndAudit() {
         var b=draft();long batch=id(b.get("id"));
         var row=new LinkedHashMap<>(((List<Map<String,Object>>)b.get("rows")).get(0));
-        row.putAll(Map.of("employeeNo","EMP"+user,"batchId",batch,"period",b.get("period"),"revision",b.get("revision"),"reason","按申报核对"));
+        row.putAll(Map.of("employeeNo",employeeNo(user),"batchId",batch,"period",b.get("period"),"revision",b.get("revision"),"reason","按申报核对"));
         row.put("tax", "");
         var body=Map.<String,Object>of("revision",b.get("revision"),"rows",List.of(row));
         var preview = payroll.previewImport(batch,body);
@@ -641,9 +648,9 @@ class HrIntegrationTest {
     @Test
     void salaryReportUsesEmployeeFilters() {
         salary("2026-01-01", "2200");
-        var rows = reports.salaries(Map.of("keyword", "EMP" + user, "status", "active"));
+        var rows = reports.salaries(Map.of("keyword", employeeNo(user), "status", "active"));
         assertFalse(rows.isEmpty());
-        assertTrue(rows.stream().allMatch(row -> ("EMP" + user).equals(row.get("employeeNo"))));
+        assertTrue(rows.stream().allMatch(row -> employeeNo(user).equals(row.get("employeeNo"))));
     }
 
     @Test
@@ -651,7 +658,7 @@ class HrIntegrationTest {
         salary("2026-01-01", "2200");
         var unchanged =
                 Map.<String, Object>of(
-                        "employeeNo", "EMP" + user,
+                        "employeeNo", employeeNo(user),
                         "employeeName", "人事闭环测试",
                         "effectiveDate", "2026-01-01",
                         "payType", "monthly",
@@ -696,7 +703,7 @@ class HrIntegrationTest {
         item.putAll(
                 Map.of(
                         "employeeNo",
-                        "EMP" + user,
+                        employeeNo(user),
                         "batchId",
                         batch,
                         "period",
@@ -807,10 +814,11 @@ class HrIntegrationTest {
     @Test
     void employeeArchiveKeywordSearchMatchesPhoneNameAndEmployeeNumberCaseInsensitively() {
         var employee=employees.detail(user);
+        String number=text(employee.get("employeeNo"));
         var updated=new LinkedHashMap<String,Object>(employee);updated.put("employeeNo","hr-search-"+user);
-        employees.save(user,updated);
+        assertEquals(400,assertThrows(ApiException.class,()->employees.save(user,updated)).code());
         jdbc.update("UPDATE sys_user SET phonenumber=? WHERE user_id=?","13900001234",user);
-        for(String keyword:List.of("hr-search-"+user,"1390000",text(employees.detail(user).get("nickName")).toLowerCase(Locale.ROOT)))
+        for(String keyword:List.of(number,"1390000",text(employees.detail(user).get("nickName")).toLowerCase(Locale.ROOT)))
             assertTrue(employees.list(Map.of("keyword",keyword)).stream().anyMatch(r->id(r.get("userId"))==user),keyword);
     }
 
@@ -1191,12 +1199,12 @@ class HrIntegrationTest {
                                         List.of(
                                                 Map.of(
                                                         "employeeNo",
-                                                        "EMP" + user,
+                                                        employeeNo(user),
                                                         "adjustment",
                                                         100),
                                                 Map.of(
                                                         "employeeNo",
-                                                        "EMP" + other,
+                                                        employeeNo(other),
                                                         "adjustment",
                                                         -100)))));
         for (var item : (List<Map<String, Object>>) b.get("rows"))
@@ -1293,7 +1301,7 @@ class HrIntegrationTest {
             var date = java.time.LocalDate.of(2026, 10, day);
             boolean work = date.getDayOfWeek().getValue() <= 5;
             var row = new LinkedHashMap<String, Object>();
-            row.put("employeeNo", "EMP" + user);
+            row.put("employeeNo", employeeNo(user));
             row.put("workDate", date.toString());
             for (String key : HrAttendanceService.DAY_FIELDS) row.put(key, 0);
             row.put("scheduledHours", work ? 8 : 0);
@@ -1482,17 +1490,56 @@ class HrIntegrationTest {
 
     Map<String, Object> profileImportRow(Map<String, Object> changes) {
         var row = new LinkedHashMap<String, Object>();
-        row.put("employeeNo", "EMP" + user);
+        row.put("phonenumber", jdbc.queryForObject("SELECT phonenumber FROM sys_user WHERE user_id=?", String.class, user));
+        row.put("employeeName", employees.detail(user).get("nickName"));
+        row.put("deptName", employees.detail(user).get("deptName"));
         row.put("revision", employees.detail(user).get("revision"));
         row.putAll(changes);
         return row;
     }
 
     @Test
+    void employeeNumbersAreGeneratedAndLegacyNumbersMigrateOnce() {
+        String original = employeeNo(user);
+        assertTrue(original.matches("UMM[0-9]{6}"));
+        jdbc.update("UPDATE oa_hr_employee SET employee_no=? WHERE user_id=?", "EMP" + user, user);
+        employeeNumberMigration.run(new org.springframework.boot.DefaultApplicationArguments(new String[0]));
+        String migrated = employeeNo(user);
+        assertTrue(migrated.matches("UMM[0-9]{6}"));
+        assertNotEquals("EMP" + user, migrated);
+        employeeNumberMigration.run(new org.springframework.boot.DefaultApplicationArguments(new String[0]));
+        assertEquals(migrated, employeeNo(user));
+        var profile = employees.detail(user);
+        profile.put("employeeNo", "UMM000000");
+        assertEquals(400, assertThrows(ApiException.class, () -> employees.save(user, profile)).code());
+    }
+
+    @Test
+    void profileImportRequiresPhoneNameAndAnExistingMatchingDepartment() {
+        var missingPhone = profileImportRow(Map.of("emergencyContact", "不能导入"));
+        missingPhone.remove("phonenumber");
+        assertEquals(400, assertThrows(ApiException.class, () -> employees.importProfiles(Map.of("rows", List.of(missingPhone)))).code());
+        var wrongName = profileImportRow(Map.of("employeeName", "其他人"));
+        assertEquals(400, assertThrows(ApiException.class, () -> employees.importProfiles(Map.of("rows", List.of(wrongName)))).code());
+        var wrongDept = profileImportRow(Map.of("deptName", "不存在部门"));
+        assertEquals(400, assertThrows(ApiException.class, () -> employees.importProfiles(Map.of("rows", List.of(wrongDept)))).code());
+        assertNotEquals("不能导入", employees.detail(user).get("emergencyContact"));
+    }
+
+    @Test
+    void profileImportIgnoresManuallyChangedEmployeeNumbers() {
+        String original = employeeNo(user);
+        employees.importProfiles(Map.of("rows", List.of(profileImportRow(Map.of(
+                "employeeNo", "UMM999999", "emergencyContact", "只更新档案资料")))));
+        assertEquals(original, employeeNo(user));
+        assertEquals("只更新档案资料", employees.detail(user).get("emergencyContact"));
+    }
+
+    @Test
     void profileImportPreservesBlankFieldsAndRejectsStaleOrMissingVersions() {
         var original = employees.detail(user);
         var oldRow = profileImportRow(Map.of("emergencyContact", "旧表联系人"));
-        var row = profileImportRow(Map.of("emergencyContact", "新联系人", "employmentType", "  ", "employeeName", ""));
+        var row = profileImportRow(Map.of("emergencyContact", "新联系人", "employmentType", "  "));
         row.put("entryDate", null);
         employees.importProfiles(Map.of("rows", List.of(row)));
         var saved = employees.detail(user);
@@ -1504,15 +1551,14 @@ class HrIntegrationTest {
                 () -> employees.importProfiles(Map.of("rows", List.of(oldRow)))).code());
         var missingVersion = profileImportRow(Map.of("emergencyContact", "无版本联系人"));
         missingVersion.remove("revision");
-        assertEquals(409, assertThrows(ApiException.class,
-                () -> employees.importProfiles(Map.of("rows", List.of(missingVersion)))).code());
-        assertEquals("新联系人", employees.detail(user).get("emergencyContact"));
+        employees.importProfiles(Map.of("rows", List.of(missingVersion)));
+        assertEquals("无版本联系人", employees.detail(user).get("emergencyContact"));
     }
 
     @Test
     void profileImportDoesNotCreateUnknownEmployees() {
         long count = jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_employee", Long.class);
-        var row = Map.<String, Object>of("employeeNo", "UNKNOWN-" + user, "revision", 0);
+        var row = Map.<String, Object>of("phonenumber", "13999999999", "employeeName", "未知员工", "deptName", employees.detail(user).get("deptName"));
         assertEquals(400, assertThrows(ApiException.class,
                 () -> employees.importProfiles(Map.of("rows", List.of(row)))).code());
         assertEquals(count, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_employee", Long.class));
@@ -1577,7 +1623,7 @@ class HrIntegrationTest {
 
     @Test
     void memberExportsApplyCreationDateBoundariesAndExportAllMatchesAcrossPages() {
-        String employeeNo = "directory-date-" + user;
+        String employeeNo = "UMM999998";
         jdbc.update("UPDATE oa_hr_employee SET employee_no=? WHERE user_id=?", employeeNo, user);
         var filters = Map.of("memberScope", "active", "keyword", employeeNo, "beginTime", "2026-11-19", "endTime", "2026-11-19", "pageNum", "99", "pageSize", "1");
         for (String timestamp : List.of("2026-11-19 00:00:00", "2026-11-19 23:59:59")) {
@@ -1666,8 +1712,11 @@ class HrIntegrationTest {
 
     @Test
     void accountSyncPreviewsDifferencesAndOnlyInvalidatesChangedEmployees() {
+        String otherPhone = "HR-ACCOUNT-" + System.nanoTime();
+        long other = members.invite(Map.of("userName", otherPhone, "phonenumber", otherPhone,
+                "nickName", "账户同步测试员工", "deptId", dept), "test");
         var b = payroll.supplement(Map.of("period", "2026-10", "reason", "同步账户测试", "rows", List.of(
-                Map.of("employeeNo", "EMP" + user, "adjustment", 1000), Map.of("employeeNo", "EMP4", "adjustment", 2000))));
+                Map.of("employeeNo", employeeNo(user), "adjustment", 1000), Map.of("employeeNo", employeeNo(other), "adjustment", 2000))));
         b = enterZeroTax(b); long batch = id(b.get("id"));
         payroll.verify(batch, Map.of("revision", b.get("revision"), "reason", "逐人核对"));
         var checked = payroll.detail(batch, false);

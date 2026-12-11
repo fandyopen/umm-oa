@@ -23,7 +23,17 @@ const options = [
   { value: 'dispatch', label: '劳务派遣' }
 ]
 const types = load('src/views/enterprise/hr/employmentTypes.js', { hr: async () => ({ data: { employmentTypes: options } }) }, ['loadEmploymentTypes', 'normalizeEmploymentType'])
-const templates = load('src/views/enterprise/hr/templates.js', { XLSX, saveAs() {}, loadEmploymentTypes: types.loadEmploymentTypes }, ['templates', 'buildWorkbook', 'convertCell', 'suggestColumn'])
+const templateCatalog = JSON.parse(read('back/src/main/resources/templates/hr/catalog.json'))
+const templateModule = load('src/views/enterprise/hr/templates.js', {
+  XLSX,
+  Vue: require('vue'),
+  saveAs() {},
+  loadEmploymentTypes: types.loadEmploymentTypes,
+  getHrTemplateCatalog: async () => ({ data: templateCatalog }),
+  downloadFixedTemplate() {}
+}, ['templateState', 'loadTemplateCatalog', 'buildWorkbook', 'convertCell', 'suggestColumn'])
+await templateModule.loadTemplateCatalog()
+const templates = { ...templateModule, templates: templateCatalog.templates }
 
 test('employment options come from the API and import accepts only its labels and codes', async () => {
   assert.deepEqual(await types.loadEmploymentTypes(), options)
@@ -69,24 +79,27 @@ test('downloaded template instructions use API labels and codes without sample e
   assert.equal(filled.length, 0)
 })
 
-test('partial archive import requires a version and an actual employee identifier while preserving blanks', () => {
+test('archive import matches by phone and requires name and department without employee number or revision', () => {
   const source = compiler.parseComponent(read('src/components/HrExcelImport/index.vue')).script.content
   const definition = parse(source, { sourceType: 'module' }).program.body.find(node => node.type === 'ExportDefaultDeclaration').declaration
   const method = definition.properties.find(node => node.key.name === 'methods').value.properties.find(node => node.key.name === 'payload')
   const payload = new Function('convertCell', 'normalizeEmploymentType', 'return ({' + source.slice(method.start, method.end) + '}).payload')(templates.convertCell, types.normalizeEmploymentType)
   const schema = templates.templates.employee
-  const vm = { schema, mapping: { employeeNo: '0', dingtalkUserId: '1', revision: '2', emergencyContact: '3', entryDate: '4' }, raw: [['EMP2', '', 3, '新联系人', '']], headerRow: 1, extra: {} }
-  assert.deepEqual(payload.call(vm, options).rows, [{ employeeNo: 'EMP2', revision: 3, emergencyContact: '新联系人' }])
+  const vm = { schema, mapping: { employeeNo: '', revision: '', phonenumber: '0', employeeName: '1', deptName: '2', emergencyContact: '3', entryDate: '4' }, raw: [['13900000000', '测试员工', '销售部', '新联系人', '']], headerRow: 1, extra: {} }
+  assert.deepEqual(payload.call(vm, options).rows, [{ phonenumber: '13900000000', employeeName: '测试员工', deptName: '销售部', emergencyContact: '新联系人' }])
   assert.deepEqual(vm.errors, [], 'partial update does not require an entry date')
-  vm.raw = [['', 'ding-2', 3, '新联系人', '']]
+  vm.mapping.employeeNo = '5'
+  vm.raw = [['13900000000', '测试员工', '销售部', '新联系人', '', 'UMM999999']]
+  assert.equal(payload.call(vm, options).rows[0].employeeNo, 'UMM999999', 'the payload can carry a changed number; the backend ignores it')
+  assert.deepEqual(vm.errors, [], 'employee number is optional and is not a profile match key')
+  vm.raw = [['', '测试员工', '销售部', '新联系人', '']]
   payload.call(vm, options)
-  assert.deepEqual(vm.errors, [], 'a bound DingTalk ID can identify the employee')
-  vm.raw = [['', '', '', '新联系人', '']]
+  assert.match(vm.errors.join('；'), /第2行缺少手机/)
+  vm.raw = [['13900000000', '', '销售部', '新联系人', '']]
   payload.call(vm, options)
-  assert.match(vm.errors.join('；'), /第2行缺少档案版本/)
-  assert.match(vm.errors.join('；'), /第2行缺少员工编号或钉钉人员ID/)
-  const book = templates.buildWorkbook([{ type: 'employeeReport', records: [{ employeeNo: 'EMP2', revision: 3 }] }], options)
-  assert.equal(XLSX.utils.sheet_to_json(book.Sheets['数据'])[0]['档案版本'], 3, 'export supplies the version required for import')
+  assert.match(vm.errors.join('；'), /第2行缺少员工姓名/)
+  const book = templates.buildWorkbook([{ type: 'employeeReport', records: [{ employeeNo: 'UMM123456', phonenumber: '13900000000', employeeName: '测试员工', deptName: '销售部' }] }], options)
+  assert.equal(XLSX.utils.sheet_to_json(book.Sheets['数据'])[0]['手机'], '13900000000', 'export includes the unique match key')
 })
 
 test('employee reports display labels while preserving unclassified historical text', () => {

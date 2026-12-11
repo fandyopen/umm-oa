@@ -5,6 +5,7 @@ import com.seal.oa.common.ApiException;
 import com.seal.oa.common.ApiResult;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.recruitment.RecruitmentService;
+import com.seal.oa.system.SystemService;
 import com.seal.oa.web.RequiresModuleAction;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,11 +25,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 
 @RestController
 public class MerchantController {
@@ -40,14 +41,20 @@ public class MerchantController {
     private final CustomerFollowupReminderService followupReminders;
     private final CrmContractService contracts;
     private final RecruitmentService recruitment;
+    private final CustomerSerialGenerator customerSerials;
+    private final SystemService systemService;
 
     public MerchantController(JdbcTemplate jdbc, CustomerAccessService customerAccess,
-                              CustomerFollowupReminderService followupReminders, CrmContractService contracts, RecruitmentService recruitment) {
+                              CustomerFollowupReminderService followupReminders, CrmContractService contracts,
+                              RecruitmentService recruitment, CustomerSerialGenerator customerSerials,
+                              SystemService systemService) {
         this.jdbc = jdbc;
         this.customerAccess = customerAccess;
         this.followupReminders = followupReminders;
         this.contracts = contracts;
         this.recruitment = recruitment;
+        this.customerSerials = customerSerials;
+        this.systemService = systemService;
     }
 
     @GetMapping("/project/merchant/list")
@@ -79,19 +86,20 @@ public class MerchantController {
         }
 
         int imported = 0;
+        int updated = 0;
         List<Map<String, Object>> errors = new ArrayList<>();
+        Set<String> seenTaxNumbers = new HashSet<>();
         for (int index = 0; index < rows.size(); index++) {
             Object raw = rows.get(index);
             Map<String, Object> row = new LinkedHashMap<>();
             if (raw instanceof Map<?, ?> values) {
                 values.forEach((key, value) -> {
-                    if (key instanceof String name) {
-                        row.put(name, value);
-                    }
+                    if (key instanceof String name) row.put(name, value);
                 });
             }
             String name = value(row.get("name"), "").trim();
             String industry = value(row.get("industry"), "").trim();
+            String taxNumber = value(row.get("taxNumber"), "").trim();
             String reason = name.isBlank() ? "公司名称不能为空"
                     : industry.isBlank() ? "行业不能为空" : "";
             if (!reason.isBlank()) {
@@ -99,17 +107,67 @@ public class MerchantController {
                 continue;
             }
             try {
-                create(row);
-                imported++;
+                if (!taxNumber.isBlank() && !seenTaxNumbers.add(taxNumber)) {
+                    throw new ApiException(409, "同一个税号在导入文件中重复出现");
+                }
+                List<Long> matches = taxNumber.isBlank() ? List.of() : jdbc.queryForList(
+                        "SELECT id FROM oa_merchant WHERE tenant_id = 1 AND tax_number = ? ORDER BY id",
+                        Long.class, taxNumber);
+                if (matches.size() > 1) {
+                    throw new ApiException(409, "系统中存在多个相同税号的客户，请先处理重复档案");
+                }
+                if (matches.size() == 1) {
+                    long id = matches.get(0);
+                    if (!systemService.hasModuleAction(AuthContext.userId(), CUSTOMER_MODULE_ID, "edit")) {
+                        throw new ApiException(403, "更新已有客户需要客户编辑权限");
+                    }
+                    updateImportedCustomer(id, row);
+                    updated++;
+                } else {
+                    create(row);
+                    imported++;
+                }
             } catch (ApiException exception) {
                 errors.add(importError(index + 2, name, exception.getMessage()));
             }
         }
         return ApiResult.ok(Map.of(
                 "imported", imported,
+                "updated", updated,
                 "skipped", errors.size(),
                 "errors", errors
         ));
+    }
+
+    private void updateImportedCustomer(long id, Map<String, Object> row) {
+        requireAccessibleMerchant(id);
+        validateDuplicate(row, id);
+        Map<String, String> columns = new LinkedHashMap<>();
+        columns.put("name", "name");
+        columns.put("type", "type");
+        columns.put("address", "address");
+        columns.put("taxpayerType", "taxpayer_type");
+        columns.put("industry", "industry");
+        columns.put("companyScale", "company_scale");
+        columns.put("region", "region");
+        columns.put("enterpriseNature", "enterprise_nature");
+        columns.put("customerSource", "customer_source");
+        columns.put("remark", "remark");
+        columns.put("attachment", "attachment");
+        StringBuilder sql = new StringBuilder("UPDATE oa_merchant SET ");
+        List<Object> args = new ArrayList<>();
+        for (Map.Entry<String, String> field : columns.entrySet()) {
+            String value = value(row.get(field.getKey()), "").trim();
+            if (value.isBlank()) continue;
+            if (!args.isEmpty()) sql.append(", ");
+            sql.append(field.getValue()).append(" = ?");
+            args.add(value);
+        }
+        if (args.isEmpty()) return;
+        sql.append(", update_time = ? WHERE id = ?");
+        args.add(Timestamp.valueOf(LocalDateTime.now()));
+        args.add(id);
+        jdbc.update(sql.toString(), args.toArray());
     }
 
     private Map<String, Object> importError(int row, String name, String reason) {
@@ -214,9 +272,7 @@ public class MerchantController {
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "add")
     public Map<String, Object> create(@RequestBody Map<String, Object> body) {
         validateDuplicate(body, 0L);
-        String serial = defaultString(body.get("serial"), "KH-" +
-                LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + "-" +
-                UUID.randomUUID().toString().substring(0, 8));
+        String serial = customerSerials.next();
         long ownerUserId = ownerId(body);
         requireOwnerAccess(ownerUserId);
         jdbc.update("""
@@ -275,7 +331,7 @@ public class MerchantController {
         long ownerUserId = body.containsKey("ownerUserId") ? ownerId(body) : number(customer.get("ownerUserId"), 0L);
         requireOwnerAccess(ownerUserId);
         jdbc.update("""
-                UPDATE oa_merchant SET serial = ?, name = ?, type = ?, address = ?, tax_number = ?,
+                UPDATE oa_merchant SET name = ?, type = ?, address = ?, tax_number = ?,
                     taxpayer_type = ?, industry = ?, company_scale = ?, region = ?,
                     enterprise_nature = ?, customer_source = ?, cooperation_status = ?,
                     owner_user_id = ?, owner_user_name = ?, public_pool = ?,
@@ -286,7 +342,6 @@ public class MerchantController {
                     contract_amount = ?, received_amount = ?, remark = ?, attachment = ?,
                     update_time = ? WHERE id = ?
                 """,
-                value(body.get("serial"), ""),
                 value(body.get("name"), ""),
                 value(body.get("type"), "客户"),
                 value(body.get("address"), ""),

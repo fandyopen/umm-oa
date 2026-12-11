@@ -335,6 +335,28 @@ class DataTableIntegrationTest {
         assertTrue(json.writeValueAsString(service.history("oa_finance_history",1,20)).contains("需保留审计的草稿历史"));
         assertEquals(1L,service.history("oa_finance_record",1,20).get("total"));
     }
+    @Test void oneClickClearDeletesOnlyFilteredRowsAndAuditsEveryRecord() throws Exception {
+        full();
+        for (int i=0;i<3;i++) jdbc.update("INSERT INTO oa_merchant_contact(merchant_id,name) VALUES(?,?)",customer,"批量清理联系人"+i);
+        var filters=List.of(Map.of("field","merchant_id","op","eq","value",customer));
+        var request=new HashMap<String,Object>(); request.put("filters",filters);
+        var preview=service.clearPreview("oa_merchant_contact",request);
+        assertEquals(3,preview.get("total")); assertEquals(0,preview.get("blocked"));
+        request.put("reason","测试一键清理");
+        assertEquals(3,service.clear("oa_merchant_contact",request));
+        assertEquals(0L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant_contact WHERE merchant_id=?",Long.class,customer));
+        assertEquals(3L,jdbc.queryForObject("SELECT COUNT(*) FROM sys_data_table_history WHERE table_name='oa_merchant_contact' AND action='删除' AND reason='测试一键清理'",Long.class));
+    }
+    @Test void oneClickClearRefusesWholeBatchWhenRecordsHaveRelatedData() {
+        full();
+        jdbc.update("INSERT INTO oa_merchant_contact(merchant_id,name) VALUES(?,'阻止客户清理的联系人')",customer);
+        var request=new HashMap<String,Object>(); request.put("filters",List.of(Map.of("field","id","op","eq","value",customer)));
+        var preview=service.clearPreview("oa_merchant",request);
+        assertEquals(1,preview.get("total")); assertTrue(((Number)preview.get("blocked")).longValue()>0);
+        request.put("reason","应整体拒绝");
+        assertEquals(409,assertThrows(ApiException.class,()->service.clear("oa_merchant",request)).code());
+        assertEquals(1L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant WHERE id=?",Long.class,customer));
+    }
     @Test void draftWithReferencesCannotBeDeletedAndItsHistoryIsNotRemoved() throws Exception {
         full(); long id=finance("receipt",customer,"draft"),refund=finance("refund",customer,"draft");
         jdbc.update("UPDATE oa_finance_record SET original_record_id=? WHERE id=?",id,refund);

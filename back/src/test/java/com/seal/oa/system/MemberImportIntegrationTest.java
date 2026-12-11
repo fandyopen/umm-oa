@@ -89,6 +89,8 @@ class MemberImportIntegrationTest {
         assertEquals("0",account.get("status")); assertEquals("1",account.get("sex"));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_user_role WHERE user_id=?",Integer.class,account.get("user_id")));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_employee WHERE user_id=?",Integer.class,account.get("user_id")));
+        String employeeNo=jdbc.queryForObject("SELECT employee_no FROM oa_hr_employee WHERE user_id=?",String.class,account.get("user_id"));
+        assertTrue(employeeNo.matches("UMM[0-9]{6}"));
     }
     @Test void revalidatesFrozenDepartmentAndExistingPhonesAtExecution() {
         var prepared=service.prepare(341001,body(row("13981100010",dept)),operator,false);

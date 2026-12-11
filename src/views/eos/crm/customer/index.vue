@@ -275,7 +275,7 @@ export default {
             return
           }
           const result = await importCustomers(rows)
-          this.$message.success(`导入 ${result.data.imported} 条，跳过 ${result.data.skipped} 条`)
+          this.$message.success(`新增 ${result.data.imported} 条，按税号更新 ${result.data.updated || 0} 条，跳过 ${result.data.skipped} 条`)
           if (result.data.errors.length) {
             this.$notification.warning({
               message: '部分客户未导入',

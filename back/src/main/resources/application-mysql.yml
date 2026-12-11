@@ -9,6 +9,7 @@ spring:
       mode: never
 
 app:
+  database-backup-dir: ${DB_BACKUP_DIR:./data/database-backups}
   database:
     bootstrap-enabled: false
 

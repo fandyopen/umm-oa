@@ -16,6 +16,7 @@ const hrSchema = fs.readFileSync(path.join(projectDir, 'src/main/resources/hr-sc
 const hrMenu = fs.readFileSync(path.join(projectDir, 'src/main/resources/hr-menu.sql'), 'utf8')
 const customerCleanup = fs.readFileSync(path.join(projectDir, 'src/main/resources/customer-cleanup.sql'), 'utf8')
 const junkCleanup = fs.readFileSync(path.join(projectDir, 'src/main/resources/junk-cleanup.sql'), 'utf8')
+const databaseBackup = fs.readFileSync(path.join(projectDir, 'src/main/resources/database-backup.sql'), 'utf8')
 const projectManagement = fs.readFileSync(path.join(projectDir, 'src/main/resources/project-management.sql'), 'utf8')
   .replace('ALTER TABLE oa_delivery_project ALTER COLUMN manager_user_id DROP NOT NULL;', 'ALTER TABLE oa_delivery_project MODIFY COLUMN manager_user_id BIGINT NULL;')
 const commissionSchema = fs.readFileSync(path.join(projectDir, 'src/main/resources/commission.sql'), 'utf8')
@@ -147,6 +148,8 @@ ${customerCleanup}
 
 ${junkCleanup}
 
+${databaseBackup}
+
 ${projectManagement}
 
 ${mysqlContractLifecycle}
@@ -175,6 +178,7 @@ fs.writeFileSync(path.join(outputDir, 'upgrade-approval-inbox.sql'), '-- Approva
 fs.writeFileSync(path.join(outputDir, 'contract-lifecycle-upgrade.sql'), '-- Contract retirement upgrade; preserves existing business data.\n' + mysqlContractLifecycle)
 fs.writeFileSync(path.join(outputDir, 'customer-cleanup-upgrade.sql'), '-- Customer cleanup menu and audit table; does not delete business data.\n' + customerCleanup)
 fs.writeFileSync(path.join(outputDir, 'junk-cleanup-upgrade.sql'), '-- Special functions split and junk cleanup; bounded file candidates only, never removes database data.\n' + junkCleanup)
+fs.writeFileSync(path.join(outputDir, 'database-backup-upgrade.sql'), '-- Add the protected database backup and restore page under Special Functions.\n' + databaseBackup)
 fs.writeFileSync(path.join(outputDir, 'umm_oa.sql'), output)
 fs.writeFileSync(path.join(outputDir, 'recruitment-upgrade.sql'), '-- Existing MySQL 8 databases: recruitment upgrade; preserves business data.\n' + recruitmentSchema + '\n' + recruitmentMenu)
 fs.writeFileSync(path.join(outputDir, 'customer-finance-upgrade.sql'), '-- Existing MySQL 8 databases: customer finance upgrade; preserves business data.\n' + customerFinanceSchema + '\n' + customerFinanceMenu)

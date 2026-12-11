@@ -86,38 +86,54 @@ class CrmIntegrationTest {
 
     @Test
     @Transactional
-    void customerImportReportsBadRowsAndExportReturnsFilteredAuthorizedRows() throws Exception {
+    void customerImportUpsertsByTaxNumberAndIgnoresImportedSerial() throws Exception {
         String admin = login("13610316814");
+        mockMvc.perform(post("/project/merchant")
+                        .header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"ownerUserId":4,"name":"CRM Existing Customer","serial":"MANUAL-CREATE-001","taxNumber":"TAX-CRM-001","industry":"Education"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+        long existingId = jdbc.queryForObject("SELECT id FROM oa_merchant WHERE tax_number='TAX-CRM-001'", Long.class);
+        String originalSerial = jdbc.queryForObject("SELECT serial FROM oa_merchant WHERE id=?", String.class, existingId);
+        assertTrue(originalSerial.matches("UMM-CUSTOMER-[0-9]{6}"));
+
         mockMvc.perform(post("/project/merchant/import")
                         .header("Authorization", admin)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
                                   "rows": [
-                                    {"ownerUserId":4,"name":"CRM 批量导入客户","serial":"CRM-IMPORT-001","industry":"教育","companyScale":"51-100人"},
-                                    {"ownerUserId":4,"name":"CRM 批量导入客户","serial":"CRM-IMPORT-002","industry":"金融"},
-                                    {"ownerUserId":4,"name":"CRM 缺少行业客户","serial":"CRM-IMPORT-003","industry":""}
+                                    {"ownerUserId":4,"name":"CRM Updated Customer","serial":"MANUAL-UPDATE-001","taxNumber":"TAX-CRM-001","industry":"Finance","region":"Shenzhen"},
+                                    {"ownerUserId":4,"name":"CRM Imported Customer","serial":"MANUAL-IMPORT-001","taxNumber":"TAX-CRM-002","industry":"Technology"},
+                                    {"ownerUserId":4,"name":"CRM Missing Industry","taxNumber":"TAX-CRM-003","industry":""}
                                   ]
                                 }
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.imported").value(1))
-                .andExpect(jsonPath("$.data.skipped").value(2))
-                .andExpect(jsonPath("$.data.errors[0].row").value(3))
-                .andExpect(jsonPath("$.data.errors[0].reason").value("客户名称或税号已存在，请勿重复建档"))
-                .andExpect(jsonPath("$.data.errors[1].row").value(4))
-                .andExpect(jsonPath("$.data.errors[1].reason").value("行业不能为空"));
+                .andExpect(jsonPath("$.data.updated").value(1))
+                .andExpect(jsonPath("$.data.skipped").value(1))
+                .andExpect(jsonPath("$.data.errors[0].row").value(4));
+
+        assertEquals(originalSerial, jdbc.queryForObject("SELECT serial FROM oa_merchant WHERE id=?", String.class, existingId));
+        assertEquals("CRM Updated Customer", jdbc.queryForObject("SELECT name FROM oa_merchant WHERE id=?", String.class, existingId));
+        assertEquals("Finance", jdbc.queryForObject("SELECT industry FROM oa_merchant WHERE id=?", String.class, existingId));
+        String newSerial = jdbc.queryForObject("SELECT serial FROM oa_merchant WHERE tax_number='TAX-CRM-002'", String.class);
+        assertTrue(newSerial.matches("UMM-CUSTOMER-[0-9]{6}"));
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant WHERE serial LIKE 'UMM-CUSTOMER-%'", Integer.class));
 
         mockMvc.perform(get("/project/merchant/export")
-                        .param("name", "CRM 批量导入客户")
+                        .param("name", "CRM Updated Customer")
                         .param("publicPool", "0")
                         .header("Authorization", admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.length()").value(1))
-                .andExpect(jsonPath("$.data[0].industry").value("教育"))
-                .andExpect(jsonPath("$.data[0].companyScale").value("51-100人"));
+                .andExpect(jsonPath("$.data[0].industry").value("Finance"));
 
         createSelfOnlyEmployee();
         grantRoleModule(admin, 2L, 340352L);

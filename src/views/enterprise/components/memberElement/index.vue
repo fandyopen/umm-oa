@@ -150,7 +150,7 @@
           <div class="manual-tip">
             <li class="tip-item">请下载<span class="Download_tem" @click="downloadTem">通讯录模板</span>，按格式修改后导入</li>
             <li class="tip-item">部门可填ID或完整名称；名称错误、停用或重名时整批不导入，重名请填写部门ID。</li>
-            <li class="tip-item">每次最多200名成员，先校验预览再确认；任一行错误整批不导入，沿用邀请成员审批流程。</li>
+            <li class="tip-item">员工编号由系统自动生成，格式为 UMM 加 6 位数字。每次最多200名成员，先校验预览再确认；任一行错误整批不导入，沿用邀请成员审批流程。</li>
           </div>
           <div class="upload-wrapper">
             <a-upload :before-upload="readMemberImport" :show-upload-list="false" accept=".xlsx,.xls">

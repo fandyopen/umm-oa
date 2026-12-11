@@ -32,6 +32,7 @@ app:
     validate: ${CAPTCHA_VALIDATE:false}
     ttl-seconds: 120
   upload-dir: ${UPLOAD_DIR:./data/uploads}
+  database-backup-dir: ${DB_BACKUP_DIR:./data/database-backups}
 
 logging:
   level:

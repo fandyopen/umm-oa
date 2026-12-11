@@ -1,0 +1,261 @@
+package com.seal.oa.system;
+
+import com.seal.oa.auth.AuthContext;
+import com.seal.oa.common.ApiException;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.sql.Connection;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
+
+import javax.sql.DataSource;
+import com.zaxxer.hikari.HikariDataSource;
+
+@Service
+public class DatabaseBackupService {
+    private static final Pattern BACKUP_NAME = Pattern.compile("umm-oa-db-backup-[0-9]{8}-[0-9]{4}(?:-[0-9]{2})?\\.sql\\.gz");
+    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm", Locale.ROOT);
+    private static final Pattern MYSQL_URL = Pattern.compile("^jdbc:mysql://([^/:?]+)(?::([0-9]+))?/([^?;]+).*$", Pattern.CASE_INSENSITIVE);
+
+    private final DataSource dataSource;
+    private final SystemService system;
+    private final CustomerCleanupGate gate;
+    private final Path backupDirectory;
+    private final String jdbcUrl;
+    private final String username;
+    private final String password;
+
+    public DatabaseBackupService(DataSource dataSource, SystemService system, CustomerCleanupGate gate,
+            @Value("${spring.datasource.url}") String jdbcUrl,
+            @Value("${spring.datasource.username:}") String username,
+            @Value("${spring.datasource.password:}") String password,
+            @Value("${app.database-backup-dir:./data/database-backups}") String backupDirectory) {
+        this.dataSource = dataSource;
+        this.system = system;
+        this.gate = gate;
+        this.jdbcUrl = jdbcUrl;
+        this.username = username;
+        this.password = password;
+        this.backupDirectory = Path.of(backupDirectory).toAbsolutePath().normalize();
+    }
+
+    private SystemService.UserAccount admin() {
+        if (AuthContext.get() == null) throw new ApiException(401, "请先登录");
+        var user = system.requireCurrentUser();
+        if (!system.isSuperAdminIdentity(user.userId())) throw new ApiException(403, "数据库备份与恢复仅限固定超级管理员使用");
+        return user;
+    }
+
+    public synchronized Map<String,Object> list() {
+        admin();
+        ensureDirectory();
+        List<Map<String,Object>> backups = new ArrayList<>();
+        try (var paths = Files.list(backupDirectory)) {
+            paths.filter(Files::isRegularFile)
+                    .filter(path -> !Files.isSymbolicLink(path))
+                    .filter(path -> BACKUP_NAME.matcher(path.getFileName().toString()).matches())
+                    .sorted(Comparator.comparing((Path path) -> path.getFileName().toString()).reversed())
+                    .forEach(path -> {
+                        try {
+                            Map<String,Object> item = new LinkedHashMap<>();
+                            item.put("name", path.getFileName().toString());
+                            item.put("size", Files.size(path));
+                            item.put("modifiedAt", Files.getLastModifiedTime(path).toInstant().toString());
+                            backups.add(item);
+                        } catch (IOException ignored) { }
+                    });
+        } catch (IOException exception) {
+            throw new ApiException(500, "读取数据库备份目录失败");
+        }
+        return Map.of("databaseType", databaseType(), "backupDirectory", backupDirectory.toString(), "backups", backups);
+    }
+
+    public synchronized Map<String,Object> create() {
+        var user = admin();
+        String name = gate.exclusive(this::createBackupFile);
+        Path file = resolveBackup(name);
+        Map<String,Object> result = new LinkedHashMap<>();
+        result.put("name", name);
+        result.put("size", size(file));
+        result.put("databaseType", databaseType());
+        result.put("createdBy", user.nickname() == null ? user.username() : user.nickname());
+        return result;
+    }
+
+    public synchronized Map<String,Object> restore(String backupName, String confirmation) {
+        admin();
+        Path backup = resolveBackup(backupName);
+        if (!Objects.equals(backupName, confirmation)) throw new ApiException(400, "请输入所选备份的完整名称以确认恢复");
+        if (!Files.isRegularFile(backup) || Files.isSymbolicLink(backup)) throw new ApiException(404, "所选数据库备份不存在");
+
+        String safetyBackup = gate.exclusive(() -> restoreUnderGate(backup));
+        Map<String,Object> result = new LinkedHashMap<>();
+        result.put("restored", backupName);
+        result.put("safetyBackup", safetyBackup);
+        result.put("databaseType", databaseType());
+        return result;
+    }
+
+    private String restoreUnderGate(Path backup) {
+        // Always retain the current database as a recovery point before replacing it.
+        String safetyBackup = createBackupFile();
+        Path sql = null;
+        try {
+            ensureDirectory();
+            sql = Files.createTempFile(backupDirectory, ".umm-oa-restore-", ".sql");
+            try (var input = new GZIPInputStream(new BufferedInputStream(Files.newInputStream(backup)));
+                 var output = new BufferedOutputStream(Files.newOutputStream(sql, StandardOpenOption.TRUNCATE_EXISTING))) {
+                input.transferTo(output);
+            }
+            if (isH2()) restoreH2(sql);
+            else if (isMySql()) restoreMySql(sql);
+            else throw new ApiException(501, "当前数据库类型暂不支持在线恢复");
+            return safetyBackup;
+        } catch (ApiException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new ApiException(500, "数据库恢复失败。恢复前保护备份已生成：" + safetyBackup + "；" + safeMessage(exception));
+        } finally {
+            if (sql != null) try { Files.deleteIfExists(sql); } catch (IOException ignored) { }
+        }
+    }
+
+    private String createBackupFile() {
+        ensureDirectory();
+        String name = nextBackupName();
+        Path raw = null;
+        Path compressed = resolveBackup(name);
+        try {
+            raw = Files.createTempFile(backupDirectory, ".umm-oa-backup-", ".sql");
+            if (isH2()) dumpH2(raw);
+            else if (isMySql()) dumpMySql(raw);
+            else throw new ApiException(501, "当前数据库类型暂不支持在线备份");
+            try (var input = new BufferedInputStream(Files.newInputStream(raw));
+                 var output = new GZIPOutputStream(new BufferedOutputStream(Files.newOutputStream(compressed, StandardOpenOption.CREATE_NEW)))) {
+                input.transferTo(output);
+            }
+            return name;
+        } catch (ApiException exception) {
+            deleteQuietly(compressed);
+            throw exception;
+        } catch (Exception exception) {
+            deleteQuietly(compressed);
+            throw new ApiException(500, "数据库备份失败：" + safeMessage(exception));
+        } finally {
+            deleteQuietly(raw);
+        }
+    }
+
+    private String nextBackupName() {
+        String base = "umm-oa-db-backup-" + ZonedDateTime.now(ZoneId.of("Asia/Shanghai")).format(STAMP);
+        for (int suffix = 0; suffix < 100; suffix++) {
+            String name = base + (suffix == 0 ? "" : String.format(Locale.ROOT, "-%02d", suffix)) + ".sql.gz";
+            if (!Files.exists(backupDirectory.resolve(name))) return name;
+        }
+        throw new ApiException(409, "本分钟内备份次数过多，请稍后再试");
+    }
+
+    private void dumpH2(Path output) throws Exception {
+        try (Connection connection = dataSource.getConnection(); var statement = connection.createStatement()) {
+            statement.execute("SCRIPT DROP TO '" + sqlPath(output) + "'");
+        }
+    }
+
+    private void restoreH2(Path input) throws Exception {
+        try (Connection connection = dataSource.getConnection(); var statement = connection.createStatement()) {
+            statement.execute("RUNSCRIPT FROM '" + sqlPath(input) + "'");
+        }
+    }
+
+    private void dumpMySql(Path output) throws Exception {
+        Matcher matcher = MYSQL_URL.matcher(jdbcUrl);
+        if (!matcher.matches()) throw new ApiException(400, "无法解析当前 MySQL 数据库连接地址");
+        List<String> command = new ArrayList<>(List.of("mysqldump", "--single-transaction", "--routines", "--events", "--triggers", "--add-drop-table", "--hex-blob", "--default-character-set=utf8mb4",
+                "--host=" + matcher.group(1), "--user=" + username, "--databases", matcher.group(3)));
+        if (matcher.group(2) != null) command.add("--port=" + matcher.group(2));
+        runCommand(command, output, null);
+    }
+
+    private void restoreMySql(Path input) throws Exception {
+        Matcher matcher = MYSQL_URL.matcher(jdbcUrl);
+        if (!matcher.matches()) throw new ApiException(400, "无法解析当前 MySQL 数据库连接地址");
+        List<String> command = new ArrayList<>(List.of("mysql", "--default-character-set=utf8mb4", "--host=" + matcher.group(1), "--user=" + username));
+        if (matcher.group(2) != null) command.add("--port=" + matcher.group(2));
+        runCommand(command, null, input);
+        // Drop pooled connections whose sessions may reference replaced tables.
+        if (dataSource instanceof HikariDataSource hikari && hikari.getHikariPoolMXBean() != null) {
+            hikari.getHikariPoolMXBean().softEvictConnections();
+        }
+    }
+
+    private void runCommand(List<String> command, Path output, Path input) throws Exception {
+        Path errors = Files.createTempFile(backupDirectory, ".umm-oa-db-command-", ".err");
+        try {
+            ProcessBuilder builder = new ProcessBuilder(command).redirectError(errors.toFile());
+            if (output != null) builder.redirectOutput(output.toFile());
+            if (input != null) builder.redirectInput(input.toFile());
+            builder.environment().put("MYSQL_PWD", password);
+            Process process = builder.start();
+            if (!process.waitFor(10, TimeUnit.MINUTES)) {
+                process.destroyForcibly();
+                throw new IOException("数据库工具执行超时");
+            }
+            if (process.exitValue() != 0) throw new IOException(readError(errors));
+        } finally {
+            deleteQuietly(errors);
+        }
+    }
+
+    private String readError(Path path) {
+        try {
+            String text = Files.readString(path);
+            return text.length() > 1500 ? text.substring(0, 1500) : text;
+        } catch (IOException ignored) { return "数据库命令执行失败"; }
+    }
+
+    private String databaseType() {
+        if (isH2()) return "H2";
+        if (isMySql()) return "MySQL";
+        return "未知";
+    }
+    private boolean isH2() { return jdbcUrl.toLowerCase(Locale.ROOT).startsWith("jdbc:h2:"); }
+    private boolean isMySql() { return jdbcUrl.toLowerCase(Locale.ROOT).startsWith("jdbc:mysql:"); }
+    private String sqlPath(Path path) { return path.toAbsolutePath().toString().replace("\\", "/").replace("'", "''"); }
+    private long size(Path path) { try { return Files.size(path); } catch (IOException ignored) { return 0L; } }
+    private String safeMessage(Exception exception) {
+        String message = exception.getMessage();
+        if (message == null || message.isBlank()) return "请检查数据库工具、文件权限和连接配置";
+        return message.length() > 1500 ? message.substring(0, 1500) : message;
+    }
+    private void ensureDirectory() {
+        try { Files.createDirectories(backupDirectory); }
+        catch (IOException exception) { throw new ApiException(500, "无法创建数据库备份目录"); }
+    }
+    private Path resolveBackup(String name) {
+        if (name == null || !BACKUP_NAME.matcher(name).matches()) throw new ApiException(400, "无效的数据库备份名称");
+        Path path = backupDirectory.resolve(name).normalize();
+        if (!Objects.equals(path.getParent(), backupDirectory)) throw new ApiException(400, "无效的数据库备份路径");
+        return path;
+    }
+    private void deleteQuietly(Path path) { if (path != null) try { Files.deleteIfExists(path); } catch (IOException ignored) { } }
+}

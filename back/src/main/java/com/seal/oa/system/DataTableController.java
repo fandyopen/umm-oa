@@ -20,6 +20,13 @@ public class DataTableController {
     @GetMapping("/{table}/rows") public Map<String,Object> rows(@PathVariable String table,@RequestParam Map<String,String> query) { return ApiResult.ok(service.rows(table,query)); }
     @GetMapping("/{table}/history") public Map<String,Object> history(@PathVariable String table,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int size) { return ApiResult.ok(service.history(table,page,size)); }
     @PostMapping("/{table}/impact") public Map<String,Object> impact(@PathVariable String table,@RequestBody Map<String,Object> body) { return ApiResult.ok(service.impact(table,body)); }
+    @PostMapping("/{table}/clear/preview") @RequiresModuleAction(moduleId=341500L,action="remove")
+    public Map<String,Object> previewClear(@PathVariable String table,@RequestBody Map<String,Object> body) { return ApiResult.ok(service.clearPreview(table,body)); }
+    @DeleteMapping("/{table}/clear") @RequiresModuleAction(moduleId=341500L,action="remove")
+    public Map<String,Object> clear(@PathVariable String table,@RequestBody Map<String,Object> body) {
+        try { return ApiResult.ok(Map.of("deleted",service.clear(table,body))); }
+        catch (DataIntegrityViolationException e) { throw new ApiException(409,"存在关联数据，未完成整批清理"); }
+    }
     @PostMapping("/{table}/rows") @RequiresModuleAction(moduleId=341500L,action="add")
     public Map<String,Object> create(@PathVariable String table,@RequestBody Map<String,Object> body) { return save(table,body,true); }
     @PutMapping("/{table}/rows") @RequiresModuleAction(moduleId=341500L,action="edit")
