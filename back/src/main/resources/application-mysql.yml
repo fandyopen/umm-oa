@@ -12,4 +12,5 @@ app:
   database-backup-dir: ${DB_BACKUP_DIR:./data/database-backups}
   database:
     bootstrap-enabled: false
+    migrations-enabled: ${APP_DATABASE_MIGRATIONS_ENABLED:true}
 

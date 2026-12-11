@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+
+target="${1:-}"
+case "$target" in
+  dev|prod) ;;
+  *) echo "Only dev and prod are allowed database targets" >&2; exit 2 ;;
+esac
+
+unit="oa-umm-db-switch-${target}-$(date +%s)-$$"
+exec /usr/bin/systemd-run --quiet --collect --unit="$unit" \
+  /usr/bin/python3 /usr/local/libexec/umm-oa/database_switch_worker.py "$target"

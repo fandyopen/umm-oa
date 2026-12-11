@@ -18,7 +18,7 @@
 
 要求 JDK 17。Maven 通过项目自带的 Wrapper 获取。
 
-`start-local.bat` 会读取本机的 `back/.env.database`，默认连接开发库 `umm_oa_dev`。切换数据库时把其中的 `DB_TARGET=dev` 改为 `DB_TARGET=prod`；连接账号和密码只保存在这个 Git 忽略文件中。其他电脑首次使用时，从 `.env.database.example` 复制一份为 `.env.database` 并填写该电脑可用的数据库连接信息。
+`start-local.bat` 会读取本机的 `back/.env.database`，`DB_TARGET=dev` 连接开发库 `umm_oa_dev`，`DB_TARGET=prod` 连接生产库 `umm_oa_prod`。本地仅当目标为 `dev` 时自动运行版本化 MySQL 迁移；选择 `prod` 本地启动不会迁移生产库。后端部署命令读取同一个 `DB_TARGET`，先备份当前线上库和目标库，再把服务器运行配置切到目标数据库并应用尚未执行的迁移。前端单独发布不会切换数据库。业务记录不会在 dev/prod 之间复制。当前单一 MySQL 凭据取自这个 Git 忽略文件；所配置的 `root2` 有全局管理员权限，线上应用也会继承该权限。其他电脑首次使用时，从 `.env.database.example` 复制一份为 `.env.database` 并填写数据库连接信息。
 
 ```powershell
 cd E:\www\umm-oa\back

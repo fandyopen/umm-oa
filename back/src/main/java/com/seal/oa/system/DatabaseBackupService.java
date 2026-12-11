@@ -87,7 +87,49 @@ public class DatabaseBackupService {
         } catch (IOException exception) {
             throw new ApiException(500, "读取数据库备份目录失败");
         }
-        return Map.of("databaseType", databaseType(), "backupDirectory", backupDirectory.toString(), "backups", backups);
+        String currentDatabase = currentDatabaseName();
+        List<Map<String, String>> databases = isMySql()
+                ? List.of(Map.of("name", "umm_oa_dev", "label", "开发库"),
+                        Map.of("name", "umm_oa_prod", "label", "生产库"))
+                : List.of();
+        return Map.of("databaseType", databaseType(), "currentDatabase", currentDatabase,
+                "databases", databases, "backupDirectory", backupDirectory.toString(), "backups", backups);
+    }
+
+    public synchronized Map<String,Object> switchDatabase(String target) {
+        admin();
+        if (!isMySql()) throw new ApiException(501, "数据库切换仅支持 MySQL 环境");
+        if (!List.of("umm_oa_dev", "umm_oa_prod").contains(target)) {
+            throw new ApiException(400, "只能切换到 umm_oa_dev 或 umm_oa_prod");
+        }
+        String current = currentDatabaseName();
+        if (target.equals(current)) throw new ApiException(409, "所选数据库已经是当前连接数据库");
+
+        Path errors = null;
+        try {
+            ensureDirectory();
+            errors = Files.createTempFile(backupDirectory, ".umm-oa-db-switch-", ".log");
+            Process process = new ProcessBuilder("sudo", "-n", "/usr/local/sbin/oa-umm-start-db-switch", target)
+                    .redirectErrorStream(true).redirectOutput(errors.toFile()).start();
+            if (!process.waitFor(15, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                throw new IOException("启动数据库切换任务超时");
+            }
+            if (process.exitValue() != 0) {
+                throw new IOException(readError(errors));
+            }
+            Map<String,Object> result = new LinkedHashMap<>();
+            result.put("currentDatabase", current);
+            result.put("targetDatabase", target);
+            result.put("switching", true);
+            return result;
+        } catch (ApiException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new ApiException(503, "无法启动数据库切换任务：" + safeMessage(exception));
+        } finally {
+            deleteQuietly(errors);
+        }
     }
 
     public synchronized Map<String,Object> create() {
@@ -237,6 +279,11 @@ public class DatabaseBackupService {
         if (isH2()) return "H2";
         if (isMySql()) return "MySQL";
         return "未知";
+    }
+    private String currentDatabaseName() {
+        if (!isMySql()) return "";
+        Matcher matcher = MYSQL_URL.matcher(jdbcUrl);
+        return matcher.matches() ? matcher.group(3) : "";
     }
     private boolean isH2() { return jdbcUrl.toLowerCase(Locale.ROOT).startsWith("jdbc:h2:"); }
     private boolean isMySql() { return jdbcUrl.toLowerCase(Locale.ROOT).startsWith("jdbc:mysql:"); }

@@ -40,24 +40,30 @@ Get-ChildItem back\target\umm-oa-back-*.jar | Where-Object { $_.Name -notlike '*
 npm run deploy:production
 ```
 
-命令会重新构建前端和后端，连接 `8.138.221.191`，备份当前 `src/dist` 和后端 JAR 到 `/www/server/umm-oa-backups/`，再更新并重启 `oa-umm-back`。脚本优先使用 `UMM_OA_SSH_KEY` 指定的私钥、本机 `~/.ssh/umm-oa-deploy`、SSH Agent 或默认 SSH 密钥；密钥认证失败时才提示输入密码。健康检查失败会恢复上一版应用文件。该发布只替换应用文件，不会导入或清理数据库，也不改上传附件和 Nginx 配置。
+命令会重新构建前端和后端，连接 `8.138.221.191`，并按 `back/.env.database` 的 `DB_TARGET` 将线上后端切换到对应的 `umm_oa_dev` 或 `umm_oa_prod`。切换和迁移前会备份原服务器数据库配置，并用 `mysqldump` 将目标库备份到 `/www/server/umm-oa-backups/`；新后端启动时只应用未执行的版本化 SQL 迁移。业务数据不会在两个库之间复制。脚本优先使用 `UMM_OA_SSH_KEY` 指定的私钥、本机 `~/.ssh/umm-oa-deploy`、SSH Agent 或默认 SSH 密钥；密钥认证失败时才提示输入密码。健康检查失败会恢复上一版应用文件和原数据库连接配置，已执行的兼容性增量迁移保留，备份文件可用于人工恢复。该发布不改上传附件和 Nginx 配置。
 
 需要只发布一个部分时，可以运行：
 
 ```powershell
 npm run deploy:production:frontend # 只构建并发布前端，备份旧静态文件，不重启后端
-npm run deploy:production:backend  # 只构建并发布后端，备份旧 JAR，重启服务并检查接口
+npm run deploy:production:backend  # 只构建并发布后端，按 DB_TARGET 切换线上数据库、备份和迁移后重启
 ```
 
 原来的 `deploy:production` 仍然是前后端一起构建和发布。`package.json` 的 `scriptDescriptions` 字段集中列出所有 npm 命令的中文用途；JSON 格式不支持在 `scripts` 字段中直接写行尾注释。
+
+发布数据库目标由本机 `back/.env.database` 的 `DB_TARGET` 决定。`dev` 发布后线上后端连接 `umm_oa_dev`；`prod` 发布后连接 `umm_oa_prod`。切换只改变数据库连接和执行缺失迁移，不会复制任一库的业务记录。每次后端发布生成数据库逻辑备份，自动保留 30 天；生产服务切库前请确认当前目标值。
+
+本项目当前复用 `back/.env.database` 中的 `root2` 作为本地及线上唯一 MySQL 账号。该账号拥有全局管理员和授权权限，线上应用进程也会使用这一高权限账号；切换目标只会改变服务器 `back.env` 中的连接地址与账号密码，不会新建或授权 MySQL 用户。
+
+“系统 → 特殊功能 → 数据库备份与恢复”页面的数据库切换入口仅对固定超级管理员开放，数据库候选项固定为 `umm_oa_dev` 和 `umm_oa_prod`。切换前会把当前库及目标库各备份到独立 `.sql.gz` 文件，然后切换服务连接、重启并验证；失败会恢复原连接。备份文件仍只列在恢复列表中，恢复会覆盖当前选中的业务库，不会改变当前库选择。部署会安装限权 systemd helper 与 sudoers 规则；切换 helper 只接受 `dev` 或 `prod`，不允许任意数据库名称或命令。原有 `spring_oa_umm` unit 与新服务指向同一 JAR 和端口，已停用旧 unit，由 `oa-umm-back` 独占运行。
 
 服务器地址、SSH 用户和端口可分别通过 `UMM_OA_SSH_HOST`、`UMM_OA_SSH_USER`、`UMM_OA_SSH_PORT` 环境变量覆盖。新电脑需要单独生成 SSH 密钥，并将对应公钥追加到服务器部署账号的 `~/.ssh/authorized_keys`；不要把私钥提交到 Git。
 
 ## 首次部署前准备
 
 1. 在宝塔为 `oa.ummtec.com` 单独创建站点和 HTTPS 证书，Nginx 静态目录指向 `/www/wwwroot/oa.ummtec.com/src/dist`。该目录和站点配置只属于此新站点。
-2. 安装并确认 Java 17、MySQL 8、Nginx 可用。创建专用应用数据库和低权限数据库账号；应用账号不要使用 MySQL 管理员账号。
-3. 创建非公开数据目录、`/etc/umm-oa/back.env` 和 systemd 服务。生产环境至少设置 `SPRING_PROFILES_ACTIVE=mysql`、`SERVER_PORT=18080`、`DB_URL`、`DB_USERNAME`、`DB_PASSWORD`、`JWT_SECRET`、`CAPTCHA_VALIDATE=true`、`CAPTCHA_INCLUDE_CODE=false`、`UPLOAD_DIR`、`APP_RECRUIT_PRIVATE_DIR`。`DB_BOOTSTRAP_ENABLED` 保持关闭。
+2. 安装并确认 Java 17、MySQL 8、Nginx 可用。创建独立业务数据库 `umm_oa_dev`、`umm_oa_prod`，并配置 `back/.env.database` 中使用的数据库账号。
+3. 创建非公开数据目录、`/etc/umm-oa/back.env` 和 systemd 服务。生产环境至少设置 `SPRING_PROFILES_ACTIVE=mysql`、`SERVER_PORT=18080`、`DB_URL`、`DB_USERNAME`、`DB_PASSWORD`、`JWT_SECRET`、`CAPTCHA_VALIDATE=true`、`CAPTCHA_INCLUDE_CODE=false`、`UPLOAD_DIR`、`APP_RECRUIT_PRIVATE_DIR`。`DB_BOOTSTRAP_ENABLED` 保持关闭。后端部署时读取忽略文件 `back/.env.database` 并覆盖服务器 DB 连接；当前复用 `root2`，会给线上应用全局 MySQL 管理权限。
 4. 本地 H2 和附件不迁移。首次安装前确认目标 MySQL 库是新建的空库，再初始化该库。
 5. 配置 Nginx 将 `/api-qs/`、`/flow-api/` 和 `/profile/` 按项目实际接口转发到后端 `127.0.0.1:18080`。不要把上传或私有附件目录设为静态站点目录。H5 如需单独发布，按项目实际构建产物另设站点或路径。
 

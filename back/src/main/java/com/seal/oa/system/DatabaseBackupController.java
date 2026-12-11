@@ -23,6 +23,11 @@ public class DatabaseBackupController {
     @GetMapping("/backups")
     public Map<String,Object> list() { return ApiResult.ok(service.list()); }
 
+    @PostMapping("/databases/switch")
+    public Map<String,Object> switchDatabase(@RequestBody Map<String,String> body) {
+        return ApiResult.ok(service.switchDatabase(body.get("target")));
+    }
+
     @PostMapping("/backups")
     @RequiresModuleAction(moduleId = 341513L, action = "backup")
     public Map<String,Object> create() { return ApiResult.ok(service.create()); }

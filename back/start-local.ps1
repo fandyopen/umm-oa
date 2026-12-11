@@ -39,6 +39,7 @@ try {
         $env:DB_USERNAME = [string]$databaseSettings['DB_USERNAME']
         $env:DB_PASSWORD = [string]$databaseSettings['DB_PASSWORD']
         $env:DB_BOOTSTRAP_ENABLED = 'false'
+        $env:APP_DATABASE_MIGRATIONS_ENABLED = if ($databaseTarget -eq 'dev') { 'true' } else { 'false' }
         Write-Host "[INFO] Database target: $databaseTarget ($databaseName on ${databaseHost}:$databasePort)"
     } else {
         Write-Host '[WARN] back/.env.database was not found; using inherited environment or the default local H2 database.' -ForegroundColor Yellow

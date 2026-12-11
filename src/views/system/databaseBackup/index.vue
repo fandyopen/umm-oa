@@ -10,9 +10,23 @@
         <a-button type="primary" icon="cloud-download" :loading="creating" @click="create">立即备份</a-button>
       </div>
     </div>
-    <a-alert type="warning" show-icon message="恢复会用所选备份覆盖当前数据库中的全部数据。" description="恢复前系统会自动生成当前数据库的保护备份。请先确认所选版本和备份时间，恢复期间请避免操作系统业务。" />
+    <section v-if="databases.length" class="database-switch">
+      <div class="switch-current">
+        <span class="switch-label">当前业务数据库</span>
+        <strong>{{ currentDatabase || '读取中' }}</strong>
+      </div>
+      <div class="switch-controls">
+        <a-select v-model="targetDatabase" :disabled="switching || loading" class="database-select" aria-label="选择目标数据库">
+          <a-select-option v-for="database in databases" :key="database.name" :value="database.name">{{ database.name }} · {{ database.label }}</a-select-option>
+        </a-select>
+        <a-button icon="swap" :disabled="!targetDatabase || targetDatabase === currentDatabase || switching" :loading="switching" @click="openSwitch">切换数据库</a-button>
+      </div>
+      <p>切换会备份当前库和目标库、重启服务；业务数据不会互相复制。备份文件仅用于恢复，不是数据库切换目标。</p>
+    </section>
+    <a-alert type="warning" show-icon :message="'恢复会用所选备份覆盖当前数据库 ' + (currentDatabase || '') + ' 中的全部数据。'" description="恢复前系统会自动生成当前数据库的保护备份。所选备份内容导入当前库，不会切换系统当前连接。请先确认备份版本和时间，恢复期间请避免操作系统业务。" />
     <a-descriptions class="database-meta" bordered size="small" :column="1">
       <a-descriptions-item label="数据库类型">{{ databaseType || '读取中' }}</a-descriptions-item>
+      <a-descriptions-item label="当前数据库">{{ currentDatabase || '读取中' }}</a-descriptions-item>
       <a-descriptions-item label="备份目录"><code>{{ backupDirectory || '读取中' }}</code></a-descriptions-item>
     </a-descriptions>
     <div class="restore-panel">
@@ -43,11 +57,20 @@
         </a-form-model-item>
       </a-form-model>
     </a-modal>
+    <a-modal title="切换当前数据库" :visible="switchVisible" :confirm-loading="switching" :ok-button-props="{ props: { disabled: switchConfirmation !== targetDatabase || switching } }" ok-text="备份并切换" cancel-text="取消" :mask-closable="false" @ok="switchToTarget" @cancel="switchVisible = false">
+      <a-alert type="warning" show-icon :message="'将当前服务从 ' + currentDatabase + ' 切换到 ' + targetDatabase" description="系统会先分别备份当前库和目标库，再切换连接、重启服务并验证迁移。切换不会合并数据库数据。" />
+      <p class="restore-name">业务备份仍保存在独立备份列表中；切换数据库不会恢复或复制备份内容。</p>
+      <a-form-model layout="vertical">
+        <a-form-model-item :label="'输入目标数据库名称确认：' + targetDatabase">
+          <a-input v-model="switchConfirmation" autocomplete="off" />
+        </a-form-model-item>
+      </a-form-model>
+    </a-modal>
   </a-card>
 </template>
 
 <script>
-import { listDatabaseBackups, createDatabaseBackup, restoreDatabaseBackup } from '/src/api/system/databaseBackup.js'
+import { listDatabaseBackups, createDatabaseBackup, restoreDatabaseBackup, switchDatabase } from '/src/api/system/databaseBackup.js'
 
 export default {
   name: 'DatabaseBackup',
@@ -55,7 +78,13 @@ export default {
     loading: false,
     creating: false,
     restoring: false,
+    switching: false,
     restoreVisible: false,
+    switchVisible: false,
+    switchConfirmation: '',
+    targetDatabase: undefined,
+    currentDatabase: '',
+    databases: [],
     confirmation: '',
     selectedName: undefined,
     databaseType: '',
@@ -72,6 +101,7 @@ export default {
   computed: {
     resultMessage() {
       if (!this.result) return ''
+      if (this.result.databaseSwitched) return `当前数据库已切换为 ${this.result.databaseSwitched}`
       return this.result.restored
         ? `已恢复 ${this.result.restored}。恢复前保护备份：${this.result.safetyBackup}`
         : `备份创建成功：${this.result.name}（${this.formatBytes(this.result.size)}）`
@@ -88,6 +118,11 @@ export default {
       try {
         const { data } = await listDatabaseBackups()
         this.databaseType = data.databaseType
+        this.currentDatabase = data.currentDatabase || ''
+        this.databases = data.databases || []
+        if (!this.databases.some(item => item.name === this.targetDatabase)) {
+          this.targetDatabase = this.databases.find(item => item.name !== this.currentDatabase)?.name
+        }
         this.backupDirectory = data.backupDirectory
         this.backups = data.backups || []
         if (!this.backups.some(item => item.name === this.selectedName)) this.selectedName = this.backups.length ? this.backups[0].name : undefined
@@ -136,6 +171,48 @@ export default {
         this.restoring = false
       }
     },
+    openSwitch() {
+      if (!this.targetDatabase || this.targetDatabase === this.currentDatabase || this.switching) return
+      this.switchConfirmation = ''
+      this.error = ''
+      this.switchVisible = true
+    },
+    async switchToTarget() {
+      if (!this.targetDatabase || this.switchConfirmation !== this.targetDatabase || this.switching) return
+      const target = this.targetDatabase
+      this.switching = true
+      this.error = ''
+      this.result = null
+      try {
+        await switchDatabase({ target })
+        this.switchVisible = false
+        this.switchConfirmation = ''
+        const deadline = Date.now() + 120000
+        while (Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 2000))
+          try {
+            const { data } = await listDatabaseBackups()
+            this.databaseType = data.databaseType
+            this.currentDatabase = data.currentDatabase || ''
+            this.databases = data.databases || []
+            this.backupDirectory = data.backupDirectory
+            this.backups = data.backups || []
+            if (this.currentDatabase === target) {
+              this.result = { databaseSwitched: target }
+              this.$message.success('当前数据库已切换')
+              return
+            }
+          } catch (_) {
+            // The service is restarting; keep polling until it returns or times out.
+          }
+        }
+        throw new Error('切换未能在限定时间内完成；请刷新页面确认当前数据库状态')
+      } catch (error) {
+        this.error = error.message || '数据库切换失败'
+      } finally {
+        this.switching = false
+      }
+    },
     formatBytes(bytes) {
       const value = Number(bytes || 0)
       if (value < 1024) return value + ' B'
@@ -154,6 +231,13 @@ export default {
 .heading h2 { margin: 0 0 8px; }
 .heading p { color: #7b8798; margin: 0; line-height: 1.8; }
 .heading-actions { display: flex; gap: 8px; }
+.database-switch { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 14px 16px; margin: 0 0 16px; border: 1px solid #d8e5e7; border-radius: 6px; background: #f4fbfa; }
+.switch-current { display: flex; align-items: baseline; gap: 10px; min-width: 220px; }
+.switch-current strong { color: #0b806f; }
+.switch-label { color: #64748b; }
+.switch-controls { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.database-select { width: 260px; }
+.database-switch > p { flex: 1 0 100%; margin: 0; color: #64748b; font-size: 12px; }
 .database-meta { margin: 18px 0; }
 .restore-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px; margin: 18px 0; background: #f7f9fc; border: 1px solid #e8edf3; border-radius: 6px; }
 .restore-panel > div { flex: 1 1 220px; }
@@ -161,5 +245,5 @@ export default {
 .backup-select { flex: 1 1 360px; max-width: 100%; }
 .result { margin-top: 16px; overflow-wrap: anywhere; }
 .restore-name { margin-top: 16px; overflow-wrap: anywhere; }
-@media (max-width: 720px) { .heading, .restore-panel { align-items: stretch; flex-direction: column; } .heading-actions { flex-wrap: wrap; } }
+@media (max-width: 720px) { .heading, .restore-panel, .database-switch, .switch-controls { align-items: stretch; flex-direction: column; } .heading-actions { flex-wrap: wrap; } .database-select { width: 100%; } .switch-controls { margin-left: 0; } }
 </style>
