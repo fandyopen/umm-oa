@@ -51,7 +51,7 @@
 </template>
 <script>
 import * as XLSX from 'xlsx'
-import { templateState, getTemplateSchema, loadTemplateCatalog, suggestColumn, convertCell, exportTemplate } from '/src/views/enterprise/hr/templates.js'
+import { templateState, getTemplateSchema, loadTemplateCatalog, suggestColumn, convertCell, normalizeEmploymentStatus, normalizeEmployeeSex, importableRows, exportTemplate } from '/src/views/enterprise/hr/templates.js'
 import { loadEmploymentTypes, normalizeEmploymentType } from '/src/views/enterprise/hr/employmentTypes.js'
 export default {
   name: 'HrExcelImport',
@@ -165,7 +165,13 @@ export default {
           const column = this.mapping[f.key]
           const value = column === '__ZERO__' ? 0 : column === '' || column === undefined ? '' : this.raw[i][Number(column)]
           try {
-            const converted = f.key === 'employmentType' ? normalizeEmploymentType(value, employmentTypes) : convertCell(value, f)
+            const converted = f.key === 'employmentType'
+              ? normalizeEmploymentType(value, employmentTypes)
+              : f.key === 'employmentStatus'
+                ? normalizeEmploymentStatus(value)
+                : f.key === 'sex'
+                  ? normalizeEmployeeSex(value)
+                : convertCell(value, f)
             if (converted === '' && f.required) errors.push('第' + (this.headerRow + i + 1) + '行缺少' + f.label)
             if (converted !== '') row[f.key] = converted
           } catch (error) {
@@ -191,7 +197,11 @@ export default {
           this.previewed = !this.errors.length
           return
         }
-        const response = await this.commitApi(payload)
+        const commitPayload = {
+          ...payload,
+          rows: importableRows(this.schema, payload.rows)
+        }
+        const response = await this.commitApi(commitPayload)
         const result = response?.data || {}
         this.$message.success(result.invitation?.status === 'pendingApproval'
           ? '已有档案已更新，新成员邀请已提交审批'

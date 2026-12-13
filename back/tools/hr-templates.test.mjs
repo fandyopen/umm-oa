@@ -8,12 +8,13 @@ const XLSX=require('xlsx')
 const read=path=>fs.readFileSync(new URL('../../'+path,import.meta.url),'utf8')
 const load=(file,deps,names)=>{const source=read(file).replace(/^import .*$/gm,'').replace(/export /g,'');return new Function(...Object.keys(deps),source+';return {'+names.join(',')+'}')( ...Object.values(deps))}
 const catalog=JSON.parse(read('public/templates/hr/catalog.json'))
-const templatesModule=load('src/views/enterprise/hr/templates.js',{XLSX,Vue:require('vue'),saveAs:()=>{},getHrTemplateCatalog:async()=>({data:catalog}),downloadFixedTemplate:()=>{}},['templateState','loadTemplateCatalog','buildWorkbook','convertCell','suggestColumn'])
+const templatesModule=load('src/views/enterprise/hr/templates.js',{XLSX,Vue:require('vue'),saveAs:()=>{},getHrTemplateCatalog:async()=>({data:catalog}),downloadFixedTemplate:()=>{}},['templateState','loadTemplateCatalog','buildWorkbook','convertCell','suggestColumn','normalizeEmploymentStatus','normalizeEmployeeSex','importableRows'])
 await templatesModule.loadTemplateCatalog()
-const {buildWorkbook,convertCell,suggestColumn}=templatesModule
-const {templates,groups:templateGroups}=catalog
+const {buildWorkbook,convertCell,suggestColumn,normalizeEmploymentStatus,normalizeEmployeeSex,importableRows}=templatesModule
+const {groups:templateGroups}=catalog
+const templates=templatesModule.templateState.templates
 const shared=load('src/views/enterprise/hr/hrShared.js',{},['statusNames','eventNames'])
-const reports=load('src/views/enterprise/hr/reports.js',shared,['payrollReportEntries','payrollSummary','changeRecords'])
+const reports=load('src/views/enterprise/hr/reports.js',shared,['employeeRecords','payrollReportEntries','payrollSummary','changeRecords'])
 
 test('all templates are downloadable in one valid workbook with instructions and empty data',()=>{
   const types=templateGroups.flatMap(g=>g.types)
@@ -63,15 +64,18 @@ test('salary exports can be imported with the same headers and raw pay types',()
 })
 
 test('employee roster exports workplace, contacts and payroll accounts for archive reimport',()=>{
-  const record={employeeNo:'000012',revision:3,email:'employee@example.com',emergencyContact:'测试联系人',emergencyPhone:'01001234567',workProvince:'广东省',workCity:'广州市',contractStart:'2026-11-01',contractEnd:'2027-10-31',accountName:'测试开户人',bankName:'测试开户银行',bankAccount:'001234567890123456789'}
-  const book=buildWorkbook([{type:'employeeReport',records:[record]}])
+  const record={employeeNo:'000012',revision:3,email:'employee@example.com',employmentStatus:'active',emergencyContact:'测试联系人',emergencyPhone:'01001234567',workProvince:'广东省',workCity:'广州市',contractStart:'2026-11-01',contractEnd:'2027-10-31',sex:'1',remark:'备注内容',dingtalkUserId:'ding-001',accountName:'测试开户人',bankName:'测试开户银行',bankAccount:'001234567890123456789'}
+  const exportedRecord=reports.employeeRecords([record])[0]
+  assert.equal(exportedRecord.sex,'女')
+  const book=buildWorkbook([{type:'employeeReport',records:[exportedRecord]}])
   const restored=XLSX.read(XLSX.write(book,{type:'buffer',bookType:'xlsx'}),{type:'buffer',cellNF:true})
   const matrix=XLSX.utils.sheet_to_json(restored.Sheets['数据'],{header:1})
-  for(const key of ['email','emergencyContact','emergencyPhone','workProvince','workCity','contractStart','contractEnd','accountName','bankName','bankAccount']) {
+  for(const key of ['email','employmentStatus','emergencyContact','emergencyPhone','workProvince','workCity','contractStart','contractEnd','sex','remark','dingtalkUserId','accountName','bankName','bankAccount']) {
     const field=templates.employee.fields.find(field=>field.key===key)
     const header=suggestColumn(matrix[0],field)
     assert.equal(header,field.label)
-    assert.equal(convertCell(matrix[1][matrix[0].indexOf(header)],field),record[key])
+    const value=convertCell(matrix[1][matrix[0].indexOf(header)],field)
+    assert.equal(key==='sex'?normalizeEmployeeSex(value):key==='employmentStatus'?normalizeEmploymentStatus(value):value,record[key])
   }
   const email=templates.employee.fields.find(f=>f.key==='email')
   assert.equal(convertCell(' employee@example.com ',email),'employee@example.com')
@@ -110,10 +114,30 @@ test('payroll exports default tax as numeric zero and allows blank tax imports',
 })
 test('member invitation uses the employee import schema without credentials or roles',()=>{
   const schema=templates.employee
-  assert.ok(schema.fields.find(f=>f.key==='employeeName').aliases.includes('姓名'))
+  assert.equal(schema.fields.find(f=>f.key==='employeeName').label,'姓名')
   assert.ok(schema.fields.find(f=>f.key==='deptName').required)
   assert.ok(schema.fields.find(f=>f.key==='phonenumber').required)
+  assert.equal(schema.fields.find(f=>f.key==='employeeNo').importable,false)
   assert.ok(!schema.fields.some(f=>['password','roleIds','tenantId_'].includes(f.key)))
+})
+test('employee import and roster export share one ordered archive schema',()=>{
+  assert.equal(catalog.templates.employeeReport.schemaRef,'employee')
+  assert.deepEqual(templates.employeeReport.fields,templates.employee.fields)
+  assert.deepEqual(templates.employee.fields.map(f=>f.label),templates.employeeReport.fields.map(f=>f.label))
+  assert.ok(templates.employee.fields.some(f=>f.key==='employmentStatus'))
+  assert.ok(templates.employee.fields.some(f=>f.key==='exitDate'))
+  assert.equal(templates.employee.fields.find(f=>f.key==='employeeNo').importable,false)
+  assert.deepEqual(importableRows(templates.employee,[{employeeNo:'UMM000001',employeeName:'员工',employmentStatus:'active'}]),[
+    {employeeName:'员工',employmentStatus:'active'}
+  ])
+  assert.equal(normalizeEmploymentStatus('在职'),'active')
+  assert.equal(normalizeEmploymentStatus('待离职'),'leaving')
+  assert.equal(normalizeEmploymentStatus('已离职'),'departed')
+  assert.throws(()=>normalizeEmploymentStatus('未知状态'),/任职状态/)
+  assert.equal(normalizeEmployeeSex('男'),'0')
+  assert.equal(normalizeEmployeeSex('1'),'1')
+  assert.equal(normalizeEmployeeSex('未知'),'2')
+  assert.throws(()=>normalizeEmployeeSex('其他'),/性别/)
 })
 test('catalog loading deduplicates concurrent requests and permits retry after failure',async()=>{
   let calls=0
@@ -130,6 +154,23 @@ test('catalog loading deduplicates concurrent requests and permits retry after f
 })
 test('customer and recruitment templates match backend fields and preserve text identifiers after dynamic lookup is appended',()=>{
   const business=JSON.parse(read('public/templates/business/catalog.json'))
+  const customerWorkbook=load('src/views/eos/crm/customer/customerWorkbook.js',{},['customerArchiveMatrix','customerSheetName','fillCustomerTemplate'])
+  assert.equal(customerWorkbook.customerSheetName,'数据')
+  const customerRows=[{name:'示例客户',serial:'C001',receivedAmount:1500}]
+  assert.deepEqual(customerWorkbook.customerArchiveMatrix(business.templates.customer.fields,customerRows),[
+    business.templates.customer.fields.map(field=>field.label),
+    business.templates.customer.fields.map(field=>({name:'示例客户',serial:'C001',receivedAmount:1500}[field.key] ?? ''))
+  ])
+  const customerTemplate=XLSX.readFile(new URL('../../public/templates/business/customer.xlsx',import.meta.url),{cellStyles:true})
+  const headerStyle=customerTemplate.Sheets['数据'].A1.s
+  customerWorkbook.fillCustomerTemplate(XLSX,customerTemplate,business.templates.customer.fields,customerRows)
+  assert.deepEqual(XLSX.utils.sheet_to_json(customerTemplate.Sheets['数据'],{header:1})[0],business.templates.customer.fields.map(field=>field.label))
+  assert.deepEqual(XLSX.utils.sheet_to_json(customerTemplate.Sheets['数据'])[0],Object.fromEntries(business.templates.customer.fields.map(field=>[field.label,customerRows[0][field.key] ?? ''])))
+  assert.deepEqual(customerTemplate.Sheets['数据'].A1.s,headerStyle)
+  const restoredCustomer=XLSX.read(XLSX.write(customerTemplate,{type:'buffer',bookType:'xlsx'}),{type:'buffer',cellStyles:true})
+  assert.deepEqual(restoredCustomer.SheetNames,['数据','填写说明'])
+  assert.deepEqual(XLSX.utils.sheet_to_json(restoredCustomer.Sheets['数据'],{header:1})[0],business.templates.customer.fields.map(field=>field.label))
+  assert.deepEqual(restoredCustomer.Sheets['数据'].A1.s,headerStyle)
   for(const [type,schema] of Object.entries(business.templates)) {
     const book=XLSX.readFile(new URL('../../public/templates/business/'+type+'.xlsx',import.meta.url),{cellNF:true,cellStyles:true,sheetStubs:true})
     assert.deepEqual(XLSX.utils.sheet_to_json(book.Sheets['数据'],{header:1})[0],schema.fields.map(f=>f.label))
@@ -165,6 +206,6 @@ test('payroll roundtrip preserves version; reports separate failed and successfu
   assert.equal(reports.changeRecords([{eventType:'regular',status:'effective'}])[0].eventType,'转正')
 })
 test('new Vue pages and reusable components compile without template errors',()=>{
-  const files=['src/views/enterprise/hr/employees.vue','src/views/enterprise/hr/changes.vue','src/views/enterprise/hr/AttendanceWorkspace.vue','src/views/enterprise/hr/PayrollWorkspace.vue','src/views/enterprise/hr/PayrollRules.vue','src/views/enterprise/hr/self.vue','src/components/HrExcelImport/index.vue','src/components/HrTemplateDownloads/index.vue','src/components/HrApprovalDetail/index.vue']
+  const files=['src/views/enterprise/hr/employees.vue','src/views/enterprise/hr/changes.vue','src/views/enterprise/hr/AttendanceWorkspace.vue','src/views/enterprise/hr/PayrollWorkspace.vue','src/views/enterprise/hr/PayrollRules.vue','src/views/enterprise/hr/self.vue','src/components/HrExcelImport/index.vue','src/components/HrTemplateDownloads/index.vue','src/components/HrApprovalDetail/index.vue','src/views/docs/pages/TemplateLibrary.vue','src/views/docs/pages/SharedFiles.vue']
   files.forEach(file=>{const parsed=compiler.parseComponent(read(file));assert.deepEqual(compiler.compile(parsed.template.content).errors,[],file)})
 })

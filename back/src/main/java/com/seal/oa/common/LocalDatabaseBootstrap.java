@@ -48,6 +48,7 @@ public class LocalDatabaseBootstrap implements ApplicationRunner {
             "module-management.sql",
             "docs-config.sql",
             "docs-module.sql",
+            "docs-library.sql",
             "crm-upgrade.sql",
             "crm-menu.sql",
             "sales-performance-menu.sql",

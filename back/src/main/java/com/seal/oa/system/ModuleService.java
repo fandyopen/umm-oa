@@ -54,9 +54,10 @@ public class ModuleService {
 
         Set<Long> expandedAllowedIds = expandAncestors(rows, allowedModuleIds);
         boolean documentationEnabled = rows.stream().anyMatch(row -> number(row.get("moduleId")) == 341100L);
+        Set<Long> documentationTree = documentationDescendants(rows);
         Map<Long, Map<String, Object>> nodes = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
-            if (!documentationEnabled && number(row.get("parentId")) == 341100L) continue;
+            if (!documentationEnabled && documentationTree.contains(number(row.get("moduleId")))) continue;
             row.put("flowConditions", normalizeFlowConditions(row.get("flowConditions")));
             Long moduleId = number(row.get("moduleId"));
             if (!admin && Long.valueOf(341500L).equals(moduleId)) continue;
@@ -419,6 +420,25 @@ public class ModuleService {
             }
         }
         return expanded;
+    }
+
+    private Set<Long> documentationDescendants(List<Map<String, Object>> rows) {
+        Map<Long, Long> parents = new HashMap<>();
+        for (Map<String, Object> row : rows)
+            parents.put(number(row.get("moduleId")), number(row.get("parentId")));
+        Set<Long> descendants = new HashSet<>();
+        for (Long moduleId : parents.keySet()) {
+            Long parent = parents.get(moduleId);
+            Set<Long> visited = new HashSet<>();
+            while (parent != null && parent != 0L && visited.add(parent)) {
+                if (parent == 341100L) {
+                    descendants.add(moduleId);
+                    break;
+                }
+                parent = parents.get(parent);
+            }
+        }
+        return descendants;
     }
 
     private void sortTree(List<Map<String, Object>> nodes) {

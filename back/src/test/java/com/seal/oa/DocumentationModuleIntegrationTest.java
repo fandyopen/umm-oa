@@ -30,13 +30,21 @@ class DocumentationModuleIntegrationTest {
         assertEquals(0L, ((Number) root.get("parentId")).longValue());
         assertEquals("Layout", root.get("component"));
         assertEquals("/docs", root.get("path"));
-        assertEquals(6L, jdbc.queryForObject("SELECT COUNT(*) FROM sys_module WHERE parent_id=341100", Long.class));
+        assertEquals(2L, jdbc.queryForObject("SELECT COUNT(*) FROM sys_module WHERE parent_id=341100", Long.class));
+        assertEquals(6L, jdbc.queryForObject("SELECT COUNT(*) FROM sys_module WHERE parent_id=341710", Long.class));
+        assertEquals("系统使用文档", modules.module(341710L).get("moduleName"));
+        assertEquals("资料库", modules.module(341720L).get("moduleName"));
+        assertEquals(341710L, ((Number) modules.module(341701L).get("parentId")).longValue());
+        assertEquals(341720L, ((Number) modules.module(341721L).get("parentId")).longValue());
+        assertTrue(actions.allActions(341722L).stream().anyMatch(row -> "upload".equals(row.get("actionCode"))));
+        assertTrue(actions.allActions(341722L).stream().anyMatch(row -> "download".equals(row.get("actionCode"))));
         for (long page = 341701; page <= 341706; page++) assertTrue(actions.allActions(page).isEmpty());
 
         // Only the explicitly authorized rule is returned; technical documentation stays inaccessible.
         List<Map<String, Object>> routes = modules.routers(1L, false, Set.of("docs:commission:list"), Set.of(341704L));
         Map<String, Object> docs = routes.stream().filter(row -> ((Number) row.get("moduleId")).longValue() == 341100L).findFirst().orElseThrow();
-        assertEquals(List.of(341704L), children(docs).stream().map(row -> ((Number) row.get("moduleId")).longValue()).toList());
+        Map<String, Object> systemDocs = children(docs).stream().filter(row -> ((Number) row.get("moduleId")).longValue() == 341710L).findFirst().orElseThrow();
+        assertEquals(List.of(341704L), children(systemDocs).stream().map(row -> ((Number) row.get("moduleId")).longValue()).toList());
         assertTrue(modules.routers(1L, false, Set.of(), Set.of()).stream().noneMatch(row -> ((Number) row.get("moduleId")).longValue() == 341100L));
         assertTrue(modules.routers(1L, false, Set.of(), Set.of(341100L)).isEmpty());
 
@@ -47,6 +55,7 @@ class DocumentationModuleIntegrationTest {
         // Simulate an existing installation before the documentation module promotion.
         jdbc.update("DELETE FROM sys_permission_migration WHERE migration_key='docs_workspace_v1'");
         jdbc.update("UPDATE sys_module SET parent_id=340309, path='docs', component='docs/index', hidden=1, perms='system:docs:list' WHERE module_id=341100");
+        jdbc.update("UPDATE sys_module SET parent_id=341100 WHERE module_id BETWEEN 341701 AND 341706");
         jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key) VALUES (9991,'Documentation migration','docs_migration_test')");
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES (9991,341100)");
         migrate();

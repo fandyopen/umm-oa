@@ -3,18 +3,24 @@
     "employee": {
       "name": "员工信息导入模板",
       "title": "导入员工信息",
-      "note": "员工档案导入与通讯录邀请共用此模板。手机号、员工姓名、部门必填。员工档案导入按手机号更新已有成员；未匹配手机号时新增成员并提交通讯录邀请审批。通讯录邀请中手机号已存在或任一字段错误时，会在预览中标明行号和原因；移除所有错误行后才能提交邀请审批。员工编号由系统自动生成，填写的员工编号会被忽略；档案版本可留空，填写时用于并发冲突检查。空白字段保留原值。用工类型填写“填写说明”列出的名称或编码；入职日期须为真实日期。工作地使用完整省份、城市名称，如广东省/广州市，省市须匹配。修改发薪账户需要薪资及账户维护权限。邮箱、性别和备注选填；邮箱填写时须为有效邮箱，最多128个字符。",
+      "note": "员工档案导入与通讯录邀请共用此模板。手机号、姓名、部门必填。员工档案导入按手机号更新已有成员；未匹配手机号时新增成员并提交通讯录邀请审批。通讯录邀请中手机号已存在或任一字段错误时，会在预览中标明行号和原因；移除所有错误行后才能提交邀请审批。员工编号由系统生成，仅供查看，导入时忽略；档案版本用于并发冲突检查。空白字段保留原值。任职状态可填写在职、待离职、已离职；从在职转为已离职须填写离职日期，重新入职须将任职状态设为在职并填写晚于原离职日期的新入职日期。待离职状态的变化仍须通过人事异动流程办理。用工类型填写“填写说明”列出的名称或编码；日期须为真实日期。工作地使用完整省份、城市名称，如广东省/广州市，省市须匹配。修改发薪账户需要薪资及账户维护权限。邮箱、性别和备注选填；邮箱填写时须为有效邮箱，最多128个字符。",
       "fields": [
         {
           "key": "employeeNo",
           "label": "员工编号",
           "type": "text",
+          "required": false,
+          "importable": false
+        },
+        {
+          "key": "revision",
+          "label": "档案版本",
+          "type": "number",
           "required": false
         },
         {
           "key": "employeeName",
-          "label": "员工姓名",
-          "aliases": ["姓名"],
+          "label": "姓名",
           "type": "text",
           "required": true
         },
@@ -39,27 +45,9 @@
           "required": false
         },
         {
-          "key": "sex",
-          "label": "性别",
+          "key": "employmentStatus",
+          "label": "任职状态",
           "type": "text",
-          "required": false
-        },
-        {
-          "key": "remark",
-          "label": "备注",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "dingtalkUserId",
-          "label": "钉钉人员ID",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "revision",
-          "label": "档案版本",
-          "type": "number",
           "required": false
         },
         {
@@ -71,6 +59,12 @@
         {
           "key": "regularDate",
           "label": "转正日期",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "exitDate",
+          "label": "离职日期",
           "type": "date",
           "required": false
         },
@@ -101,6 +95,24 @@
         {
           "key": "emergencyPhone",
           "label": "紧急联系电话",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "sex",
+          "label": "性别",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "remark",
+          "label": "备注",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "dingtalkUserId",
+          "label": "钉钉人员ID",
           "type": "text",
           "required": false
         },
@@ -677,129 +689,8 @@
     },
     "employeeReport": {
       "name": "员工花名册",
-      "note": "按当前筛选和数据范围导出。任职状态与账号启停分开管理。批量更新时手机号、姓名、部门必填，以手机号唯一匹配已有成员；姓名和部门须与成员当前资料一致，错误或无效部门整批拒绝。员工编号由系统自动生成，无需填写；即使改动表格中的员工编号，导入也会忽略该列，不会覆盖现有编号。档案版本可留空，填写时用于并发冲突检查。空白字段保留原值。工作地需使用匹配的完整省份、城市名称。发薪账户修改仍需薪资及账户维护权限。",
-      "fields": [
-        {
-          "key": "employeeNo",
-          "label": "员工编号",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "revision",
-          "label": "档案版本",
-          "type": "number",
-          "required": false
-        },
-        {
-          "key": "employeeName",
-          "label": "姓名",
-          "type": "text",
-          "required": true
-        },
-        {
-          "key": "deptName",
-          "label": "部门",
-          "type": "text",
-          "required": true
-        },
-        {
-          "key": "phonenumber",
-          "label": "手机",
-          "type": "text",
-          "required": true
-        },
-        {
-          "key": "email",
-          "label": "邮箱",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "employmentStatus",
-          "label": "任职状态",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "entryDate",
-          "label": "入职日期",
-          "type": "date",
-          "required": false
-        },
-        {
-          "key": "regularDate",
-          "label": "转正日期",
-          "type": "date",
-          "required": false
-        },
-        {
-          "key": "exitDate",
-          "label": "离职日期",
-          "type": "date",
-          "required": false
-        },
-        {
-          "key": "employmentType",
-          "label": "用工类型",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "workProvince",
-          "label": "工作省份",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "workCity",
-          "label": "工作城市",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "contractStart",
-          "label": "合同开始日期",
-          "type": "date",
-          "required": false
-        },
-        {
-          "key": "contractEnd",
-          "label": "合同结束日期",
-          "type": "date",
-          "required": false
-        },
-        {
-          "key": "emergencyContact",
-          "label": "紧急联系人",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "emergencyPhone",
-          "label": "紧急联系电话",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "accountName",
-          "label": "开户人",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "bankName",
-          "label": "开户银行",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "bankAccount",
-          "label": "银行卡号",
-          "type": "text",
-          "required": false
-        }
-      ]
+      "schemaRef": "employee",
+      "note": "按当前筛选和数据范围导出。表头和列顺序与员工信息导入模板相同，可修改后导回；员工编号仅供查看，导入时忽略。任职状态和离职日期支持导入；修改发薪账户仍需薪资及账户维护权限。"
     },
     "salaryReport": {
       "name": "员工薪资标准报表",
@@ -1385,6 +1276,7 @@
     ],
     "employeeName": [
       "姓名",
+      "员工姓名",
       "员工"
     ],
     "dingtalkUserId": [

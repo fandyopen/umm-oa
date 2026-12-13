@@ -1,6 +1,7 @@
 export const statusNames = {
   active: '在职',
   leaving: '待离职',
+  leaving: '待离职',
   departed: '已离职',
   draft: '草稿',
   approving: '审批中',

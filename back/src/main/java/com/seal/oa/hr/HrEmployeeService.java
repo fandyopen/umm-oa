@@ -403,6 +403,10 @@ public class HrEmployeeService {
             if (!seen.add(phone)) throw new ApiException(400, "导入文件中存在重复手机号：" + phone);
             long user = matchProfile(row);
             if (user == 0) {
+                String status = importedEmploymentStatus(row.get("employmentStatus"));
+                if (!status.isEmpty() && !"active".equals(status)
+                        || !text(row.get("exitDate")).isEmpty())
+                    throw new ApiException(400, "新成员邀请不能导入离职状态或离职日期");
                 invitations.add(row);
                 continue;
             }
@@ -410,12 +414,89 @@ public class HrEmployeeService {
             if (!text(row.get("revision")).isEmpty()
                     && id(row.get("revision")) != id(current.get("revision")))
                 throw new ApiException(409, "员工" + current.get("employeeNo") + "档案版本已变化，请重新导出后导入");
+            var beforeEmployment = new LinkedHashMap<>(current);
+            boolean rehire = "departed".equals(current.get("employmentStatus"))
+                    && "active".equals(importedEmploymentStatus(row.get("employmentStatus")));
             row.forEach((key, value) -> {
                 if (!"employeeNo".equals(key) && !text(value).isEmpty()) current.put(key, value);
             });
+            if (rehire) current.put("entryDate", beforeEmployment.get("entryDate"));
             save(user, current);
+            applyImportedEmploymentState(user, beforeEmployment, row);
         }
         return invitations;
+    }
+
+    private String importedEmploymentStatus(Object value) {
+        return switch (text(value)) {
+            case "在职" -> "active";
+            case "待离职" -> "leaving";
+            case "已离职" -> "departed";
+            default -> text(value);
+        };
+    }
+
+    private void applyImportedEmploymentState(
+            long user, Map<String, Object> before, Map<String, Object> row) {
+        String currentStatus = text(before.get("employmentStatus"));
+        String requestedStatus = text(row.get("employmentStatus")).isEmpty()
+                ? currentStatus
+                : importedEmploymentStatus(row.get("employmentStatus"));
+        if (!Set.of("active", "leaving", "departed").contains(requestedStatus))
+            throw new ApiException(400, "任职状态仅支持在职、待离职、已离职");
+        if ("leaving".equals(requestedStatus) && !"leaving".equals(currentStatus)
+                || "leaving".equals(currentStatus) && !"leaving".equals(requestedStatus))
+            throw new ApiException(409, "待离职状态须通过人事异动审批流程变更");
+        if (!requestedStatus.equals(currentStatus)
+                && d.jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM oa_hr_event WHERE user_id=? AND status IN ('approving','scheduled')",
+                        Long.class, user) > 0)
+            throw new ApiException(409, "员工存在审批中或待生效的人事异动，不能通过导入修改任职状态");
+
+        LocalDate importedExit = row.containsKey("exitDate")
+                ? nullableDate(row.get("exitDate"))
+                : nullableDate(before.get("exitDate"));
+        if ("active".equals(requestedStatus) && "departed".equals(currentStatus)) {
+            LocalDate rehireDate = nullableDate(row.get("entryDate"));
+            LocalDate previousExit = nullableDate(before.get("exitDate"));
+            if (rehireDate == null || previousExit == null || !rehireDate.isAfter(previousExit))
+                throw new ApiException(400, "重新入职日期必须晚于原离职日期");
+            apply(user, "rehire", rehireDate, Map.of());
+            d.event(user, "rehire", rehireDate, "员工档案批量导入", employmentSnapshot(before),
+                    employmentSnapshot(d.employee(user)), "effective");
+            return;
+        }
+        if ("departed".equals(requestedStatus) && "active".equals(currentStatus)) {
+            if (importedExit == null) throw new ApiException(400, "任职状态改为已离职时必须填写离职日期");
+            if (importedExit.isAfter(LocalDate.now()))
+                throw new ApiException(400, "未来离职请通过人事异动审批流程办理");
+            apply(user, "dismiss", importedExit, Map.of());
+            d.event(user, "dismiss", importedExit, "员工档案批量导入", employmentSnapshot(before),
+                    employmentSnapshot(d.employee(user)), "effective");
+            return;
+        }
+        if (!"departed".equals(requestedStatus)) {
+            if (row.containsKey("exitDate") && importedExit != null)
+                throw new ApiException(400, "在职或待离职员工不能填写离职日期");
+            return;
+        }
+        if (importedExit == null) throw new ApiException(400, "已离职员工必须填写离职日期");
+        LocalDate entry = nullableDate(d.employee(user).get("entryDate"));
+        if (entry != null && importedExit.isBefore(entry))
+            throw new ApiException(400, "离职日期不能早于入职日期");
+        LocalDate previousExit = nullableDate(before.get("exitDate"));
+        if (!importedExit.equals(previousExit)) {
+            d.jdbc.update("UPDATE oa_hr_employee SET exit_date=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE user_id=?",
+                    importedExit, user);
+            if (entry != null) {
+                int updated = d.jdbc.update("UPDATE oa_hr_employment_period SET exit_date=? WHERE user_id=? AND entry_date=?",
+                        importedExit, user, entry);
+                if (updated == 0) d.insert("INSERT INTO oa_hr_employment_period(user_id,entry_date,exit_date) VALUES(?,?,?)",
+                        user, entry, importedExit);
+            }
+            d.history("employee", user, user, "导入更正离职日期",
+                    Map.of("previousExitDate", text(previousExit), "exitDate", importedExit.toString()));
+        }
     }
 
     private long matchProfile(Map<String, Object> row) {

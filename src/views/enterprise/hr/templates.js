@@ -16,7 +16,14 @@ export function loadTemplateCatalog() {
     .then(response => {
       const catalog = response.data
       if (!catalog?.templates || !Array.isArray(catalog.groups)) throw new Error('模板目录格式无效')
-      templateState.templates = catalog.templates
+      templateState.templates = Object.fromEntries(
+        Object.entries(catalog.templates).map(([type, schema]) => [
+          type,
+          schema.schemaRef
+            ? { ...schema, fields: catalog.templates[schema.schemaRef]?.fields || [] }
+            : schema
+        ])
+      )
       templateState.groups = catalog.groups
       templateState.aliases = catalog.aliases || {}
       templateState.ready = true
@@ -37,6 +44,24 @@ export function getTemplateSchema(type) {
 }
 export function suggestColumn(headers, f) {
   return headers.find(h => h === f.key || h === f.label || (templateState.aliases[f.key] || []).includes(h)) || ''
+}
+export function normalizeEmploymentStatus(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return ''
+  const status = ({ 在职: 'active', 待离职: 'leaving', 已离职: 'departed' })[text] || text
+  if (!['active', 'leaving', 'departed'].includes(status)) throw new Error('任职状态仅支持在职、待离职、已离职')
+  return status
+}
+export function normalizeEmployeeSex(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return ''
+  const sex = ({ 男: '0', 女: '1', 未知: '2' })[text] || text
+  if (!['0', '1', '2'].includes(sex)) throw new Error('性别仅支持男、女或未知')
+  return sex
+}
+export function importableRows(schema, rows) {
+  const keys = new Set(schema.fields.filter(field => field.importable !== false).map(field => field.key))
+  return rows.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => keys.has(key))))
 }
 export function convertCell(value, f) {
   if (value === undefined || value === null || value === '') return ''

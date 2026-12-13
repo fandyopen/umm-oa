@@ -18,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.*;
 
 @SpringBootTest(
@@ -1535,6 +1536,29 @@ class HrIntegrationTest {
                 "employeeNo", "UMM999999", "emergencyContact", "只更新档案资料")))));
         assertEquals(original, employeeNo(user));
         assertEquals("只更新档案资料", employees.detail(user).get("emergencyContact"));
+    }
+
+    @Test
+    void profileImportAppliesEmploymentStatusAndExitDateWithEmploymentPeriods() {
+        LocalDate exitDate = LocalDate.now().minusDays(1);
+        employees.importProfiles(Map.of("rows", List.of(profileImportRow(Map.of(
+                "employmentStatus", "已离职", "exitDate", exitDate.toString())))));
+        var departed = employees.detail(user);
+        assertEquals("departed", departed.get("employmentStatus"));
+        assertEquals(exitDate.toString(), String.valueOf(departed.get("exitDate")));
+        assertEquals("2", jdbc.queryForObject("SELECT del_flag FROM sys_user WHERE user_id=?", String.class, user));
+        List<?> departedPeriods = (List<?>) departed.get("employmentPeriods");
+        assertEquals(exitDate.toString(), String.valueOf(((Map<?, ?>) departedPeriods.get(0)).get("exitDate")));
+
+        LocalDate rehireDate = LocalDate.now();
+        employees.importProfiles(Map.of("rows", List.of(profileImportRow(Map.of(
+                "employmentStatus", "在职", "entryDate", rehireDate.toString())))));
+        var active = employees.detail(user);
+        assertEquals("active", active.get("employmentStatus"));
+        assertEquals(rehireDate.toString(), String.valueOf(active.get("entryDate")));
+        assertNull(active.get("exitDate"));
+        assertEquals("0", jdbc.queryForObject("SELECT del_flag FROM sys_user WHERE user_id=?", String.class, user));
+        assertEquals(2, ((List<?>) active.get("employmentPeriods")).size());
     }
 
     @Test

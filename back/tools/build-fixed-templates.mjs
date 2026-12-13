@@ -7,6 +7,10 @@ const root = path.resolve(process.argv[2] || 'public/templates')
 const previewDir = process.argv[3]
 const catalog = JSON.parse(await fs.readFile(path.join(root, 'hr/catalog.json'), 'utf8'))
 const types = catalog.groups.flatMap(group => group.types)
+const schemaFor = type => {
+  const schema = catalog.templates[type]
+  return schema.schemaRef ? { ...schema, fields: catalog.templates[schema.schemaRef]?.fields || [] } : schema
+}
 const hrType = process.argv.find(arg => arg.startsWith('--hr-type='))?.slice('--hr-type='.length)
 if (hrType && !types.includes(hrType)) throw new Error('Unknown HR template: ' + hrType)
 const employmentTypes = '直接聘用（direct）、劳务派遣（dispatch）、实习（internship）、劳务合作（labor）'
@@ -16,7 +20,7 @@ const col = index => {
   for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) result = String.fromCharCode(65 + ((n - 1) % 26)) + result
   return result
 }
-function dataSheet(book, name, schema, showGridLines = false) {
+function dataSheet(book, name, schema, showGridLines = true) {
   const sheet = book.worksheets.add(name)
   sheet.showGridLines = showGridLines
   const last = col(schema.fields.length - 1)
@@ -40,7 +44,7 @@ function dataSheet(book, name, schema, showGridLines = false) {
 }
 function instructions(book, schemas) {
   const sheet = book.worksheets.add('填写说明')
-  sheet.showGridLines = false
+  sheet.showGridLines = true
   const rows = [
     ['模板 / 报表', '说明', '字段', '要求'],
     ['通用说明', general, '', '']
@@ -81,15 +85,15 @@ async function save(book, relative, previewName) {
 if (!process.argv.includes('--business-only')) {
   for (const type of hrType ? [hrType] : types) {
     const book = Workbook.create()
-    dataSheet(book, '数据', catalog.templates[type])
-    instructions(book, [catalog.templates[type]])
+    dataSheet(book, '数据', schemaFor(type))
+    instructions(book, [schemaFor(type)])
     await save(book, `hr/${type}.xlsx`, ['salary', 'employee', 'payment'].includes(type) ? type : null)
   }
   const pack = Workbook.create()
-  for (const type of types) dataSheet(pack, catalog.templates[type].name.slice(0, 31), catalog.templates[type])
+  for (const type of types) dataSheet(pack, schemaFor(type).name.slice(0, 31), schemaFor(type))
   instructions(
     pack,
-    types.map(type => catalog.templates[type])
+    types.map(schemaFor)
   )
   await save(pack, 'hr/all.xlsx')
 }

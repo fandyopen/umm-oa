@@ -107,7 +107,7 @@
 </template>
 
 <script lang="jsx">
-import { downloadFixedTemplate, getBusinessTemplateSchema } from '/src/api/system/templates.js'
+import { downloadFixedTemplate, fetchFixedTemplate, getBusinessTemplateSchema } from '/src/api/system/templates.js'
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { crmModules } from '/src/views/eos/crm/moduleContexts.js'
 import STable from '/src/components/Table/index.jsx'
@@ -120,6 +120,7 @@ import CustomerDetail from './modules/CustomerDetail.vue'
 import CustomerForm from './modules/CustomerForm.vue'
 import FollowupForm from './modules/FollowupForm.vue'
 import HandoverForm from './modules/HandoverForm.vue'
+import { fillCustomerTemplate } from './customerWorkbook.js'
 
 const options = {
   scales: ['1-50人', '51-100人', '101-500人', '501-1000人', '1000人以上'],
@@ -300,20 +301,23 @@ export default {
       reader.readAsArrayBuffer(file)
       return false
     },
-    handleExport() {
+    async handleExport() {
       const query = {
         ...this.queryParam,
         publicPool: this.activePool === 'public' ? '1' : '0'
       }
-      exportCustomers(query).then(async response => {
+      try {
+        const response = await exportCustomers(query)
         const excelColumns = (await getBusinessTemplateSchema('customer')).fields
         const rows = response.data || []
-        const worksheet = xlsxUtils.aoa_to_sheet([excelColumns.map(column => column.label), ...rows.map(row => excelColumns.map(column => row[column.key] ?? ''))])
-        const workbook = xlsxUtils.book_new()
-        xlsxUtils.book_append_sheet(workbook, worksheet, '客户档案')
+        const template = await fetchFixedTemplate('business/customer')
+        const workbook = xlsxUtils.read(await template.arrayBuffer(), { type: 'array', cellStyles: true })
+        fillCustomerTemplate(xlsxUtils, workbook, excelColumns, rows)
         writeXlsxFile(workbook, `客户档案_${new Date().toISOString().slice(0, 10)}.xlsx`)
         this.$message.success(`已导出 ${rows.length} 条客户档案`)
-      })
+      } catch (error) {
+        this.$message.error(error.message || '客户档案导出失败')
+      }
     },
     handleSearch() {
       this.queryParam = Object.fromEntries(Object.entries(this.queryParam).filter(([, value]) => value !== '' && value != null))
