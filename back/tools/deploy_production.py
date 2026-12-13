@@ -71,6 +71,13 @@ def ensure_java_17() -> pathlib.Path:
         if valid_jdk(discovered):
             return discovered
 
+    cache = pathlib.Path(os.environ.get("LOCALAPPDATA", pathlib.Path.home() / "AppData/Local")) / "umm-oa" / "toolchain"
+    if cache.is_dir():
+        for java_executable in cache.rglob("java.exe"):
+            discovered = java_executable.parent.parent
+            if valid_jdk(discovered):
+                return discovered
+
     if os.name != "nt":
         raise RuntimeError("Java 17 JDK is required; install it or make java/javac available on PATH")
 
@@ -79,7 +86,6 @@ def ensure_java_17() -> pathlib.Path:
     with urllib.request.urlopen(request, timeout=30) as response:
         package = json.load(response)[0]["binary"]["package"]
 
-    cache = pathlib.Path(os.environ.get("LOCALAPPDATA", pathlib.Path.home() / "AppData/Local")) / "umm-oa" / "toolchain"
     cache.mkdir(parents=True, exist_ok=True)
     archive = cache / package["name"]
     expected = package["checksum"].lower()
@@ -110,7 +116,7 @@ def ensure_java_17() -> pathlib.Path:
     return home
 
 
-def build(include_frontend: bool, include_backend: bool) -> pathlib.Path | None:
+def build(include_frontend: bool, include_backend: bool) -> tuple[pathlib.Path | None, tempfile.TemporaryDirectory[str] | None]:
     npm = "npm.cmd" if os.name == "nt" else "npm"
     if include_frontend:
         subprocess.run([npm, "run", "build"], cwd=PROJECT_DIR, check=True)
@@ -118,18 +124,29 @@ def build(include_frontend: bool, include_backend: bool) -> pathlib.Path | None:
             raise RuntimeError("Frontend build artifact is missing: dist/index.html")
 
     if not include_backend:
-        return None
+        return None, None
 
     java_home = ensure_java_17()
     build_env = os.environ.copy()
     build_env["JAVA_HOME"] = str(java_home)
     build_env["PATH"] = str(java_home / "bin") + os.pathsep + build_env.get("PATH", "")
-    wrapper = str(BACK_DIR / "mvnw.cmd") if os.name == "nt" else "./mvnw"
-    subprocess.run([wrapper, "-q", "-DskipTests", "package"], cwd=BACK_DIR, check=True, env=build_env)
-    jars = [p for p in (BACK_DIR / "target").glob("umm-oa-back-*.jar") if not p.name.endswith(".original")]
+    workspace = tempfile.TemporaryDirectory(prefix="umm-oa-backend-build-")
+    build_dir = pathlib.Path(workspace.name) / "back"
+    build_dir.mkdir()
+    for name in ("pom.xml", "mvnw", "mvnw.cmd"):
+        source = BACK_DIR / name
+        if source.is_file():
+            shutil.copy2(source, build_dir / name)
+    shutil.copytree(BACK_DIR / ".mvn", build_dir / ".mvn")
+    shutil.copytree(BACK_DIR / "src", build_dir / "src")
+
+    wrapper = str(build_dir / "mvnw.cmd") if os.name == "nt" else "./mvnw"
+    subprocess.run([wrapper, "-q", "-DskipTests", "package"], cwd=build_dir, check=True, env=build_env)
+    jars = [p for p in (build_dir / "target").glob("umm-oa-back-*.jar") if not p.name.endswith(".original")]
     if not jars:
+        workspace.cleanup()
         raise RuntimeError("Backend build artifact is missing")
-    return max(jars, key=lambda p: p.stat().st_mtime)
+    return max(jars, key=lambda p: p.stat().st_mtime), workspace
 
 
 def connect() -> paramiko.SSHClient:
@@ -163,24 +180,6 @@ def connect() -> paramiko.SSHClient:
     return client
 
 
-def configured_database_settings() -> dict[str, str]:
-    config_path = BACK_DIR / ".env.database"
-    if not config_path.is_file():
-        raise RuntimeError("back/.env.database is required for production deployment; copy .env.database.example and select DB_TARGET")
-    settings = {}
-    for line in config_path.read_text(encoding="utf-8-sig").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            settings[key.strip()] = value.strip()
-    if settings.get("DB_TARGET") not in {"dev", "prod"}:
-        raise RuntimeError("DB_TARGET in back/.env.database must be dev or prod")
-    for required in ("DB_HOST", "DB_PORT", "DB_USERNAME", "DB_PASSWORD"):
-        if required not in settings:
-            raise RuntimeError("Missing " + required + " in back/.env.database")
-    return settings
-
-
 def remote_run(client: paramiko.SSHClient, command: str, timeout: int = 300) -> None:
     _, stdout, stderr = client.exec_command(command, timeout=timeout)
     channel = stdout.channel
@@ -209,16 +208,15 @@ def main() -> None:
     components = parser.add_mutually_exclusive_group()
     components.add_argument("--frontend-only", action="store_true", help="deploy only the frontend")
     components.add_argument("--backend-only", action="store_true", help="deploy only the backend")
+    parser.add_argument("--database-target", choices=("dev", "prod"), help="switch the server database before deployment; defaults to the current server database")
     args = parser.parse_args()
     include_frontend = not args.backend_only
     include_backend = not args.frontend_only
-    database_settings = configured_database_settings() if include_backend else None
-    database_target = database_settings["DB_TARGET"] if database_settings else None
+    database_target = (args.database_target or "current") if include_backend else None
 
-    jar = build(include_frontend, include_backend)
+    jar, build_workspace = build(include_frontend, include_backend)
     release = time.strftime("%Y%m%d%H%M%S")
     remote_archive = f"/tmp/umm-oa-release-{release}.tgz"
-    remote_database_config = f"/root/.umm-oa-db-config-{release}"
     with tempfile.TemporaryDirectory(prefix="umm-oa-release-") as temp:
         archive_path = pathlib.Path(temp) / "release.tgz"
         with tarfile.open(archive_path, "w:gz") as archive:
@@ -233,6 +231,11 @@ def main() -> None:
                 archive.add(BACK_DIR / "tools" / "database_switch_worker.py", arcname="tools/database_switch_worker.py")
                 archive.add(BACK_DIR / "deploy" / "oa-umm-start-db-switch", arcname="deploy/oa-umm-start-db-switch")
                 archive.add(BACK_DIR / "deploy" / "oa-umm-db-switch.sudoers", arcname="deploy/oa-umm-db-switch.sudoers")
+                archive.add(BACK_DIR / "tools" / "project_code_restore_worker.py", arcname="tools/project_code_restore_worker.py")
+                archive.add(BACK_DIR / "deploy" / "oa-umm-start-code-restore", arcname="deploy/oa-umm-start-code-restore")
+        if build_workspace:
+            build_workspace.cleanup()
+            build_workspace = None
         client = connect()
         try:
             sftp = client.open_sftp()
@@ -241,14 +244,6 @@ def main() -> None:
                 with archive_path.open("rb") as source, sftp.file(remote_archive, "wb") as destination:
                     destination.set_pipelined(True)
                     shutil.copyfileobj(source, destination, length=1024 * 1024)
-                if include_backend:
-                    remote_file = sftp.file(remote_database_config, "w")
-                    try:
-                        remote_file.write((BACK_DIR / ".env.database").read_text(encoding="utf-8-sig"))
-                        remote_file.flush()
-                    finally:
-                        remote_file.close()
-                    sftp.chmod(remote_database_config, 0o600)
             finally:
                 sftp.close()
 
@@ -258,49 +253,71 @@ base={q(REMOTE_BASE)}
 release={q(release)}
 archive={q(remote_archive)}
 stage="/tmp/umm-oa-stage-$release"
-backup="/www/server/umm-oa-backups/$release"
+backup_root="$base/backups"
+backup="$stage/rollback"
+legacy_backup_root=/www/server/umm-oa-backups
 service=oa-umm-back
 deploy_frontend={1 if include_frontend else 0}
 deploy_backend={1 if include_backend else 0}
 database_target={q(database_target or '')}
-database_config={q(remote_database_config)}
 live_dist="$base/src/dist"
 live_jar="$base/back/{JAR_NAME}"
 rollback_done=0
 service_stopped=0
 env_file=/etc/umm-oa/back.env
+if [ -d "$legacy_backup_root" ] && [ ! -e "$backup_root" ]; then mv "$legacy_backup_root" "$backup_root"; fi
+mkdir -p "$backup_root"
+chown root:root "$backup_root"
+chmod 0711 "$backup_root"
+mkdir -p "$backup_root/project-code"
+chown www:www "$backup_root/project-code"
+chmod 0750 "$backup_root/project-code"
+if [ "$deploy_backend" = 1 ]; then
+  test -s "$env_file"
+fi
 env_backup="$backup/back.env.previous"
 target_env="$backup/back.env.target"
 umask 077
-trap 'rm -f -- "$target_env" "$database_config"' EXIT
 mkdir -p "$stage" "$backup" "$base/src" "$base/back"
+trap 'rm -f -- "$target_env"; rm -rf -- "$stage"' EXIT
 tar -xzf "$archive" -C "$stage"
 if [ "$deploy_frontend" = 1 ]; then test -s "$stage/dist/index.html"; fi
 if [ "$deploy_backend" = 1 ]; then test -s "$stage/back/{JAR_NAME}"; fi
 if [ "$deploy_frontend" = 1 ] && [ -d "$live_dist" ]; then cp -a "$live_dist" "$backup/dist"; fi
 if [ "$deploy_backend" = 1 ] && [ -f "$live_jar" ]; then cp -a "$live_jar" "$backup/{JAR_NAME}"; fi
 if [ "$deploy_backend" = 1 ]; then
-  test -s "$env_file"
   test -s "$stage/tools/backup_mysql_database.py"
   test -s "$stage/tools/select_mysql_target.py"
-  test -s "$database_config"
   cp -a "$env_file" "$env_backup"
   chmod 600 "$env_backup"
   cp "$env_file" "$target_env"
-  python3 "$stage/tools/backup_mysql_database.py" --env-file "$env_file" --output "$backup/database-before-switch.sql.gz"
-  python3 "$stage/tools/select_mysql_target.py" --env-file "$target_env" --config-file "$database_config" --target "$database_target"
-  python3 "$stage/tools/backup_mysql_database.py" --env-file "$target_env" --output "$backup/database-target-before-migration.sql.gz"
+  python3 "$stage/tools/select_mysql_target.py" --env-file "$target_env" --target "$database_target"
+  if grep -q '^PROJECT_CODE_BACKUP_DIR=' "$target_env"; then
+    sed -i 's|^PROJECT_CODE_BACKUP_DIR=.*|PROJECT_CODE_BACKUP_DIR=/www/wwwroot/oa.ummtec.com/backups/project-code|' "$target_env"
+  else
+    printf '%s\\n' 'PROJECT_CODE_BACKUP_DIR=/www/wwwroot/oa.ummtec.com/backups/project-code' >> "$target_env"
+  fi
 fi
 if [ "$deploy_backend" = 1 ]; then
   test -s "$stage/deploy/oa-umm-start-db-switch"
   test -s "$stage/deploy/oa-umm-db-switch.sudoers"
   test -s "$stage/tools/database_switch_worker.py"
+  test -s "$stage/tools/project_code_restore_worker.py"
+  test -s "$stage/deploy/oa-umm-start-code-restore"
   mkdir -p /usr/local/libexec/umm-oa
   install -m 0755 "$stage/tools/backup_mysql_database.py" /usr/local/libexec/umm-oa/backup_mysql_database.py
   install -m 0755 "$stage/tools/select_mysql_target.py" /usr/local/libexec/umm-oa/select_mysql_target.py
   install -m 0755 "$stage/tools/database_switch_worker.py" /usr/local/libexec/umm-oa/database_switch_worker.py
-  install -m 0755 "$stage/deploy/oa-umm-start-db-switch" /usr/local/sbin/oa-umm-start-db-switch
-  install -m 0440 "$stage/deploy/oa-umm-db-switch.sudoers" /etc/sudoers.d/oa-umm-db-switch.tmp
+  install -m 0755 "$stage/tools/project_code_restore_worker.py" /usr/local/libexec/umm-oa/project_code_restore_worker.py
+  tr -d '\\r' < "$stage/deploy/oa-umm-start-db-switch" > /usr/local/sbin/oa-umm-start-db-switch
+  chown root:root /usr/local/sbin/oa-umm-start-db-switch
+  chmod 0755 /usr/local/sbin/oa-umm-start-db-switch
+  tr -d '\\r' < "$stage/deploy/oa-umm-start-code-restore" > /usr/local/sbin/oa-umm-start-code-restore
+  chown root:root /usr/local/sbin/oa-umm-start-code-restore
+  chmod 0755 /usr/local/sbin/oa-umm-start-code-restore
+  tr -d '\\r' < "$stage/deploy/oa-umm-db-switch.sudoers" > /etc/sudoers.d/oa-umm-db-switch.tmp
+  chown root:root /etc/sudoers.d/oa-umm-db-switch.tmp
+  chmod 0440 /etc/sudoers.d/oa-umm-db-switch.tmp
   visudo -cf /etc/sudoers.d/oa-umm-db-switch.tmp
   mv /etc/sudoers.d/oa-umm-db-switch.tmp /etc/sudoers.d/oa-umm-db-switch
 fi
@@ -319,7 +336,7 @@ rollback() {{
     if [ "$service_stopped" = 1 ]; then systemctl start "$service" || true; fi
   fi
 }}
-trap 'rc=$?; if [ "$rc" != 0 ]; then rollback; fi; rm -f -- "$target_env" "$database_config"' EXIT
+trap 'rc=$?; if [ "$rc" != 0 ]; then rollback; fi; rm -rf -- "$stage"' EXIT
 if [ "$deploy_backend" = 1 ]; then
   cp "$target_env" "$env_file"
   chmod --reference="$env_backup" "$env_file"
@@ -351,13 +368,8 @@ fi
 if [ "$deploy_frontend" = 1 ] && ! curl -fk -sS --max-time 20 https://oa.ummtec.com/ -o /dev/null; then rollback; exit 7; fi
 rm -f -- "$archive"
 rm -rf -- "$stage"
-rm -f -- "$database_config"
 trap - EXIT
-echo "Release $release is healthy. Backup: $backup"
-find /www/server/umm-oa-backups -mindepth 2 -maxdepth 2 -type f -name 'database-before-deploy.sql.gz' -mtime +30 -delete
-find /www/server/umm-oa-backups -mindepth 2 -maxdepth 2 -type f -name 'database-before-switch.sql.gz' -mtime +30 -delete
-find /www/server/umm-oa-backups -mindepth 2 -maxdepth 2 -type f -name 'database-target-before-migration.sql.gz' -mtime +30 -delete
-find /www/server/umm-oa-backups -mindepth 2 -maxdepth 2 -type f -name 'back.env.previous' -mtime +30 -delete
+echo "Release $release is healthy. Temporary rollback files were removed."
 """
             remote_run(client, "bash -lc " + q(script), timeout=180)
             if include_backend:

@@ -546,10 +546,212 @@ public class DataTableService {
         Table t = table(name);
         return clearCheck(t, body, false);
     }
+    public Map<String,Object> clearRelatedRows(String sourceName, String targetName, Map<String,Object> body) {
+        Table source = table(sourceName), target = table(targetName);
+        Map<String,Object> parentPreview = clearCheck(source, body, false);
+        if (!((Map<?,?>)parentPreview.get("references")).containsKey(target.name))
+            throw new ApiException(409, "当前清理范围内没有该表的关联记录，请重新预览");
+        List<Map<String,Object>> parents = clearCandidates(source, body, false);
+        if (parents.size() > 5000) throw new ApiException(409, "匹配记录超过5000条，请先增加筛选条件");
+        List<Map<String,Object>> result = new ArrayList<>();
+        for (var relation : catalog().relations) {
+            if (!relation.target().equals(source.name) || !relation.table().equals(target.name)) continue;
+            List<Object> values = parents.stream().map(row -> row.get(relation.targetColumn())).filter(Objects::nonNull).distinct().toList();
+            if (values.isEmpty()) continue;
+            Column foreignKey = target.columns.get(relation.column());
+            if (foreignKey == null) continue;
+            List<Object> args = new ArrayList<>(values.stream().map(value -> convert(foreignKey, value)).toList());
+            List<Map<String,Object>> rows = jdbc.queryForList("SELECT " + select(target) + " FROM " + q(target.name) + " d WHERE "
+                    + requiredScope(target) + " AND d." + q(relation.column()) + " IN (" + String.join(",", Collections.nCopies(args.size(), "?")) + ") ORDER BY d." + target.keys.stream().map(DataTableService::q).collect(Collectors.joining(",")) + " LIMIT 5001", args.toArray());
+            if (result.size() + rows.size() > 5000) throw new ApiException(409, "关联记录超过5000条，请先缩小当前表的筛选范围");
+            for (Map<String,Object> row : rows) {
+                Map<String,Object> packed = new LinkedHashMap<>(pack(target, row));
+                packed.put("relationColumn", relation.column());
+                result.add(packed);
+            }
+        }
+        return Map.of("rows", result, "total", result.size(), "table", target.name);
+    }
+    @Transactional
+    public void deleteClearRelated(String sourceName, String targetName, Map<String,Object> body) {
+        Table source = table(sourceName), target = table(targetName);
+        if (!fullMaintenance() || !canDelete(target, true)) throw new ApiException(403, "关联记录清理仅限完整数据维护账号使用");
+        Map<String,Object> parentPreview = clearCheck(source, body, true);
+        if (!((Map<?,?>)parentPreview.get("references")).containsKey(target.name))
+            throw new ApiException(409, "当前清理范围内没有该表的关联记录，请重新预览");
+        List<Map<String,Object>> parents = clearCandidates(source, body, true);
+        if (parents.size() > 5000) throw new ApiException(409, "匹配记录超过5000条，请先增加筛选条件");
+        var child = current(target, body, true);
+        String column = Objects.toString(body.get("relationColumn"), "");
+        boolean related = false;
+        for (var relation : catalog().relations) {
+            if (!relation.target().equals(source.name) || !relation.table().equals(target.name) || !relation.column().equals(column)) continue;
+            related = parents.stream().anyMatch(parent -> Objects.equals(scalar(parent.get(relation.targetColumn())), scalar(child.get(relation.column()))));
+            if (related) break;
+        }
+        if (!related) throw new ApiException(409, "该记录已不属于当前清理范围，请重新预览");
+        delete(target.name, body);
+    }
+    private record CascadeRow(Table table, Map<String,Object> row) {}
+    private static final class CascadePlan {
+        final List<CascadeRow> deleteOrder = new ArrayList<>();
+        final Map<String,Long> tables = new TreeMap<>();
+        final List<Map<String,Object>> blocked = new ArrayList<>();
+        final Set<String> visited = new HashSet<>();
+        final Set<String> path = new HashSet<>();
+    }
+    private String rowIdentity(Table table, Map<String,Object> row) {
+        return table.name + ":" + stringify(primaryKey(table,row));
+    }
+    private void collectCascade(Table table, Map<String,Object> row, CascadePlan plan, boolean lock) {
+        collectCascade(table,row,plan,lock,false);
+    }
+    private void collectCascade(Table table, Map<String,Object> row, CascadePlan plan, boolean lock, boolean forceBusinessLocks) {
+        if (plan.visited.size() >= 5000) {
+            plan.blocked.add(Map.of("table",table.name,"key",primaryKey(table,row),"reason","级联记录总数超过5000条，请改用业务页面处理"));
+            return;
+        }
+        String identity = rowIdentity(table,row);
+        if (plan.path.contains(identity)) {
+            plan.blocked.add(Map.of("table",table.name,"key",primaryKey(table,row),"reason","检测到循环关联，无法安全级联删除"));
+            return;
+        }
+        if (!plan.visited.add(identity)) return;
+        plan.path.add(identity);
+        if (table.name.equals("sys_data_table_history") || DataTableRegistry.GLOBAL.contains(table.name) || !canDelete(table,true)) {
+            plan.blocked.add(Map.of("table",table.name,"key",primaryKey(table,row),"reason","系统保护表、共享表或不可维护表不能级联删除"));
+            plan.path.remove(identity);
+            return;
+        }
+        for (var relation : catalog().relations) {
+            if (!relation.target().equals(table.name) || row.get(relation.targetColumn()) == null) continue;
+            Table child = catalog().tables.get(relation.table());
+            if (child == null || !child.columns.containsKey(relation.column())) continue;
+            if (child.keys.isEmpty() || !canDelete(child,true)) {
+                plan.blocked.add(Map.of("table",child.name,"key",primaryKey(table,row),"reason","下游关联表不支持安全维护，不能级联删除"));
+                continue;
+            }
+            List<Object> args = new ArrayList<>();
+            String sql = "SELECT " + select(child) + " FROM " + q(child.name) + " d WHERE " + requiredScope(child)
+                    + " AND d." + q(relation.column()) + "=? ORDER BY " + child.keys.stream().map(DataTableService::q).collect(Collectors.joining(","))
+                    + " LIMIT 5001" + (lock ? " FOR UPDATE" : "");
+            args.add(convert(child.columns.get(relation.column()),row.get(relation.targetColumn())));
+            List<Map<String,Object>> descendants = jdbc.queryForList(sql,args.toArray());
+            if (descendants.size() > 5000) {
+                plan.blocked.add(Map.of("table",child.name,"key",primaryKey(table,row),"reason","单条记录的下游关联超过5000条，请改用业务页面处理"));
+                continue;
+            }
+            for (Map<String,Object> descendant : descendants) collectCascade(child,descendant,plan,lock,forceBusinessLocks);
+        }
+        String financeEntity = switch (table.name) {
+            case "oa_finance_record" -> "record";
+            case "oa_finance_receivable" -> "receivable";
+            case "oa_finance_collection" -> "collection";
+            default -> "";
+        };
+        if (!financeEntity.isEmpty() && catalog().tables.containsKey("oa_finance_history")) {
+            Table history = catalog().tables.get("oa_finance_history");
+            List<Map<String,Object>> historyRows = jdbc.queryForList("SELECT " + select(history) + " FROM " + q(history.name) + " d WHERE " + requiredScope(history)
+                    + " AND d.`entity_type`=? AND d.`entity_id`=?" + (lock ? " FOR UPDATE" : ""), financeEntity, row.get("id"));
+            for (Map<String,Object> historyRow : historyRows) collectCascade(history,historyRow,plan,lock,forceBusinessLocks);
+        }
+        String block = forceBusinessLocks ? "" : maintenanceBlock(table,row);
+        if (!block.isBlank()) plan.blocked.add(Map.of("table",table.name,"key",primaryKey(table,row),"reason",block));
+        else {
+            plan.tables.merge(table.name,1L,Long::sum);
+            plan.deleteOrder.add(new CascadeRow(table,row));
+        }
+        plan.path.remove(identity);
+    }
+    private CascadePlan clearRelatedCascadePlan(String sourceName, String targetName, Map<String,Object> body, boolean lock) {
+        Table source = table(sourceName), target = table(targetName);
+        if (!fullMaintenance() || !canDelete(source,true) || !canDelete(target,true)) throw new ApiException(403,"关联级联清理仅限完整数据维护账号使用");
+        Map<String,Object> parentPreview = clearCheck(source,body,lock);
+        if (!((Map<?,?>)parentPreview.get("references")).containsKey(target.name)) throw new ApiException(409,"当前清理范围内没有该表的关联记录，请重新预览");
+        List<Map<String,Object>> parents = clearCandidates(source,body,lock);
+        if (parents.size() > 5000) throw new ApiException(409,"匹配记录超过5000条，请先增加筛选条件");
+        CascadePlan plan = new CascadePlan();
+        List<Map<String,Object>> requested = new ArrayList<>();
+        Object rawRecords = body.get("records");
+        if (rawRecords instanceof Collection<?> records) {
+            if (records.isEmpty() || records.size() > 5000) throw new ApiException(400,"请选择1到5000条关联记录");
+            for (Object raw : records) {
+                if (!(raw instanceof Map<?,?> item)) throw new ApiException(400,"批量关联记录格式错误");
+                Map<String,Object> record = new LinkedHashMap<>(); item.forEach((key,value) -> record.put(String.valueOf(key),value));
+                requested.add(record);
+            }
+        } else requested.add(body);
+        Set<String> selectedIdentities = new HashSet<>();
+        for (Map<String,Object> record : requested) {
+            Map<String,Object> selected = current(target,record,lock);
+            String relationColumn = Objects.toString(record.get("relationColumn"),Objects.toString(body.get("relationColumn"),""));
+            boolean related = catalog().relations.stream().anyMatch(relation -> relation.target().equals(source.name)
+                    && relation.table().equals(target.name) && relation.column().equals(relationColumn)
+                    && parents.stream().anyMatch(parent -> Objects.equals(scalar(parent.get(relation.targetColumn())),scalar(selected.get(relation.column())))));
+            if (!related) throw new ApiException(409,"所选记录中有数据已不属于当前清理范围，请重新预览");
+            if (selectedIdentities.add(rowIdentity(target,selected))) collectCascade(target,selected,plan,lock);
+        }
+        if (plan.deleteOrder.size() > 5000 && plan.blocked.isEmpty()) plan.blocked.add(Map.of("table",target.name,"key",primaryKey(target,plan.deleteOrder.get(0).row()),"reason","级联记录总数超过5000条，请改用业务页面处理"));
+        return plan;
+    }
+    public Map<String,Object> previewClearRelatedCascade(String sourceName,String targetName,Map<String,Object> body) {
+        CascadePlan plan=clearRelatedCascadePlan(sourceName,targetName,body,false);
+        return Map.of("tables",plan.tables,"total",plan.deleteOrder.size(),"blocked",plan.blocked,"canDelete",plan.blocked.isEmpty());
+    }
+    @Transactional
+    public int deleteClearRelatedCascade(String sourceName,String targetName,Map<String,Object> body) {
+        CascadePlan plan=clearRelatedCascadePlan(sourceName,targetName,body,true);
+        if(!plan.blocked.isEmpty()) throw new ApiException(409,"级联范围包含业务锁定、共享或受保护记录，请重新预览并按提示处理");
+        String reason=optionalReason(body);
+        for(CascadeRow item:plan.deleteOrder) {
+            Map<String,Object> rowBody=new LinkedHashMap<>();
+            rowBody.put("key",primaryKey(item.table(),item.row()));
+            rowBody.put("version",hash(normalized(item.row(),false)));
+            rowBody.put("reason",reason);
+            delete(item.table().name,rowBody);
+        }
+        return plan.deleteOrder.size();
+    }
+    private CascadePlan clearCascadePlan(String name,Map<String,Object> body,boolean lock) {
+        Table root=table(name);
+        if(!fullMaintenance() || !canDelete(root,true)) throw new ApiException(403,"强制级联清理仅限完整数据维护账号使用");
+        if(root.name.equals("sys_data_table_history")) throw new ApiException(409,"数据表维护审计记录不可清理");
+        requiredScope(root);
+        List<Map<String,Object>> roots=clearCandidates(root,body,lock);
+        if(roots.size()>5000) throw new ApiException(409,"匹配记录超过5000条，请先增加筛选条件");
+        CascadePlan plan=new CascadePlan();
+        for(Map<String,Object> row:roots) collectCascade(root,row,plan,lock,true);
+        return plan;
+    }
+    public Map<String,Object> previewClearCascade(String name,Map<String,Object> body) {
+        CascadePlan plan=clearCascadePlan(name,body,false);
+        List<Map<String,Object>> order=new ArrayList<>(); Set<String> seen=new LinkedHashSet<>();
+        for(CascadeRow row:plan.deleteOrder) if(seen.add(row.table().name))
+            order.add(Map.of("table",row.table().name,"label",DataTableRegistry.describe(row.table().name,"").label(),"count",plan.tables.get(row.table().name)));
+        return Map.of("tables",plan.tables,"order",order,"total",plan.deleteOrder.size(),"blocked",plan.blocked,"canDelete",!plan.deleteOrder.isEmpty()&&plan.blocked.isEmpty());
+    }
+    @Transactional
+    public int forceClearCascade(String name,Map<String,Object> body) {
+        CascadePlan plan=clearCascadePlan(name,body,true);
+        if(!plan.blocked.isEmpty()) throw new ApiException(409,"关联范围含系统保护、共享、越权或无法归属的记录，本次未删除");
+        if(plan.deleteOrder.isEmpty()) return 0;
+        String reason=optionalReason(body);
+        for(CascadeRow item:plan.deleteOrder) {
+            Table table=item.table(); Map<String,Object> row=item.row(); Map<String,Object> key=primaryKey(table,row);
+            List<Object> args=new ArrayList<>();
+            String where=table.keys.stream().map(field -> {
+                args.add(convert(table.columns.get(field),key.get(field)));
+                return q(field)+"=?";
+            }).collect(Collectors.joining(" AND "));
+            jdbc.update("DELETE FROM "+q(table.name)+" WHERE "+where,args.toArray());
+            audit(table,"删除",key,snapshot(table,row),null,reason);
+        }
+        return plan.deleteOrder.size();
+    }
     @Transactional
     public int clear(String name, Map<String,Object> body) {
         Table t = table(name);
-        String reason = reason(body);
+        String reason = optionalReason(body);
         Map<String,Object> check = clearCheck(t, body, true);
         if (((Number)check.get("blocked")).longValue() > 0L)
             throw new ApiException(409, "存在业务锁定记录或关联数据，已取消整批清理；请先在业务页面处理关联后重试");
@@ -584,6 +786,11 @@ public class DataTableService {
     private String reason(Map<String,Object> body) {
         String r = Objects.toString(body.get("reason"),"").trim();
         if (r.isEmpty() || r.length() > 500) throw new ApiException(400,"请填写500字以内的操作原因");
+        return r;
+    }
+    private String optionalReason(Map<String,Object> body) {
+        String r = Objects.toString(body.get("reason"),"").trim();
+        if (r.length() > 500) throw new ApiException(400,"操作原因不能超过500字");
         return r;
     }
     @Transactional
@@ -690,7 +897,7 @@ public class DataTableService {
     }
     @Transactional
     public void delete(String name,Map<String,Object> body) {
-        Table t = table(name); String reason = reason(body);
+        Table t = table(name); String reason = optionalReason(body);
         if (!canDelete(t,fullMaintenance())) throw new ApiException(403,"此表不支持当前删除操作");
         var before = current(t,body,true);
         assertContext(t,before,body);
@@ -706,9 +913,15 @@ public class DataTableService {
                 jdbc.update("DELETE FROM oa_finance_history WHERE id=?",child.get("id"));
             }
         }
-        List<Object> args = new ArrayList<>(); String key = keyWhere(t,object(body,"key"),args);
-        jdbc.update("DELETE FROM " + q(name) + " d WHERE " + requiredScope(t) + " AND " + key,args.toArray());
-        audit(t,"删除",object(body,"key"),snapshot(t,before),null,reason);
+        Map<String,Object> key = object(body,"key");
+        if (t.keys.isEmpty() || !key.keySet().equals(new HashSet<>(t.keys))) throw new ApiException(400,"主键不完整或数据表不支持维护");
+        List<Object> args = new ArrayList<>();
+        String keyWhere = t.keys.stream().map(field -> {
+            args.add(convert(t.columns.get(field), key.get(field)));
+            return q(field) + "=?";
+        }).collect(Collectors.joining(" AND "));
+        jdbc.update("DELETE FROM " + q(name) + " WHERE " + keyWhere,args.toArray());
+        audit(t,"删除",key,snapshot(t,before),null,reason);
     }
     public Map<String,Object> history(String name,int page,int size) {
         table(name); var tenant = admin().tenantId(); page = integer(""+page,1,1000000); size = integer(""+size,1,100);

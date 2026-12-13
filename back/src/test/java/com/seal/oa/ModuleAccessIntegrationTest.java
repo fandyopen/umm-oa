@@ -2,6 +2,7 @@ package com.seal.oa;
 
 import com.seal.oa.auth.JwtService;
 import com.seal.oa.system.SystemService;
+import com.seal.oa.system.SystemController;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -13,6 +14,9 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Map;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.*;
@@ -28,6 +32,7 @@ class ModuleAccessIntegrationTest {
     private static final long ROLE = 9901L;
 
     @Autowired SystemService system;
+    @Autowired SystemController systemController;
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
     @Autowired JwtService jwt;
@@ -64,6 +69,45 @@ class ModuleAccessIntegrationTest {
             jdbc.update("DELETE FROM sys_role_module WHERE role_id=? AND module_id=?", ROLE, module);
             assertFalse(system.hasModuleAction(USER, module, "access"), "revoked module " + module);
         }
+    }
+
+    @Test
+    void deletingRoleHardDeletesRoleAndAllPermissionBindingsButKeepsOtherRoles() {
+        long otherRole = ROLE + 1;
+        jdbc.update("INSERT INTO sys_role (role_id,role_name,role_key,data_scope) VALUES (?, '待删除角色', 'delete_role_test', '5')", otherRole);
+        jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,?)", USER, otherRole);
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,340352)", otherRole);
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,340352,'access')", otherRole);
+        jdbc.update("INSERT INTO sys_role_menu(role_id,menu_id) VALUES(?,1)", otherRole);
+        jdbc.update("INSERT INTO sys_role_group_member(group_id,role_id) VALUES(50,?)", otherRole);
+
+        systemController.deleteRole(otherRole);
+
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sys_role WHERE role_id=?", Integer.class, otherRole));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sys_user_role WHERE role_id=?", Integer.class, otherRole));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module WHERE role_id=?", Integer.class, otherRole));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module_action WHERE role_id=?", Integer.class, otherRole));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_menu WHERE role_id=?", Integer.class, otherRole));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_group_member WHERE role_id=?", Integer.class, otherRole));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM sys_role WHERE role_id=?", Integer.class, ROLE));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void ungroupedRolesRemainVisibleInOrganizationRoleTree() {
+        long ungroupedRole = ROLE + 2;
+        jdbc.update("INSERT INTO sys_role (role_id,role_name,role_key,data_scope) VALUES (?, '未分组测试角色', 'ungrouped_role_test', '5')", ungroupedRole);
+
+        Map<String, Object> response = systemController.adminRoles();
+        Map<String, Object> data = (Map<String, Object>) response.get("data");
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) data.get("roleGroups");
+
+        Map<String, Object> ungrouped = groups.stream()
+                .filter(group -> Boolean.TRUE.equals(group.get("ungrouped")))
+                .findFirst()
+                .orElseThrow();
+        List<Map<String, Object>> roles = (List<Map<String, Object>>) ungrouped.get("roles");
+        assertTrue(roles.stream().anyMatch(role -> ((Number) role.get("roleId")).longValue() == ungroupedRole));
     }
 
     @ParameterizedTest(name = "{0}: {1}")

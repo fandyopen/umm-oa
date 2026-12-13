@@ -51,7 +51,7 @@ public class JunkCleanupService {
     public Map<String, Object> clean(Map<String, Object> body) {
         var user = admin();
         String reason = Objects.toString(body.get("reason"), "").trim();
-        if (reason.isEmpty() || reason.length() > 500) throw new ApiException(400, "请填写清理原因（最多500字）");
+        if (reason.length() > 500) throw new ApiException(400, "清理原因最多500字");
         Set<String> selected = new LinkedHashSet<>();
         Object raw = body.get("candidateIds");
         if (raw instanceof Collection<?> collection) collection.forEach(value -> selected.add(String.valueOf(value)));

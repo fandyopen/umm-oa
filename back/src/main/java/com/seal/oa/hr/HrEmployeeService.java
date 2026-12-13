@@ -53,6 +53,49 @@ public class HrEmployeeService {
         }
     }
 
+    public void validateImportedProfile(Map<?, ?> row) {
+        String ding = limited(row.get("dingtalkUserId"), 128);
+        if (!ding.isEmpty() && d.jdbc.queryForObject(
+                "SELECT COUNT(*) FROM oa_hr_employee WHERE dingtalk_user_id=?", Long.class, ding) > 0)
+            throw new ApiException(409, "钉钉人员ID已绑定其他员工：" + ding);
+        LocalDate entry = nullableDate(row.get("entryDate"));
+        LocalDate regular = nullableDate(row.get("regularDate"));
+        LocalDate start = nullableDate(row.get("contractStart"));
+        LocalDate end = nullableDate(row.get("contractEnd"));
+        if (entry != null && regular != null && regular.isBefore(entry)
+                || start != null && end != null && end.isBefore(start))
+            throw new ApiException(400, "日期先后顺序不正确");
+        HrEmploymentType.normalize(row.get("employmentType"), "");
+        workLocations.validate(text(row.get("workProvince")), text(row.get("workCity")));
+        limited(row.get("emergencyContact"), 100);
+        limited(row.get("emergencyPhone"), 32);
+        limited(row.get("accountName"), 100);
+        limited(row.get("bankName"), 200);
+        limited(row.get("bankAccount"), 100);
+    }
+
+    @Transactional
+    public void applyImportedProfile(long user, Map<String, Object> row) {
+        validateImportedProfile(row);
+        String ding = text(row.get("dingtalkUserId"));
+        LocalDate entry = nullableDate(row.get("entryDate"));
+        LocalDate regular = nullableDate(row.get("regularDate"));
+        LocalDate start = nullableDate(row.get("contractStart"));
+        LocalDate end = nullableDate(row.get("contractEnd"));
+        String employmentType = HrEmploymentType.normalize(row.get("employmentType"), "");
+        String province = text(row.get("workProvince")), city = text(row.get("workCity"));
+        d.jdbc.update("UPDATE oa_hr_employee SET dingtalk_user_id=?,entry_date=?,regular_date=?,employment_type=?,"
+                        + "emergency_contact=?,emergency_phone=?,contract_start=?,contract_end=?,work_province=?,work_city=?,"
+                        + "account_name=?,bank_name=?,bank_account=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE user_id=?",
+                ding.isEmpty() ? null : ding, entry, regular, employmentType,
+                limited(row.get("emergencyContact"), 100), limited(row.get("emergencyPhone"), 32), start, end,
+                province, city, limited(row.get("accountName"), 100), limited(row.get("bankName"), 200),
+                limited(row.get("bankAccount"), 100), user);
+        if (entry != null) d.insert("INSERT INTO oa_hr_employment_period(user_id,entry_date,exit_date) VALUES(?,?,?)",
+                user, entry, null);
+        d.history("employee", user, user, "导入新成员员工档案", Map.of());
+    }
+
     @Transactional
     public void memberCreated(long user) {
         ensure(user);
@@ -242,6 +285,9 @@ public class HrEmployeeService {
         if (!email.equals(text(old.get("email")))
                 && (email.length() > 128 || (!email.isEmpty() && !email.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+"))))
             throw new ApiException(400, "邮箱格式错误或超过128个字符");
+        String sex = text(b.getOrDefault("sex", old.get("sex")));
+        if (!Set.of("", "0", "1", "2").contains(sex)) throw new ApiException(400, "性别须为0、1或2");
+        String remark = limited(b.getOrDefault("remark", old.get("remark")), 500);
         boolean accountsEditable = d.allowed(EMPLOYEES, "salary_manage");
         for (String field : List.of("accountName", "bankName", "bankAccount")) {
             if (b.containsKey(field) && !text(b.get(field)).equals(text(old.get(field))) && !accountsEditable)
@@ -317,8 +363,8 @@ public class HrEmployeeService {
                 province,
                 city,
                 user);
-        if (!email.equals(text(old.get("email"))))
-            d.jdbc.update("UPDATE sys_user SET email=?,update_time=CURRENT_TIMESTAMP WHERE user_id=?", email, user);
+        d.jdbc.update("UPDATE sys_user SET email=?,sex=?,remark=?,update_time=CURRENT_TIMESTAMP WHERE user_id=?",
+                email, sex.isEmpty() ? "2" : sex, remark, user);
         if (accountsEditable)
             d.jdbc.update(
                     "UPDATE oa_hr_employee SET account_name=?,bank_name=?,bank_account=? WHERE"
@@ -346,12 +392,20 @@ public class HrEmployeeService {
     }
 
     @Transactional
-    public void importProfiles(Map<String, Object> b) {
+    public List<Map<String, Object>> importProfiles(Map<String, Object> b) {
         d.require(EMPLOYEES, "edit");
-        Set<Long> seen = new HashSet<>();
+        Set<String> seen = new HashSet<>();
+        List<Map<String, Object>> invitations = new ArrayList<>();
         for (var row : d.records(b.get("rows"))) {
+            String phone = text(row.get("phonenumber"));
+            if (phone.isEmpty() || text(row.get("employeeName")).isEmpty() || text(row.get("deptName")).isEmpty())
+                throw new ApiException(400, "员工档案导入必须填写手机号、姓名和部门");
+            if (!seen.add(phone)) throw new ApiException(400, "导入文件中存在重复手机号：" + phone);
             long user = matchProfile(row);
-            if (!seen.add(user)) throw new ApiException(400, "导入包含重复员工");
+            if (user == 0) {
+                invitations.add(row);
+                continue;
+            }
             var current = detail(user);
             if (!text(row.get("revision")).isEmpty()
                     && id(row.get("revision")) != id(current.get("revision")))
@@ -361,6 +415,7 @@ public class HrEmployeeService {
             });
             save(user, current);
         }
+        return invitations;
     }
 
     private long matchProfile(Map<String, Object> row) {
@@ -371,7 +426,7 @@ public class HrEmployeeService {
             throw new ApiException(400, "员工档案导入必须填写手机号、姓名和部门");
         var users = d.rows("SELECT user_id,nick_name,dept_id FROM sys_user WHERE phonenumber=? AND del_flag IN ('0','2')",
                 phone);
-        if (users.isEmpty()) throw new ApiException(400, "手机号未匹配到已有成员：" + phone);
+        if (users.isEmpty()) return 0;
         if (users.size() > 1) throw new ApiException(400, "手机号对应多个成员，无法唯一匹配：" + phone);
         var user = users.get(0);
         if (!name.equals(text(user.get("nickName"))))

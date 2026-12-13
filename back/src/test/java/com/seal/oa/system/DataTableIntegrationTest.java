@@ -341,11 +341,106 @@ class DataTableIntegrationTest {
         var filters=List.of(Map.of("field","merchant_id","op","eq","value",customer));
         var request=new HashMap<String,Object>(); request.put("filters",filters);
         var preview=service.clearPreview("oa_merchant_contact",request);
-        assertEquals(3,preview.get("total")); assertEquals(0,preview.get("blocked"));
-        request.put("reason","测试一键清理");
+        assertEquals(3,preview.get("total")); assertEquals(0L,((Number)preview.get("blocked")).longValue());
         assertEquals(3,service.clear("oa_merchant_contact",request));
         assertEquals(0L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant_contact WHERE merchant_id=?",Long.class,customer));
-        assertEquals(3L,jdbc.queryForObject("SELECT COUNT(*) FROM sys_data_table_history WHERE table_name='oa_merchant_contact' AND action='删除' AND reason='测试一键清理'",Long.class));
+        assertEquals(3L,jdbc.queryForObject("SELECT COUNT(*) FROM sys_data_table_history WHERE table_name='oa_merchant_contact' AND action='删除' AND reason=''",Long.class));
+    }
+    @Test void relatedClearPreviewAndDeleteStayWithinTheParentSelection() throws Exception {
+        full();
+        long first=insert("INSERT INTO oa_merchant(tenant_id,name,status,public_pool) VALUES(1,'关联预览客户A','0','0')");
+        jdbc.update("INSERT INTO oa_merchant_contact(merchant_id,name) VALUES(?,?)",first,"范围内联系人");
+        long outside=insert("INSERT INTO oa_merchant(tenant_id,name,status,public_pool) VALUES(1,'关联预览客户范围外','0','0')");
+        jdbc.update("INSERT INTO oa_merchant_contact(merchant_id,name) VALUES(?,?)",outside,"范围外联系人");
+        long outsideContact=jdbc.queryForObject("SELECT MAX(id) FROM oa_merchant_contact",Long.class);
+
+        var source=Map.<String,Object>of("filters",List.of(Map.of("field","name","op","eq","value","关联预览客户A")));
+        var preview=service.clearRelatedRows("oa_merchant","oa_merchant_contact",source);
+        assertEquals(1,preview.get("total"));
+        var child=((List<Map<String,Object>>)preview.get("rows")).get(0);
+        assertEquals("范围内联系人",((Map<String,Object>)child.get("values")).get("name"));
+        var request=new HashMap<String,Object>(source);
+        request.put("relationColumn","merchant_id"); request.put("key",Map.of("id",outsideContact));
+        request.put("version","forged"); request.put("reason","");
+        assertEquals(409,assertThrows(ApiException.class,()->service.deleteClearRelated("oa_merchant","oa_merchant_contact",request)).code());
+        request.put("key",child.get("key")); request.put("version",child.get("version"));
+        service.deleteClearRelated("oa_merchant","oa_merchant_contact",request);
+        assertEquals(0L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant_contact WHERE merchant_id=?",Long.class,first));
+        assertEquals(1L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant_contact WHERE merchant_id=?",Long.class,outside));
+    }
+    @Test void relatedCascadePreviewAndDeleteRemoveDescendantsInOneConfirmedScope() throws Exception {
+        full();
+        jdbc.update("INSERT INTO oa_crm_contract(tenant_id,customer_id,code,name,service_type,start_date,end_date,terms_json) VALUES(1,?,'DT-CASCADE','级联测试合同','recruit','2026-01-01','2026-12-31','[]')",customer);
+        long contract=jdbc.queryForObject("SELECT id FROM oa_crm_contract WHERE code='DT-CASCADE'",Long.class);
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,'{}','draft',1,1)",contract);
+        var source=Map.<String,Object>of("filters",List.of(Map.of("field","id","op","eq","value",customer)));
+        var contractRow=rows("oa_crm_contract",Map.of("filters",filter("id",contract))).get(0);
+        var request=new HashMap<String,Object>(source);
+        request.put("relationColumn","customer_id"); request.put("key",contractRow.get("key")); request.put("version",contractRow.get("version")); request.put("reason","");
+        var preview=service.previewClearRelatedCascade("oa_merchant","oa_crm_contract",request);
+        assertTrue((Boolean)preview.get("canDelete"));
+        assertEquals(2,preview.get("total"));
+        assertEquals(1L,((Map<?,?>)preview.get("tables")).get("oa_crm_contract_version"));
+        assertEquals(2,service.deleteClearRelatedCascade("oa_merchant","oa_crm_contract",request));
+        assertEquals(0L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract_version WHERE contract_id=?",Long.class,contract));
+        assertEquals(0L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract WHERE id=?",Long.class,contract));
+        assertEquals(1L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant WHERE id=?",Long.class,customer));
+    }
+    @Test void relatedCascadeBatchDeletesSelectedRowsTogetherAndKeepsUnselectedRows() throws Exception {
+        full();
+        List<Long> contracts=new ArrayList<>();
+        for(int i=0;i<3;i++) {
+            String code="DT-CASCADE-BATCH-"+i;
+            jdbc.update("INSERT INTO oa_crm_contract(tenant_id,customer_id,code,name,service_type,start_date,end_date,terms_json) VALUES(1,?,?,?,'recruit','2026-01-01','2026-12-31','[]')",customer,code,code);
+            long id=jdbc.queryForObject("SELECT id FROM oa_crm_contract WHERE code=?",Long.class,code);
+            jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,'{}','draft',1,1)",id);
+            contracts.add(id);
+        }
+        var source=Map.<String,Object>of("filters",List.of(Map.of("field","id","op","eq","value",customer)));
+        List<Map<String,Object>> records=new ArrayList<>();
+        for(long contract:contracts.subList(0,2)) {
+            var row=rows("oa_crm_contract",Map.of("filters",filter("id",contract))).get(0);
+            records.add(Map.of("relationColumn","customer_id","key",row.get("key"),"version",row.get("version")));
+        }
+        var request=new HashMap<String,Object>(source); request.put("records",records); request.put("reason","");
+        var preview=service.previewClearRelatedCascade("oa_merchant","oa_crm_contract",request);
+        assertTrue((Boolean)preview.get("canDelete"));
+        assertEquals(4,preview.get("total"));
+        assertEquals(2L,((Map<?,?>)preview.get("tables")).get("oa_crm_contract_version"));
+        assertEquals(4,service.deleteClearRelatedCascade("oa_merchant","oa_crm_contract",request));
+        assertEquals(0L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract WHERE id IN (?,?)",Long.class,contracts.get(0),contracts.get(1)));
+        assertEquals(1L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract WHERE id=?",Long.class,contracts.get(2)));
+        assertEquals(1L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract_version WHERE contract_id=?",Long.class,contracts.get(2)));
+    }
+    @Test void topLevelForceCascadePreviewOrdersLockedFinanceHistoryRecordBeforeReceivable() throws Exception {
+        full();
+        jdbc.update("INSERT INTO oa_finance_receivable(customer_id,title,amount,due_date,status) VALUES(?,'待收款清理测试',100,'2026-12-31','confirmed')",customer);
+        long receivable=jdbc.queryForObject("SELECT MAX(id) FROM oa_finance_receivable",Long.class);
+        long record=finance("receipt",customer,"draft");
+        jdbc.update("UPDATE oa_finance_record SET receivable_id=?,status='confirmed' WHERE id=?",receivable,record);
+        jdbc.update("INSERT INTO oa_finance_history(entity_type,entity_id,action,content) VALUES('record',?,'confirm','级联清理审计子项')",record);
+        var request=Map.<String,Object>of("filters",List.of(Map.of("field","id","op","eq","value",receivable)));
+        assertTrue(((Number)service.clearPreview("oa_finance_receivable",request).get("blocked")).longValue()>0);
+        var preview=service.previewClearCascade("oa_finance_receivable",request);
+        assertTrue((Boolean)preview.get("canDelete"));
+        var order=(List<Map<String,Object>>)preview.get("order");
+        assertEquals(List.of("oa_finance_history","oa_finance_record","oa_finance_receivable"),order.stream().map(item->item.get("table")).toList());
+        assertEquals(3,service.forceClearCascade("oa_finance_receivable",request));
+        assertEquals(0L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_finance_receivable WHERE id=?",Long.class,receivable));
+        assertEquals(0L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_finance_record WHERE id=?",Long.class,record));
+        assertEquals(0L,jdbc.queryForObject("SELECT COUNT(*) FROM oa_finance_history WHERE entity_id=? AND entity_type='record'",Long.class,record));
+    }
+    @Test void oneClickClearSupportsOperationLogTable() throws Exception {
+        full();
+        String operator=jdbc.queryForObject("SELECT user_name FROM sys_user WHERE user_id=1",String.class);
+        for (int i=0;i<2;i++) jdbc.update("INSERT INTO sys_oper_log(title,oper_name,oper_url) VALUES(?,?,?)","批量日志清理回归",operator,"/test/clear/"+i);
+        var request=new HashMap<String,Object>();
+        request.put("filters",List.of(Map.of("field","title","op","eq","value","批量日志清理回归")));
+        assertEquals(2,service.clearPreview("sys_oper_log",request).get("total"));
+        request.put("reason","验证操作日志批量清理兼容MySQL语法");
+        assertEquals(2,service.clear("sys_oper_log",request));
+        assertEquals(0L,jdbc.queryForObject("SELECT COUNT(*) FROM sys_oper_log WHERE title='批量日志清理回归'",Long.class));
+        assertEquals(2L,jdbc.queryForObject("SELECT COUNT(*) FROM sys_data_table_history WHERE table_name='sys_oper_log' AND action='删除' AND reason='验证操作日志批量清理兼容MySQL语法'",Long.class));
     }
     @Test void oneClickClearRefusesWholeBatchWhenRecordsHaveRelatedData() {
         full();

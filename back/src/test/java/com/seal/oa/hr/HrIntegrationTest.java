@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.system.HrMemberService;
+import com.seal.oa.system.MemberImportService;
 import com.seal.oa.system.ModuleActionService;
 import com.seal.oa.workflow.WorkflowActionService;
 
@@ -29,6 +30,7 @@ class HrIntegrationTest {
     @Autowired HrAttendanceService attendance;
     @Autowired HrPayrollService payroll;
     @Autowired HrMemberService members;
+    @Autowired MemberImportService memberImports;
     @Autowired WorkflowActionService workflows;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.seal.oa.workflow.WorkflowActionRequestService requests;
@@ -1556,12 +1558,47 @@ class HrIntegrationTest {
     }
 
     @Test
-    void profileImportDoesNotCreateUnknownEmployees() {
+    void profileImportCreatesUnknownMembersThroughTheInviteWorkflow() {
         long count = jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_employee", Long.class);
-        var row = Map.<String, Object>of("phonenumber", "13999999999", "employeeName", "未知员工", "deptName", employees.detail(user).get("deptName"));
-        assertEquals(400, assertThrows(ApiException.class,
-                () -> employees.importProfiles(Map.of("rows", List.of(row)))).code());
-        assertEquals(count, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_employee", Long.class));
+        String phone = "139" + String.format("%08d", Math.floorMod(System.nanoTime(), 100_000_000L));
+        var row = Map.<String, Object>of("phonenumber", phone, "employeeName", "新增导入员工", "deptName", employees.detail(user).get("deptName"));
+        var response = controller.importEmployees(Map.of("rows", List.of(row)));
+        assertEquals(count + 1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_employee", Long.class));
+        Long created = jdbc.queryForObject("SELECT user_id FROM sys_user WHERE phonenumber=?", Long.class, phone);
+        assertNotNull(created);
+        assertEquals("新增导入员工", jdbc.queryForObject("SELECT nick_name FROM sys_user WHERE user_id=?", String.class, created));
+        assertTrue(employeeNo(created).matches("UMM[0-9]{6}"));
+        assertEquals(1, ((Map<?, ?>) response.get("data")).get("newCount"));
+    }
+
+    @Test
+    void memberImportPreviewReturnsRowErrorsSoInvalidRowsCanBeRemoved() {
+        var existingPhone = jdbc.queryForObject("SELECT phonenumber FROM sys_user WHERE user_id=1", String.class);
+        String validPhone = "138" + String.format("%08d", Math.floorMod(System.nanoTime(), 100_000_000L));
+        String deptName = String.valueOf(employees.detail(user).get("deptName"));
+        var rows = List.of(
+                Map.<String, Object>of("rowNumber", 2, "employeeName", "重号员工", "phonenumber", existingPhone, "deptName", deptName),
+                Map.<String, Object>of("rowNumber", 3, "employeeName", "正常员工", "phonenumber", validPhone, "deptName", deptName));
+        var preview = memberImports.preview(341001L, Map.of("rows", rows), AuthContext.username());
+        assertTrue(String.valueOf(preview.get(0).get("importError")).contains("手机号"));
+        assertEquals("", preview.get(1).get("importError"));
+        var afterRemovingError = memberImports.preview(341001L, Map.of("rows", List.of(rows.get(1))), AuthContext.username());
+        assertEquals("", afterRemovingError.get(0).get("importError"));
+    }
+
+    @Test
+    void memberImportPreviewExplainsWhenDuplicatePhoneBelongsToHiddenRemovedAccount() {
+        String phone = "137" + String.format("%08d", Math.floorMod(System.nanoTime(), 100_000_000L));
+        jdbc.update("UPDATE sys_user SET user_name=?, phonenumber=?, del_flag='1', status='1' WHERE user_id=?",
+                phone, phone, user);
+        String deptName = String.valueOf(employees.detail(user).get("deptName"));
+        var row = Map.<String, Object>of("rowNumber", 2, "employeeName", "列表外成员", "phonenumber", phone, "deptName", deptName);
+
+        var preview = memberImports.preview(341001L, Map.of("rows", List.of(row)), AuthContext.username()).get(0);
+
+        assertTrue(String.valueOf(preview.get("importError")).contains("已移除"), String.valueOf(preview.get("importError")));
+        assertTrue(String.valueOf(preview.get("importError")).contains("不可见"));
+        assertEquals("列表外成员", preview.get("employeeName"));
     }
 
     @Test

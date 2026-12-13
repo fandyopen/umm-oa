@@ -1,1 +1,2 @@
 www ALL=(root) NOPASSWD: /usr/local/sbin/oa-umm-start-db-switch
+www ALL=(root) NOPASSWD: /usr/local/sbin/oa-umm-start-code-restore

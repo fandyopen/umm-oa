@@ -7,7 +7,7 @@ const require=createRequire(import.meta.url)
 const XLSX=require('xlsx')
 const read=path=>fs.readFileSync(new URL('../../'+path,import.meta.url),'utf8')
 const load=(file,deps,names)=>{const source=read(file).replace(/^import .*$/gm,'').replace(/export /g,'');return new Function(...Object.keys(deps),source+';return {'+names.join(',')+'}')( ...Object.values(deps))}
-const catalog=JSON.parse(read('back/src/main/resources/templates/hr/catalog.json'))
+const catalog=JSON.parse(read('public/templates/hr/catalog.json'))
 const templatesModule=load('src/views/enterprise/hr/templates.js',{XLSX,Vue:require('vue'),saveAs:()=>{},getHrTemplateCatalog:async()=>({data:catalog}),downloadFixedTemplate:()=>{}},['templateState','loadTemplateCatalog','buildWorkbook','convertCell','suggestColumn'])
 await templatesModule.loadTemplateCatalog()
 const {buildWorkbook,convertCell,suggestColumn}=templatesModule
@@ -19,11 +19,11 @@ test('all templates are downloadable in one valid workbook with instructions and
   const types=templateGroups.flatMap(g=>g.types)
   assert.deepEqual([...types].sort(),Object.keys(templates).sort())
   assert.equal(types.length,15)
-  const restored=XLSX.readFile(new URL('../src/main/resources/templates/hr/all.xlsx',import.meta.url),{cellNF:true,sheetStubs:true})
+  const restored=XLSX.readFile(new URL('../../public/templates/hr/all.xlsx',import.meta.url),{cellNF:true,sheetStubs:true})
   assert.equal(restored.SheetNames.length,16)
   assert.ok(restored.SheetNames.includes('填写说明'))
   types.forEach((type,index)=>{
-    const single=XLSX.readFile(new URL('../src/main/resources/templates/hr/'+type+'.xlsx',import.meta.url),{cellNF:true,sheetStubs:true})
+    const single=XLSX.readFile(new URL('../../public/templates/hr/'+type+'.xlsx',import.meta.url),{cellNF:true,sheetStubs:true})
     assert.deepEqual(single.SheetNames,['数据','填写说明'])
     const singleSheet=single.Sheets['数据']
     assert.deepEqual(XLSX.utils.sheet_to_json(singleSheet,{header:1})[0],templates[type].fields.map(f=>f.label))
@@ -108,14 +108,11 @@ test('payroll exports default tax as numeric zero and allows blank tax imports',
   assert.equal(convertCell(matrix[1][index],field),0)
   assert.equal(convertCell(matrix[2][index],field),0)
 })
-test('member template is empty, matches its catalog and protects phone text formatting',()=>{
-  const schema=JSON.parse(read('back/src/main/resources/templates/members/catalog.json'))
-  const book=XLSX.readFile(new URL('../src/main/resources/templates/members/address-book.xlsx',import.meta.url),{cellNF:true,sheetStubs:true})
-  assert.deepEqual(book.SheetNames,['数据','填写说明'])
-  const sheet=book.Sheets['数据']
-  assert.deepEqual(XLSX.utils.sheet_to_json(sheet,{header:1})[0],schema.fields.map(f=>f.label))
-  assert.equal(XLSX.utils.sheet_to_json(sheet).length,0)
-  assert.equal(sheet.B2.z,'@');assert.equal(sheet.B501.z,'@')
+test('member invitation uses the employee import schema without credentials or roles',()=>{
+  const schema=templates.employee
+  assert.ok(schema.fields.find(f=>f.key==='employeeName').aliases.includes('姓名'))
+  assert.ok(schema.fields.find(f=>f.key==='deptName').required)
+  assert.ok(schema.fields.find(f=>f.key==='phonenumber').required)
   assert.ok(!schema.fields.some(f=>['password','roleIds','tenantId_'].includes(f.key)))
 })
 test('catalog loading deduplicates concurrent requests and permits retry after failure',async()=>{
@@ -132,9 +129,9 @@ test('catalog loading deduplicates concurrent requests and permits retry after f
   assert.equal(calls,2)
 })
 test('customer and recruitment templates match backend fields and preserve text identifiers after dynamic lookup is appended',()=>{
-  const business=JSON.parse(read('back/src/main/resources/templates/business/catalog.json'))
+  const business=JSON.parse(read('public/templates/business/catalog.json'))
   for(const [type,schema] of Object.entries(business.templates)) {
-    const book=XLSX.readFile(new URL('../src/main/resources/templates/business/'+type+'.xlsx',import.meta.url),{cellNF:true,cellStyles:true,sheetStubs:true})
+    const book=XLSX.readFile(new URL('../../public/templates/business/'+type+'.xlsx',import.meta.url),{cellNF:true,cellStyles:true,sheetStubs:true})
     assert.deepEqual(XLSX.utils.sheet_to_json(book.Sheets['数据'],{header:1})[0],schema.fields.map(f=>f.label))
     assert.equal(XLSX.utils.sheet_to_json(book.Sheets['数据']).length,0)
     let restored=book

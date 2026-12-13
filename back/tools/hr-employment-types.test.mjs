@@ -23,7 +23,7 @@ const options = [
   { value: 'dispatch', label: '劳务派遣' }
 ]
 const types = load('src/views/enterprise/hr/employmentTypes.js', { hr: async () => ({ data: { employmentTypes: options } }) }, ['loadEmploymentTypes', 'normalizeEmploymentType'])
-const templateCatalog = JSON.parse(read('back/src/main/resources/templates/hr/catalog.json'))
+const templateCatalog = JSON.parse(read('public/templates/hr/catalog.json'))
 const templateModule = load('src/views/enterprise/hr/templates.js', {
   XLSX,
   Vue: require('vue'),

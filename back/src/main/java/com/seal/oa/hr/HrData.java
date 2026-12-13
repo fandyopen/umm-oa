@@ -76,7 +76,7 @@ public class HrData {
         var row =
                 one(
                         "SELECT"
-                            + " u.user_id,u.nick_name,u.phonenumber,u.email,u.dept_id,u.del_flag,u.status,d.dept_name,e.*"
+                            + " u.user_id,u.nick_name,u.phonenumber,u.email,u.sex,u.remark,u.dept_id,u.del_flag,u.status,d.dept_name,e.*"
                             + " FROM sys_user u JOIN oa_hr_employee e ON e.user_id=u.user_id LEFT"
                             + " JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.user_id=?",
                         user);

@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+
+request_id="${1:-}"
+backup_name="${2:-}"
+if [[ ! "$request_id" =~ ^[a-f0-9]{32}$ ]]; then
+  echo "Invalid project-code restore request id" >&2
+  exit 2
+fi
+if [[ ! "$backup_name" =~ ^umm-oa-code-backup-[0-9]{8}-[0-9]{4}(-[0-9]{2})?(-before-restore(-[0-9]{2})?)?(-[a-f0-9]{8})?\.zip$ ]]; then
+  echo "Invalid project-code backup name" >&2
+  exit 2
+fi
+
+unit="oa-umm-code-restore-${request_id}"
+exec /usr/bin/systemd-run --quiet --collect --unit="$unit" \
+  /usr/bin/python3 /usr/local/libexec/umm-oa/project_code_restore_worker.py "$request_id" "$backup_name"

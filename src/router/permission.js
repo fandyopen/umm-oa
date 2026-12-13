@@ -25,12 +25,14 @@ async function ensureSessionReady() {
     sessionBootstrapPromise = store.dispatch('BootstrapSession')
       .then(session => store.dispatch('GenerateRoutes', { routers: session.routers }))
       .then(routes => addDynamicRoutes(routes))
-      .catch(error => {
-        sessionBootstrapPromise = null
-        throw error
-      })
   }
-  return sessionBootstrapPromise
+  const pending = sessionBootstrapPromise
+  try {
+    return await pending
+  } finally {
+    // A later logout/login cycle must bootstrap the session against the current token and data.
+    if (sessionBootstrapPromise === pending) sessionBootstrapPromise = null
+  }
 }
 
 router.beforeEach(async (to, from, next) => {

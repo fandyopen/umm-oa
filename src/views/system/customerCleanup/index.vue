@@ -83,7 +83,7 @@
         <a-form-model :model="form" layout="vertical" class="confirm-form">
           <a-form-model-item label="输入客户ID确认" required><a-input v-model="form.confirmId" :disabled="busy" /></a-form-model-item>
           <a-form-model-item label="输入完整客户名称确认" required><a-input v-model="form.confirmName" :disabled="busy" /></a-form-model-item>
-          <a-form-model-item label="操作原因" required><a-textarea v-model="form.reason" :disabled="busy" :max-length="1000" :rows="3" /></a-form-model-item>
+          <a-form-model-item label="操作原因（选填）"><a-textarea v-model="form.reason" :disabled="busy" :max-length="1000" :rows="3" /></a-form-model-item>
         </a-form-model>
         <p v-if="busy" class="help">正在备份并执行，请等待结果。</p>
       </template>
@@ -134,7 +134,6 @@ export default {
       if (this.busy || !this.confirmation || !this.preview) return
       const { customer, signature } = this.preview
       if (this.form.confirmId.trim() !== String(customer.id) || this.form.confirmName !== customer.name) return this.$message.warning('请输入一致的客户ID和完整名称')
-      if (!this.form.reason.trim()) return this.$message.warning('请填写操作原因')
       const operation = this.confirmation
       this.busy = true
       try {

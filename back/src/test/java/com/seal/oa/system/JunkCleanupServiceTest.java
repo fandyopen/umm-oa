@@ -76,6 +76,15 @@ class JunkCleanupServiceTest {
         assertEquals(List.of(), service.scan().get("candidates"));
     }
 
+    @Test
+    void buildCleanupAllowsMissingReason() throws Exception {
+        write("dist/app.js", "build output");
+        Map<String, Object> result = service.clean(Map.of("candidateIds", List.of("frontend-dist")));
+        assertEquals(1L, result.get("releasedFileCount"));
+        verify(jdbc).update(contains("INSERT INTO sys_junk_cleanup_history"),
+                any(), any(), any(), any(), eq(""), any(), any(), any());
+    }
+
     private Path write(String relative, String content) throws Exception {
         Path path = project.resolve(relative);
         Files.createDirectories(path.getParent());

@@ -97,9 +97,15 @@
         </s-table>
       </div>
     </div>
-    <a-modal :visible="importPreviewVisible" title="通讯录导入预览" :width="1050" :confirm-loading="!!moduleActionBusy.submitMemberImport" ok-text="确认提交" @ok="submitMemberImport" @cancel="importPreviewVisible = false">
-      <a-alert type="info" show-icon :message="'校验通过，共 ' + importRows.length + ' 名成员。确认后按邀请成员流程提交；需审批时不会立即创建成员。'" class="tw-mb-4" />
-      <a-table :columns="importColumns" :data-source="importRows" row-key="rowNumber" :pagination="{ pageSize: 8 }" size="small" />
+    <a-modal :visible="importPreviewVisible" title="通讯录导入预览" :width="1050" :confirm-loading="!!moduleActionBusy.submitMemberImport" :ok-button-props="{ props: { disabled: !importRows.length || importRows.some(row => row.importError) } }" ok-text="确认提交" @ok="submitMemberImport" @cancel="importPreviewVisible = false">
+      <a-alert :type="importRows.some(row => row.importError) ? 'warning' : 'info'" show-icon :message="'共 ' + importRows.length + ' 行；' + importRows.filter(row => !row.importError).length + ' 行可导入，' + importRows.filter(row => row.importError).length + ' 行有问题。请移除错误行后再提交；新成员仍按邀请审批流程处理。'" class="tw-mb-4" />
+      <a-table class="import-preview-table" :columns="importColumns" :data-source="importRows" row-key="rowNumber" :pagination="{ pageSize: 8 }" :scroll="{ x: importTableWidth }" size="small">
+        <span slot="importError" slot-scope="text" class="import-error-cell">{{ text || '可导入' }}</span>
+        <span slot="importRowAction" slot-scope="_, row">
+          <a-button v-if="row.importError" type="link" @click="removeImportRow(row)">移除</a-button>
+          <span v-else>可导入</span>
+        </span>
+      </a-table>
     </a-modal>
     <a-modal v-model="roleAssignmentVisible" :title="roleAssignmentTitle" :confirm-loading="roleSaving" :ok-button-props="{ props: { disabled: roleSaving } }" @ok="saveRoleAssignment">
       <a-alert type="info" show-icon :message="roleAssignmentNotice" class="tw-mb-4" />
@@ -148,7 +154,7 @@
         </div>
         <div v-if="current[0] === '批量导入成员'">
           <div class="manual-tip">
-            <li class="tip-item">请下载<span class="Download_tem" @click="downloadTem">通讯录模板</span>，按格式修改后导入</li>
+            <li class="tip-item">请下载<span class="Download_tem" @click="downloadTem">员工信息导入模板</span>，按格式修改后导入</li>
             <li class="tip-item">部门可填ID或完整名称；名称错误、停用或重名时整批不导入，重名请填写部门ID。</li>
             <li class="tip-item">员工编号由系统自动生成，格式为 UMM 加 6 位数字。每次最多200名成员，先校验预览再确认；任一行错误整批不导入，沿用邀请成员审批流程。</li>
           </div>
@@ -169,7 +175,7 @@
 import { withModuleActionGuards } from '/src/utils/moduleActionGuard.js'
 import { STable } from '/src/components/index.js'
 import { parseMemberImport } from '/src/utils/memberImport.mjs'
-import { downloadFixedTemplate, getMemberTemplateSchema, previewMemberImport } from '/src/api/system/templates.js'
+import { downloadFixedTemplate, getEmployeeImportTemplateSchema, previewMemberImport } from '/src/api/system/templates.js'
 import { previewDoc } from '/src/components/Office/office.js'
 import { getUserList, getDismissList, editDeptName, getTreeMenu, addSystemDepchild, setDeptPrincipal, clearDeptPrincipal } from '/src/api/enterprise/index.js'
 import { delDept } from '/src/api/system/dept.js'
@@ -402,18 +408,9 @@ export default {
       treeData: [],
       importPreviewVisible: false,
       importRows: [],
+      importSchema: null,
       importFileName: '',
       importError: '',
-      importColumns: [
-        { title: '文件行号', dataIndex: 'rowNumber', width: 90 },
-        { title: '姓名', dataIndex: 'nickName', width: 110 },
-        { title: '手机号码', dataIndex: 'phonenumber', width: 150 },
-        { title: '邮箱', dataIndex: 'email', width: 180 },
-        { title: '部门ID', dataIndex: 'deptId', width: 100 },
-        { title: '部门', dataIndex: 'deptName', width: 140 },
-        { title: '性别', dataIndex: 'sex', width: 80, customRender: value => ({ 0: '男', 1: '女', 2: '未知' }[value] || value) },
-        { title: '备注', dataIndex: 'remark', width: 180 }
-      ],
       /* 区号 */
       countryCode: 86,
       /* 部门树返回的数据 */
@@ -763,7 +760,8 @@ export default {
       this.importPreviewVisible = false
       try {
         if (file.size > 10 * 1024 * 1024) throw new Error('文件不能超过10MB')
-        const schema = await getMemberTemplateSchema()
+        const schema = await getEmployeeImportTemplateSchema()
+        this.importSchema = schema
         const rows = parseMemberImport(await file.arrayBuffer(), schema)
         const response = await previewMemberImport(this.moduleMeta?.moduleId, rows)
         this.importRows = response.data.rows
@@ -773,6 +771,19 @@ export default {
         this.importError = error.message || String(error)
       }
       return false
+    },
+    async removeImportRow(row) {
+      const rows = this.importRows.filter(item => item.rowNumber !== row.rowNumber)
+      if (!rows.length) {
+        this.importRows = []
+        return
+      }
+      try {
+        const response = await previewMemberImport(this.moduleMeta?.moduleId, rows)
+        this.importRows = response.data.rows
+      } catch (error) {
+        this.importError = error.message || String(error)
+      }
     },
     async submitMemberImport() {
       if (!this.importRows.length) return
@@ -792,7 +803,7 @@ export default {
     /* 下载模板 */
     async downloadTem() {
       try {
-        await downloadFixedTemplate('members/address-book', '通讯录批量导入模板')
+        await downloadFixedTemplate('employee-import', '员工信息导入模板')
       } catch (error) {
         this.$message.error(error.message || '模板下载失败')
       }
@@ -885,6 +896,18 @@ export default {
     }
   },
   computed: {
+    importColumns() {
+      const fields = (this.importSchema && this.importSchema.fields) || []
+      return [
+        { title: '文件行号', dataIndex: 'rowNumber', width: 80, fixed: 'left' },
+        ...fields.map(field => ({ title: field.label, dataIndex: field.key, width: 145 })),
+        { title: '校验结果', dataIndex: 'importError', width: 260, scopedSlots: { customRender: 'importError' } },
+        { title: '操作', key: 'importRowAction', width: 90, fixed: 'right', scopedSlots: { customRender: 'importRowAction' } }
+      ]
+    },
+    importTableWidth() {
+      return this.importColumns.reduce((total, column) => total + (column.width || 145), 0)
+    },
     roleAssignmentTitle() { return this.roleAssignmentBulk ? '批量设置成员角色' : '修改成员角色' },
     roleAssignmentNotice() { return this.roleAssignmentBulk ? '将把所选 ' + this.roleAssignmentTarget.length + ' 名成员的现有角色统一替换为下方选择。' : '保存后将替换该成员当前的角色；未选择角色表示移除全部业务角色。' },
     showQueryFilters() {
@@ -949,5 +972,16 @@ export default {
 @import './index.less';
 .delete-member {
   color: #f5222d;
+}
+.import-preview-table {
+  max-width: 100%;
+  overflow: hidden;
+}
+.import-error-cell {
+  display: block;
+  max-width: 240px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 </style>

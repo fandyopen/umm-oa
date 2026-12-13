@@ -9,14 +9,18 @@ fi
 
 base=/www/wwwroot/oa.ummtec.com
 incoming="/home/ummdeploy/incoming-${release_id}.tgz"
-backup_root=/www/server/umm-oa-backups
+backup_root="${base}/backups"
+legacy_backup_root=/www/server/umm-oa-backups
 service=oa-umm-back
 stage="${base}/.stage-${release_id}"
 stamp="$(date +%Y%m%d%H%M%S)"
 backup="${backup_root}/${stamp}-${release_id}"
 
 [[ -d "$base" && -f "$incoming" ]] || { echo "Target site or release bundle missing" >&2; exit 3; }
+if [[ -d "$legacy_backup_root" && ! -e "$backup_root" ]]; then mv "$legacy_backup_root" "$backup_root"; fi
 mkdir -p "$backup_root" "$stage"
+chown root:root "$backup_root"
+chmod 0711 "$backup_root"
 trap 'rm -rf -- "$stage"' EXIT
 tar -tzf "$incoming" | grep -Eq '^\./dist/index\.html$'
 tar -tzf "$incoming" | grep -Eq '^\./back/umm-oa-back\.jar$'

@@ -33,6 +33,7 @@ app:
     ttl-seconds: 120
   upload-dir: ${UPLOAD_DIR:./data/uploads}
   database-backup-dir: ${DB_BACKUP_DIR:./data/database-backups}
+  project-code-backup-dir: ${PROJECT_CODE_BACKUP_DIR:../backups/project-code}
 
 logging:
   level:

@@ -16,13 +16,16 @@ public class JwtService {
 
     private final SecretKey key;
     private final long ttlSeconds;
+    private final AuthSessionEpoch sessionEpoch;
 
     public JwtService(
             @Value("${app.jwt.secret}") String secret,
-            @Value("${app.jwt.ttl-seconds}") long ttlSeconds
+            @Value("${app.jwt.ttl-seconds}") long ttlSeconds,
+            AuthSessionEpoch sessionEpoch
     ) {
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.ttlSeconds = ttlSeconds;
+        this.sessionEpoch = sessionEpoch;
     }
 
     public String createToken(Long userId, String username) {
@@ -30,6 +33,7 @@ public class JwtService {
         return Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim("username", username)
+                .claim("sessionEpoch", sessionEpoch.current())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(ttlSeconds)))
                 .signWith(key)
@@ -42,6 +46,9 @@ public class JwtService {
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
+        Number tokenEpoch = claims.get("sessionEpoch", Number.class);
+        long epoch = tokenEpoch == null ? 0 : tokenEpoch.longValue();
+        if (epoch != sessionEpoch.current()) throw new IllegalArgumentException("Session invalidated");
         return new AuthContext.CurrentUser(
                 Long.valueOf(claims.getSubject()),
                 claims.get("username", String.class)

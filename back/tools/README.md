@@ -78,17 +78,17 @@ $env:UMM_OA_SSH_USER = "root"
 python back/tools/deploy_remote.py
 ```
 
-脚本会在本机收集后端运行源码和 `dist`，通过 SSH 上传至 `/tmp`，在服务器使用 Java 17 构建后端并运行 Maven 验证，然后先备份线上 JAR、H2 数据和前端文件，再执行数据库脚本、替换文件、重启服务并检查接口。部署备份写入 `/data/backups/umm-oa/`，每次新版本也会将旧 `dist` 保留为 `dist.previous-时间戳`。
+`python back/tools/deploy_remote.py` 会在服务器构建并发布当前 Git 提交。也可以运行 `npm run deploy:production`，由本机先构建，再通过 SSH 发布到固定服务器。后一种方式无需每台电脑保存数据库连接口令，默认沿用服务器 `/etc/umm-oa/back.env` 中当前数据库。部署不会创建长期数据库或代码备份；失败回滚所需的旧 dist、JAR 和环境配置仅暂存在 `/tmp`，部署结束后清理。数据库备份由“系统 -> 特殊功能”手动创建；项目代码手动备份保存在 `/www/wwwroot/oa.ummtec.com/backups/project-code/`。如部署时使用 `--database-target` 切换数据库，切换和启动可能触发数据库迁移，请先在特殊功能中手动备份数据库。
 
-首次连接会提示输入 SSH 密码。推荐先为服务器配置 SSH 密钥，避免重复输入密码：
+`npm run deploy:production` 会自动使用当前 Windows 用户目录下的 `~/.ssh/id_ed25519`，并读取 `known_hosts` 校验服务器。本机密钥已配置到 `root@8.138.221.191`；若其他电脑首次部署，需要先为目标服务器安装该电脑的公钥：
 
 ```powershell
 ssh-keygen -t ed25519 -C "umm-oa-deploy"
-Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | ssh root@119.45.125.62 "umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys"
-$env:UMM_OA_SSH_KEY = "$env:USERPROFILE\.ssh\id_ed25519"
+Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | ssh root@8.138.221.191 "umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys"
+npm run deploy:production
 ```
 
-密钥登录配置好后重复运行 `python back/tools/deploy_remote.py` 即可。
+SSH 密钥登录配置好后，重复运行对应的部署命令即可，不需要在项目中保存 SSH 密码。
 
 当前工作区已知有若干后端集成测试失败。默认部署会先执行完整验证并在失败时停止发布。确认当前变更允许跳过测试时，可以临时设置：
 

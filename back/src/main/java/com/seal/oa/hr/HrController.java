@@ -2,10 +2,15 @@ package com.seal.oa.hr;
 
 import static com.seal.oa.hr.HrData.*;
 
+import com.seal.oa.auth.AuthContext;
+import com.seal.oa.common.ApiException;
 import com.seal.oa.common.ApiResult;
+import com.seal.oa.workflow.WorkflowActionService;
 
 import org.springframework.web.bind.annotation.*;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestController
@@ -18,6 +23,7 @@ public class HrController {
     private final HrReportService reports;
     private final HrPayrollRuleService rules;
     private final HrWorkLocations workLocations;
+    private final WorkflowActionService workflowActions;
 
     public HrController(
             HrData d,
@@ -26,7 +32,8 @@ public class HrController {
             HrPayrollService payroll,
             HrReportService reports,
             HrPayrollRuleService rules,
-            HrWorkLocations workLocations) {
+            HrWorkLocations workLocations,
+            WorkflowActionService workflowActions) {
         this.d = d;
         this.employees = employees;
         this.attendance = attendance;
@@ -34,6 +41,7 @@ public class HrController {
         this.reports = reports;
         this.rules = rules;
         this.workLocations = workLocations;
+        this.workflowActions = workflowActions;
     }
 
     @GetMapping("/employees/work-locations")
@@ -91,9 +99,26 @@ public class HrController {
     }
 
     @PostMapping("/employees/import")
+    @Transactional
     public Map<String, Object> importEmployees(@RequestBody Map<String, Object> b) {
-        employees.importProfiles(b);
-        return ApiResult.ok();
+        var invitations = employees.importProfiles(b);
+        int inputCount = b.get("rows") instanceof java.util.List<?> rows ? rows.size() : 0;
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("updatedCount", inputCount - invitations.size());
+        result.put("newCount", invitations.size());
+        if (!invitations.isEmpty()) {
+            long moduleId = d.system.hasModuleAction(AuthContext.userId(), 341001L, "invite")
+                    ? 341001L
+                    : d.system.hasModuleAction(AuthContext.userId(), 340782L, "invite") ? 340782L : 0L;
+            if (moduleId == 0L) throw new ApiException(403, "新增成员需要通讯录邀请权限");
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("rows", invitations);
+            payload.put("memberImport", true);
+            payload.put("title", "员工信息导入新增（" + invitations.size() + "人）");
+            result.put("invitation", workflowActions.execute(Map.of(
+                    "moduleId", moduleId, "actionCode", "invite", "payload", payload)));
+        }
+        return ApiResult.ok(result);
     }
 
     @PostMapping("/employees/{user}/salary")

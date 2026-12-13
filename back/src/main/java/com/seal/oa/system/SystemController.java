@@ -778,16 +778,19 @@ public class SystemController {
 
     @DeleteMapping({"/system/role/{roleId}", "/system/role/remove/{roleId}"})
     @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @Transactional
     public Map<String, Object> deleteRole(@PathVariable Long roleId) {
         if (roleId == SUPER_ADMIN_ROLE_ID) {
             throw new ApiException(403, "固定超级管理员角色不能删除");
         }
+        Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM sys_role WHERE role_id = ?", Integer.class, roleId);
+        if (exists == null || exists == 0) throw new ApiException(404, "角色不存在或已删除");
         jdbc.update("DELETE FROM sys_role_module_action WHERE role_id = ?", roleId);
         jdbc.update("DELETE FROM sys_role_module WHERE role_id = ?", roleId);
-        jdbc.update("UPDATE sys_role SET del_flag = '2' WHERE role_id = ?", roleId);
         jdbc.update("DELETE FROM sys_role_menu WHERE role_id = ?", roleId);
         jdbc.update("DELETE FROM sys_role_group_member WHERE role_id = ?", roleId);
         jdbc.update("DELETE FROM sys_user_role WHERE role_id = ?", roleId);
+        jdbc.update("DELETE FROM sys_role WHERE role_id = ?", roleId);
         return ApiResult.ok();
     }
 
@@ -971,6 +974,27 @@ public class SystemController {
                     WHERE rgm.group_id = ? AND r.del_flag = '0' AND r.role_id <> 1
                     ORDER BY r.role_sort, r.role_id
                     """, groupId, groupId)));
+        }
+        List<Map<String, Object>> ungroupedRoles = JdbcMaps.camelCase(jdbc.queryForList("""
+                SELECT r.role_id, r.role_name, r.role_key, r.role_sort, r.status, 0 AS group_id
+                FROM sys_role r
+                WHERE r.del_flag = '0' AND r.role_id <> 1
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM sys_role_group_member rgm
+                      JOIN sys_role_group rg ON rg.group_id = rgm.group_id
+                      WHERE rgm.role_id = r.role_id
+                  )
+                ORDER BY r.role_sort, r.role_id
+                """));
+        if (!ungroupedRoles.isEmpty()) {
+            groups.add(new LinkedHashMap<>(Map.of(
+                    "groupId", 0L,
+                    "groupName", "未分组角色",
+                    "sort", Long.MAX_VALUE,
+                    "ungrouped", true,
+                    "roles", ungroupedRoles
+            )));
         }
         return groups;
     }

@@ -1,6 +1,7 @@
 package com.seal.oa.system;
 
 import com.seal.oa.auth.AuthContext;
+import com.seal.oa.auth.AuthSessionEpoch;
 import com.seal.oa.common.ApiException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -10,6 +11,7 @@ import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
 import java.time.ZoneId;
@@ -33,25 +35,27 @@ import com.zaxxer.hikari.HikariDataSource;
 
 @Service
 public class DatabaseBackupService {
-    private static final Pattern BACKUP_NAME = Pattern.compile("umm-oa-db-backup-[0-9]{8}-[0-9]{4}(?:-[0-9]{2})?\\.sql\\.gz");
+    private static final Pattern BACKUP_NAME = Pattern.compile("(?:umm-oa-db-backup|umm_oa_(?:dev|prod|h2))-[0-9]{8}-[0-9]{4}(?:-[0-9]{2})?\\.sql\\.gz");
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm", Locale.ROOT);
     private static final Pattern MYSQL_URL = Pattern.compile("^jdbc:mysql://([^/:?]+)(?::([0-9]+))?/([^?;]+).*$", Pattern.CASE_INSENSITIVE);
 
     private final DataSource dataSource;
     private final SystemService system;
+    private final AuthSessionEpoch sessionEpoch;
     private final CustomerCleanupGate gate;
     private final Path backupDirectory;
     private final String jdbcUrl;
     private final String username;
     private final String password;
 
-    public DatabaseBackupService(DataSource dataSource, SystemService system, CustomerCleanupGate gate,
+    public DatabaseBackupService(DataSource dataSource, SystemService system, AuthSessionEpoch sessionEpoch, CustomerCleanupGate gate,
             @Value("${spring.datasource.url}") String jdbcUrl,
             @Value("${spring.datasource.username:}") String username,
             @Value("${spring.datasource.password:}") String password,
             @Value("${app.database-backup-dir:./data/database-backups}") String backupDirectory) {
         this.dataSource = dataSource;
         this.system = system;
+        this.sessionEpoch = sessionEpoch;
         this.gate = gate;
         this.jdbcUrl = jdbcUrl;
         this.username = username;
@@ -69,6 +73,7 @@ public class DatabaseBackupService {
     public synchronized Map<String,Object> list() {
         admin();
         ensureDirectory();
+        String currentBackup = readCurrentBackupName();
         List<Map<String,Object>> backups = new ArrayList<>();
         try (var paths = Files.list(backupDirectory)) {
             paths.filter(Files::isRegularFile)
@@ -81,6 +86,8 @@ public class DatabaseBackupService {
                             item.put("name", path.getFileName().toString());
                             item.put("size", Files.size(path));
                             item.put("modifiedAt", Files.getLastModifiedTime(path).toInstant().toString());
+                            item.put("current", path.getFileName().toString().equals(currentBackup));
+                            item.put("currentKnown", !currentBackup.isBlank());
                             backups.add(item);
                         } catch (IOException ignored) { }
                     });
@@ -93,7 +100,8 @@ public class DatabaseBackupService {
                         Map.of("name", "umm_oa_prod", "label", "生产库"))
                 : List.of();
         return Map.of("databaseType", databaseType(), "currentDatabase", currentDatabase,
-                "databases", databases, "backupDirectory", backupDirectory.toString(), "backups", backups);
+                "currentBackup", currentBackup, "databases", databases,
+                "backupDirectory", backupDirectory.toString(), "backups", backups);
     }
 
     public synchronized Map<String,Object> switchDatabase(String target) {
@@ -109,7 +117,8 @@ public class DatabaseBackupService {
         try {
             ensureDirectory();
             errors = Files.createTempFile(backupDirectory, ".umm-oa-db-switch-", ".log");
-            Process process = new ProcessBuilder("sudo", "-n", "/usr/local/sbin/oa-umm-start-db-switch", target)
+            String switchTarget = "umm_oa_prod".equals(target) ? "prod" : "dev";
+            Process process = new ProcessBuilder("sudo", "-n", "/usr/local/sbin/oa-umm-start-db-switch", switchTarget)
                     .redirectErrorStream(true).redirectOutput(errors.toFile()).start();
             if (!process.waitFor(15, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
@@ -135,6 +144,7 @@ public class DatabaseBackupService {
     public synchronized Map<String,Object> create() {
         var user = admin();
         String name = gate.exclusive(this::createBackupFile);
+        writeCurrentBackupName(name);
         Path file = resolveBackup(name);
         Map<String,Object> result = new LinkedHashMap<>();
         result.put("name", name);
@@ -144,23 +154,74 @@ public class DatabaseBackupService {
         return result;
     }
 
+    public synchronized Map<String,Object> delete(List<String> names) {
+        admin();
+        if (names == null || names.isEmpty() || names.size() > 100) {
+            throw new ApiException(400, "请选择1到100个备份文件");
+        }
+        List<Path> files = new ArrayList<>();
+        for (String name : names.stream().distinct().toList()) {
+            Path file = resolveBackup(name);
+            if (Files.isSymbolicLink(file) || !Files.isRegularFile(file)) {
+                throw new ApiException(404, "备份文件不存在或不是普通文件：" + name);
+            }
+            files.add(file);
+        }
+        if (files.isEmpty()) throw new ApiException(400, "请选择要删除的备份文件");
+
+        Path staging = backupDirectory.resolve(".delete-" + java.util.UUID.randomUUID());
+        Map<Path,Path> staged = new LinkedHashMap<>();
+        try {
+            Files.createDirectory(staging);
+            for (Path file : files) {
+                Path moved = staging.resolve(file.getFileName());
+                Files.move(file, moved, StandardCopyOption.ATOMIC_MOVE);
+                staged.put(file, moved);
+            }
+        } catch (Exception exception) {
+            for (Map.Entry<Path,Path> entry : staged.entrySet()) {
+                try { Files.move(entry.getValue(), entry.getKey(), StandardCopyOption.REPLACE_EXISTING); }
+                catch (IOException ignored) { }
+            }
+            deleteQuietly(staging);
+            throw new ApiException(500, "无法准备备份删除操作：" + safeMessage(exception));
+        }
+        try {
+            for (Path moved : staged.values()) Files.delete(moved);
+            Files.delete(staging);
+        } catch (IOException exception) {
+            throw new ApiException(500, "部分备份删除失败，请刷新列表核对文件状态");
+        }
+        for (String database : List.of("umm_oa_dev", "umm_oa_prod", "umm_oa_h2")) {
+            Path marker = backupDirectory.resolve(".current-backup-" + database);
+            try {
+                String active = Files.isRegularFile(marker) ? Files.readString(marker).trim() : "";
+                if (names.contains(active)) deleteQuietly(marker);
+            } catch (IOException ignored) { }
+        }
+        return Map.of("deleted", staged.size(), "names", names.stream().distinct().toList());
+    }
+
     public synchronized Map<String,Object> restore(String backupName, String confirmation) {
         admin();
         Path backup = resolveBackup(backupName);
         if (!Objects.equals(backupName, confirmation)) throw new ApiException(400, "请输入所选备份的完整名称以确认恢复");
         if (!Files.isRegularFile(backup) || Files.isSymbolicLink(backup)) throw new ApiException(404, "所选数据库备份不存在");
 
-        String safetyBackup = gate.exclusive(() -> restoreUnderGate(backup));
+        gate.exclusive(() -> {
+            restoreUnderGate(backup);
+            return null;
+        });
+        writeCurrentBackupName(backupName);
+        sessionEpoch.invalidateAll();
         Map<String,Object> result = new LinkedHashMap<>();
         result.put("restored", backupName);
-        result.put("safetyBackup", safetyBackup);
         result.put("databaseType", databaseType());
+        result.put("sessionsInvalidated", true);
         return result;
     }
 
-    private String restoreUnderGate(Path backup) {
-        // Always retain the current database as a recovery point before replacing it.
-        String safetyBackup = createBackupFile();
+    private void restoreUnderGate(Path backup) {
         Path sql = null;
         try {
             ensureDirectory();
@@ -172,11 +233,10 @@ public class DatabaseBackupService {
             if (isH2()) restoreH2(sql);
             else if (isMySql()) restoreMySql(sql);
             else throw new ApiException(501, "当前数据库类型暂不支持在线恢复");
-            return safetyBackup;
         } catch (ApiException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw new ApiException(500, "数据库恢复失败。恢复前保护备份已生成：" + safetyBackup + "；" + safeMessage(exception));
+            throw new ApiException(500, "数据库恢复失败：" + safeMessage(exception));
         } finally {
             if (sql != null) try { Files.deleteIfExists(sql); } catch (IOException ignored) { }
         }
@@ -209,7 +269,9 @@ public class DatabaseBackupService {
     }
 
     private String nextBackupName() {
-        String base = "umm-oa-db-backup-" + ZonedDateTime.now(ZoneId.of("Asia/Shanghai")).format(STAMP);
+        String database = currentDatabaseName();
+        String prefix = database.isBlank() ? "umm_oa_h2" : database;
+        String base = prefix + "-" + ZonedDateTime.now(ZoneId.of("Asia/Shanghai")).format(STAMP);
         for (int suffix = 0; suffix < 100; suffix++) {
             String name = base + (suffix == 0 ? "" : String.format(Locale.ROOT, "-%02d", suffix)) + ".sql.gz";
             if (!Files.exists(backupDirectory.resolve(name))) return name;
@@ -297,6 +359,37 @@ public class DatabaseBackupService {
     private void ensureDirectory() {
         try { Files.createDirectories(backupDirectory); }
         catch (IOException exception) { throw new ApiException(500, "无法创建数据库备份目录"); }
+    }
+    private String readCurrentBackupName() {
+        Path marker = currentBackupMarker();
+        try {
+            if (!Files.isRegularFile(marker) || Files.isSymbolicLink(marker)) return "";
+            String name = Files.readString(marker).trim();
+            Path backup = resolveBackup(name);
+            return Files.isRegularFile(backup) && !Files.isSymbolicLink(backup) ? name : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+    private void writeCurrentBackupName(String name) {
+        Path marker = currentBackupMarker();
+        Path temporary = null;
+        try {
+            temporary = Files.createTempFile(backupDirectory, ".current-backup-", ".tmp");
+            Files.writeString(temporary, name + System.lineSeparator(), StandardOpenOption.TRUNCATE_EXISTING);
+            Files.move(temporary, marker, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException exception) {
+            deleteQuietly(temporary);
+            throw new ApiException(500, "无法记录当前数据库备份版本");
+        }
+    }
+    private void clearCurrentBackupName() {
+        deleteQuietly(currentBackupMarker());
+    }
+    private Path currentBackupMarker() {
+        String database = currentDatabaseName();
+        if (database.isBlank()) database = "umm_oa_h2";
+        return backupDirectory.resolve(".current-backup-" + database);
     }
     private Path resolveBackup(String name) {
         if (name == null || !BACKUP_NAME.matcher(name).matches()) throw new ApiException(400, "无效的数据库备份名称");

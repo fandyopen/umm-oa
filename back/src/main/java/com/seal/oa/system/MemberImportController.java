@@ -15,6 +15,6 @@ public class MemberImportController {
     @PostMapping("/preview")
     public Map<String, Object> preview(@RequestParam long moduleId, @RequestBody Map<String, Object> body) {
         if (AuthContext.get() == null) throw new ApiException(401, "请先登录");
-        return ApiResult.ok(Map.of("rows", service.prepare(moduleId, body, AuthContext.username(), false)));
+        return ApiResult.ok(Map.of("rows", service.preview(moduleId, body, AuthContext.username())));
     }
 }

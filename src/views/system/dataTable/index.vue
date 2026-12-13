@@ -11,17 +11,17 @@
       <a-alert v-if="error" type="error" show-icon :message="error" />
       <div class="dt-page-picker">
         <strong>按业务页面定位数据</strong>
-        <a-select :value="activePage ? activePage.key : undefined" show-search allow-clear :filter-option="filterPage" placeholder="输入页面标题，如：回款登记、员工考勤表" @change="selectPage">
+        <a-select :value="sourceProfile ? sourceProfile.key : undefined" show-search allow-clear :filter-option="filterPage" placeholder="输入页面标题，如：回款登记、员工考勤表" @change="selectPage">
           <a-select-option v-for="item in businessPages" :key="item.key" :value="item.key">{{ pageTitle(item) }}</a-select-option>
         </a-select>
         <span class="dt-muted">也可在左侧直接选择原始数据表</span>
       </div>
-      <div v-if="activePage" class="dt-sources">
-        <div><strong>{{ pageTitle(activePage) }}</strong> <a v-if="activePage.route" @click="openBusiness">打开业务页面</a></div>
-        <p>{{ activePage.note }}</p>
-        <a-tag v-for="f in activePage.filters" :key="f.field" color="blue">固定条件：{{ f.field }} {{ f.op === 'in' ? '属于' : f.op === 'ne' ? '≠' : '=' }} {{ f.values.join('、') }}</a-tag>
+      <div v-if="sourceProfile" class="dt-sources">
+        <div><strong>{{ pageTitle(sourceProfile) }}</strong> <a v-if="sourceProfile.route" @click="openBusiness">打开业务页面</a></div>
+        <p>{{ sourceProfile.note }}</p>
+        <a-tag v-for="f in sourceProfile.filters" :key="f.field" color="blue">固定条件：{{ f.field }} {{ f.op === 'in' ? '属于' : f.op === 'ne' ? '≠' : '=' }} {{ f.values.join('、') }}</a-tag>
         <div class="dt-source-list">
-          <div v-for="source in activePage.sources" :key="source.table"><a-tag>{{ source.role }}</a-tag><strong>{{ source.label }}</strong> <code>{{ source.table }}</code><span>{{ source.note }}</span><a @click="jump(source.table)">查看原始表</a></div>
+          <div v-for="source in sourceProfile.sources" :key="source.table"><a-tag>{{ source.role }}</a-tag><strong>{{ source.label }}</strong> <code>{{ source.table }}</code><span>{{ source.note }}</span><a @click="jump(source.table, true)">查看原始表</a></div>
         </div>
       </div>
       <a-alert v-if="activeRelation" type="info" show-icon :message="'本条关联数据：' + activeRelation.label" :description="activeRelation.note + '；查询、重置和翻页均保留关联范围。选择左侧表可退出关联定位。'" />
@@ -138,6 +138,36 @@
         <a-empty v-if="!relatedLoading && !relatedError && !relatedGroups.length" description="未发现已登记且可访问的直接关联" />
       </a-spin>
     </a-drawer>
+    <a-drawer :title="(clearRelatedTable ? tableLabel(clearRelatedTable) : '关联记录') + ' · 关联记录'" width="min(1120px, 100vw)" :visible="clearRelatedVisible" @close="clearRelatedVisible = false">
+      <p class="dt-muted">仅显示与当前一键清理范围内记录关联的数据。删除前会检查该行自己的下游关联和业务锁；处理完成后可返回重新预览。</p>
+      <a-button v-if="clearRelatedStack.length > 1" size="small" icon="left" :disabled="clearRelatedLoading" @click="backClearRelated">返回上一层</a-button>
+      <span v-if="clearRelatedStack.length > 1" class="dt-clear-level">{{ clearRelatedStack.map(level => tableLabel(level.targetTable)).join(' / ') }}</span>
+      <div class="clear-related-batch">
+        <span>已选择 {{ clearRelatedSelectedRows.length }} 条</span>
+        <a-button type="danger" size="small" icon="delete" :disabled="!clearRelatedSelectedRows.length || clearRelatedLoading" @click="openClearRelatedBatch(clearRelatedSelectedRows)">批量预览级联删除</a-button>
+      </div>
+      <a-alert v-if="clearRelatedError" type="error" show-icon :message="clearRelatedError" />
+      <a-spin :spinning="clearRelatedLoading">
+        <a-table size="small" :columns="clearRelatedColumns" :data-source="clearRelatedRows" :pagination="false" :row-key="clearRelatedKey" :row-selection="clearRelatedRowSelection" :scroll="{ x: 900 }">
+          <template slot="clearRelatedAction" slot-scope="text, row">
+            <a v-if="!row.maintenanceBlock" class="dt-delete" @click="openClearRelatedDelete(row)">预览级联删除</a>
+            <a-tooltip v-else :title="row.maintenanceBlock"><a-tag color="orange">业务办理</a-tag></a-tooltip>
+          </template>
+        </a-table>
+        <a-empty v-if="!clearRelatedLoading && !clearRelatedError && !clearRelatedRows.length" description="当前范围没有关联记录" />
+      </a-spin>
+    </a-drawer>
+    <a-modal :visible="cascadePreviewVisible" title="预览级联删除" :width="680" :confirm-loading="cascadeRunning" :ok-button-props="{ props: { disabled: !cascadeCanDelete } }" ok-text="确认删除全部关联" cancel-text="取消" :mask-closable="false" @ok="executeCascadeDelete" @cancel="cascadePreviewVisible = false">
+      <a-alert type="warning" show-icon message="将删除所选关联记录及其下游记录。删除不可撤销，请核对影响范围。" />
+      <a-spin :spinning="cascadeLoading">
+        <p v-if="pendingClearRelated" class="cascade-total">起始记录：{{ tableLabel(pendingClearRelated.targetTable) }}（{{ pendingClearRelated.targetTable }}），{{ pendingClearRelated.request.records.length }} 条</p>
+        <p class="cascade-total">预计删除 <strong>{{ cascadePreview ? cascadePreview.total : 0 }}</strong> 条关联记录</p>
+        <a-table v-if="cascadePreview" size="small" :columns="cascadeColumns" :data-source="cascadeTableRows" row-key="table" :pagination="false" />
+        <a-alert v-if="cascadePreview && cascadePreview.blocked.length" type="error" show-icon message="发现不能安全级联的记录，本次不会执行删除" />
+        <a-table v-if="cascadePreview && cascadePreview.blocked.length" class="cascade-blockers" size="small" :columns="cascadeBlockColumns" :data-source="cascadeBlockRows" :pagination="{ pageSize: 5 }" row-key="id" />
+      </a-spin>
+      <a-alert v-if="cascadeError" type="error" show-icon :message="cascadeError" />
+    </a-modal>
     <a-drawer :title="viewerTitle" width="min(880px, 100vw)" :visible="viewerVisible" @close="viewerVisible = false">
       <a-descriptions v-if="viewerRow" bordered :column="1" size="small"
         ><a-descriptions-item v-for="field in visibleFields" :key="field.name" :label="fieldTitle(field)">
@@ -186,9 +216,13 @@
     >
       <template v-if="deleting"
         ><a-alert :type="impacts.length ? 'error' : 'warning'" show-icon :message="impacts.length ? '存在关联数据，禁止直接删除' : '未发现已登记的引用。删除后仅保留维护记录，请核对数据。'" />
-        <p v-for="item in impacts" :key="item.table + item.column">{{ item.label }}（{{ item.table }}.{{ item.column }}）：{{ item.count }} 条</p>
-        <pre class="dt-value">{{ pendingRow && JSON.stringify(pendingRow.key) }}</pre>
-        <a-textarea v-model="reason" :rows="2" :max-length="500" placeholder="请填写删除原因"
+        <p v-if="pendingClearRelated">将从 {{ tableLabel(pendingClearRelated.targetTable) }}（{{ pendingClearRelated.targetTable }}）删除此行：</p>
+        <a-table v-if="pendingClearRelated" size="small" :columns="pendingDeleteColumns" :data-source="pendingDeletePreview" row-key="field" :pagination="false">
+          <template slot="deletePreviewValue" slot-scope="value"><pre class="dt-value">{{ display(value) }}</pre></template>
+        </a-table>
+        <p v-for="item in impacts" :key="item.table + item.column">{{ item.label }}（{{ item.table }}.{{ item.column }}）：{{ item.count }} 条 <a v-if="pendingClearRelated" @click="drillClearRelated(item.table)">查看并处理下游</a></p>
+        <pre v-if="!pendingClearRelated" class="dt-value">{{ pendingRow && JSON.stringify(pendingRow.key) }}</pre>
+        <a-textarea v-model="reason" :rows="2" :max-length="500" placeholder="删除原因（选填）"
       /></template>
       <template v-else
         ><p>操作原因：{{ reason }}</p>
@@ -198,23 +232,35 @@
       >
       <a-alert v-if="saveError" type="error" show-icon :message="saveError" style="margin-top: 16px" />
     </a-modal>
-    <a-modal title="一键清理数据" :visible="clearVisible" :width="600" :confirm-loading="clearLoading" :ok-button-props="{ props: { disabled: !clearCanConfirm } }" ok-text="确认清理" cancel-text="取消" :mask-closable="false" @ok="commitClear" @cancel="clearVisible = false">
+    <a-modal title="一键清理数据" :visible="clearVisible" :width="760" :confirm-loading="clearLoading" :ok-button-props="{ props: { disabled: !clearCanConfirm } }" ok-text="确认清理" cancel-text="取消" :mask-closable="false" @ok="commitClear" @cancel="clearVisible = false">
       <a-alert type="error" show-icon message="该操作会删除当前表中符合范围的全部记录，且无法撤销。" :description="clearScopeDescription" />
       <a-spin :spinning="clearLoading">
         <div v-if="clearSummary" class="dt-clear-summary">
           <p>匹配记录：<strong>{{ clearSummary.total }}</strong> 条</p>
           <p>关联数据：<strong>{{ referenceTotal }}</strong> 条，涉及 {{ Object.keys(clearSummary.references || {}).length }} 张表</p>
-          <p v-for="(count, table) in clearSummary.references" :key="table" class="dt-clear-reference">{{ tableLabel(table) }}（{{ table }}）：{{ count }} 条</p>
+          <p v-for="(count, table) in clearSummary.references" :key="table" class="dt-clear-reference"><a @click="openClearRelated(table)">{{ tableLabel(table) }}（{{ table }}）：{{ count }} 条 · 查看关联记录</a></p>
           <p>业务锁定记录：<strong>{{ clearSummary.businessLocked }}</strong> 条</p>
           <a-alert v-if="clearSummary.blocked" type="warning" show-icon message="检测到关联数据或业务锁定记录，整批清理会被拒绝。请先处理关联后再重试。" />
           <a-alert v-else-if="clearSummary.total" type="warning" show-icon message="没有发现关联阻断，可以清理以上记录。每条删除都会写入修改记录。" />
           <a-empty v-else description="当前范围没有可清理的数据" />
+          <div v-if="clearSummary.total && clearSummary.blocked" class="cascade-actions">
+            <a-button size="small" :loading="cascadeLoading" @click="previewCurrentClearCascade">按依赖顺序预览</a-button>
+          </div>
+          <template v-if="clearCascadePreview">
+            <a-alert class="cascade-notice" type="warning" show-icon message="预览顺序为先删下游关联、最后删当前表。可逐表手动处理，也可一次确认强制级联。" />
+            <a-table size="small" :columns="clearCascadeColumns" :data-source="clearCascadePreview.order" row-key="table" :pagination="false">
+              <template slot="clearCascadeManual" slot-scope="text, row">
+                <a v-if="clearSummary.references && clearSummary.references[row.table]" @click="openClearRelated(row.table)">手动处理</a>
+                <span v-else class="dt-muted">从上级关联进入</span>
+              </template>
+            </a-table>
+            <a-alert v-if="clearCascadePreview.blocked.length" class="cascade-notice" type="error" show-icon message="以下记录属于系统保护、共享或无法安全确认归属的数据，级联操作不可执行。" />
+            <a-table v-if="clearCascadePreview.blocked.length" size="small" :columns="cascadeBlockColumns" :data-source="clearCascadePreview.blocked.map((row,index) => ({ ...row, id: row.table + '-' + index }))" :pagination="{ pageSize: 5 }" row-key="id" />
+            <a-button v-if="clearCascadePreview.canDelete" class="force-cascade-button" type="danger" :loading="cascadeRunning" @click="confirmForceClearCascade">强制级联删除 {{ clearCascadePreview.total }} 条关联数据</a-button>
+          </template>
         </div>
         <a-form layout="vertical" class="dt-clear-form">
-          <a-form-item label="清理原因（必填）"><a-textarea v-model="clearReason" :rows="2" :max-length="500" placeholder="说明清理原因" /></a-form-item>
-          <a-form-item :label="'输入表名 ' + (selected && selected.name) + ' 确认操作'">
-            <a-input v-model="clearConfirmation" :placeholder="selected && selected.name" autocomplete="off" />
-          </a-form-item>
+          <a-form-item label="清理原因（选填）"><a-textarea v-model="clearReason" :rows="2" :max-length="500" placeholder="可填写清理原因" /></a-form-item>
         </a-form>
       </a-spin>
       <a-alert v-if="clearError" type="error" show-icon :message="clearError" />
@@ -224,7 +270,7 @@
 
 <script>
 import { Empty } from 'ant-design-vue'
-import { listDataTables, listDataPages, getDataTableRelated, getDataTableStructure, getDataTableRows, getDataTableHistory, getDataTableImpact, saveDataTableRow, deleteDataTableRow, previewDataTableClear, clearDataTable } from '/src/api/system/dataTable'
+import { listDataTables, listDataPages, getDataTableRelated, getDataTableStructure, getDataTableRows, getDataTableHistory, getDataTableImpact, saveDataTableRow, deleteDataTableRow, previewDataTableClear, clearDataTable, previewDataTableClearRelated, deleteDataTableClearRelated, previewDataTableClearCascade, deleteDataTableClearCascade, previewDataTableClearAllCascade, forceDataTableClearCascade } from '/src/api/system/dataTable'
 
 const diffColumns = [
   { title: '字段', dataIndex: 'label', width: 220 },
@@ -239,6 +285,7 @@ export default {
       tables: [],
       businessPages: [],
       activePage: null,
+      sourceProfile: null,
       activeRelation: null,
       relatedVisible: false,
       relatedGroups: [],
@@ -283,6 +330,7 @@ export default {
       pendingRow: null,
       pendingValues: {},
       impacts: [],
+      pendingClearRelated: null,
       saving: false,
       saveError: '',
       viewerVisible: false,
@@ -294,9 +342,31 @@ export default {
       clearVisible: false,
       clearLoading: false,
       clearSummary: null,
+      clearCascadePreview: null,
       clearReason: '',
-      clearConfirmation: '',
       clearError: '',
+      clearCascadeColumns: [
+        { title: '删除顺序', customRender: (value, row, index) => index + 1, width: 90 },
+        { title: '关联模块', dataIndex: 'label', width: 180 },
+        { title: '数据表', dataIndex: 'table' },
+        { title: '记录数', dataIndex: 'count', width: 90 },
+        { title: '手动处理', key: 'manual', scopedSlots: { customRender: 'clearCascadeManual' }, width: 100 }
+      ],
+      clearRelatedVisible: false,
+      clearRelatedLoading: false,
+      clearRelatedError: '',
+      clearRelatedTable: '',
+      clearRelatedRows: [],
+      clearRelatedSelectedKeys: [],
+      clearRelatedSource: null,
+      clearRelatedSourceTable: '',
+      clearRelatedStack: [],
+      clearRelatedSummary: null,
+      cascadePreviewVisible: false,
+      cascadeLoading: false,
+      cascadeRunning: false,
+      cascadePreview: null,
+      cascadeError: '',
       diffColumns,
       operations: [
         { value: 'eq', label: '等于' },
@@ -369,6 +439,34 @@ export default {
       columns.push({ title: '操作', key: 'operations', width: this.structure.deleteAllowed ? 290 : this.structure.editAllowed ? 230 : 180, fixed: 'right', scopedSlots: { customRender: 'operations' } })
       return columns
     },
+    clearRelatedColumns() {
+      const values = this.clearRelatedRows[0] && this.clearRelatedRows[0].values || {}
+      const preferred = ['id', 'name', 'title', 'status', 'job_id', 'application_id', 'create_time']
+      const fields = [...preferred.filter(field => Object.prototype.hasOwnProperty.call(values, field)), ...Object.keys(values).filter(field => !preferred.includes(field))].slice(0, 7)
+      return [...fields.map(field => ({ title: this.fieldTitle({ name: field, label: field }), dataIndex: 'values.' + field, width: 150, ellipsis: true })), { title: '关联字段', dataIndex: 'relationColumn', width: 130 }, { title: '操作', key: 'clearRelatedAction', width: 130, fixed: 'right', scopedSlots: { customRender: 'clearRelatedAction' } }]
+    },
+    clearRelatedRowSelection() {
+      return {
+        selectedRowKeys: this.clearRelatedSelectedKeys,
+        onChange: keys => { this.clearRelatedSelectedKeys = keys },
+        getCheckboxProps: row => ({ props: { disabled: Boolean(row.maintenanceBlock) } })
+      }
+    },
+    clearRelatedSelectedRows() {
+      const selected = new Set(this.clearRelatedSelectedKeys)
+      return this.clearRelatedRows.filter(row => selected.has(this.clearRelatedKey(row)) && !row.maintenanceBlock)
+    },
+    pendingDeleteColumns() {
+      return [{ title: '字段', dataIndex: 'field', width: 180 }, { title: '当前值', dataIndex: 'value', scopedSlots: { customRender: 'deletePreviewValue' } }]
+    },
+    pendingDeletePreview() {
+      return Object.entries((this.pendingRow && this.pendingRow.values) || {}).map(([field, value]) => ({ field: this.fieldTitle({ name: field, label: field }), value }))
+    },
+    cascadeCanDelete() { return !!(this.cascadePreview && this.cascadePreview.canDelete && this.cascadePreview.total > 0 && !this.cascadeRunning && !this.cascadeLoading) },
+    cascadeTableRows() { return Object.entries((this.cascadePreview && this.cascadePreview.tables) || {}).map(([table, count]) => ({ table, label: this.tableLabel(table), count })) },
+    cascadeColumns() { return [{ title: '数据表', dataIndex: 'label' }, { title: '表名', dataIndex: 'table' }, { title: '删除数量', dataIndex: 'count', width: 110 }] },
+    cascadeBlockColumns() { return [{ title: '受阻表', dataIndex: 'table', width: 220 }, { title: '原因', dataIndex: 'reason' }] },
+    cascadeBlockRows() { return (this.cascadePreview && this.cascadePreview.blocked || []).map((row,index) => ({ ...row, id: row.table + '-' + index })) },
     dataWidth() {
       const operationWidth = this.structure.deleteAllowed ? 290 : this.structure.editAllowed ? 230 : 180
       return Math.max(600, this.shownFields.length * 160 + operationWidth + (this.shownFields.length + 1) * 32)
@@ -377,7 +475,7 @@ export default {
       return Object.values((this.clearSummary && this.clearSummary.references) || {}).reduce((sum, count) => sum + Number(count || 0), 0)
     },
     clearCanConfirm() {
-      return !!(this.clearSummary && this.clearSummary.total > 0 && !this.clearSummary.blocked && this.clearReason.trim() && this.selected && this.clearConfirmation.trim() === this.selected.name)
+      return !!(this.clearSummary && this.clearSummary.total > 0 && !this.clearSummary.blocked && this.selected)
     },
     clearScopeDescription() {
       if (this.activePage) return `作用范围：${this.pageTitle(this.activePage)} 当前业务页面过滤后的 ${this.selected && this.selected.name} 数据。`
@@ -401,6 +499,7 @@ export default {
     this.relatedSequence++
   },
   methods: {
+    clearRelatedKey(row) { return JSON.stringify(row.key) },
     pageTitle(item) {
       return item.currentTitle && !item.title.includes(item.currentTitle) ? item.title + '（当前：' + item.currentTitle + '）' : item.title
     },
@@ -411,6 +510,7 @@ export default {
     async selectPage(key) {
       const profile = this.businessPages.find(p => p.key === key)
       if (!profile) {
+        this.sourceProfile = null
         if (this.selected) await this.selectTable(this.selected)
         return
       }
@@ -421,7 +521,8 @@ export default {
       return { pageKey: this.activePage ? this.activePage.key : undefined, relationContext: this.activeRelation ? JSON.stringify(this.activeRelation.context) : undefined }
     },
     openBusiness() {
-      if (this.activePage && this.activePage.route) this.$router.push(this.activePage.route)
+      const profile = this.sourceProfile || this.activePage
+      if (profile && profile.route) this.$router.push(profile.route)
     },
     closeRelated() {
       this.relatedVisible = false
@@ -457,8 +558,9 @@ export default {
       const label = (field.label || '').trim()
       return !label || label === field.name ? field.name : label + ' · ' + field.name
     },
-    async refresh() {
-      this.catalogLoading = true
+    async refresh(quiet = false) {
+      this.catalogLoading = !quiet
+      if (quiet) this.loading = false
       this.error = ''
       try {
         const [catalog, pages] = await Promise.all([listDataTables(), listDataPages()])
@@ -470,7 +572,8 @@ export default {
           this.selected = current
           // Preserve the source context and current filters when refreshing after maintenance.
           if (this.activePage) this.activePage = this.businessPages.find(p => p.key === this.activePage.key) || null
-          await this.loadRows()
+          if (this.sourceProfile) this.sourceProfile = this.businessPages.find(p => p.key === this.sourceProfile.key) || null
+          await this.loadRows(quiet)
         }
         else if (!this.selected) await this.selectTable(data.find(t => t.name === 'sys_user') || data[0])
       } catch (e) {
@@ -486,6 +589,7 @@ export default {
       this.historySequence++
       this.closeRelated()
       this.activePage = context.profile || null
+      this.sourceProfile = context.profile || (context.keepSources ? this.sourceProfile : null)
       this.activeRelation = context.relation || null
       this.selected = item
       this.structure = {}
@@ -519,11 +623,11 @@ export default {
         if (seq === this.requestSequence) this.loading = false
       }
     },
-    async loadRows() {
+    async loadRows(quiet = false) {
       if (!this.selected || !this.selected.readable) return
       const seq = ++this.rowSequence
       const table = this.selected.name
-      this.loading = true
+      this.loading = !quiet
       this.error = ''
       try {
         const { data } = await getDataTableRows(table, { ...this.contextParams(), page: this.page, size: this.size, sort: this.sort, direction: this.direction, filters: JSON.stringify(this.appliedFilters) })
@@ -532,7 +636,7 @@ export default {
         this.total = data.total
         if (this.page > 1 && !this.rows.length && this.total <= (this.page - 1) * this.size) {
           this.page = Math.max(1, Math.ceil(this.total / this.size))
-          await this.loadRows()
+          await this.loadRows(quiet)
         }
       } catch (e) {
         if (seq === this.rowSequence) this.error = e.message || '查询数据失败'
@@ -597,9 +701,9 @@ export default {
     tableLabel(name) {
       return (this.tables.find(t => t.name === name) || {}).label || name
     },
-    jump(name) {
+    jump(name, keepSources = false) {
       const table = this.tables.find(t => t.name === name)
-      if (table) this.selectTable(table)
+      if (table) this.selectTable(table, { keepSources })
     },
     viewRow(row) {
       this.viewerTitle = this.selected.label + ' · 数据详情'
@@ -680,9 +784,10 @@ export default {
       this.clearVisible = true
       this.clearLoading = true
       this.clearSummary = null
+      this.clearCascadePreview = null
       this.clearReason = ''
-      this.clearConfirmation = ''
       this.clearError = ''
+      this.clearRelatedSource = { ...this.contextParams(), filters: this.appliedFilters }
       try {
         const { data } = await previewDataTableClear(this.selected.name, { ...this.contextParams(), filters: this.appliedFilters })
         this.clearSummary = data
@@ -692,34 +797,164 @@ export default {
         this.clearLoading = false
       }
     },
+    async openClearRelated(table) {
+      if (!this.selected || !this.clearRelatedSource || !this.clearSummary || !this.clearSummary.references[table]) return
+      this.clearRelatedStack = [{ sourceTable: this.selected.name, source: this.clearRelatedSource, targetTable: table }]
+      this.clearRelatedVisible = true
+      await this.loadClearRelatedLevel(this.clearRelatedStack[0])
+    },
+    async loadClearRelatedLevel(level) {
+      this.clearRelatedSourceTable = level.sourceTable
+      this.clearRelatedSource = level.source
+      this.clearRelatedTable = level.targetTable
+      this.clearRelatedRows = []
+      this.clearRelatedSelectedKeys = []
+      this.clearRelatedError = ''
+      this.clearRelatedLoading = true
+      try {
+        const [{ data }, preview] = await Promise.all([
+          previewDataTableClearRelated(level.sourceTable, level.targetTable, level.source),
+          previewDataTableClear(level.sourceTable, level.source)
+        ])
+        this.clearRelatedRows = data.rows || []
+        level.summary = preview.data
+        this.clearRelatedSummary = preview.data
+      } catch (e) {
+        this.clearRelatedError = e.message || '加载关联记录失败'
+      } finally {
+        this.clearRelatedLoading = false
+      }
+    },
+    backClearRelated() {
+      if (this.clearRelatedStack.length < 2 || this.clearRelatedLoading) return
+      this.clearRelatedStack.pop()
+      this.loadClearRelatedLevel(this.clearRelatedStack[this.clearRelatedStack.length - 1])
+    },
+    async drillClearRelated(table) {
+      if (!this.pendingClearRelated || !this.pendingRow || this.clearRelatedLoading) return
+      const filters = Object.entries(this.pendingRow.key || {}).map(([field, value]) => ({ field, op: 'eq', value }))
+      const level = { sourceTable: this.pendingClearRelated.targetTable, source: { filters }, targetTable: table }
+      this.confirmVisible = false
+      this.pendingClearRelated = null
+      this.clearRelatedStack.push(level)
+      await this.loadClearRelatedLevel(level)
+    },
+    async openClearRelatedDelete(row) {
+      return this.openClearRelatedBatch([row])
+    },
+    async openClearRelatedBatch(rows) {
+      if (!this.clearRelatedTable || !rows.length || rows.some(row => row.maintenanceBlock)) return
+      const records = rows.map(row => ({ relationColumn: row.relationColumn, key: row.key, version: row.version }))
+      const request = { ...this.clearRelatedSource, records, reason: '' }
+      this.pendingClearRelated = { sourceTable: this.clearRelatedSourceTable, targetTable: this.clearRelatedTable, source: this.clearRelatedSource, request }
+      this.cascadePreview = null
+      this.cascadeError = ''
+      this.cascadePreviewVisible = true
+      this.cascadeLoading = true
+      try {
+        this.pendingRow = rows.length === 1 ? rows[0] : null
+        const { data } = await previewDataTableClearCascade(this.pendingClearRelated.sourceTable, this.pendingClearRelated.targetTable, request)
+        this.cascadePreview = data
+      } catch (e) {
+        this.cascadeError = e.message || '级联删除范围检查失败'
+      } finally {
+        this.cascadeLoading = false
+      }
+    },
+    async executeCascadeDelete() {
+      if (!this.cascadeCanDelete || !this.pendingClearRelated) return
+      this.cascadeRunning = true
+      this.cascadeError = ''
+      try {
+        await deleteDataTableClearCascade(this.pendingClearRelated.sourceTable, this.pendingClearRelated.targetTable, this.pendingClearRelated.request)
+        this.cascadePreviewVisible = false
+        this.$message.success('关联记录及其下游数据已按预览范围删除')
+        const root = this.clearRelatedStack[0]
+        const { data } = await previewDataTableClear(root.sourceTable, root.source)
+        this.clearSummary = data
+        await this.loadClearRelatedLevel(this.clearRelatedStack[this.clearRelatedStack.length - 1])
+      } catch (e) {
+        this.cascadeError = e.message || '级联删除失败，数据未完成删除'
+      } finally {
+        this.cascadeRunning = false
+      }
+    },
     async commitClear() {
       if (this.clearLoading || !this.clearCanConfirm) return
       this.clearLoading = true
       this.clearError = ''
       try {
-        const { data } = await clearDataTable(this.selected.name, { ...this.contextParams(), filters: this.appliedFilters, reason: this.clearReason })
+        const { data } = await clearDataTable(this.selected.name, { ...this.contextParams(), filters: this.appliedFilters, reason: this.clearReason.trim() })
         this.$message.success(`已清理 ${data.deleted} 条数据，修改记录已保留`)
         this.clearVisible = false
-        await this.refresh()
+        await this.refresh(true)
       } catch (e) {
         this.clearError = e.message || '整批清理失败，数据未清理'
       } finally {
         this.clearLoading = false
       }
     },
+    async previewCurrentClearCascade() {
+      if (!this.selected || !this.clearSummary || !this.clearSummary.total || this.cascadeLoading) return
+      this.cascadeLoading = true
+      this.clearError = ''
+      this.clearCascadePreview = null
+      try {
+        const { data } = await previewDataTableClearAllCascade(this.selected.name, { ...this.contextParams(), filters: this.appliedFilters })
+        this.clearCascadePreview = data
+      } catch (e) {
+        this.clearError = e.message || '级联删除顺序预览失败'
+      } finally {
+        this.cascadeLoading = false
+      }
+    },
+    confirmForceClearCascade() {
+      if (!this.clearCascadePreview || !this.clearCascadePreview.canDelete || this.cascadeRunning) return
+      this.$antdconfirm({
+        title: '确认强制级联删除？',
+        content: '将按预览顺序删除当前范围及其关联业务记录，操作不可撤销。系统保护表和其他企业数据不会删除。',
+        okText: '确认删除',
+        okType: 'danger',
+        cancelText: '取消',
+        onOk: () => this.executeForceClearCascade()
+      })
+    },
+    async executeForceClearCascade() {
+      this.cascadeRunning = true
+      this.clearError = ''
+      try {
+        const { data } = await forceDataTableClearCascade(this.selected.name, { ...this.contextParams(), filters: this.appliedFilters, reason: this.clearReason.trim() })
+        this.$message.success(`已按依赖顺序删除 ${data.deleted} 条关联数据`)
+        this.clearVisible = false
+        this.clearCascadePreview = null
+        await this.refresh(true)
+      } catch (e) {
+        this.clearError = e.message || '强制级联删除失败，数据未清理'
+      } finally {
+        this.cascadeRunning = false
+      }
+    },
     async commit() {
       if (this.saving) return
-      if (!this.reason.trim()) return this.$message.warning('请填写操作原因')
+      if (!this.deleting && !this.reason.trim()) return this.$message.warning('请填写操作原因')
       this.saving = true
       this.saveError = ''
       const table = this.selected.name
       try {
-        if (this.deleting) await deleteDataTableRow(table, { ...this.contextParams(), key: this.pendingRow.key, version: this.pendingRow.version, reason: this.reason })
+        if (this.deleting && this.pendingClearRelated) {
+          await deleteDataTableClearRelated(this.pendingClearRelated.sourceTable, this.pendingClearRelated.targetTable, { ...this.pendingClearRelated.source, relationColumn: this.pendingClearRelated.relationColumn, key: this.pendingRow.key, version: this.pendingRow.version, reason: this.reason })
+        } else if (this.deleting) await deleteDataTableRow(table, { ...this.contextParams(), key: this.pendingRow.key, version: this.pendingRow.version, reason: this.reason })
         else await saveDataTableRow(table, { ...this.contextParams(), values: this.pendingValues, key: this.original ? this.original.key : {}, version: this.original ? this.original.version : '', reason: this.reason }, this.creating)
         this.$message.success('操作成功，已记录修改内容')
         this.editorVisible = false
         this.confirmVisible = false
-        await this.refresh()
+        this.pendingClearRelated = null
+        if (this.clearRelatedVisible) {
+          const root = this.clearRelatedStack[0]
+          const { data } = await previewDataTableClear(root.sourceTable, root.source)
+          this.clearSummary = data
+          await this.loadClearRelatedLevel(this.clearRelatedStack[this.clearRelatedStack.length - 1])
+        } else await this.refresh(this.deleting)
       } catch (e) {
         this.saveError = e.message || '操作失败，请刷新后重试'
       } finally {

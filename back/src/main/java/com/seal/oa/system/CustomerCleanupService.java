@@ -71,7 +71,7 @@ public class CustomerCleanupService {
         var user=admin();
         String mode=str(body.get("operation")),reason=str(body.get("reason")).trim();
         if(!Set.of("cleanup","delete").contains(mode)) throw new ApiException(400,"请选择清理或删除操作");
-        if(reason.isEmpty()||reason.length()>1000) throw new ApiException(400,"请填写清理原因，最多1000字");
+        if(reason.length()>1000) throw new ApiException(400,"清理原因最多1000字");
         return gate.exclusive(() -> transaction.execute(status -> {
             var customer=jdbc.queryForList("SELECT * FROM oa_merchant WHERE id=? AND tenant_id=? FOR UPDATE",id,user.tenantId());
             if(customer.isEmpty()) throw new ApiException(404,"客户不存在或不属于当前企业");

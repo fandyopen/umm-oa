@@ -83,8 +83,8 @@
                 <span slot="title" class="role-tree-title role-tree-title-group">
                   <span class="role-tree-label" :title="item.groupName">{{ item.groupName }}</span>
                   <span class="role-tree-actions">
-                    <a-icon v-userPerms="{ bindingPerms: 'roleManage' }" type="edit" title="修改角色组名称" @click.stop="openEditRoleGroup(item)" />
-                    <a-icon v-userPerms="{ bindingPerms: 'roleManage' }" type="delete" title="删除角色组" @click.stop="deleteRoleGroup(item.groupId, item.groupName)" />
+                    <a-icon v-if="!item.ungrouped" v-userPerms="{ bindingPerms: 'roleManage' }" type="edit" title="修改角色组名称" @click.stop="openEditRoleGroup(item)" />
+                    <a-icon v-if="!item.ungrouped" v-userPerms="{ bindingPerms: 'roleManage' }" type="delete" title="删除角色组" @click.stop="deleteRoleGroup(item.groupId, item.groupName)" />
                   </span>
                 </span>
                 <a-tree-node :key="ritem.roleId" is-leaf v-for="ritem in item.roles">
@@ -497,7 +497,7 @@ export default {
     deleteRole(id, name) {
       this.$antdconfirm({
         title: '删除确认',
-        content: '是否删除：' + name,
+        content: `确定永久删除角色“${name}”吗？该角色的成员关联及权限配置也会一并删除。`,
         onOk: () => {
           if (id === null) {
             return this.$message.warning('请选择角色')
@@ -515,7 +515,7 @@ export default {
     deleteRoleGroup(id, name) {
       this.$antdconfirm({
         title: '删除确认',
-        content: '是否删除：' + name,
+        content: `删除“${name}”角色组后，组内角色及其权限会保留，并移至“未分组角色”。是否继续？`,
         onOk: () => {
           if (id === null) {
             return this.$message.warning('请选择角色组')

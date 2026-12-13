@@ -191,8 +191,11 @@ export default {
           this.previewed = !this.errors.length
           return
         }
-        await this.commitApi(payload)
-        this.$message.success('导入成功')
+        const response = await this.commitApi(payload)
+        const result = response?.data || {}
+        this.$message.success(result.invitation?.status === 'pendingApproval'
+          ? '已有档案已更新，新成员邀请已提交审批'
+          : '导入成功')
         this.$emit('done')
         this.$emit('close')
       } catch (error) {

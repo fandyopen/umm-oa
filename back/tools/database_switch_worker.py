@@ -32,19 +32,26 @@ def read_env(path):
     return values
 
 
-def next_backup_path():
+def next_backup_path(database_name):
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    www = pwd.getpwnam("www")
+    os.chown(str(BACKUP_DIR), www.pw_uid, grp.getgrnam("www").gr_gid)
+    os.chmod(str(BACKUP_DIR), 0o750)
     stamp = datetime.now().strftime("%Y%m%d-%H%M")
     for suffix in range(100):
         tail = "" if suffix == 0 else "-{:02d}".format(suffix)
-        candidate = BACKUP_DIR / ("umm-oa-db-backup-{}{}.sql.gz".format(stamp, tail))
+        candidate = BACKUP_DIR / ("{}-{}{}.sql.gz".format(database_name, stamp, tail))
         if not candidate.exists():
             return candidate
     raise RuntimeError("Too many database backups were created this minute")
 
 
 def create_backup(environment_file):
-    output = next_backup_path()
+    values = read_env(environment_file)
+    match = JDBC_URL.match(values.get("DB_URL", ""))
+    if not match or match.group(3) not in ALLOWED_DATABASES:
+        raise RuntimeError("Backup database is outside the allowed database list")
+    output = next_backup_path(match.group(3))
     command = [
         "/usr/bin/python3", str(LIBEXEC_DIR / "backup_mysql_database.py"),
         "--env-file", str(environment_file), "--output", str(output),

@@ -55,6 +55,7 @@ try {
     }
     $jdkCandidates = @(
         $env:JAVA_HOME
+        (Get-ChildItem -Path "$env:LOCALAPPDATA/umm-oa/toolchain" -Filter java.exe -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { Split-Path (Split-Path $_.FullName -Parent) -Parent })
         (Join-Path $env:USERPROFILE '.jdks/jdk-17.0.21')
         (Get-ChildItem -Path "$env:LOCALAPPDATA/Programs/Microsoft/jdk-17*", "$env:ProgramFiles/Eclipse Adoptium/jdk-17*", "$env:ProgramFiles/Java/jdk-17*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object { $_.FullName })
     )
@@ -62,9 +63,22 @@ try {
     if ($javaOnPath) {
         $jdkCandidates += Split-Path (Split-Path $javaOnPath.Source -Parent) -Parent
     }
-    $jdk = $jdkCandidates | Where-Object {
-        $_ -and (Test-Path -LiteralPath (Join-Path $_ 'bin/java.exe')) -and (Test-Path -LiteralPath (Join-Path $_ 'bin/javac.exe'))
-    } | Select-Object -First 1
+    $jdk = $null
+    foreach ($candidate in ($jdkCandidates | Where-Object { $_ } | Select-Object -Unique)) {
+        $java = Join-Path $candidate 'bin/java.exe'
+        $javac = Join-Path $candidate 'bin/javac.exe'
+        if (-not (Test-Path -LiteralPath $java) -or -not (Test-Path -LiteralPath $javac)) { continue }
+        $previousErrorActionPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $null = & $java -version 2>&1
+        $javaExitCode = $LASTEXITCODE
+        $compilerVersion = (& $javac -version 2>&1 | Out-String)
+        $compilerExitCode = $LASTEXITCODE
+        $ErrorActionPreference = $previousErrorActionPreference
+        if ($javaExitCode -ne 0 -or $compilerExitCode -ne 0 -or $compilerVersion -notmatch '(?:javac|version)\s+(?:17|1[8-9]|[2-9][0-9])(?:\.|$)') { continue }
+        $jdk = $candidate
+        break
+    }
     if (-not $jdk) {
         throw 'JDK 17 or newer was not found. Set JAVA_HOME to your JDK installation.'
     }

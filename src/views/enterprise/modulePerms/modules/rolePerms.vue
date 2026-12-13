@@ -31,6 +31,8 @@
         </span>
         <span slot="operation" slot-scope="text, record">
           <a @click="$refs.MenuTree.handleUpdate(record)"> <a-icon type="edit" />添加模块 </a>
+          <a-divider type="vertical" />
+          <a v-userPerms="{ bindingPerms: 'roleManage' }" style="color: #ff4d4f" @click="deleteRole(record)"><a-icon type="delete" /> 删除角色</a>
         </span>
       </a-table>
       <!-- 分页 -->
@@ -50,7 +52,7 @@
 </template>
 
 <script>
-import { listRoleAll } from '/src/api/system/role.js'
+import { listRoleAll, delSaasRole } from '/src/api/system/role.js'
 import MenuTree from './menuTree.vue'
 
 export default {
@@ -154,6 +156,22 @@ export default {
       this.queryParam.pageNum = current
       this.queryParam.pageSize = pageSize
       this.getList()
+    },
+    deleteRole(record) {
+      this.$antdconfirm({
+        title: '确认硬删除角色',
+        content: `确定永久删除“${record.roleName}”吗？该角色的成员关联和模块、按钮、菜单授权也会一并删除。`,
+        onOk: () => delSaasRole(record.roleId).then(response => {
+          if (response.code === 200) {
+            if (this.list.length === 1 && this.queryParam.pageNum > 1) {
+              this.queryParam.pageNum -= 1
+            }
+            this.selectedRowKeys = []
+            this.getList()
+            this.$message.success('角色已永久删除')
+          }
+        })
+      })
     },
     onSelectChange(selectedRowKeys, selectedRows) {
       this.selectedRowKeys = selectedRowKeys

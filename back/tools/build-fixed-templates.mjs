@@ -3,10 +3,9 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 const { Workbook, SpreadsheetFile } = await import(process.env.ARTIFACT_TOOL_MODULE || '@oai/artifact-tool')
-const root = path.resolve(process.argv[2] || 'back/src/main/resources/templates')
+const root = path.resolve(process.argv[2] || 'public/templates')
 const previewDir = process.argv[3]
 const catalog = JSON.parse(await fs.readFile(path.join(root, 'hr/catalog.json'), 'utf8'))
-const member = JSON.parse(await fs.readFile(path.join(root, 'members/catalog.json'), 'utf8'))
 const types = catalog.groups.flatMap(group => group.types)
 const hrType = process.argv.find(arg => arg.startsWith('--hr-type='))?.slice('--hr-type='.length)
 if (hrType && !types.includes(hrType)) throw new Error('Unknown HR template: ' + hrType)
@@ -39,12 +38,12 @@ function dataSheet(book, name, schema, showGridLines = false) {
   if (payType >= 0) sheet.getRange(`${col(payType)}2:${col(payType)}501`).dataValidation = { rule: { type: 'list', values: ['monthly', 'daily'] } }
   sheet.freezePanes.freezeRows(1)
 }
-function instructions(book, schemas, memberMode = false) {
+function instructions(book, schemas) {
   const sheet = book.worksheets.add('填写说明')
-  sheet.showGridLines = memberMode
+  sheet.showGridLines = false
   const rows = [
     ['模板 / 报表', '说明', '字段', '要求'],
-    ['通用说明', memberMode ? '本模板用于邀请成员，手机号为文本；前500行已设置文本格式。请勿填写真实人员到模板资源文件中。' : general, '', '']
+    ['通用说明', general, '', '']
   ]
   for (const schema of schemas) {
     rows.push([schema.name, schema.note, '', ''])
@@ -79,7 +78,7 @@ async function save(book, relative, previewName) {
   }
   console.log('Created ' + relative)
 }
-if (!process.argv.includes('--business-only') && !process.argv.includes('--members-only')) {
+if (!process.argv.includes('--business-only')) {
   for (const type of hrType ? [hrType] : types) {
     const book = Workbook.create()
     dataSheet(book, '数据', catalog.templates[type])
@@ -94,14 +93,8 @@ if (!process.argv.includes('--business-only') && !process.argv.includes('--membe
   )
   await save(pack, 'hr/all.xlsx')
 }
-if (!hrType && !process.argv.includes('--business-only')) {
-  const members = Workbook.create()
-  dataSheet(members, '数据', member, true)
-  instructions(members, [member], true)
-  await save(members, 'members/address-book.xlsx', 'address-book')
-}
 const business = JSON.parse(await fs.readFile(path.join(root, 'business/catalog.json'), 'utf8'))
-for (const [type, schema] of Object.entries(hrType || process.argv.includes('--members-only') ? {} : business.templates)) {
+for (const [type, schema] of Object.entries(hrType ? {} : business.templates)) {
   const book = Workbook.create()
   dataSheet(book, '数据', schema)
   instructions(book, [schema])

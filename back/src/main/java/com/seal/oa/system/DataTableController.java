@@ -22,6 +22,27 @@ public class DataTableController {
     @PostMapping("/{table}/impact") public Map<String,Object> impact(@PathVariable String table,@RequestBody Map<String,Object> body) { return ApiResult.ok(service.impact(table,body)); }
     @PostMapping("/{table}/clear/preview") @RequiresModuleAction(moduleId=341500L,action="remove")
     public Map<String,Object> previewClear(@PathVariable String table,@RequestBody Map<String,Object> body) { return ApiResult.ok(service.clearPreview(table,body)); }
+    @PostMapping("/{table}/clear/related/{relatedTable}") @RequiresModuleAction(moduleId=341500L,action="remove")
+    public Map<String,Object> clearRelatedRows(@PathVariable String table,@PathVariable String relatedTable,@RequestBody Map<String,Object> body) { return ApiResult.ok(service.clearRelatedRows(table,relatedTable,body)); }
+    @DeleteMapping("/{table}/clear/related/{relatedTable}") @RequiresModuleAction(moduleId=341500L,action="remove")
+    public Map<String,Object> deleteClearRelated(@PathVariable String table,@PathVariable String relatedTable,@RequestBody Map<String,Object> body) {
+        try { service.deleteClearRelated(table,relatedTable,body); return ApiResult.ok(); }
+        catch (DataIntegrityViolationException e) { throw new ApiException(409,"存在下游关联数据，不能直接删除，请继续处理下游关联"); }
+    }
+    @PostMapping("/{table}/clear/cascade/preview/{relatedTable}") @RequiresModuleAction(moduleId=341500L,action="remove")
+    public Map<String,Object> previewRelatedCascade(@PathVariable String table,@PathVariable String relatedTable,@RequestBody Map<String,Object> body) { return ApiResult.ok(service.previewClearRelatedCascade(table,relatedTable,body)); }
+    @DeleteMapping("/{table}/clear/cascade/{relatedTable}") @RequiresModuleAction(moduleId=341500L,action="remove")
+    public Map<String,Object> deleteRelatedCascade(@PathVariable String table,@PathVariable String relatedTable,@RequestBody Map<String,Object> body) {
+        try { return ApiResult.ok(Map.of("deleted",service.deleteClearRelatedCascade(table,relatedTable,body))); }
+        catch (DataIntegrityViolationException e) { throw new ApiException(409,"级联数据发生变化或仍有关联，未完成删除"); }
+    }
+    @PostMapping("/{table}/clear/cascade-preview") @RequiresModuleAction(moduleId=341500L,action="remove")
+    public Map<String,Object> previewClearCascade(@PathVariable String table,@RequestBody Map<String,Object> body) { return ApiResult.ok(service.previewClearCascade(table,body)); }
+    @DeleteMapping("/{table}/clear/cascade") @RequiresModuleAction(moduleId=341500L,action="remove")
+    public Map<String,Object> forceClearCascade(@PathVariable String table,@RequestBody Map<String,Object> body) {
+        try { return ApiResult.ok(Map.of("deleted",service.forceClearCascade(table,body))); }
+        catch (DataIntegrityViolationException e) { throw new ApiException(409,"级联数据发生变化或仍有关联，本次已回滚"); }
+    }
     @DeleteMapping("/{table}/clear") @RequiresModuleAction(moduleId=341500L,action="remove")
     public Map<String,Object> clear(@PathVariable String table,@RequestBody Map<String,Object> body) {
         try { return ApiResult.ok(Map.of("deleted",service.clear(table,body))); }

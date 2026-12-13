@@ -17,14 +17,22 @@ export function parseMemberImport(bytes, schema) {
   matrix.slice(1).forEach((values, index) => {
     if (!values.some(value => value !== '' && value !== null && value !== undefined)) return
     const row = { rowNumber: index + 2 }
+    let rowError = ''
     fields.forEach(field => {
       if (field.column === undefined) return
       const cell = sheet[XLSX.utils.encode_cell({ r: index + 1, c: field.column })]
-      if (cell?.f) throw new Error('第' + row.rowNumber + '行：' + field.label + '请填写实际值，不能使用公式')
+      if (cell?.f) {
+        if (!rowError) rowError = '第' + row.rowNumber + '行：' + field.label + '请填写实际值，不能使用公式'
+        return
+      }
       const value = values[field.column]
-      if (typeof value === 'number' && !Number.isSafeInteger(value)) throw new Error('第' + row.rowNumber + '行：' + field.label + '请使用文本格式填写')
+      if (typeof value === 'number' && !Number.isSafeInteger(value)) {
+        if (!rowError) rowError = '第' + row.rowNumber + '行：' + field.label + '请使用文本格式填写'
+        return
+      }
       row[field.key] = value === null || value === undefined ? '' : String(value).trim()
     })
+    if (rowError) row.importError = rowError
     rows.push(row)
   })
   if (!rows.length || rows.length > 200) throw new Error('每次导入1至200名成员')
