@@ -111,7 +111,8 @@ import { downloadFixedTemplate, fetchFixedTemplate, getBusinessTemplateSchema } 
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { crmModules } from '/src/views/eos/crm/moduleContexts.js'
 import STable from '/src/components/Table/index.jsx'
-import { read as readXlsx, utils as xlsxUtils, writeFile as writeXlsxFile } from 'xlsx'
+import { read as readXlsx, utils as xlsxUtils } from 'xlsx'
+import * as xlsxStyle from 'xlsx-js-style'
 import IndustrySelect from '/src/components/IndustrySelect/index.vue'
 import RegionSelect from '/src/components/RegionSelect/index.vue'
 import { claimCustomer, deleteCustomer, exportCustomers, importCustomers, listCustomers, releaseCustomer } from '/src/api/eos/crm/index.js'
@@ -311,9 +312,9 @@ export default {
         const excelColumns = (await getBusinessTemplateSchema('customer')).fields
         const rows = response.data || []
         const template = await fetchFixedTemplate('business/customer')
-        const workbook = xlsxUtils.read(await template.arrayBuffer(), { type: 'array', cellStyles: true })
-        fillCustomerTemplate(xlsxUtils, workbook, excelColumns, rows)
-        writeXlsxFile(workbook, `客户档案_${new Date().toISOString().slice(0, 10)}.xlsx`)
+        const workbook = xlsxStyle.read(await template.arrayBuffer(), { type: 'array', cellStyles: true })
+        fillCustomerTemplate(xlsxStyle, workbook, excelColumns, rows)
+        xlsxStyle.writeFile(workbook, `客户档案_${new Date().toISOString().slice(0, 10)}.xlsx`)
         this.$message.success(`已导出 ${rows.length} 条客户档案`)
       } catch (error) {
         this.$message.error(error.message || '客户档案导出失败')

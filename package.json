@@ -92,6 +92,7 @@
     "vuedraggable": "^2.24.3",
     "vuex": "^3.6.2",
     "watermark-dom": "^2.3.0",
-    "xlsx": "^0.18.5"
+    "xlsx": "^0.18.5",
+    "xlsx-js-style": "^1.2.0"
   }
 }

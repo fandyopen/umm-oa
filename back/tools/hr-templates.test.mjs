@@ -5,6 +5,7 @@ import {createRequire} from 'node:module'
 import compiler from 'vue-template-compiler'
 const require=createRequire(import.meta.url)
 const XLSX=require('xlsx')
+const XLSXStyle=require('xlsx-js-style')
 const read=path=>fs.readFileSync(new URL('../../'+path,import.meta.url),'utf8')
 const load=(file,deps,names)=>{const source=read(file).replace(/^import .*$/gm,'').replace(/export /g,'');return new Function(...Object.keys(deps),source+';return {'+names.join(',')+'}')( ...Object.values(deps))}
 const catalog=JSON.parse(read('public/templates/hr/catalog.json'))
@@ -161,15 +162,15 @@ test('customer and recruitment templates match backend fields and preserve text 
     business.templates.customer.fields.map(field=>field.label),
     business.templates.customer.fields.map(field=>({name:'示例客户',serial:'C001',receivedAmount:1500}[field.key] ?? ''))
   ])
-  const customerTemplate=XLSX.readFile(new URL('../../public/templates/business/customer.xlsx',import.meta.url),{cellStyles:true})
+  const customerTemplate=XLSXStyle.readFile(new URL('../../public/templates/business/customer.xlsx',import.meta.url),{cellStyles:true})
   const headerStyle=customerTemplate.Sheets['数据'].A1.s
-  customerWorkbook.fillCustomerTemplate(XLSX,customerTemplate,business.templates.customer.fields,customerRows)
-  assert.deepEqual(XLSX.utils.sheet_to_json(customerTemplate.Sheets['数据'],{header:1})[0],business.templates.customer.fields.map(field=>field.label))
-  assert.deepEqual(XLSX.utils.sheet_to_json(customerTemplate.Sheets['数据'])[0],Object.fromEntries(business.templates.customer.fields.map(field=>[field.label,customerRows[0][field.key] ?? ''])))
+  customerWorkbook.fillCustomerTemplate(XLSXStyle,customerTemplate,business.templates.customer.fields,customerRows)
+  assert.deepEqual(XLSXStyle.utils.sheet_to_json(customerTemplate.Sheets['数据'],{header:1})[0],business.templates.customer.fields.map(field=>field.label))
+  assert.deepEqual(XLSXStyle.utils.sheet_to_json(customerTemplate.Sheets['数据'])[0],Object.fromEntries(business.templates.customer.fields.map(field=>[field.label,customerRows[0][field.key] ?? ''])))
   assert.deepEqual(customerTemplate.Sheets['数据'].A1.s,headerStyle)
-  const restoredCustomer=XLSX.read(XLSX.write(customerTemplate,{type:'buffer',bookType:'xlsx'}),{type:'buffer',cellStyles:true})
+  const restoredCustomer=XLSXStyle.read(XLSXStyle.write(customerTemplate,{type:'buffer',bookType:'xlsx'}),{type:'buffer',cellStyles:true})
   assert.deepEqual(restoredCustomer.SheetNames,['数据','填写说明'])
-  assert.deepEqual(XLSX.utils.sheet_to_json(restoredCustomer.Sheets['数据'],{header:1})[0],business.templates.customer.fields.map(field=>field.label))
+  assert.deepEqual(XLSXStyle.utils.sheet_to_json(restoredCustomer.Sheets['数据'],{header:1})[0],business.templates.customer.fields.map(field=>field.label))
   assert.deepEqual(restoredCustomer.Sheets['数据'].A1.s,headerStyle)
   for(const [type,schema] of Object.entries(business.templates)) {
     const book=XLSX.readFile(new URL('../../public/templates/business/'+type+'.xlsx',import.meta.url),{cellNF:true,cellStyles:true,sheetStubs:true})
