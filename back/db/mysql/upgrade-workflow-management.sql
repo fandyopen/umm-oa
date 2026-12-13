@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS oa_workflow_catalog (
-    id VARCHAR(128) PRIMARY KEY,
+    id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PRIMARY KEY,
     tenant_id BIGINT NOT NULL,
     module_id BIGINT NOT NULL,
     flow_name VARCHAR(120) NOT NULL,
