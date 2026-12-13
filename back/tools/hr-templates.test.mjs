@@ -163,15 +163,15 @@ test('customer and recruitment templates match backend fields and preserve text 
     business.templates.customer.fields.map(field=>({name:'示例客户',serial:'C001',receivedAmount:1500}[field.key] ?? ''))
   ])
   const customerTemplate=XLSXStyle.readFile(new URL('../../public/templates/business/customer.xlsx',import.meta.url),{cellStyles:true})
-  const headerStyle=customerTemplate.Sheets['数据'].A1.s
   customerWorkbook.fillCustomerTemplate(XLSXStyle,customerTemplate,business.templates.customer.fields,customerRows)
   assert.deepEqual(XLSXStyle.utils.sheet_to_json(customerTemplate.Sheets['数据'],{header:1})[0],business.templates.customer.fields.map(field=>field.label))
   assert.deepEqual(XLSXStyle.utils.sheet_to_json(customerTemplate.Sheets['数据'])[0],Object.fromEntries(business.templates.customer.fields.map(field=>[field.label,customerRows[0][field.key] ?? ''])))
-  assert.deepEqual(customerTemplate.Sheets['数据'].A1.s,headerStyle)
+  assert.equal(customerTemplate.Sheets['数据'].A1.s.fill.fgColor.rgb,'164E63')
   const restoredCustomer=XLSXStyle.read(XLSXStyle.write(customerTemplate,{type:'buffer',bookType:'xlsx'}),{type:'buffer',cellStyles:true})
   assert.deepEqual(restoredCustomer.SheetNames,['数据','填写说明'])
   assert.deepEqual(XLSXStyle.utils.sheet_to_json(restoredCustomer.Sheets['数据'],{header:1})[0],business.templates.customer.fields.map(field=>field.label))
-  assert.deepEqual(restoredCustomer.Sheets['数据'].A1.s,headerStyle)
+  assert.equal(restoredCustomer.Sheets['数据'].A1.s.patternType,'solid')
+  assert.equal(restoredCustomer.Sheets['数据'].A1.s.fgColor.rgb,'164E63')
   for(const [type,schema] of Object.entries(business.templates)) {
     const book=XLSX.readFile(new URL('../../public/templates/business/'+type+'.xlsx',import.meta.url),{cellNF:true,cellStyles:true,sheetStubs:true})
     assert.deepEqual(XLSX.utils.sheet_to_json(book.Sheets['数据'],{header:1})[0],schema.fields.map(f=>f.label))

@@ -16,6 +16,11 @@ export function fillCustomerTemplate(XLSX, workbook, fields, rows) {
     throw new Error('客户导出模板与导入模板表头不一致，请刷新前端后重试')
   }
   const matrix = customerArchiveMatrix(fields, rows)
+  const headerStyle = {
+    fill: { patternType: 'solid', fgColor: { rgb: '164E63' } },
+    font: { name: 'Arial', sz: 10, color: { rgb: 'FFFFFF' }, bold: true },
+    alignment: { horizontal: 'center', vertical: 'center', wrapText: true }
+  }
   for (let rowIndex = 1; rowIndex < matrix.length; rowIndex++) {
     for (let columnIndex = 0; columnIndex < expectedHeaders.length; columnIndex++) {
       const address = XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex })
@@ -34,6 +39,10 @@ export function fillCustomerTemplate(XLSX, workbook, fields, rows) {
       sheet[address] = cell
     }
   }
+  expectedHeaders.forEach((_, columnIndex) => {
+    const address = XLSX.utils.encode_cell({ r: 0, c: columnIndex })
+    sheet[address] = { ...sheet[address], s: headerStyle }
+  })
   const lastRow = Math.max(1, rows.length + 1)
   sheet['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: lastRow - 1, c: expectedHeaders.length - 1 } })
   sheet['!autofilter'] = { ref: 'A1:' + XLSX.utils.encode_col(expectedHeaders.length - 1) + lastRow }
