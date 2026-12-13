@@ -1,5 +1,6 @@
 package com.seal.oa.system;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.auth.AuthSessionEpoch;
 import com.seal.oa.common.ApiException;
@@ -44,11 +45,12 @@ public class DatabaseBackupService {
     private final AuthSessionEpoch sessionEpoch;
     private final CustomerCleanupGate gate;
     private final Path backupDirectory;
+    private final BackupDisplayNames displayNames;
     private final String jdbcUrl;
     private final String username;
     private final String password;
 
-    public DatabaseBackupService(DataSource dataSource, SystemService system, AuthSessionEpoch sessionEpoch, CustomerCleanupGate gate,
+    public DatabaseBackupService(DataSource dataSource, SystemService system, AuthSessionEpoch sessionEpoch, CustomerCleanupGate gate, ObjectMapper json,
             @Value("${spring.datasource.url}") String jdbcUrl,
             @Value("${spring.datasource.username:}") String username,
             @Value("${spring.datasource.password:}") String password,
@@ -61,6 +63,7 @@ public class DatabaseBackupService {
         this.username = username;
         this.password = password;
         this.backupDirectory = Path.of(backupDirectory).toAbsolutePath().normalize();
+        this.displayNames = new BackupDisplayNames(this.backupDirectory, json);
     }
 
     private SystemService.UserAccount admin() {
@@ -84,6 +87,7 @@ public class DatabaseBackupService {
                         try {
                             Map<String,Object> item = new LinkedHashMap<>();
                             item.put("name", path.getFileName().toString());
+                            item.put("displayName", displayNames.get(path.getFileName().toString()));
                             item.put("size", Files.size(path));
                             item.put("modifiedAt", Files.getLastModifiedTime(path).toInstant().toString());
                             item.put("current", path.getFileName().toString().equals(currentBackup));
@@ -139,6 +143,14 @@ public class DatabaseBackupService {
         } finally {
             deleteQuietly(errors);
         }
+    }
+
+    public synchronized Map<String,Object> rename(String name, String displayName) {
+        admin();
+        Path backup = resolveBackup(name);
+        if (!Files.isRegularFile(backup) || Files.isSymbolicLink(backup)) throw new ApiException(404, "所选数据库备份不存在");
+        displayNames.update(name, displayName);
+        return Map.of("name", name, "displayName", displayNames.get(name));
     }
 
     public synchronized Map<String,Object> create() {
@@ -199,13 +211,15 @@ public class DatabaseBackupService {
                 if (names.contains(active)) deleteQuietly(marker);
             } catch (IOException ignored) { }
         }
+        displayNames.remove(names);
         return Map.of("deleted", staged.size(), "names", names.stream().distinct().toList());
     }
 
     public synchronized Map<String,Object> restore(String backupName, String confirmation) {
         admin();
         Path backup = resolveBackup(backupName);
-        if (!Objects.equals(backupName, confirmation)) throw new ApiException(400, "请输入所选备份的完整名称以确认恢复");
+        if (!Objects.equals(backupName, confirmation) && !Objects.equals(displayNames.get(backupName), confirmation))
+            throw new ApiException(400, "请输入所选备份的版本名称以确认恢复");
         if (!Files.isRegularFile(backup) || Files.isSymbolicLink(backup)) throw new ApiException(404, "所选数据库备份不存在");
 
         gate.exclusive(() -> {

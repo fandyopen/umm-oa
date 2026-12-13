@@ -5,6 +5,7 @@ import com.seal.oa.web.RequiresModuleAction;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -36,6 +37,12 @@ public class DatabaseBackupController {
     @RequiresModuleAction(moduleId = 341513L, action = "backup")
     public Map<String,Object> create() { return ApiResult.ok(service.create()); }
 
+    @PatchMapping("/backups/name")
+    @RequiresModuleAction(moduleId = 341513L, action = "backup")
+    public Map<String,Object> rename(@RequestBody Map<String,String> body) {
+        return ApiResult.ok(service.rename(body.get("name"), body.get("displayName")));
+    }
+
     @DeleteMapping("/backups")
     @RequiresModuleAction(moduleId = 341513L, action = "remove")
     public Map<String,Object> delete(@RequestBody Map<String,List<String>> body) {
@@ -54,6 +61,12 @@ public class DatabaseBackupController {
     @PostMapping("/project-code/backups")
     @RequiresModuleAction(moduleId = 341513L, action = "backup")
     public Map<String,Object> createProjectCodeBackup() { return ApiResult.ok(codeBackups.create()); }
+
+    @PatchMapping("/project-code/backups/name")
+    @RequiresModuleAction(moduleId = 341513L, action = "backup")
+    public Map<String,Object> renameProjectCodeBackup(@RequestBody Map<String,String> body) {
+        return ApiResult.ok(codeBackups.rename(body.get("name"), body.get("displayName")));
+    }
 
     @DeleteMapping("/project-code/backups")
     @RequiresModuleAction(moduleId = 341513L, action = "remove")

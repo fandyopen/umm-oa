@@ -38,7 +38,7 @@
         <p>从已有备份中选择要恢复的数据库版本。</p>
       </div>
       <a-select v-model="selectedName" show-search option-filter-prop="children" :filter-option="filterBackup" placeholder="按备份名称选择版本" :disabled="!backups.length" class="backup-select">
-        <a-select-option v-for="backup in backups" :key="backup.name" :value="backup.name">{{ backup.current ? '【当前版本】' : '' }}{{ backup.name }} · {{ formatTime(backup.modifiedAt) }} · {{ formatBytes(backup.size) }}</a-select-option>
+        <a-select-option v-for="backup in backups" :key="backup.name" :value="backup.name">{{ backup.current ? '【当前版本】' : '' }}{{ backup.displayName || backup.name }} · {{ formatTime(backup.modifiedAt) }} · {{ formatBytes(backup.size) }}</a-select-option>
       </a-select>
       <a-button type="danger" icon="rollback" :disabled="!selectedName || loading || creating" @click="openRestore">恢复所选版本</a-button>
     </div>
@@ -47,10 +47,10 @@
       <a-button type="danger" icon="delete" :disabled="!selectedBackupNames.length || deleting" @click="openDeleteSelected">删除所选备份</a-button>
     </div>
     <a-table size="middle" row-key="name" :columns="columns" :data-source="backups" :row-selection="rowSelection" :loading="loading" :pagination="{ pageSize: 10, showTotal: n => '共 ' + n + ' 个备份' }">
-      <template slot="backupName" slot-scope="value, record"><a-tag v-if="record.current" color="green">当前版本</a-tag><a @click="selectedName = value">{{ value }}</a></template>
+      <template slot="backupName" slot-scope="value, record"><a-tag v-if="record.current" color="green">当前版本</a-tag><a @click="selectedName = value">{{ record.displayName || value }}</a></template>
       <template slot="size" slot-scope="value">{{ formatBytes(value) }}</template>
       <template slot="modifiedAt" slot-scope="value">{{ formatTime(value) }}</template>
-      <template slot="operations" slot-scope="value, record"><a class="delete-link" @click="openDeleteOne(record)">删除</a></template>
+      <template slot="operations" slot-scope="value, record"><a @click="openRename(record, 'database')">编辑名称</a><a class="delete-link" @click="openDeleteOne(record)">删除</a></template>
     </a-table>
     <a-empty v-if="!loading && !backups.length" description="尚无数据库备份。点击“立即备份”创建第一个版本。" />
     <a-alert v-if="result" class="result" type="success" show-icon :message="resultMessage" />
@@ -74,27 +74,27 @@
         <div class="restore-panel">
           <div><strong>选择恢复版本</strong><p>备份只包含线上 dist 和后端 JAR。</p></div>
           <a-select v-model="selectedCodeName" show-search option-filter-prop="children" :filter-option="filterCodeBackup" placeholder="按备份名称选择版本" :disabled="!codeBackups.length" class="backup-select">
-          <a-select-option v-for="backup in codeBackups" :key="backup.name" :value="backup.name">{{ backup.current ? '【当前版本】' : '' }}{{ backup.name }} · {{ formatTime(backup.modifiedAt) }} · {{ formatBytes(backup.size) }}</a-select-option>
+          <a-select-option v-for="backup in codeBackups" :key="backup.name" :value="backup.name">{{ backup.current ? '【当前版本】' : '' }}{{ backup.displayName || backup.name }} · {{ formatTime(backup.modifiedAt) }} · {{ formatBytes(backup.size) }}</a-select-option>
           </a-select>
           <a-button type="danger" icon="rollback" :disabled="!selectedCodeName || codeRestoring" :loading="codeRestoring" @click="openCodeRestore">恢复所选版本</a-button>
         </div>
         <div class="backup-delete-toolbar"><span>已选择 {{ selectedCodeNames.length }} 个代码备份</span><a-button type="danger" icon="delete" :disabled="!selectedCodeNames.length || codeDeleting" @click="openCodeDeleteSelected">删除所选备份</a-button></div>
         <a-table size="middle" row-key="name" :columns="codeColumns" :data-source="codeBackups" :row-selection="codeRowSelection" :loading="codeLoading" :pagination="{ pageSize: 10, showTotal: n => '共 ' + n + ' 个备份' }">
-          <template slot="codeName" slot-scope="value, record"><a-tag v-if="record.current" color="green">当前版本</a-tag><a @click="selectedCodeName = value">{{ value }}</a></template>
+          <template slot="codeName" slot-scope="value, record"><a-tag v-if="record.current" color="green">当前版本</a-tag><a @click="selectedCodeName = value">{{ record.displayName || value }}</a></template>
           <template slot="codeSize" slot-scope="value">{{ formatBytes(value) }}</template>
           <template slot="codeModified" slot-scope="value">{{ formatTime(value) }}</template>
-          <template slot="codeOperations" slot-scope="value, record"><a class="delete-link" @click="openCodeDeleteOne(record)">删除</a></template>
+          <template slot="codeOperations" slot-scope="value, record"><a @click="openRename(record, 'project')">编辑名称</a><a class="delete-link" @click="openCodeDeleteOne(record)">删除</a></template>
         </a-table>
         <a-empty v-if="!codeLoading && !codeBackups.length" description="尚无项目代码备份。点击“立即备份代码”创建第一个版本。" />
         <a-alert v-if="codeError" class="result" type="error" show-icon :message="codeError" />
       </a-tab-pane>
     </a-tabs>
-    <a-modal title="确认恢复数据库" :visible="restoreVisible" :confirm-loading="restoring" :ok-button-props="{ props: { disabled: confirmation !== selectedName } }" ok-text="确认覆盖并恢复" cancel-text="取消" :mask-closable="false" @ok="restore" @cancel="restoreVisible = false">
+    <a-modal title="确认恢复数据库" :visible="restoreVisible" :confirm-loading="restoring" :ok-button-props="{ props: { disabled: confirmation !== selectedDisplayName } }" ok-text="确认覆盖并恢复" cancel-text="取消" :mask-closable="false" @ok="restore" @cancel="restoreVisible = false">
       <a-alert type="error" show-icon message="当前数据库将被所选备份的全部内容覆盖，此操作无法撤销。恢复不会自动备份当前数据；若尚未手动备份，当前数据可能丢失。" />
-      <p class="restore-name">恢复版本：<code>{{ selectedName }}</code></p>
+      <p class="restore-name">恢复版本：<code>{{ selectedDisplayName }}</code></p>
       <p>恢复会直接覆盖当前数据库，不会自动创建新的备份版本。需要保留当前数据时，请先手动创建备份。</p>
       <a-form-model layout="vertical">
-        <a-form-model-item :label="'输入完整备份名称确认恢复：' + selectedName">
+        <a-form-model-item :label="'输入版本名称确认恢复：' + selectedDisplayName">
           <a-input v-model="confirmation" autocomplete="off" />
         </a-form-model-item>
       </a-form-model>
@@ -114,11 +114,11 @@
       <ul class="delete-names"><li v-for="name in deleteNames" :key="name"><code>{{ name }}</code></li></ul>
       <a-form-model layout="vertical"><a-form-model-item label="输入“删除”确认操作"><a-input v-model="deleteConfirmation" autocomplete="off" /></a-form-model-item></a-form-model>
     </a-modal>
-    <a-modal title="确认恢复项目代码" :visible="codeRestoreVisible" :confirm-loading="codeRestoring" :ok-button-props="{ props: { disabled: codeRestoreConfirmation !== selectedCodeName || codeRestoring } }" ok-text="确认覆盖并恢复" cancel-text="取消" :mask-closable="false" @ok="restoreCodeBackup" @cancel="codeRestoreVisible = false">
+    <a-modal title="确认恢复项目代码" :visible="codeRestoreVisible" :confirm-loading="codeRestoring" :ok-button-props="{ props: { disabled: codeRestoreConfirmation !== selectedCodeDisplayName || codeRestoring } }" ok-text="确认覆盖并恢复" cancel-text="取消" :mask-closable="false" @ok="restoreCodeBackup" @cancel="codeRestoreVisible = false">
       <a-alert type="error" show-icon message="所选版本的前端 dist 和后端 JAR 将覆盖当前线上文件，后端会重启。恢复不会自动备份当前代码；若尚未手动备份，当前代码可能丢失。" />
-      <p class="restore-name">恢复版本：<code>{{ selectedCodeName }}</code></p>
+      <p class="restore-name">恢复版本：<code>{{ selectedCodeDisplayName }}</code></p>
       <p>恢复会直接覆盖当前线上代码，不会自动创建新的代码备份版本。需要保留当前代码时，请先手动备份。</p>
-      <a-form-model layout="vertical"><a-form-model-item :label="'输入完整备份名称确认恢复：' + selectedCodeName"><a-input v-model="codeRestoreConfirmation" autocomplete="off" /></a-form-model-item></a-form-model>
+      <a-form-model layout="vertical"><a-form-model-item :label="'输入版本名称确认恢复：' + selectedCodeDisplayName"><a-input v-model="codeRestoreConfirmation" autocomplete="off" /></a-form-model-item></a-form-model>
     </a-modal>
     <a-modal title="删除项目代码备份" :visible="codeDeleteVisible" :confirm-loading="codeDeleting" :ok-button-props="{ props: { disabled: codeDeleteConfirmation !== '删除' || codeDeleting } }" ok-text="确认删除" cancel-text="取消" :mask-closable="false" @ok="deleteCodeBackups" @cancel="codeDeleteVisible = false">
       <a-alert type="error" show-icon message="删除后无法从本页面恢复，请确认选中的代码备份。" />
@@ -126,11 +126,16 @@
       <ul class="delete-names"><li v-for="name in codeDeleteNames" :key="name"><code>{{ name }}</code></li></ul>
       <a-form-model layout="vertical"><a-form-model-item label="输入“删除”确认操作"><a-input v-model="codeDeleteConfirmation" autocomplete="off" /></a-form-model-item></a-form-model>
     </a-modal>
+    <a-modal title="编辑备份版本名称" :visible="renameVisible" :confirm-loading="renaming" :ok-button-props="{ props: { disabled: !renameDisplayName.trim() || renaming } }" ok-text="保存" cancel-text="取消" :mask-closable="false" @ok="saveRename" @cancel="renameVisible = false">
+      <a-form-model layout="vertical">
+        <a-form-model-item label="版本名称"><a-input v-model="renameDisplayName" :max-length="100" autocomplete="off" @pressEnter="saveRename" /></a-form-model-item>
+      </a-form-model>
+    </a-modal>
   </a-card>
 </template>
 
 <script>
-import { listDatabaseBackups, createDatabaseBackup, restoreDatabaseBackup, switchDatabase, deleteDatabaseBackups, listProjectCodeBackups, createProjectCodeBackup, deleteProjectCodeBackups, restoreProjectCodeBackup, getProjectCodeRestoreStatus } from '/src/api/system/databaseBackup.js'
+import { listDatabaseBackups, createDatabaseBackup, restoreDatabaseBackup, switchDatabase, deleteDatabaseBackups, renameDatabaseBackup, listProjectCodeBackups, createProjectCodeBackup, deleteProjectCodeBackups, renameProjectCodeBackup, restoreProjectCodeBackup, getProjectCodeRestoreStatus } from '/src/api/system/databaseBackup.js'
 
 export default {
   name: 'DatabaseBackup',
@@ -144,6 +149,11 @@ export default {
     restoreVisible: false,
     switchVisible: false,
     deleteVisible: false,
+    renameVisible: false,
+    renaming: false,
+    renameType: 'database',
+    renameName: '',
+    renameDisplayName: '',
     deleteConfirmation: '',
     deleteNames: [],
     selectedBackupNames: [],
@@ -180,17 +190,25 @@ export default {
       { title: '版本状态', dataIndex: 'current', key: 'current', width: 110, customRender: (value, row) => value ? '当前版本' : row.currentKnown ? '历史备份' : '未标识' },
       { title: '文件大小', dataIndex: 'size', key: 'size', width: 140, scopedSlots: { customRender: 'size' } },
       { title: '备份时间', dataIndex: 'modifiedAt', key: 'modifiedAt', width: 210, scopedSlots: { customRender: 'modifiedAt' } },
-      { title: '操作', key: 'operations', width: 80, scopedSlots: { customRender: 'operations' } }
+      { title: '操作', key: 'operations', width: 150, scopedSlots: { customRender: 'operations' } }
     ],
     codeColumns: [
       { title: '备份名称', dataIndex: 'name', key: 'name', scopedSlots: { customRender: 'codeName' } },
       { title: '版本状态', dataIndex: 'current', key: 'current', width: 110, customRender: value => value ? '当前版本' : '历史备份' },
       { title: '文件大小', dataIndex: 'size', key: 'size', width: 140, scopedSlots: { customRender: 'codeSize' } },
       { title: '备份时间', dataIndex: 'modifiedAt', key: 'modifiedAt', width: 210, scopedSlots: { customRender: 'codeModified' } },
-      { title: '操作', key: 'operations', width: 80, scopedSlots: { customRender: 'codeOperations' } }
+      { title: '操作', key: 'operations', width: 150, scopedSlots: { customRender: 'codeOperations' } }
     ]
   }),
   computed: {
+    selectedDisplayName() {
+      const backup = this.backups.find(item => item.name === this.selectedName)
+      return backup ? backup.displayName || backup.name : ''
+    },
+    selectedCodeDisplayName() {
+      const backup = this.codeBackups.find(item => item.name === this.selectedCodeName)
+      return backup ? backup.displayName || backup.name : ''
+    },
     resultMessage() {
       if (!this.result) return ''
       if (this.result.databaseSwitched) return `当前数据库已切换为 ${this.result.databaseSwitched}`
@@ -214,7 +232,7 @@ export default {
   methods: {
     filterCodeBackup(input, option) {
       const backup = this.codeBackups.find(item => item.name === option.key)
-      return Boolean(backup && backup.name.toLowerCase().includes(input.toLowerCase()))
+      return Boolean(backup && `${backup.displayName || ''} ${backup.name}`.toLowerCase().includes(input.toLowerCase()))
     },
     async loadCodeBackups() {
       this.codeLoading = true
@@ -250,6 +268,30 @@ export default {
         this.codeCreating = false
       }
     },
+    openRename(backup, type) {
+      this.renameType = type
+      this.renameName = backup.name
+      this.renameDisplayName = backup.displayName || backup.name
+      this.renameVisible = true
+    },
+    async saveRename() {
+      const displayName = this.renameDisplayName.trim()
+      if (this.renaming || !displayName) return
+      this.renaming = true
+      try {
+        const rename = this.renameType === 'project' ? renameProjectCodeBackup : renameDatabaseBackup
+        await rename({ name: this.renameName, displayName })
+        this.renameVisible = false
+        if (this.renameType === 'project') await this.loadCodeBackups()
+        else await this.load()
+        this.$message.success('备份版本名称已更新')
+      } catch (error) {
+        if (this.renameType === 'project') this.codeError = error.message || '修改项目代码备份名称失败'
+        else this.error = error.message || '修改数据库备份名称失败'
+      } finally {
+        this.renaming = false
+      }
+    },
     openCodeRestore() {
       if (!this.selectedCodeName) return
       this.codeRestoreConfirmation = ''
@@ -257,7 +299,7 @@ export default {
       this.codeRestoreVisible = true
     },
     async restoreCodeBackup() {
-      if (this.codeRestoring || this.codeRestoreConfirmation !== this.selectedCodeName) return
+      if (this.codeRestoring || this.codeRestoreConfirmation !== this.selectedCodeDisplayName) return
       this.codeRestoring = true
       this.codeError = ''
       try {
@@ -322,7 +364,7 @@ export default {
     },
     filterBackup(input, option) {
       const backup = this.backups.find(item => item.name === option.key)
-      return Boolean(backup && backup.name.toLowerCase().includes(input.toLowerCase()))
+      return Boolean(backup && `${backup.displayName || ''} ${backup.name}`.toLowerCase().includes(input.toLowerCase()))
     },
     async load() {
       this.loading = true
@@ -371,7 +413,7 @@ export default {
       this.restoreVisible = true
     },
     async restore() {
-      if (!this.selectedName || this.confirmation !== this.selectedName || this.restoring) return
+      if (!this.selectedName || this.confirmation !== this.selectedDisplayName || this.restoring) return
       this.restoring = true
       this.error = ''
       this.result = null

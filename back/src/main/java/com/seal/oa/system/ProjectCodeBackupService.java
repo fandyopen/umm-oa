@@ -38,6 +38,7 @@ public class ProjectCodeBackupService {
     private final ObjectMapper json;
     private final Path backupDirectory;
     private final Path projectDirectory;
+    private final BackupDisplayNames displayNames;
 
     public ProjectCodeBackupService(SystemService system, CustomerCleanupGate gate, ObjectMapper json,
             @Value("${app.project-code-backup-dir:./data/project-code-backups}") String backupDirectory) {
@@ -45,6 +46,7 @@ public class ProjectCodeBackupService {
         this.gate = gate;
         this.json = json;
         this.backupDirectory = Path.of(backupDirectory).toAbsolutePath().normalize();
+        this.displayNames = new BackupDisplayNames(this.backupDirectory, json);
         this.projectDirectory = this.backupDirectory.getParent().getParent();
     }
 
@@ -67,6 +69,7 @@ public class ProjectCodeBackupService {
                         try {
                             Map<String,Object> row = new LinkedHashMap<>();
                             row.put("name", path.getFileName().toString());
+                            row.put("displayName", displayNames.get(path.getFileName().toString()));
                             row.put("size", Files.size(path));
                             row.put("modifiedAt", Files.getLastModifiedTime(path).toInstant().toString());
                             backups.add(row);
@@ -140,10 +143,19 @@ public class ProjectCodeBackupService {
         return Map.of("name", name, "size", size(file));
     }
 
+    public synchronized Map<String,Object> rename(String name, String displayName) {
+        requireAdmin();
+        Path archive = resolve(name);
+        if (Files.isSymbolicLink(archive) || !Files.isRegularFile(archive)) throw new ApiException(404, "所选项目代码备份不存在");
+        displayNames.update(name, displayName);
+        return Map.of("name", name, "displayName", displayNames.get(name));
+    }
+
     public synchronized Map<String,Object> restore(String name, String confirmation) {
         requireAdmin();
         Path archive = resolve(name);
-        if (!Objects.equals(name, confirmation)) throw new ApiException(400, "请输入完整项目代码备份名称确认恢复");
+        if (!Objects.equals(name, confirmation) && !Objects.equals(displayNames.get(name), confirmation))
+            throw new ApiException(400, "请输入项目代码备份版本名称以确认恢复");
         if (Files.isSymbolicLink(archive) || !Files.isRegularFile(archive)) throw new ApiException(404, "所选项目代码备份不存在");
         String requestId = UUID.randomUUID().toString().replace("-", "");
         return gate.exclusive(() -> startRestore(requestId, name));
@@ -207,6 +219,7 @@ public class ProjectCodeBackupService {
         } catch (IOException exception) {
             throw new ApiException(500, "部分项目代码备份删除失败，请刷新列表核对");
         }
+        displayNames.remove(names);
         return Map.of("deleted", moved.size(), "names", names.stream().distinct().toList());
     }
 
