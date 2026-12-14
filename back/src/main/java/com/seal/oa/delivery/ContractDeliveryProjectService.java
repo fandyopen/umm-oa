@@ -1,6 +1,7 @@
 package com.seal.oa.delivery;
 
 import com.seal.oa.common.JdbcMaps;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -64,7 +65,7 @@ public class ContractDeliveryProjectService {
                 for (int i=0; i<values.length; i++) statement.setObject(i+1,values[i]);
                 return statement;
             }, keys);
-            long projectId = keys.getKey().longValue();
+            long projectId = JdbcGeneratedKeys.requireLong(keys, "项目创建失败：未返回项目编号");
             jdbc.update("""
                     INSERT INTO oa_delivery_project_event(project_id,event_type,content,operator_id)
                     VALUES(?,'add','合同签署生效，自动建立待分配项目；项目部负责人留空，等待项目部指定；交付期限沿用合同结束日期',?)

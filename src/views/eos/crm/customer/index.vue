@@ -101,11 +101,11 @@
               @click.stop="openFollowup(record)"
             >{{ record.lastFollowupTime ? '继续跟进' : '去跟进' }}</a-button>
             <a-button
-              v-if="record.lastFollowupTime && showModuleAction('opportunity')"
+              v-if="record.lastFollowupTime && showModuleAction('opportunity', 'add')"
               type="link"
               size="small"
               icon="rise"
-              @click.stop="openOpportunities(record)"
+              @click.stop="openOpportunityForm(record)"
             >推进商机</a-button>
             <a-dropdown :trigger="['click']">
               <a-button type="link" icon="ellipsis" title="更多操作" @click.stop />
@@ -143,6 +143,7 @@ import CustomerDetail from './modules/CustomerDetail.vue'
 import CustomerForm from './modules/CustomerForm.vue'
 import FollowupForm from './modules/FollowupForm.vue'
 import HandoverForm from './modules/HandoverForm.vue'
+import BusinessForm from '/src/views/eos/business/modules/BusinessForm.vue'
 import { fillCustomerTemplate } from './customerWorkbook.js'
 
 const options = {
@@ -162,7 +163,7 @@ export default {
         },
         handleDetail: { module: 'customer', action: 'view', label: '查看客户详情' },
         openFollowup: { module: 'customer', action: 'track', label: '新增跟进' },
-        openOpportunities: { module: 'opportunity', action: 'view', label: '查看客户商机' },
+        openOpportunityForm: { module: 'opportunity', action: 'add', label: '新增商机' },
         openAssign: { module: 'customer', action: 'edit', label: '客户分配' },
         openHandover: { module: 'customer', action: 'edit', label: '批量移交' },
         handleRelease: { module: 'customer', action: 'edit', label: '移入客户公海' },
@@ -435,9 +436,21 @@ export default {
         }
       })
     },
-    async openOpportunities(record) {
-      if (!(await this.checkModuleAction({ module: 'opportunity', label: '查看客户商机' }))) return
-      this.$router.push({ path: '/crm/opportunities', query: { customerId: String(record.id) } })
+    async openOpportunityForm(record) {
+      if (!(await this.checkModuleAction({ module: 'opportunity', action: 'add', label: '新增商机' }))) return
+      this.$createAntdDrawer({
+        stopPropagation: true,
+        drawerProps: {
+          title: `新增商机 · ${record.name}`,
+          width: '66%',
+          maskClosable: true
+        },
+        content: {
+          template: BusinessForm,
+          props: { initialCustomer: { id: record.id, name: record.name }, moduleMeta: this.moduleContexts.opportunity },
+          on: { ok: () => this.refresh(), close: () => {} }
+        }
+      })
     },
     openAssign(record) {
       this.$createAntdModal({

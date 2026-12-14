@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.common.ApiResult;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.system.ModuleActionService;
 import com.seal.oa.system.SystemService;
@@ -176,16 +177,17 @@ public class LowCodeController {
 
     @PostMapping("/data/create")
     public Map<String, Object> createData(@RequestBody Map<String, Object> body) {
-        jdbc.update("""
+        Long id = JdbcGeneratedKeys.insert(jdbc, """
                 INSERT INTO oa_form_submission (
                     tenant_id, tenant_app_id, form_key, data_json, create_by
                 ) VALUES (1, ?, ?, ?, ?)
                 """,
+                "数据保存失败：未返回记录编号",
                 number(body.get("tenantAppId"), 0L),
                 value(body.get("formId"), ""),
                 json(body.getOrDefault("fields", Map.of())),
                 AuthContext.username());
-        return ApiResult.ok(jdbc.queryForObject("SELECT MAX(id) FROM oa_form_submission", Long.class));
+        return ApiResult.ok(id);
     }
 
     @PostMapping("/data/find")

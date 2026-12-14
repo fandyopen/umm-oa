@@ -78,6 +78,21 @@
             </div>
             <p class="muted ranking-period">签约按合同首次实际签署日期统计，草稿不计入，后续改版不重复计数；独立续约合同单独计数。点击数量可查看对应档案或合同明细。</p>
           </a-tab-pane>
+          <a-tab-pane v-if="canViewCommission" key="commission" tab="提成排行">
+            <p class="muted ranking-period">签约成果按所选日期统计；可提成与保证期暂缓为截至 {{ appliedQuery.endDate }} 的累计值，已核算和已发放按核算月份统计，统一沿用当前提成规则。</p>
+            <a-alert v-if="commissionError" type="error" show-icon :message="commissionError" class="notice" />
+            <a-table row-key="userId" :data-source="commissionPeople" :loading="commissionLoading" :pagination="{ pageSize: 10, showSizeChanger: true }" :scroll="{ x: 1250 }" size="middle">
+              <a-table-column title="排名" data-index="rank" :width="80"><template slot-scope="_, row"><span :class="['rank', { medal: row.rank <= 3 && row.eligibleCommission > 0 }]">{{ row.rank }}</span></template></a-table-column>
+              <a-table-column title="人员 / 部门" :width="170"><template slot-scope="_, row"><strong>{{ row.userName }}</strong><div class="muted">{{ row.deptName || '未分部门' }}</div></template></a-table-column>
+              <a-table-column title="签约合同数" data-index="signedContracts" :width="120" :sorter="(a, b) => a.signedContracts - b.signedContracts" />
+              <a-table-column title="签约金额" data-index="signedAmount" :width="150" :sorter="(a, b) => a.signedAmount - b.signedAmount"><template slot-scope="v">{{ formatMoney(v) }}</template></a-table-column>
+              <a-table-column title="截止日可提成累计" data-index="eligibleCommission" :width="175" :sorter="(a, b) => a.eligibleCommission - b.eligibleCommission"><template slot-scope="v">{{ formatMoney(v) }}</template></a-table-column>
+              <a-table-column title="保证期暂缓" data-index="heldCommission" :width="130" :sorter="(a, b) => a.heldCommission - b.heldCommission"><template slot-scope="v">{{ formatMoney(v) }}</template></a-table-column>
+              <a-table-column title="期间已核算" data-index="accountedCommission" :width="130" :sorter="(a, b) => a.accountedCommission - b.accountedCommission"><template slot-scope="v">{{ formatMoney(v) }}</template></a-table-column>
+              <a-table-column title="期间已发放" data-index="paidCommission" :width="130" :sorter="(a, b) => a.paidCommission - b.paidCommission"><template slot-scope="v">{{ formatMoney(v) }}</template></a-table-column>
+            </a-table>
+            <p class="muted">签约金额按归属人员分配比例分摊。提成来自已确认归属和现行规则；未批准批次不计入“已核算”，未付款项不计入“已发放”。</p>
+          </a-tab-pane>
           <a-tab-pane key="risks" tab="停滞与超期监控">
             <div class="ranking-filters">
               <a-radio-group v-model="riskMetric" @change="changeRiskMetric"
@@ -109,6 +124,7 @@
 <script>
 import moment from 'moment'
 import { getSalesMonitor, getSalesMonitorDetails, saveSalesPerformanceRules } from '/src/api/eos/crm/index.js'
+import { commission } from '/src/api/eos/crm/commission.js'
 import MonitorRecords from './MonitorRecords.vue'
 import { metrics, salesRankings, moneyMetrics, currentMetrics, rankedPeople, formatTime, money } from './metrics.js'
 const dates = period => ({
@@ -138,6 +154,10 @@ export default {
     tab: 'people',
     rules: { firstFollowupDays: 3, followupIntervalDays: 7, stagnantOpportunityDays: 14 },
     canManageRules: false,
+    canViewCommission: false,
+    commissionRows: [],
+    commissionLoading: false,
+    commissionError: '',
     rulesVisible: false,
     savingRules: false,
     ruleForm: {},
@@ -165,6 +185,14 @@ export default {
     rankings() {
       return salesRankings.map(board => ({ ...board, people: rankedPeople(this.people, board.metric), maximum: Math.max(1, ...this.people.map(p => Number(p[board.metric] || 0))) }))
     },
+    commissionPeople() {
+      const byId = new Map((this.commissionRows || []).map(row => [Number(row.userId), row]))
+      const peopleById = new Map((this.people || []).map(person => [Number(person.userId), person]))
+      return [...byId.values()].map(stats => {
+        const person = peopleById.get(Number(stats.userId)) || stats
+        return { ...person, ...stats, signedContracts: Number(stats.signedContracts || 0), signedAmount: Number(stats.signedAmount || 0), eligibleCommission: Number(stats.eligibleCommission || 0), heldCommission: Number(stats.heldCommission || 0), accountedCommission: Number(stats.accountedCommission || 0), paidCommission: Number(stats.paidCommission || 0) }
+      }).sort((a, b) => b.eligibleCommission - a.eligibleCommission || b.signedAmount - a.signedAmount).map((row, index) => ({ ...row, rank: index + 1 }))
+    },
     peopleColumns() {
       return [
         { title: '人员 / 部门', key: 'person', scopedSlots: { customRender: 'person' }, width: 150, fixed: 'left' },
@@ -182,6 +210,7 @@ export default {
   watch: {
     tab(value) {
       if (value === 'risks') this.loadRisks()
+      if (value === 'commission' && this.canViewCommission) this.loadCommission()
     }
   },
   mounted() {
@@ -209,11 +238,13 @@ export default {
         this.options = data.options || {}
         this.rules = data.rules
         this.canManageRules = !!data.canManageRules
+        this.canViewCommission = !!data.canViewCommission
         this.scope = data.scope
         this.asOf = formatTime(data.asOf)
         this.appliedQuery = query
         this.riskPage = 1
         if (this.tab === 'risks') this.loadRisks()
+        if (this.tab === 'commission' && this.canViewCommission) this.loadCommission()
       } catch (error) {
         if (requestId === this._overviewRequest) this.error = error.message || '统计加载失败，请重试'
       } finally {
@@ -266,6 +297,22 @@ export default {
     changeRiskMetric() {
       this.riskPage = 1
       this.loadRisks()
+    },
+    formatMoney(value) {
+      return '¥' + Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    },
+    async loadCommission() {
+      const requestId = (this._commissionRequest = (this._commissionRequest || 0) + 1)
+      this.commissionLoading = true
+      this.commissionError = ''
+      try {
+        const { data } = await commission('/board/development', 'get', this.appliedQuery)
+        if (requestId === this._commissionRequest) this.commissionRows = data.people || []
+      } catch (error) {
+        if (requestId === this._commissionRequest) { this.commissionRows = []; this.commissionError = error.message || '提成排行加载失败' }
+      } finally {
+        if (requestId === this._commissionRequest) this.commissionLoading = false
+      }
     },
     openDetails(metric, person) {
       this.detailQuery = { ...this.appliedQuery, metric, ...(person ? { userId: person.userId } : {}) }

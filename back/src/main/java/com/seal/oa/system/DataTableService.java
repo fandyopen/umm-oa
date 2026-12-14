@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -839,13 +840,9 @@ public class DataTableService {
             var holder = new GeneratedKeyHolder();
             String sql = "INSERT INTO " + q(name) + " (" + values.keySet().stream().map(DataTableService::q).collect(Collectors.joining(",")) + ") VALUES (" + String.join(",",Collections.nCopies(values.size(),"?")) + ")";
             jdbc.update(connection -> { var ps = connection.prepareStatement(sql,t.keys.toArray(String[]::new)); int i=1; for (Object v : values.values()) ps.setObject(i++,v); return ps; },holder);
-            Map<String,Object> generated = holder.getKeys();
             for (String field : t.keys) {
                 Object value = values.get(field);
-                if (value == null && generated != null) {
-                    value = generated.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase(field)).map(Map.Entry::getValue).findFirst().orElse(null);
-                    if (value == null && t.keys.size() == 1 && generated.size() == 1) value = generated.values().iterator().next();
-                }
+                if (value == null) value = JdbcGeneratedKeys.value(holder, field);
                 if (value == null) throw new ApiException(400,"无法取得新增记录主键：" + field);
                 key.put(field,value);
             }

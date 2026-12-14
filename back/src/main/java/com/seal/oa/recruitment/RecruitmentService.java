@@ -4,18 +4,16 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import com.seal.oa.common.ApiResult;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.system.DataScopeService;
 import com.seal.oa.system.SystemService;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.sql.PreparedStatement;
-import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -67,13 +65,7 @@ public class RecruitmentService {
         return rows.get(0);
     }
     public long insert(String sql, Object... args) {
-        GeneratedKeyHolder keys=new GeneratedKeyHolder();
-        jdbc.update(c->{PreparedStatement p=c.prepareStatement(sql,Statement.RETURN_GENERATED_KEYS);
-            for(int i=0;i<args.length;i++) p.setObject(i+1,args[i]); return p;},keys);
-        Map<String,Object> generated=keys.getKeys();
-        Object id=generated==null?null:generated.entrySet().stream().filter(e->"id".equalsIgnoreCase(e.getKey())).map(Map.Entry::getValue).findFirst().orElse(null);
-        if(!(id instanceof Number number)) throw new ApiException(500,"保存失败：未返回业务编号");
-        return number.longValue();
+        return JdbcGeneratedKeys.insert(jdbc,sql,"保存失败：未返回业务编号",args);
     }
     public String json(Object value) { try{return mapper.writeValueAsString(value);}catch(Exception e){throw new ApiException(400,"数据格式无效");} }
     public Map<String,Object> object(Object value) {

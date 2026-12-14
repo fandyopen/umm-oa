@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.system.SystemService;
 import com.seal.oa.workflow.WorkflowActionContext;
@@ -658,7 +659,7 @@ public class CustomerFinanceService {
     private long insert(String sql, Object... args) {
         GeneratedKeyHolder key = new GeneratedKeyHolder();
         jdbc.update(c -> { PreparedStatement s = c.prepareStatement(sql, new String[]{"id"}); for (int i=0;i<args.length;i++) s.setObject(i+1,args[i]); return s; }, key);
-        if (key.getKey() == null) throw new ApiException(500, "财务记录保存失败"); return key.getKey().longValue();
+        return JdbcGeneratedKeys.requireLong(key, "id", "财务记录保存失败：未返回记录编号");
     }
     private void history(String type, long id, String action, Object content) {
         try { jdbc.update("INSERT INTO oa_finance_history(entity_type,entity_id,action,content,create_by) VALUES(?,?,?,?,?)", type, id, action, mapper.writeValueAsString(content), AuthContext.username()); }

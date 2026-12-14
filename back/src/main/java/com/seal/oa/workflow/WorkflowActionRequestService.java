@@ -3,6 +3,7 @@ package com.seal.oa.workflow;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.common.ApiException;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import com.seal.oa.system.ModuleActionService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -82,7 +83,7 @@ public class WorkflowActionRequestService {
             statement.setTimestamp(9, Timestamp.valueOf(LocalDateTime.now()));
             return statement;
         }, keyHolder);
-        long id = number(keyHolder.getKey(), 0L);
+        long id = JdbcGeneratedKeys.requireLong(keyHolder, "审批申请创建失败");
         if (id <= 0L) {
             throw new ApiException(500, "审批申请创建失败");
         }

@@ -3,6 +3,7 @@ package com.seal.oa.system;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.common.ApiResult;
 import com.seal.oa.common.JdbcMaps;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
@@ -69,7 +70,7 @@ public class NoticeService {
             statement.setLong(1, user.tenantId()); statement.setString(2, title); statement.setString(3, type); statement.setString(4, content); statement.setString(5, actor);
             return statement;
         }, key);
-        return Objects.requireNonNull(key.getKey()).longValue();
+        return JdbcGeneratedKeys.requireLong(key, "notice_id", "公告保存失败：未返回公告编号");
     }
 
     @Transactional

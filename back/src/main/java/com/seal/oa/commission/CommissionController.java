@@ -26,6 +26,7 @@ public class CommissionController {
     }
     @PostMapping("/receipts/{id}/allocation") public Map<String,Object> allocate(@PathVariable long id,@RequestBody Map<String,Object>b){service.allocate(id,b);return ApiResult.ok();}
     @GetMapping("/overview") public Map<String,Object> overview(@RequestParam(required=false) String cutoff){return ApiResult.ok(service.overview(cutoff));}
+    @GetMapping("/board/{side}") public Map<String,Object> board(@PathVariable String side,@RequestParam Map<String,String> query){return ApiResult.ok(service.board(side,query));}
     @GetMapping("/batches") public Map<String,Object> batches(){return ApiResult.ok(service.batches());}
     @PostMapping("/batches") public Map<String,Object> generate(@RequestBody Map<String,Object>b){return ApiResult.ok(service.generate(0,b));}
     @GetMapping("/batches/{id}") public Map<String,Object> detail(@PathVariable long id){return ApiResult.ok(service.detail(id));}

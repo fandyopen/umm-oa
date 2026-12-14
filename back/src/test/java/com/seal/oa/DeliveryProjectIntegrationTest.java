@@ -35,13 +35,14 @@ class DeliveryProjectIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired com.seal.oa.system.ModuleActionService moduleActions;
     @Autowired com.seal.oa.recruitment.RecruitmentService recruitment;
-    final long manager=99770, recruiter=99771, free=99772, outsider=99773, role=99770, deliveryRole=99771;
+    final long manager=99770, recruiter=99771, free=99772, outsider=99773, outsideDepartment=99774, role=99770, deliveryRole=99771;
     long customer, contract, job;
     @BeforeEach void setup() {
-        jdbc.update("INSERT INTO sys_dept(dept_id,dept_name) VALUES (99770,'项目测试部'),(99771,'交付测试部')");
+        jdbc.update("INSERT INTO sys_dept(dept_id,dept_name) VALUES (99770,'项目测试部'),(99771,'其他测试部'),(335,'招聘交付部')");
         jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES (?,'项目测试','project_test','1'),(?,'交付测试','delivery_test','5')",role,deliveryRole);
-        for (long id : List.of(manager,recruiter,free,outsider)) {
-            jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,password,status,del_flag,phonenumber) SELECT ?,1,?,?,?,password,'0','0',? FROM sys_user WHERE user_id=4",id,id==manager?99770:99771,"delivery"+id,"交付测试"+id,"139000"+id);
+        for (long id : List.of(manager,recruiter,free,outsider,outsideDepartment)) {
+            long department=id==manager?99770:id==outsideDepartment?99771:DeliveryProjectService.DELIVERY_DEPARTMENT_ID;
+            jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,password,status,del_flag,phonenumber) SELECT ?,1,?,?,?,password,'0','0',? FROM sys_user WHERE user_id=4",id,department,"delivery"+id,"交付测试"+id,"139000"+id);
             jdbc.update("INSERT INTO oa_hr_employee(user_id,employee_no,employment_status) VALUES (?,?,'active')",id,"D-"+id);
             jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES (?,?)",id,id==manager?role:deliveryRole);
         }
@@ -490,10 +491,15 @@ class DeliveryProjectIntegrationTest {
         long project=create(); assign(project,recruiter);
         assertFalse((Boolean)person(free).get("idle"));
         assertEquals(1L,person(free).get("collaborationProjects"));
+        assertTrue(projects.people(Map.of()).stream().noneMatch(p -> ((Number)p.get("id")).longValue()==outsideDepartment));
         assertTrue(projects.people(Map.of("keyword","D-"+free)).stream().allMatch(p -> ((Number)p.get("id")).longValue()==free));
         assertTrue(projects.people(Map.of()).stream().noneMatch(p -> ((Number)p.get("id")).longValue()==1));
         jdbc.update("UPDATE oa_hr_employee SET employment_status='departed' WHERE user_id=?",free);
         assertTrue(projects.people(Map.of()).stream().noneMatch(p -> ((Number)p.get("id")).longValue()==free));
+    }
+    @Test void onlyMembersOfStableDeliveryDepartmentCanBeListedOrAssigned() {
+        assertTrue(projects.people(Map.of()).stream().noneMatch(p -> ((Number)p.get("id")).longValue()==outsideDepartment));
+        assertThrows(ApiException.class,()->assign(create(),outsideDepartment));
     }
     @Test void staleRevisionWrongCustomerAndDuplicateJobLinkAreRejected() {
         long project=create(), second=create(); Map<String,Object> stale=body(project); link(project);

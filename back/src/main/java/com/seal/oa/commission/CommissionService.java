@@ -4,7 +4,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import com.seal.oa.common.JdbcMaps;
+import com.seal.oa.delivery.DeliveryProjectService;
 import com.seal.oa.hr.HrPayrollService;
 import com.seal.oa.system.DataScopeService;
 import com.seal.oa.system.SystemService;
@@ -19,11 +21,13 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 @Service
 public class CommissionService {
     public static final long MODULE = 341410;
+    private static final long DELIVERY_DEPARTMENT_ID = DeliveryProjectService.DELIVERY_DEPARTMENT_ID;
     private static final BigDecimal HUNDRED = new BigDecimal("100");
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
@@ -465,10 +469,121 @@ public class CommissionService {
             evidence.add(List.of(attribution,basis,text(a.get("guaranteeStatus")),text(a.get("guaranteeEnd")),personRows));
             var view=new LinkedHashMap<String,Object>();view.putAll(Map.of("id",id,"applicationId",a.get("id"),"customerName",a.get("customerName"),"jobTitle",a.get("jobTitle"),"talentName",a.get("talentName"),
                     "ruleName",rule.get("name"),"netAllocated",money(cash),"participants",personRows,"guaranteeStatus",text(a.get("guaranteeStatus"))));view.put("contractId",attribution.get("contractId"));view.put("customerId",attribution.get("customerId"));view.put("contractName",contract.get("name"));view.put("sourceType",attribution.get("sourceType"));overview.add(view);
+            view.put("basisDate",attribution.get("basisDate"));
         }
         return new Calculation(lines,overview,hash(evidence));
     }
     public List<Map<String,Object>> overview(String cutoff) { require("access"); return calculate(cutoff==null||cutoff.isBlank()?today():day(cutoff),0).overview(); }
+    public Map<String,Object> board(String side, Map<String,String> query) {
+        require("access");
+        if (!Set.of("development", "delivery").contains(side)) throw new ApiException(400,"提成部门无效");
+        LocalDate end = query.get("endDate") == null || query.get("endDate").isBlank() ? today() : day(query.get("endDate"));
+        LocalDate start = query.get("startDate") == null || query.get("startDate").isBlank() ? end.withDayOfMonth(1) : day(query.get("startDate"));
+        if (end.isAfter(today()) || end.isBefore(start) || ChronoUnit.DAYS.between(start,end)>365) throw new ApiException(400,"统计时间须正序、不晚于今天且不超过366天");
+        for(String key:List.of("deptId","userId")) if(!text(query.get(key)).isBlank()&&!text(query.get(key)).matches("[1-9][0-9]*")) throw new ApiException(400,"筛选条件无效");
+
+        long tenantId=tenant();
+        String memberCondition;
+        List<Object> memberArgs=new ArrayList<>(); memberArgs.add(tenantId);
+        if("development".equals(side)) {
+            Set<Long> departmentIds=salesDepartments(tenantId);
+            if(departmentIds.isEmpty()) memberCondition=" AND 1=0";
+            else {
+                memberCondition=" AND u.dept_id IN ("+String.join(",",Collections.nCopies(departmentIds.size(),"?"))+")";
+                memberArgs.addAll(departmentIds);
+            }
+        } else {
+            memberCondition=" AND u.dept_id=? AND EXISTS (SELECT 1 FROM sys_user_role ur JOIN sys_role r ON r.role_id=ur.role_id JOIN sys_role_module rm ON rm.role_id=r.role_id JOIN sys_module m ON m.module_id=rm.module_id WHERE ur.user_id=u.user_id AND r.status='0' AND r.del_flag='0' AND rm.module_id IN (341305,341303) AND m.status='0')";
+            memberArgs.add(DELIVERY_DEPARTMENT_ID);
+        }
+        var members=rows("""
+                SELECT DISTINCT u.user_id AS id,u.nick_name AS name,u.dept_id AS dept_id,d.dept_name AS dept_name
+                FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id
+                WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND %s %s
+                ORDER BY u.user_id
+                """.formatted(com.seal.oa.system.MemberIdentity.condition("u"),memberCondition),memberArgs.toArray());
+        Map<Long,Map<String,Object>> visibleMembers=new LinkedHashMap<>();
+        for(var member:members) if(scope.canAccess(actor(),member.get("deptId"),member.get("id"))) visibleMembers.put(number(member.get("id")),member);
+        if(!text(query.get("deptId")).isBlank()) visibleMembers.values().removeIf(m->number(m.get("deptId"))!=number(query.get("deptId")));
+        if(!text(query.get("userId")).isBlank()) {
+            long selected=number(query.get("userId"));
+            if(!visibleMembers.containsKey(selected)) {
+                var selectedUsers=rows("SELECT dept_id FROM sys_user WHERE user_id=? AND tenant_id=? AND status='0' AND del_flag='0'",selected,tenantId);
+                if(selectedUsers.isEmpty()||!scope.canAccess(actor(),selectedUsers.get(0).get("deptId"),selected)) throw new ApiException(403,"人员不在当前看板数据范围内");
+                visibleMembers.clear();
+            } else visibleMembers.keySet().retainAll(Set.of(selected));
+        }
+
+        Map<Long,Map<String,Object>> stats=new LinkedHashMap<>();
+        for(var member:visibleMembers.values()) {
+            var row=new LinkedHashMap<String,Object>(); row.put("userId",member.get("id")); row.put("userName",member.get("name")); row.put("deptId",member.get("deptId")); row.put("deptName",member.get("deptName"));
+            row.put("signedContracts",0); row.put("signedAmount",money(BigDecimal.ZERO)); row.put("entered",0); row.put("acceptances",0);
+            row.put("totalCommission",money(BigDecimal.ZERO)); row.put("eligibleCommission",money(BigDecimal.ZERO)); row.put("heldCommission",money(BigDecimal.ZERO)); row.put("accountedCommission",money(BigDecimal.ZERO)); row.put("paidCommission",money(BigDecimal.ZERO));
+            stats.put(number(member.get("id")),row);
+        }
+
+        if("development".equals(side)) {
+            Map<Long,Set<Long>> contractIds=new HashMap<>();
+            for(var a:attributions()) {
+                if(!"contract".equals(a.get("sourceType")) || day(a.get("basisDate")).isBefore(start) || day(a.get("basisDate")).isAfter(end)) continue;
+                var c=contract(number(a.get("contractId")),false); BigDecimal amount=decimal(c.get("effectiveAmount"));
+                for(var person:list(a.get("participantsJson"))) if(side.equals(person.get("side"))) {
+                    long user=number(person.get("userId")); var row=stats.get(user); if(row==null) continue;
+                    if(contractIds.computeIfAbsent(user,k->new HashSet<>()).add(number(a.get("contractId")))) row.put("signedContracts",number(row.get("signedContracts"))+1);
+                    row.put("signedAmount",money(decimal(row.get("signedAmount")).add(amount.multiply(decimal(person.get("share"))).divide(HUNDRED,8,RoundingMode.HALF_UP))));
+                }
+            }
+            contractIds.clear();
+        }
+
+        var calculated=calculate(end,0).overview();
+        for(var attribution:calculated) for(var person:list(attribution.get("participants"))) {
+            if(!side.equals(person.get("side"))) continue;
+            var row=stats.get(number(person.get("userId"))); if(row==null) continue;
+            row.put("totalCommission",money(decimal(row.get("totalCommission")).add(decimal(person.get("totalCommission")))));
+            row.put("eligibleCommission",money(decimal(row.get("eligibleCommission")).add(decimal(person.get("eligible")))));
+            row.put("heldCommission",money(decimal(row.get("heldCommission")).add(decimal(person.get("held")))));
+            if("delivery".equals(side)) {
+                LocalDate basis=day(attribution.get("basisDate"));
+                if(!basis.isBefore(start)&&!basis.isAfter(end)) {
+                    if("application".equals(attribution.get("sourceType"))) row.put("entered",number(row.get("entered"))+1);
+                    if("acceptance".equals(attribution.get("sourceType"))) row.put("acceptances",number(row.get("acceptances"))+1);
+                }
+            }
+        }
+
+        String startMonth=YearMonth.from(start).toString(),endMonth=YearMonth.from(end).toString();
+        for(var amount:rows("""
+                SELECT l.user_id,COALESCE(SUM(l.amount),0) AS accounted
+                FROM oa_commission_line l JOIN oa_commission_batch b ON b.id=l.batch_id
+                WHERE b.tenant_id=? AND b.period>=? AND b.period<=? AND b.status IN ('approved','linked') AND l.side=?
+                GROUP BY l.user_id
+                """,tenantId,startMonth,endMonth,side)) {
+            var row=stats.get(number(amount.get("userId"))); if(row!=null) row.put("accountedCommission",money(amount.get("accounted")));
+        }
+        for(var amount:rows("""
+                SELECT payroll_items.user_id,COALESCE(SUM(p.amount),0) AS paid FROM (
+                  SELECT DISTINCT l.user_id,l.payroll_item_id FROM oa_commission_line l
+                  JOIN oa_commission_batch b ON b.id=l.batch_id
+                  WHERE b.tenant_id=? AND b.period>=? AND b.period<=? AND b.status IN ('approved','linked')
+                    AND l.side=? AND l.payroll_item_id IS NOT NULL
+                ) payroll_items JOIN oa_hr_payment p ON p.item_id=payroll_items.payroll_item_id AND p.status='paid'
+                GROUP BY payroll_items.user_id
+                """,tenantId,startMonth,endMonth,side)) {
+            var row=stats.get(number(amount.get("userId"))); if(row!=null) row.put("paidCommission",money(amount.get("paid")));
+        }
+        var result=new LinkedHashMap<String,Object>(); result.put("side",side); result.put("startDate",start); result.put("endDate",end); result.put("people",new ArrayList<>(stats.values()));
+        result.put("rulesApplied",true); result.put("eligibilityAsOf",end); result.put("accountingPeriod",startMonth.equals(endMonth)?startMonth:startMonth+" 至 "+endMonth);
+        return result;
+    }
+    private Set<Long> salesDepartments(long tenantId) {
+        var departments=rows("SELECT dept_id,parent_id FROM sys_dept WHERE tenant_id=? AND status='0' AND del_flag='0'",tenantId);
+        Set<Long> result=new HashSet<>();
+        if(departments.stream().noneMatch(d->number(d.get("deptId"))==326L)) return result;
+        result.add(326L); boolean added;
+        do { added=false; for(var d:departments) if(result.contains(number(d.get("parentId")))) added|=result.add(number(d.get("deptId"))); } while(added);
+        return result;
+    }
     public List<Map<String,Object>> batches() {
         require("access");
         return rows("""
@@ -641,7 +756,7 @@ public class CommissionService {
     List<Map<String,Object>> rows(String sql,Object...args){return JdbcMaps.camelCase(jdbc.queryForList(sql,args));}
     Map<String,Object> one(String sql,Object...args){var r=rows(sql,args);if(r.isEmpty())throw new ApiException(404,"记录不存在或不属于当前企业");return r.get(0);}
     long count(String sql,Object...args){return jdbc.queryForObject(sql,Long.class,args);}
-    long insert(String sql,Object...args){var key=new GeneratedKeyHolder();jdbc.update(c->{var p=c.prepareStatement(sql,new String[]{"id"});for(int i=0;i<args.length;i++)p.setObject(i+1,args[i]);return p;},key);return Objects.requireNonNull(key.getKey()).longValue();}
+    long insert(String sql,Object...args){var key=new GeneratedKeyHolder();jdbc.update(c->{var p=c.prepareStatement(sql,new String[]{"id"});for(int i=0;i<args.length;i++)p.setObject(i+1,args[i]);return p;},key);return JdbcGeneratedKeys.requireLong(key,"提成记录保存失败：未返回记录编号");}
     void version(Map<String,Object>old,Map<String,Object>b){if(!b.containsKey("revision")||number(old.get("revision"))!=number(b.get("revision")))throw new ApiException(409,"数据已变化，请刷新重试");}
     void expect(Map<String,Object>r,String...states){if(!Set.of(states).contains(text(r.get("status"))))throw new ApiException(409,"当前状态不允许操作");}
     String json(Object value){try{return mapper.writeValueAsString(value);}catch(Exception e){throw new ApiException(400,"数据格式错误");}}

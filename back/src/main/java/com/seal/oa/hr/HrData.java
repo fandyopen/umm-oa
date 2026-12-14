@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.system.DataScopeService;
 import com.seal.oa.system.SystemService;
@@ -67,7 +68,7 @@ public class HrData {
                     return p;
                 },
                 keys);
-        return Objects.requireNonNull(keys.getKey()).longValue();
+        return JdbcGeneratedKeys.requireLong(keys, "id", "人事记录保存失败：未返回记录编号");
     }
 
     Map<String, Object> employee(long user) {

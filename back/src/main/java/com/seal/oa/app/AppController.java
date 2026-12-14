@@ -3,6 +3,7 @@ package com.seal.oa.app;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.common.ApiResult;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.system.ModuleActionService;
 import com.seal.oa.web.RequiresModuleAction;
@@ -81,16 +82,17 @@ public class AppController {
 
     @PostMapping("/app/user/self/app")
     public Map<String, Object> createApp(@RequestBody Map<String, Object> body) {
-        jdbc.update("""
+        Long id = JdbcGeneratedKeys.insert(jdbc, """
                 INSERT INTO sys_app (tenant_id, app_name, app_icon, app_path, app_type, status)
                 VALUES (?, ?, ?, ?, ?, '0')
                 """,
+                "tenant_app_id",
+                "应用创建失败：未返回应用编号",
                 number(body.get("tenantId"), 1L),
                 string(body.get("appName")),
                 string(body.get("appIcon")),
                 string(body.get("appPath")),
                 string(body.get("appType")));
-        Long id = jdbc.queryForObject("SELECT MAX(tenant_app_id) FROM sys_app", Long.class);
         return ApiResult.ok(id);
     }
 
@@ -251,14 +253,16 @@ public class AppController {
 
     @PostMapping("/crm/company/add")
     public Map<String, Object> addCompany(@RequestBody Map<String, Object> body) {
-        jdbc.update("""
+        Long tenantId = JdbcGeneratedKeys.insert(jdbc, """
                 INSERT INTO sys_tenant (tenant_name, contact_name, contact_phone, status)
                 VALUES (?, ?, ?, '0')
                 """,
+                "tenant_id",
+                "企业创建失败：未返回企业编号",
                 string(body.get("name")),
                 string(body.get("contactName")),
                 string(body.get("contactPhone")));
-        return ApiResult.ok(jdbc.queryForObject("SELECT MAX(tenant_id) FROM sys_tenant", Long.class));
+        return ApiResult.ok(tenantId);
     }
 
     @GetMapping("/crm/company/change/{tenantId}")

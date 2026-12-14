@@ -3,6 +3,7 @@ package com.seal.oa.system;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.common.JdbcMaps;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -69,7 +70,7 @@ public class SharedFileService {
                 statement.setLong(5, AuthContext.userId());
                 return statement;
             }, keys);
-            long id = keys.getKey().longValue();
+            long id = JdbcGeneratedKeys.requireLong(keys, "id", "文件记录保存失败：未返回文件编号");
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override public void afterCompletion(int status) {

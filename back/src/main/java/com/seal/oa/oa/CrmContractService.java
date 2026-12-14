@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.system.DataScopeService;
 import com.seal.oa.system.SystemService;
@@ -162,7 +163,7 @@ public class CrmContractService {
             for (int index = 0; index < args.length; index++) statement.setObject(index + 1, args[index]);
             return statement;
         }, keys);
-        return detail(keys.getKey().longValue());
+        return detail(JdbcGeneratedKeys.requireLong(keys, "id", "合同创建失败：未返回合同编号"));
     }
 
     @Transactional

@@ -3,6 +3,7 @@ package com.seal.oa.recruitment;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.system.DataScopeService;
+import com.seal.oa.system.SystemService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,8 +24,9 @@ public class RecruitmentMonitorService {
     static final List<String> METRICS = List.of("active", "feedback", "interview", "entry", "guarantee", "pending", "overdue", "stagnant", "followups", "recommended", "interviewed", "offered", "entered", "completed");
     private final RecruitmentService s;
     private final DataScopeService scopes;
+    private final SystemService system;
 
-    public RecruitmentMonitorService(RecruitmentService s, DataScopeService scopes) { this.s = s; this.scopes = scopes; }
+    public RecruitmentMonitorService(RecruitmentService s, DataScopeService scopes, SystemService system) { this.s = s; this.scopes = scopes; this.system = system; }
 
     record Period(LocalDate start, LocalDate end) {
         boolean includes(LocalDateTime time) { return time != null && !time.toLocalDate().isBefore(start) && !time.toLocalDate().isAfter(end); }
@@ -44,6 +46,7 @@ public class RecruitmentMonitorService {
         result.put("endDate", data.period.end);
         result.put("asOf", data.now.toString().replace('T', ' '));
         result.put("stagnantDays", STAGNANT_DAYS);
+        result.put("canViewCommission", system.hasModuleAction(AuthContext.userId(), 341410L, "access"));
         return result;
     }
 

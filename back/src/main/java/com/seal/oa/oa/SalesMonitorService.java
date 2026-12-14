@@ -50,6 +50,7 @@ public class SalesMonitorService {
         result.put("startDate", data.period.start); result.put("endDate", data.period.end);
         result.put("scope", scopes.resolve(AuthContext.userId()).selfOnly() ? "self" : "department");
         result.put("canManageRules", system.hasModuleAction(AuthContext.userId(), 341112L, "rule_manage"));
+        result.put("canViewCommission", system.hasModuleAction(AuthContext.userId(), 341410L, "access"));
         return result;
     }
 

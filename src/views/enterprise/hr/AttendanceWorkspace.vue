@@ -27,7 +27,6 @@
         ><span class="hr-note">批次 #{{ detail.id }} · 版本 {{ detail.revision }} · {{ detail.rows.length }} 条记录</span
         ><a-button v-if="!selfMode && detail.status === 'draft' && showModuleAction('attendance', 'confirm')" type="primary" @click="confirm">确认本期考勤</a-button
         ><a-button v-if="!selfMode && showModuleAction('attendance', 'export')" icon="export" @click="exportRows">导出考勤报表</a-button
-        ><a-button v-if="!selfMode && showModuleAction('attendance', 'export')" @click="downloadSource">下载来源文件</a-button
         ><a-radio-group v-if="kind === 'daily'" v-model="dailyView" button-style="solid"><a-radio-button value="calendar">员工考勤日历</a-radio-button><a-radio-button value="table">明细表</a-radio-button></a-radio-group>
       </div>
       <a-alert v-if="!selfMode && detail.status === 'draft'" type="info" show-icon message="当前考勤尚未确认，暂不能用于工资核算。核对数据后点击“确认本期考勤”。" class="tw-mb-4" />

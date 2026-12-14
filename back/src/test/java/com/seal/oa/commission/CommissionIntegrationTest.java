@@ -56,6 +56,7 @@ class CommissionIntegrationTest {
     Map<String,Object> generate(){return service.generate(0,Map.of("period",date.toString().substring(0,7),"cutoffDate",date.toString(),"reason","月度核对"));}
     Map<String,Object> payload(Map<String,Object>b){return Map.of("batchId",b.get("id"),"revision",b.get("revision"));}
     void direct(Map<String,Object>b){var r=workflows.execute(Map.of("moduleId",341410,"actionCode","submit","payload",payload(b),"submissionKey","commission_"+b.get("id")));assertEquals("completed",r.get("status"));}
+    void addBoardRole(long module){long roleId=990000L+Math.abs(System.nanoTime()%90000L);jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES(?,?,?,'1')",roleId,"提成看板测试","commission_board_"+roleId);jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,?)",user,roleId);jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,?)",roleId,module);}
     BigDecimal total(Map<String,Object>b){return ((List<Map<String,Object>>)b.get("lines")).stream().map(r->CommissionService.money(r.get("amount"))).reduce(BigDecimal.ZERO,BigDecimal::add);}
     void refund(String amount){long negative=service.insert("INSERT INTO oa_crm_contract_receipt(contract_id,term_key,amount,receipt_date) VALUES(?,'fee-main',?,?)",contract,new BigDecimal(amount).negate(),date);jdbc.update("INSERT INTO oa_finance_record(record_type,customer_id,contract_id,term_key,amount,business_date,status,original_receipt_id,receipt_id,create_token) VALUES('refund',?,?,'fee-main',?,?,'confirmed',?,?,?)",customer,contract,new BigDecimal(amount),date,receipt,negative,UUID.randomUUID().toString());}
 
@@ -64,6 +65,29 @@ class CommissionIntegrationTest {
             jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,signed_date,submit_user_id,approval_user_id) VALUES(?,1,?,'active',?,1,1)",contract,service.json(Map.of("amount",jdbc.queryForObject("SELECT amount FROM oa_crm_contract WHERE id=?",BigDecimal.class,contract),"feeTerms",List.of(Map.of("key","fee-main","title","服务费")))),date);
         var b=service.saveContractCommission(contract,Map.of("ruleId",rule,"settlementMode",mode,"reason","确认合同销售归属","participants",List.of(Map.of("userId",user,"side","development","share",100))));
         var p=(Map<String,Object>)b.get("plan");return service.confirmContractCommission(contract,Map.of("revision",p.get("revision"),"reason","核对合同预算"));
+    }
+    @Test void developmentBoardUsesSignedAmountsAndConfiguredRuleEligibility() {
+        jdbc.update("UPDATE sys_user SET dept_id=326 WHERE user_id=?",user);addBoardRole(341112);contractPlan("entry");
+        var board=service.board("development",Map.of("startDate",date.toString(),"endDate",date.toString()));
+        var row=((List<Map<String,Object>>)board.get("people")).stream().filter(r->CommissionService.number(r.get("userId"))==user).findFirst().orElseThrow();
+        assertEquals(1,CommissionService.number(row.get("signedContracts")));
+        assertEquals(new BigDecimal("10000.00"),row.get("signedAmount"));
+        assertEquals(new BigDecimal("300.00"),row.get("eligibleCommission"));
+        assertEquals(new BigDecimal("0.00"),row.get("accountedCommission"));
+    }
+    @Test void deliveryBoardSeparatesGuaranteeHoldFromApprovedAccounting() {
+        if(jdbc.queryForObject("SELECT COUNT(*) FROM sys_dept WHERE dept_id=?",Integer.class,com.seal.oa.delivery.DeliveryProjectService.DELIVERY_DEPARTMENT_ID)==0)jdbc.update("INSERT INTO sys_dept(dept_id,tenant_id,parent_id,ancestors,dept_name,status,del_flag) VALUES(335,1,322,'0,322','招聘交付部','0','0')");
+        jdbc.update("UPDATE sys_user SET dept_id=? WHERE user_id=?",com.seal.oa.delivery.DeliveryProjectService.DELIVERY_DEPARTMENT_ID,user);addBoardRole(341303);contractPlan("entry");long attribution=deliveryAttribution();allocate(attribution,"10000");
+        var board=service.board("delivery",Map.of("startDate",date.toString(),"endDate",date.toString()));
+        var row=((List<Map<String,Object>>)board.get("people")).stream().filter(r->CommissionService.number(r.get("userId"))==user).findFirst().orElseThrow();
+        assertEquals(1,CommissionService.number(row.get("entered")));
+        assertEquals(new BigDecimal("350.00"),row.get("eligibleCommission"));
+        assertEquals(new BigDecimal("350.00"),row.get("heldCommission"));
+        var batch=generate();direct(batch);
+        board=service.board("delivery",Map.of("startDate",date.toString(),"endDate",date.toString()));
+        row=((List<Map<String,Object>>)board.get("people")).stream().filter(r->CommissionService.number(r.get("userId"))==user).findFirst().orElseThrow();
+        assertEquals(new BigDecimal("350.00"),row.get("accountedCommission"));
+        assertEquals(new BigDecimal("0.00"),row.get("paidCommission"));
     }
     long deliveryAttribution() {
         var data=service.saveAttribution(application,Map.of("businessKind","first","ruleId",rule,"reason","确认招聘交付","participants",List.of(Map.of("userId",user,"side","delivery","share",100))));

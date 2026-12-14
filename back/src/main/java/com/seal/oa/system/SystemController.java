@@ -3,6 +3,7 @@ package com.seal.oa.system;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.common.ApiResult;
+import com.seal.oa.common.JdbcGeneratedKeys;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.web.RequiresModuleAction;
 import com.seal.oa.web.RequiresAnyModuleAction;
@@ -421,10 +422,12 @@ public class SystemController {
                 Long.class,
                 parentId
         );
-        jdbc.update("""
+        Long id = JdbcGeneratedKeys.insert(jdbc, """
                 INSERT INTO sys_dept (tenant_id, parent_id, ancestors, dept_name, order_num, leader, phone, email, status)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
+                "dept_id",
+                "部门创建失败：未返回部门编号",
                 longValue(body.get("tenantId"), 1L),
                 parentId,
                 ancestors,
@@ -435,7 +438,6 @@ public class SystemController {
                 defaultString(body.get("email"), ""),
                 defaultString(body.get("status"), "0")
         );
-        Long id = jdbc.queryForObject("SELECT MAX(dept_id) FROM sys_dept", Long.class);
         return ApiResult.ok(id);
     }
 
@@ -690,10 +692,12 @@ public class SystemController {
         if (duplicate != null && duplicate > 0L) {
             throw new ApiException(400, "角色名称或权限字符已存在");
         }
-        jdbc.update("""
+        Long roleId = JdbcGeneratedKeys.insert(jdbc, """
                 INSERT INTO sys_role (tenant_id, role_name, role_key, role_sort, data_scope, status, remark)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
+                "role_id",
+                "角色创建失败：未返回角色编号",
                 longValue(body.get("tenantId"), 1L),
                 roleName,
                 roleKey,
@@ -702,7 +706,6 @@ public class SystemController {
                 defaultString(body.get("status"), "0"),
                 defaultString(body.get("remark"), "")
         );
-        Long roleId = jdbc.queryForObject("SELECT MAX(role_id) FROM sys_role", Long.class);
         assignRoleGroup(roleId, longValue(body.get("groupId"), 50L));
         return ApiResult.ok(roleId);
     }

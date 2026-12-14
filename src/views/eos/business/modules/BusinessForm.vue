@@ -117,7 +117,8 @@ export default {
   mixins: [withModuleContexts({ opportunity: crmModules.opportunity })],
   props: {
     isUpdate: { type: Boolean, default: false },
-    updateRow: { type: Object, default: () => ({}) }
+    updateRow: { type: Object, default: () => ({}) },
+    initialCustomer: { type: Object, default: () => ({}) }
   },
   data() {
     return {
@@ -141,6 +142,10 @@ export default {
     }
   },
   mounted() {
+    if (this.initialCustomer.id) {
+      this.form.customerId = this.initialCustomer.id
+      this.form.customerName = this.initialCustomer.name || ''
+    }
     this.loadCustomers()
     this.loadOwners()
     if (this.isUpdate && this.updateRow.id) {
@@ -150,7 +155,11 @@ export default {
   methods: {
     loadCustomers(keyword = '') {
       listCustomerOptions({ name: keyword }).then(res => {
-        this.customers = res.data || []
+        const customers = res.data || []
+        if (this.initialCustomer.id && !customers.some(customer => Number(customer.id) === Number(this.initialCustomer.id))) {
+          customers.unshift({ id: this.initialCustomer.id, name: this.initialCustomer.name || this.form.customerName })
+        }
+        this.customers = customers
       })
     },
     searchCustomers(keyword) {

@@ -4,7 +4,7 @@
       <div class="page-heading"><div><h2>{{ pageTitle }}</h2><p>{{ pageDescription }}</p></div><a-button v-if="mode === 'projects' && showModuleAction('projects', 'add')" type="primary" icon="plus" @click="openForm('add')">新建项目</a-button><a-button v-if="mode === 'overview' || mode === 'my'" icon="reload" :loading="loading" @click="load">刷新</a-button></div>
       <template v-if="mode === 'overview'">
         <div class="summary-grid"><a-card v-for="metric in overviewMetrics" :key="metric.key" size="small" class="metric" @click="goProjects(metric.query)"><span>{{ metric.label }}</span><strong>{{ summary[metric.key] || 0 }}</strong><small>查看项目明细</small></a-card></div>
-        <a-alert class="space-bottom" type="info" show-icon message="合同签署生效后自动建立待分配项目，项目部负责人先留空。可在修改项目中指定负责人、调整交付期限与要求，再分配交付人员。" />
+        <a-alert class="space-bottom" type="info" show-icon message="待分配项目按步骤推进：新增或关联职位 → 确认职位需求 → 分配交付人员。每个项目会标出当前可执行的下一步。" />
         <h3>最近建立的项目</h3>
       </template>
       <delivery-people v-if="mode === 'people'" :can-assign="showModuleAction('projects', 'assign') && showModuleAction('projects')" @assign="chooseProject" @open-project="openDetail" />
@@ -17,7 +17,7 @@
           <template slot="associatedJobs" slot-scope="_, row"><div v-if="(row.jobs || []).length" class="associated-jobs"><span v-for="job in row.jobs" :key="job.id">{{ job.title }}</span></div><span v-else-if="row.jobCount > 0" class="muted">已关联职位（无查看权限）</span><span v-else class="unlinked-job">未关联职位</span></template>
           <template slot="deadline" slot-scope="_, row"><span :class="{ danger: row.overdue }">{{ row.targetDate }}</span><small v-if="row.overdue">超过交付期限</small></template>
           <template slot="state" slot-scope="_, row"><a-tag :color="statusInfo(row.status).color">{{ statusInfo(row.status).label }}</a-tag><small v-if="row.workflowStatus === 'running'">操作审批中</small></template>
-          <template slot="actions" slot-scope="_, row"><div class="row-actions"><a @click="openDetail(row.id)">详情</a><a v-if="mode === 'my' && row.canAccept && canAct('accept', row)" @click="runAction('accept', row)">确认接单</a><a v-if="mode === 'my'" @click="openDetail(row.id, 'jobs')">查看招聘进度</a><a v-if="mode !== 'my' && row.status === 'unassigned' && canAct('assign', row)" @click="openForm('assign', row)">分配人员</a><a v-if="mode !== 'my' && canAct('jobs', row)" @click="openForm('jobs', row)">新增职位</a><a v-if="canAct('edit', row)" @click="openForm('edit', row)">修改</a><a-dropdown v-if="tableMoreActions(row).length"><a>更多<a-icon type="down" /></a><a-menu slot="overlay" @click="({ key }) => runAction(key, row)"><a-menu-item v-for="action in tableMoreActions(row)" :key="action.key">{{ action.label }}</a-menu-item></a-menu></a-dropdown></div></template>
+          <template slot="actions" slot-scope="_, row"><div class="overview-next-step" v-if="mode === 'overview' && row.status === 'unassigned'"><div class="overview-next-step-title"><a-icon type="right-circle" /> 下一步：{{ nextStep(row).title }}</div><a-button v-if="nextStep(row).available" size="small" type="primary" :icon="nextStep(row).icon" @click="runNextStep(row)">{{ nextStep(row).button }}</a-button><a-button v-else size="small" disabled>{{ nextStep(row).button }}</a-button><small>{{ nextStep(row).hint }}</small><div class="overview-secondary-actions"><a @click="openDetail(row.id)">详情</a><a v-if="canAct('edit', row)" @click="openForm('edit', row)">修改</a></div></div><div v-else class="row-actions"><a @click="openDetail(row.id)">详情</a><a v-if="mode === 'my' && row.canAccept && canAct('accept', row)" @click="runAction('accept', row)">确认接单</a><a v-if="mode === 'my'" @click="openDetail(row.id, 'jobs')">查看招聘进度</a><a v-if="mode !== 'my' && row.status === 'unassigned' && canAct('assign', row)" @click="openForm('assign', row)">分配人员</a><a v-if="mode !== 'my' && canAct('jobs', row)" @click="openForm('jobs', row)">新增职位</a><a v-if="canAct('edit', row)" @click="openForm('edit', row)">修改</a><a-dropdown v-if="tableMoreActions(row).length"><a>更多<a-icon type="down" /></a><a-menu slot="overlay" @click="({ key }) => runAction(key, row)"><a-menu-item v-for="action in tableMoreActions(row)" :key="action.key">{{ action.label }}</a-menu-item></a-menu></a-dropdown></div></template>
         </a-table>
       </template>
     </a-card>
@@ -66,7 +66,7 @@ export default {
     drawerWidth() { return window.innerWidth < 1000 ? '96%' : '78%' },
     modalWidth() { return window.innerWidth < 1000 ? '96%' : 1050 },
     overviewMetrics() { return [{ key: 'unassigned', label: '待分配', query: { status: 'unassigned' } }, { key: 'pending', label: '待接单', query: { status: 'pending' } }, { key: 'active', label: '交付中', query: { status: 'active' } }, { key: 'guarantee', label: '保证期中', query: { status: 'guarantee' } }, { key: 'overdue', label: '交付逾期', query: { overdue: '1' } }, { key: 'completed', label: '已结案', query: { status: 'completed' } }] },
-    projectColumns() { return [{ title: '项目 / 客户合同', key: 'project', scopedSlots: { customRender: 'project' } }, { title: '负责人', key: 'owners', scopedSlots: { customRender: 'owners' } }, { title: '招聘进度', key: 'progress', scopedSlots: { customRender: 'progress' } }, { title: '关联职位', key: 'associatedJobs', scopedSlots: { customRender: 'associatedJobs' } }, { title: '交付期限', key: 'deadline', scopedSlots: { customRender: 'deadline' } }, ...(this.mode === 'my' ? [] : [{ title: '状态', key: 'state', width: 120, scopedSlots: { customRender: 'state' } }]), { title: '操作', key: 'actions', width: 160, scopedSlots: { customRender: 'actions' } }] },
+    projectColumns() { return [{ title: '项目 / 客户合同', key: 'project', scopedSlots: { customRender: 'project' } }, { title: '负责人', key: 'owners', scopedSlots: { customRender: 'owners' } }, { title: '招聘进度', key: 'progress', scopedSlots: { customRender: 'progress' } }, { title: '关联职位', key: 'associatedJobs', scopedSlots: { customRender: 'associatedJobs' } }, { title: '交付期限', key: 'deadline', scopedSlots: { customRender: 'deadline' } }, ...(this.mode === 'my' ? [] : [{ title: '状态', key: 'state', width: 120, scopedSlots: { customRender: 'state' } }]), { title: '操作', key: 'actions', width: this.mode === 'overview' ? 220 : 160, scopedSlots: { customRender: 'actions' } }] },
     jobColumns() { return [{ title: '招聘职位', key: 'job', scopedSlots: { customRender: 'job' } }, { title: '需求确认', dataIndex: 'demandStatus', key: 'demandStatus', scopedSlots: { customRender: 'jobDemand' } }, { title: '执行负责人', key: 'jobOwner', scopedSlots: { customRender: 'jobOwner' } }, { title: '交付进展', key: 'jobProgress', scopedSlots: { customRender: 'jobProgress' } }, { title: '操作', key: 'jobAction', scopedSlots: { customRender: 'jobAction' } }] },
     pagination() { return { current: this.page, pageSize: this.pageSize, total: this.total, showSizeChanger: true, showTotal: total => `共 ${total} 个项目` } },
     formTitle() { return { add: '新建客户交付项目', edit: '修改项目', assign: '查看负荷并分配项目', jobAssign: '单独分配职位负责人', jobs: '关联已有招聘职位', status: '项目状态与结案' }[this.formMode] || '' },
@@ -81,6 +81,52 @@ export default {
     canAct(action, row) { if (this.mode === 'my' && action !== 'accept') return false; return !finished(row) && row.workflowStatus !== 'running' && this.showModuleAction(this.projectModule) && this.showModuleAction(this.projectModule, action) },
     moreActions(row) { if (finished(row) || row.workflowStatus === 'running') return []; const actions = this.mode === 'my' ? [...(row.canAccept ? [{ key: 'accept', label: '确认接单' }] : [])] : [{ key: 'assign', label: row.ownerUserId ? '调整分配 / 移交' : '分配交付人员' }, ...(row.canAccept ? [{ key: 'accept', label: '确认接单' }] : []), { key: 'status', label: '暂停 / 恢复 / 结案' }]; return actions.filter(action => this.canAct(action.key, row)) },
     detailActions(row) { return this.moreActions(row).filter(action => action.key !== 'jobs') },
+    nextStep(row) {
+      if (Number(row.jobCount || 0) === 0) {
+        const canCreate = this.canAct('jobs', row) && this.showModuleAction('jobs', 'add')
+        const canAssociate = this.canAct('jobs', row)
+        return {
+          title: '准备职位',
+          button: canCreate ? '新增职位' : canAssociate ? '关联职位' : '职位权限不足',
+          hint: '先建立或关联 JD，再确认职位需求。',
+          icon: canCreate ? 'plus' : 'link',
+          action: canCreate ? 'createJob' : 'associateJob',
+          available: canCreate || canAssociate
+        }
+      }
+      if (!row.readyForAssignment) {
+        return {
+          title: '确认职位需求',
+          button: this.showModuleAction('jobs', 'demand') ? '查看并确认' : '等待需求确认',
+          hint: '职位需求确认后，才能分配交付人员。',
+          icon: 'check-circle',
+          action: 'confirmDemand',
+          available: this.showModuleAction('jobs', 'demand')
+        }
+      }
+      return {
+        title: '分配交付人员',
+        button: this.canAct('assign', row) ? '查看负荷并分配' : '等待分配权限',
+        hint: '职位需求已确认，可查看人员负荷后分配。',
+        icon: 'team',
+        action: 'assign',
+        available: this.canAct('assign', row)
+      }
+    },
+    async runNextStep(row) {
+      const step = this.nextStep(row)
+      if (!step.available) return
+      if (step.action === 'createJob') {
+        const detail = await this.openDetail(row.id, 'jobs')
+        if (detail) await this.createJob()
+      } else if (step.action === 'associateJob') {
+        await this.openForm('jobs', row)
+      } else if (step.action === 'confirmDemand') {
+        await this.openDetail(row.id, 'jobs')
+      } else if (step.action === 'assign') {
+        await this.openForm('assign', row)
+      }
+    },
     canAssignJob(job) { return this.canAct('assign_job', this.detail) && Number(this.detail.ownerUserId) > 0 && ['pending', 'active', 'guarantee'].includes(this.detail.status) && !['closed', 'completed', 'deleted'].includes(job.status) },
     tableMoreActions(row) { return this.moreActions(row).filter(action => this.mode === 'my' ? action.key !== 'accept' : row.status !== 'unassigned' || action.key !== 'assign') },
     guidance(row) { if (row.workflowStatus === 'running') return '当前项目操作正在审批，请等待审批完成。'; if (this.mode === 'my') { if (row.canAccept) return 'PM 已准备好 JD，确认接单后从职位与招聘进度推进候选人。'; return '展开查看 JD，并从招聘流程办理；岗位新增、需求变更请联系项目部 PM。' } return { unassigned: row.readyForAssignment ? 'JD 已确认，下一步：查看人员负荷并分配交付人员。' : '下一步：PM 先新建或关联 JD，完成需求确认，再分配交付人员。', pending: '下一步：交付主负责人在这里确认接单，待办也可直接进入本项目。', active: '下一步：交付人员按已确认 JD 在招聘流程推进候选人；新增岗位由 PM 准备。', paused: '项目已暂停；恢复时保留原交付期限，如需调整请修改项目。', guarantee: '下一步：跟踪候选人保证期，处理补招和异常后办理验收结案。', completed: '项目已结案，历史记录保留；后续财务回款仍在财务模块跟踪。', cancelled: '项目已取消，关联职位和操作历史保留。' }[row.status] || '' },
@@ -152,6 +198,11 @@ small { display: block; }
 .filters .ant-input-search { width: 300px; max-width: 100%; }
 .filters .ant-select { width: 180px; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.overview-next-step { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 170px; }
+.overview-next-step-title { color: #34485e; font-weight: 600; }
+.overview-next-step-title .anticon { color: #11a99c; margin-right: 4px; }
+.overview-next-step small { color: #78879a; line-height: 1.4; }
+.overview-secondary-actions { display: flex; gap: 12px; }
 .association-create { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -4px 0 16px; padding: 10px 12px; border: 1px solid #e8edf3; border-radius: 6px; color: #8590a2; }
 .association-create .ant-btn { padding-left: 0; padding-right: 0; }
 .association-empty { display: flex; min-height: 220px; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; border: 1px dashed #d9e2ec; border-radius: 8px; background: #fafcfe; text-align: center; }

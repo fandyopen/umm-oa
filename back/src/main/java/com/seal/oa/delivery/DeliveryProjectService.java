@@ -19,6 +19,7 @@ import static com.seal.oa.recruitment.RecruitmentService.*;
 @Service
 public class DeliveryProjectService {
     public static final long OVERVIEW = 341801, LEDGER = 341802, PEOPLE = 341803, MY_PROJECTS = 341305;
+    public static final long DELIVERY_DEPARTMENT_ID = 335L;
     private static final Set<String> FINISHED = Set.of("completed", "cancelled");
     private final RecruitmentService s;
     private final DataScopeService scopes;
@@ -32,15 +33,16 @@ public class DeliveryProjectService {
     private long actorTenant(long actor) { return num(s.one("SELECT tenant_id FROM sys_user WHERE user_id=? AND status='0' AND del_flag='0'", actor).get("tenantId")); }
     private Map<String,Object> member(long id, long tenant, boolean delivery) {
         Map<String,Object> user = s.one("SELECT u.user_id,u.nick_name,u.dept_id FROM sys_user u LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.user_id=? AND u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND " + MemberIdentity.condition("u"), id, tenant);
-        if (delivery && !eligible(id)) throw new ApiException(400, "交付人员须有启用的我的项目或招聘流程页面权限");
+        if (delivery && !eligible(id)) throw new ApiException(400, "交付负责人须属于交付部并拥有启用的我的项目或招聘流程权限");
         return user;
     }
     private boolean eligible(long user) {
         return s.jdbc().queryForObject("""
-                SELECT COUNT(*) FROM sys_user_role ur JOIN sys_role r ON r.role_id=ur.role_id
+                SELECT COUNT(*) FROM sys_user u JOIN sys_user_role ur ON ur.user_id=u.user_id JOIN sys_role r ON r.role_id=ur.role_id
                 JOIN sys_role_module rm ON rm.role_id=r.role_id JOIN sys_module m ON m.module_id=rm.module_id
-                WHERE ur.user_id=? AND r.status='0' AND r.del_flag='0' AND rm.module_id IN (341305,341303) AND m.status='0'
-                """, Long.class, user) > 0;
+                WHERE u.user_id=? AND u.dept_id=? AND u.status='0' AND u.del_flag='0'
+                  AND r.status='0' AND r.del_flag='0' AND rm.module_id IN (341305,341303) AND m.status='0'
+                """, Long.class, user, DELIVERY_DEPARTMENT_ID) > 0;
     }
     private boolean canSee(Map<String,Object> p, long user) {
         DataScopeService.Scope scope = scopes.resolve(user);
@@ -228,7 +230,7 @@ public class DeliveryProjectService {
         long tenant = tenant(), viewer = AuthContext.userId();
         boolean staffing = system.hasModuleAction(viewer, LEDGER, "assign") || system.hasModuleAction(viewer,MY_PROJECTS,"assign_job");
         DataScopeService.Scope scope = scopes.resolve(viewer);
-        List<Map<String,Object>> people = s.rows("SELECT u.user_id AS id,u.nick_name AS name,u.phonenumber AS phone,COALESCE(e.employee_no,CONCAT('EMP',u.user_id)) AS employee_no,u.dept_id,d.dept_name FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND " + MemberIdentity.condition("u") + " ORDER BY u.user_id", tenant)
+        List<Map<String,Object>> people = s.rows("SELECT u.user_id AS id,u.nick_name AS name,u.phonenumber AS phone,COALESCE(e.employee_no,CONCAT('EMP',u.user_id)) AS employee_no,u.dept_id,d.dept_name FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.tenant_id=? AND u.dept_id=? AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND " + MemberIdentity.condition("u") + " ORDER BY u.user_id", tenant, DELIVERY_DEPARTMENT_ID)
                 .stream().filter(u -> eligible(num(u.get("id")))).filter(u -> staffing || scope.all() || num(u.get("id")) == viewer || !scope.selfOnly() && scope.deptIds().contains(num(u.get("deptId")))).toList();
         List<Map<String,Object>> projects = s.rows("SELECT p.*,u.dept_id AS manager_dept_id FROM oa_delivery_project p LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.tenant_id=? AND p.status NOT IN ('completed','cancelled') ORDER BY p.create_time DESC,p.id DESC", tenant);
         List<Map<String,Object>> allMembers = s.rows("SELECT pm.* FROM oa_delivery_project_member pm JOIN oa_delivery_project p ON p.id=pm.project_id WHERE p.tenant_id=?", tenant);
