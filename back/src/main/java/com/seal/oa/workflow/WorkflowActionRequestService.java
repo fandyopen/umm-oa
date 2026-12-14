@@ -11,13 +11,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.PreparedStatement;
-import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 @Service
 public class WorkflowActionRequestService {
@@ -72,7 +70,7 @@ public class WorkflowActionRequestService {
                         tenant_id, module_id, action_code, handler_key, config_json,
                         title, payload_json, status, create_by, create_time, update_time
                     ) VALUES (1, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)
-                    """, Statement.RETURN_GENERATED_KEYS);
+                    """, new String[] {"id"});
             statement.setLong(1, moduleId);
             statement.setString(2, actionCode);
             statement.setString(3, handlerKey);
@@ -84,8 +82,7 @@ public class WorkflowActionRequestService {
             statement.setTimestamp(9, Timestamp.valueOf(LocalDateTime.now()));
             return statement;
         }, keyHolder);
-        Map<String, Object> keys = Objects.requireNonNull(keyHolder.getKeys());
-        long id = number(keys.get("id"), 0L);
+        long id = number(keyHolder.getKey(), 0L);
         if (id <= 0L) {
             throw new ApiException(500, "审批申请创建失败");
         }

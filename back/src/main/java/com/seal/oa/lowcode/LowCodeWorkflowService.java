@@ -405,7 +405,7 @@ public class LowCodeWorkflowService {
         }
         definition(instance);
         List<Map<String, Object>> history = new ArrayList<>();
-        Timestamp startTime = (Timestamp) instance.get("start_time");
+        Timestamp startTime = timestamp(instance.get("start_time"));
         String starterName = value(instance.get("starter_name"), "");
         long starterId = number(instance.get("starter_id"), 0L);
         history.add(historyRow(
@@ -445,14 +445,14 @@ public class LowCodeWorkflowService {
                     number(task.get("assignee_id"), 0L),
                     historyAssignee(task),
                     comment(value(task.get("id"), "")),
-                    (Timestamp) task.get("create_time"),
-                    (Timestamp) task.get("complete_time")
+                    timestamp(task.get("create_time")),
+                    timestamp(task.get("complete_time"))
             ));
         }
 
         String status = value(instance.get("status"), "");
         if (List.of("approved", "rejected").contains(status)) {
-            Timestamp endTime = (Timestamp) instance.get("end_time");
+            Timestamp endTime = timestamp(instance.get("end_time"));
             history.add(historyRow(
                     instanceId,
                     "end",
@@ -1025,6 +1025,14 @@ public class LowCodeWorkflowService {
         row.put("endTime", endTime);
         row.put("durationInMillis", Math.max(0L, endTime.getTime() - startTime.getTime()));
         return row;
+    }
+
+    static Timestamp timestamp(Object value) {
+        if (value instanceof Timestamp timestamp) return timestamp;
+        if (value instanceof LocalDateTime dateTime) return Timestamp.valueOf(dateTime);
+        if (value instanceof java.util.Date date) return new Timestamp(date.getTime());
+        if (value == null) return null;
+        throw new ApiException(500, "流程时间格式无效");
     }
 
     private Map<String, Object> element(
