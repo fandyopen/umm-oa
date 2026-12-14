@@ -184,6 +184,16 @@ export default {
     this.loadCustomers()
   },
   watch: {
+    '$route.query.customerId': {
+      immediate: true,
+      handler(value) {
+        const id = Number(value)
+        if (!Number.isSafeInteger(id) || id <= 0) return
+        this.queryParam = { ...this.queryParam, customerId: id }
+        this.loadCustomers()
+        this.$nextTick(() => this.refresh())
+      }
+    },
     '$route.query.businessId': {
       immediate: true,
       handler(value) {

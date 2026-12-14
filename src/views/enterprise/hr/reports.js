@@ -2,7 +2,7 @@ import { statusNames, eventNames } from './hrShared.js'
 
 export function employeeRecords(rows) {
   const sexNames = { 0: '男', 1: '女', 2: '未知' }
-  return rows.map(row => ({ ...row, sex: sexNames[row.sex] || row.sex, employmentType: row.employmentTypeName || row.employmentType, employmentStatus: statusNames[row.employmentStatus] || row.employmentStatus }))
+  return rows.map(row => ({ ...row, sex: sexNames[row.sex] || row.sex, employmentType: row.employmentTypeName || row.employmentType, employmentStatus: statusNames[row.employmentStatus] || row.employmentStatus, salaryStatus: statusNames[row.salaryStatus] || row.salaryStatus }))
 }
 export function salaryStandardRecords(rows) {
   return rows.map(row => ({

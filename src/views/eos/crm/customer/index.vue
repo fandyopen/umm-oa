@@ -83,23 +83,45 @@
           <span :class="{ 'activity-stale': isStale(record.lastFollowupTime) }">
             {{ text || '暂无跟进' }}
           </span>
+          <div v-if="record.lastFollowupTime" class="activity-next">
+            <span>{{ record.nextFollowupPlan || '未填写下一步计划' }}</span>
+            <small v-if="record.nextFollowupTime" :class="{ 'activity-overdue': isFollowupOverdue(record.nextFollowupTime) }">
+              {{ isFollowupOverdue(record.nextFollowupTime) ? '已超期 · ' : '下次跟进 · ' }}{{ record.nextFollowupTime }}
+            </small>
+          </div>
+          <div v-else class="activity-next activity-empty">尚未首次跟进</div>
         </span>
         <span slot="action" slot-scope="text, record">
-          <a-dropdown :trigger="['click']">
-            <a-button type="link" icon="ellipsis" title="更多操作" @click.stop />
-            <a-menu slot="overlay" @click="({ key }) => handleAction(key, record)">
-              <a-menu-item v-if="showModuleAction('commission')" key="commission"><a-icon type="calculator" /> 业绩与提成</a-menu-item>
-              <a-menu-item key="detail"><a-icon type="profile" /> 查看详情</a-menu-item>
-              <a-menu-item v-if="canAction('track')" key="followup"><a-icon type="message" /> 新增跟进</a-menu-item>
-              <a-menu-item v-if="canAction('edit')" key="edit"><a-icon type="edit" /> 修改档案</a-menu-item>
-              <a-menu-item v-if="canAction('add')" key="copy"><a-icon type="copy" /> 复制新建</a-menu-item>
-              <a-menu-item v-if="canAction('edit') && record.publicPool !== '1'" key="assign"><a-icon type="user-switch" /> 客户分配</a-menu-item>
-              <a-menu-item v-if="record.publicPool === '1'" key="claim"><a-icon type="import" /> 领取客户</a-menu-item>
-              <a-menu-item v-if="canAction('edit') && record.publicPool !== '1'" key="release"><a-icon type="inbox" /> 移入公海</a-menu-item>
-              <a-menu-divider v-if="canAction('edit') || canAction('track') || canAction('remove')" />
-              <a-menu-item v-if="canAction('remove')" key="delete" danger><a-icon type="delete" /> 删除客户</a-menu-item>
-            </a-menu>
-          </a-dropdown>
+          <div class="customer-row-actions">
+            <a-button
+              v-if="canAction('track') && record.publicPool !== '1'"
+              type="primary"
+              size="small"
+              :icon="record.lastFollowupTime ? 'message' : 'phone'"
+              @click.stop="openFollowup(record)"
+            >{{ record.lastFollowupTime ? '继续跟进' : '去跟进' }}</a-button>
+            <a-button
+              v-if="record.lastFollowupTime && showModuleAction('opportunity')"
+              type="link"
+              size="small"
+              icon="rise"
+              @click.stop="openOpportunities(record)"
+            >推进商机</a-button>
+            <a-dropdown :trigger="['click']">
+              <a-button type="link" icon="ellipsis" title="更多操作" @click.stop />
+              <a-menu slot="overlay" @click="({ key }) => handleAction(key, record)">
+                <a-menu-item v-if="showModuleAction('commission')" key="commission"><a-icon type="calculator" /> 业绩与提成</a-menu-item>
+                <a-menu-item key="detail"><a-icon type="profile" /> 查看详情</a-menu-item>
+                <a-menu-item v-if="canAction('edit')" key="edit"><a-icon type="edit" /> 修改档案</a-menu-item>
+                <a-menu-item v-if="canAction('add')" key="copy"><a-icon type="copy" /> 复制新建</a-menu-item>
+                <a-menu-item v-if="canAction('edit') && record.publicPool !== '1'" key="assign"><a-icon type="user-switch" /> 客户分配</a-menu-item>
+                <a-menu-item v-if="record.publicPool === '1'" key="claim"><a-icon type="import" /> 领取客户</a-menu-item>
+                <a-menu-item v-if="canAction('edit') && record.publicPool !== '1'" key="release"><a-icon type="inbox" /> 移入公海</a-menu-item>
+                <a-menu-divider v-if="canAction('edit') || canAction('track') || canAction('remove')" />
+                <a-menu-item v-if="canAction('remove')" key="delete" danger><a-icon type="delete" /> 删除客户</a-menu-item>
+              </a-menu>
+            </a-dropdown>
+          </div>
         </span>
       </s-table>
     </a-card>
@@ -133,13 +155,14 @@ const options = {
 export default {
   mixins: [
     withModuleContexts(
-      { customer: crmModules.customer, commission: crmModules.commission },
+      { customer: crmModules.customer, commission: crmModules.commission, opportunity: crmModules.opportunity },
       {
         openCustomerForm: function (props) {
           return { module: 'customer', action: props.isUpdate ? 'edit' : 'add', label: props.isUpdate ? '修改客户档案' : props.copySourceId ? '复制新建客户' : '新建客户' }
         },
         handleDetail: { module: 'customer', action: 'view', label: '查看客户详情' },
         openFollowup: { module: 'customer', action: 'track', label: '新增跟进' },
+        openOpportunities: { module: 'opportunity', action: 'view', label: '查看客户商机' },
         openAssign: { module: 'customer', action: 'edit', label: '客户分配' },
         openHandover: { module: 'customer', action: 'edit', label: '批量移交' },
         handleRelease: { module: 'customer', action: 'edit', label: '移入客户公海' },
@@ -211,7 +234,7 @@ export default {
         },
         {
           title: '操作',
-          width: 60,
+          width: 200,
           align: 'center',
           scopedSlots: { customRender: 'action' }
         }
@@ -412,6 +435,10 @@ export default {
         }
       })
     },
+    async openOpportunities(record) {
+      if (!(await this.checkModuleAction({ module: 'opportunity', label: '查看客户商机' }))) return
+      this.$router.push({ path: '/crm/opportunities', query: { customerId: String(record.id) } })
+    },
     openAssign(record) {
       this.$createAntdModal({
         modalProps: {
@@ -489,6 +516,10 @@ export default {
     isStale(time) {
       if (!time) return true
       return Date.now() - new Date(time.replace(' ', 'T')).getTime() > 30 * 24 * 60 * 60 * 1000
+    },
+    isFollowupOverdue(time) {
+      if (!time) return false
+      return new Date(time.replace(' ', 'T')).getTime() < Date.now()
     }
   }
 }
@@ -549,6 +580,37 @@ export default {
 
 .activity-stale {
   color: #c26b18;
+}
+
+.activity-next {
+  max-width: 220px;
+  margin-top: 4px;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+
+  small {
+    display: block;
+    color: #98a2b3;
+    font-size: 11px;
+  }
+
+  .activity-overdue {
+    color: #c24136;
+  }
+}
+
+.activity-empty {
+  color: #c26b18;
+}
+
+.customer-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  white-space: nowrap;
 }
 
 @media (max-width: 768px) {

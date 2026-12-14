@@ -99,6 +99,7 @@
     </div>
     <a-modal :visible="importPreviewVisible" title="通讯录导入预览" :width="1050" :confirm-loading="!!moduleActionBusy.submitMemberImport" :ok-button-props="{ props: { disabled: !importRows.length || importRows.some(row => row.importError) } }" ok-text="确认提交" @ok="submitMemberImport" @cancel="importPreviewVisible = false">
       <a-alert :type="importRows.some(row => row.importError) ? 'warning' : 'info'" show-icon :message="'共 ' + importRows.length + ' 行；' + importRows.filter(row => !row.importError).length + ' 行可导入，' + importRows.filter(row => row.importError).length + ' 行有问题。请移除错误行后再提交；新成员仍按邀请审批流程处理。'" class="tw-mb-4" />
+      <a-alert v-if="importSalaryWarning" type="warning" show-icon message="文件含薪资信息：新成员尚未建立员工档案，本次邀请会跳过薪资字段，不影响成员导入；邀请通过后可重新导入此文件处理薪资。" class="tw-mb-4" />
       <a-table class="import-preview-table" :columns="importColumns" :data-source="importRows" row-key="rowNumber" :pagination="{ pageSize: 8 }" :scroll="{ x: importTableWidth }" size="small">
         <span slot="importError" slot-scope="text" class="import-error-cell">{{ text || '可导入' }}</span>
         <span slot="importRowAction" slot-scope="_, row">
@@ -254,6 +255,7 @@ export default {
     return {
       exportingEmployees: false,
       employeeImportVisible: false,
+      importSalaryWarning: false,
       selectedRowKeys: [],
       selectedRows: [],
       roleAssignmentVisible: false,
@@ -763,6 +765,8 @@ export default {
         const schema = await getEmployeeImportTemplateSchema()
         this.importSchema = schema
         const rows = parseMemberImport(await file.arrayBuffer(), schema)
+        const salaryFields = ['effectiveDate', 'payType', 'baseAmount', 'allowance', 'reason']
+        this.importSalaryWarning = rows.some(row => salaryFields.some(key => String(row[key] ?? '').trim()))
         const response = await previewMemberImport(this.moduleMeta?.moduleId, rows)
         this.importRows = response.data.rows
         this.importFileName = file.name

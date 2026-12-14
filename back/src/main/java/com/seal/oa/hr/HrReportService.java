@@ -31,12 +31,22 @@ public class HrReportService {
                 .map(
                         row -> {
                             var e = new LinkedHashMap<>(employees.detail(id(row.get("userId"))));
+                            if (Boolean.TRUE.equals(e.get("salaryVisible"))) {
+                                List<Map<String, Object>> salaries = (List<Map<String, Object>>) e.get("salaries");
+                                if (!salaries.isEmpty()) {
+                                    Map<String, Object> latest = salaries.get(0);
+                                    for (String key : List.of("effectiveDate", "payType", "baseAmount", "allowance", "reason"))
+                                        e.put(key, latest.get(key));
+                                    e.put("salaryStatus", latest.get("status"));
+                                }
+                                    }
                             for (String key :
                                     List.of(
                                             "salaries",
                                             "salaryHistory",
                                             "attachments",
                                             "events")) e.remove(key);
+                            e.remove("salaryVisible");
                             e.put("employeeName", e.get("nickName"));
                             return (Map<String, Object>) e;
                         })

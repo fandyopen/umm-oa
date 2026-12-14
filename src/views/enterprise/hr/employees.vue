@@ -7,7 +7,7 @@
           <p>统一维护任职资料，薪资按生效日期留存版本。</p>
         </div>
         <a-space
-          ><hr-template-downloads /><a-button v-if="showModuleAction('employees', 'salary_manage')" @click="openImport('salary')">导入薪资标准</a-button
+          ><hr-template-downloads /><a-button v-if="showModuleAction('employees', 'edit')" icon="import" @click="openImport('employee')">导入员工信息</a-button><a-button v-if="showModuleAction('employees', 'salary_manage')" @click="openImport('salary')">导入薪资标准</a-button
           ></a-space
         >
       </div>

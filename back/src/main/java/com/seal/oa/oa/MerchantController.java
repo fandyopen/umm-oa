@@ -196,7 +196,13 @@ public class MerchantController {
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT m.*, d.dept_name AS owner_dept_name, u.dept_id AS owner_dept_id,
                        (SELECT COUNT(*) FROM oa_merchant_contact c WHERE c.merchant_id = m.id) AS contact_count,
-                       (SELECT COUNT(*) FROM oa_merchant_collaborator co WHERE co.merchant_id = m.id) AS collaborator_count
+                       (SELECT COUNT(*) FROM oa_merchant_collaborator co WHERE co.merchant_id = m.id) AS collaborator_count,
+                       (SELECT f.next_plan FROM oa_customer_followup f
+                        WHERE f.merchant_id = m.id AND f.tenant_id = m.tenant_id
+                        ORDER BY f.followup_time DESC, f.id DESC LIMIT 1) AS next_followup_plan,
+                       (SELECT f.next_followup_time FROM oa_customer_followup f
+                        WHERE f.merchant_id = m.id AND f.tenant_id = m.tenant_id
+                        ORDER BY f.followup_time DESC, f.id DESC LIMIT 1) AS next_followup_time
                 FROM oa_merchant m
                 LEFT JOIN sys_user u ON u.user_id = m.owner_user_id
                 LEFT JOIN sys_dept d ON d.dept_id = u.dept_id

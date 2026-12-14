@@ -1491,6 +1491,62 @@ class HrIntegrationTest {
         assertThrows(ApiException.class, () -> controller.options());
     }
 
+    @Test
+    void profileImportCreatesOrCorrectsOnlyTheLatestSalaryRecordWhenSalaryFieldsAreProvided() {
+        var initial = profileImportRow(Map.of(
+                "effectiveDate", "2026-03-01",
+                "payType", "monthly",
+                "baseAmount", 3200,
+                "allowance", 300,
+                "reason", "入职定薪"));
+        employees.importProfiles(Map.of("rows", List.of(initial)));
+        long createdId = jdbc.queryForObject("SELECT id FROM oa_hr_salary WHERE user_id=?", Long.class, user);
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_salary WHERE user_id=?", Integer.class, user));
+        assertEquals("draft", salaryRow().get("status"));
+
+        var correction = profileImportRow(Map.of(
+                "effectiveDate", "2026-03-01",
+                "payType", "daily",
+                "baseAmount", 210,
+                "allowance", 300,
+                "reason", "更正计薪方式"));
+        employees.importProfiles(Map.of("rows", List.of(correction)));
+
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_salary WHERE user_id=?", Integer.class, user));
+        assertEquals(createdId, jdbc.queryForObject("SELECT id FROM oa_hr_salary WHERE user_id=?", Long.class, user));
+        assertEquals("daily", salaryRow().get("payType"));
+        assertEquals(new BigDecimal("210.00"), salaryRow().get("baseAmount"));
+        assertEquals("draft", salaryRow().get("status"));
+        assertTrue(((List<?>) employees.detail(user).get("salaryHistory")).stream()
+                .anyMatch(history -> "修订薪资草稿".equals(((Map<?, ?>) history).get("action"))));
+    }
+
+    @Test
+    void profileImportRequiresCompleteSalaryFieldsAndSkipsSalaryUntilNewMemberHasAnArchive() {
+        var partial = profileImportRow(Map.of("baseAmount", 3200));
+        assertEquals(400, assertThrows(ApiException.class,
+                () -> employees.importProfiles(Map.of("rows", List.of(partial)))).code());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_salary WHERE user_id=?", Integer.class, user));
+
+        String phone = "139" + String.format("%08d", Math.floorMod(System.nanoTime(), 100_000_000L));
+        var newMember = new LinkedHashMap<String, Object>();
+        newMember.put("phonenumber", phone);
+        newMember.put("employeeName", "薪资应另行导入");
+        newMember.put("deptName", employees.detail(user).get("deptName"));
+        newMember.put("effectiveDate", "2026-03-01");
+        newMember.put("payType", "monthly");
+        newMember.put("baseAmount", 3200);
+        newMember.put("allowance", 0);
+        newMember.put("reason", "入职定薪");
+        var invitations = employees.importProfiles(Map.of("rows", List.of(newMember)));
+        assertEquals(1, invitations.size());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE phonenumber=?", Integer.class, phone));
+        newMember.put("rowNumber", 2);
+        var invitation = memberImports.prepare(341001L, Map.of("rows", List.of(newMember)), "13610316814", false).get(0);
+        for (String salaryField : List.of("effectiveDate", "payType", "baseAmount", "allowance", "reason"))
+            assertFalse(invitation.containsKey(salaryField));
+    }
+
     Map<String, Object> profileImportRow(Map<String, Object> changes) {
         var row = new LinkedHashMap<String, Object>();
         row.put("phonenumber", jdbc.queryForObject("SELECT phonenumber FROM sys_user WHERE user_id=?", String.class, user));

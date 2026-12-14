@@ -64,19 +64,26 @@ test('salary exports can be imported with the same headers and raw pay types',()
   }
 })
 
-test('employee roster exports workplace, contacts and payroll accounts for archive reimport',()=>{
-  const record={employeeNo:'000012',revision:3,email:'employee@example.com',employmentStatus:'active',emergencyContact:'测试联系人',emergencyPhone:'01001234567',workProvince:'广东省',workCity:'广州市',contractStart:'2026-11-01',contractEnd:'2027-10-31',sex:'1',remark:'备注内容',dingtalkUserId:'ding-001',accountName:'测试开户人',bankName:'测试开户银行',bankAccount:'001234567890123456789'}
+test('employee roster exports workplace, payroll account and latest salary fields for archive reimport',()=>{
+  const record={employeeNo:'000012',revision:3,email:'employee@example.com',employmentStatus:'active',emergencyContact:'测试联系人',emergencyPhone:'01001234567',workProvince:'广东省',workCity:'广州市',contractStart:'2026-11-01',contractEnd:'2027-10-31',sex:'1',remark:'备注内容',dingtalkUserId:'ding-001',effectiveDate:'2026-10-01',payType:'monthly',baseAmount:6200,allowance:500,reason:'岗位调整',salaryStatus:'confirmed',accountName:'测试开户人',bankName:'测试开户银行',bankAccount:'001234567890123456789'}
   const exportedRecord=reports.employeeRecords([record])[0]
   assert.equal(exportedRecord.sex,'女')
   const book=buildWorkbook([{type:'employeeReport',records:[exportedRecord]}])
   const restored=XLSX.read(XLSX.write(book,{type:'buffer',bookType:'xlsx'}),{type:'buffer',cellNF:true})
   const matrix=XLSX.utils.sheet_to_json(restored.Sheets['数据'],{header:1})
-  for(const key of ['email','employmentStatus','emergencyContact','emergencyPhone','workProvince','workCity','contractStart','contractEnd','sex','remark','dingtalkUserId','accountName','bankName','bankAccount']) {
+  for(const key of ['email','employmentStatus','emergencyContact','emergencyPhone','workProvince','workCity','contractStart','contractEnd','sex','remark','dingtalkUserId','effectiveDate','payType','baseAmount','allowance','reason','salaryStatus','accountName','bankName','bankAccount']) {
     const field=templates.employee.fields.find(field=>field.key===key)
     const header=suggestColumn(matrix[0],field)
     assert.equal(header,field.label)
     const value=convertCell(matrix[1][matrix[0].indexOf(header)],field)
-    assert.equal(key==='sex'?normalizeEmployeeSex(value):key==='employmentStatus'?normalizeEmploymentStatus(value):value,record[key])
+    const actual = key === 'sex'
+      ? normalizeEmployeeSex(value)
+      : key === 'employmentStatus'
+        ? normalizeEmploymentStatus(value)
+        : key === 'salaryStatus'
+          ? '已确认'
+          : value
+    assert.equal(actual, key === 'salaryStatus' ? '已确认' : record[key])
   }
   const email=templates.employee.fields.find(f=>f.key==='email')
   assert.equal(convertCell(' employee@example.com ',email),'employee@example.com')
@@ -119,6 +126,8 @@ test('member invitation uses the employee import schema without credentials or r
   assert.ok(schema.fields.find(f=>f.key==='deptName').required)
   assert.ok(schema.fields.find(f=>f.key==='phonenumber').required)
   assert.equal(schema.fields.find(f=>f.key==='employeeNo').importable,false)
+  for(const key of ['effectiveDate','payType','baseAmount','allowance','reason']) assert.ok(schema.fields.some(field=>field.key===key))
+  assert.equal(schema.fields.find(f=>f.key==='salaryStatus').importable,false)
   assert.ok(!schema.fields.some(f=>['password','roleIds','tenantId_'].includes(f.key)))
 })
 test('employee import and roster export share one ordered archive schema',()=>{
@@ -128,6 +137,10 @@ test('employee import and roster export share one ordered archive schema',()=>{
   assert.ok(templates.employee.fields.some(f=>f.key==='employmentStatus'))
   assert.ok(templates.employee.fields.some(f=>f.key==='exitDate'))
   assert.equal(templates.employee.fields.find(f=>f.key==='employeeNo').importable,false)
+  assert.equal(templates.employee.fields.find(f=>f.key==='salaryStatus').importable,false)
+  assert.deepEqual(importableRows(templates.employee,[{employeeNo:'UMM000001',employeeName:'员工',baseAmount:6200,salaryStatus:'confirmed'}]),[
+    {employeeName:'员工',baseAmount:6200}
+  ])
   assert.deepEqual(importableRows(templates.employee,[{employeeNo:'UMM000001',employeeName:'员工',employmentStatus:'active'}]),[
     {employeeName:'员工',employmentStatus:'active'}
   ])

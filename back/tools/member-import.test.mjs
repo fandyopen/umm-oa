@@ -26,9 +26,9 @@ test('new and legacy department headers parse IDs and names without losing physi
   }
 })
 test('rejects invalid sheet structure and oversized batches while reporting row data errors', () => {
-  assert.throws(() => parseMemberImport(file(['员工姓名', '手机'], [['甲', '13900000001']]), schema), /缺少表头：部门/)
-  assert.throws(() => parseMemberImport(file(['姓名', '手机号码', '部门ID', '部门'], [['甲', '13900000001', 324, '综合部']]), schema), /只保留一列/)
-  const headers = ['员工姓名', '手机', '邮箱', '部门']
+  assert.throws(() => parseMemberImport(file(['姓名', '手机号'], [['甲', '13900000001']]), schema), /缺少表头：部门/)
+  assert.throws(() => parseMemberImport(file(['姓名', '手机号', '部门ID', '部门'], [['甲', '13900000001', 324, '综合部']]), schema), /只保留一列/)
+  const headers = ['姓名', '手机号', '邮箱', '部门']
   assert.throws(() => parseMemberImport(file(headers, []), schema), /1至200/)
   const formula = parseMemberImport(file(headers, [['甲', '13900000001', '', '部门']], true), schema)
   assert.match(formula[0].importError, /第2行.*不能使用公式/)
@@ -38,7 +38,8 @@ test('rejects invalid sheet structure and oversized batches while reporting row 
 })
 test('member invitation and employee import share one employee information template', () => {
   const book = XLSX.read(fs.readFileSync(new URL('../../public/templates/hr/employee.xlsx', import.meta.url)), { type: 'buffer', cellNF: true, sheetStubs: true })
-  assert.equal(book.Sheets['数据'].D1.v, '手机')
+  assert.equal(book.Sheets['数据'].D1.v, '部门')
+  assert.equal(book.Sheets['数据'].E1.v, '手机')
   assert.equal(book.Sheets['数据'].D501.z, '@')
   assert.equal(schema.fields.find(field => field.key === 'deptName').required, true)
   const guide = JSON.stringify(XLSX.utils.sheet_to_json(book.Sheets['填写说明'], { header: 1 }))

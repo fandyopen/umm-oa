@@ -12,6 +12,7 @@
   >
     <a-alert v-if="catalog.error" type="error" :message="catalog.error" class="tw-mb-4"><a-button slot="description" size="small" @click="loadCatalog">重试加载模板</a-button></a-alert>
     <a-alert v-if="schema.note" :message="schema.note" type="info" show-icon class="tw-mb-4" />
+    <a-alert v-if="salaryImportNotice" :message="salaryImportNotice" type="warning" show-icon class="tw-mb-4" />
     <a-alert v-if="notice" :message="notice" type="info" show-icon class="tw-mb-4" />
     <div class="excel-tools">
       <a-button icon="download" :loading="catalog.loading" :disabled="!catalog.ready" @click="download">下载模板</a-button
@@ -74,6 +75,17 @@ export default {
     },
     headers() {
       return (this.matrix[this.headerRow - 1] || []).map(v => String(v || '').trim())
+    },
+    salaryImportNotice() {
+      if (this.type !== 'employee' || !this.raw.length) return ''
+      const salaryFields = ['effectiveDate', 'payType', 'baseAmount', 'allowance', 'reason']
+      const hasSalaryData = this.raw.some(row => salaryFields.some(key => {
+        const column = this.mapping[key]
+        return column !== '' && column !== undefined && row[Number(column)] !== '' && row[Number(column)] !== null && row[Number(column)] !== undefined
+      }))
+      return hasSalaryData
+        ? '已填写薪资列：已有员工将更正其最新薪资标准并进入审批；新成员暂未建立员工档案，薪资列会跳过，不影响成员导入，待邀请通过后可重新导入此文件。'
+        : ''
     },
     previewColumns() {
       return this.schema.fields.map(f => ({

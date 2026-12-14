@@ -17,6 +17,8 @@ import java.util.*;
 
 @Service
 public class HrEmployeeService {
+    private static final List<String> PROFILE_SALARY_FIELDS =
+            List.of("effectiveDate", "payType", "baseAmount", "allowance", "reason");
     private final HrData d;
     private final CrmContractService contracts;
     private final CustomerFollowupReminderService reminders;
@@ -401,6 +403,7 @@ public class HrEmployeeService {
             if (phone.isEmpty() || text(row.get("employeeName")).isEmpty() || text(row.get("deptName")).isEmpty())
                 throw new ApiException(400, "员工档案导入必须填写手机号、姓名和部门");
             if (!seen.add(phone)) throw new ApiException(400, "导入文件中存在重复手机号：" + phone);
+            boolean salaryProvided = hasImportedSalary(row);
             long user = matchProfile(row);
             if (user == 0) {
                 String status = importedEmploymentStatus(row.get("employmentStatus"));
@@ -414,17 +417,58 @@ public class HrEmployeeService {
             if (!text(row.get("revision")).isEmpty()
                     && id(row.get("revision")) != id(current.get("revision")))
                 throw new ApiException(409, "员工" + current.get("employeeNo") + "档案版本已变化，请重新导出后导入");
+            if (salaryProvided) importProfileSalary(user, row);
             var beforeEmployment = new LinkedHashMap<>(current);
             boolean rehire = "departed".equals(current.get("employmentStatus"))
                     && "active".equals(importedEmploymentStatus(row.get("employmentStatus")));
             row.forEach((key, value) -> {
-                if (!"employeeNo".equals(key) && !text(value).isEmpty()) current.put(key, value);
+                if (!"employeeNo".equals(key) && !PROFILE_SALARY_FIELDS.contains(key)
+                        && !"salaryStatus".equals(key) && !text(value).isEmpty()) current.put(key, value);
             });
             if (rehire) current.put("entryDate", beforeEmployment.get("entryDate"));
             save(user, current);
             applyImportedEmploymentState(user, beforeEmployment, row);
         }
         return invitations;
+    }
+
+    private boolean hasImportedSalary(Map<String, Object> row) {
+        return PROFILE_SALARY_FIELDS.stream().anyMatch(field -> !text(row.get(field)).isEmpty());
+    }
+
+    private void importProfileSalary(long user, Map<String, Object> row) {
+        d.require(EMPLOYEES, "salary_manage");
+        for (String field : PROFILE_SALARY_FIELDS) {
+            if (text(row.get(field)).isEmpty()) throw new ApiException(400, "薪资字段填写不完整，缺少" + salaryFieldLabel(field));
+        }
+
+        LocalDate effectiveDate = date(row.get("effectiveDate"));
+        List<Map<String, Object>> latestRows = d.rows(
+                "SELECT * FROM oa_hr_salary WHERE user_id=? ORDER BY effective_date DESC,id DESC LIMIT 1",
+                user);
+        Map<String, Object> standard = new LinkedHashMap<>();
+        if (latestRows.isEmpty()) {
+            standard.put("effectiveDate", effectiveDate.toString());
+        } else {
+            standard.putAll(latestRows.get(0));
+        }
+        standard.put("effectiveDate", effectiveDate.toString());
+        standard.put("payType", row.get("payType"));
+        standard.put("baseAmount", row.get("baseAmount"));
+        standard.put("allowance", row.get("allowance"));
+        standard.put("reason", row.get("reason"));
+        salary(user, standard);
+    }
+
+    private String salaryFieldLabel(String field) {
+        return switch (field) {
+            case "effectiveDate" -> "薪资生效日期";
+            case "payType" -> "计薪方式";
+            case "baseAmount" -> "工资标准";
+            case "allowance" -> "月固定补贴";
+            case "reason" -> "定薪调薪原因";
+            default -> field;
+        };
     }
 
     private String importedEmploymentStatus(Object value) {

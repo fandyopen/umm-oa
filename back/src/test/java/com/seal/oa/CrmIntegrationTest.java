@@ -226,6 +226,14 @@ class CrmIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
 
+        mockMvc.perform(get("/project/merchant/list")
+                        .param("name", "CRM 生命周期客户")
+                        .param("publicPool", "0")
+                        .header("Authorization", admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rows[0].nextFollowupPlan").value("下周提交服务方案"))
+                .andExpect(jsonPath("$.rows[0].nextFollowupTime").isNotEmpty());
+
         MvcResult followupsResult = mockMvc.perform(
                         get("/project/merchant/" + customerId + "/followups")
                                 .header("Authorization", admin))
