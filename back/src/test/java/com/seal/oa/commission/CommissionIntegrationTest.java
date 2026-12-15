@@ -281,6 +281,30 @@ class CommissionIntegrationTest {
         var resynced=service.toPayroll(batchId,Map.of("revision",linked.get("revision")));
         assertEquals(true,resynced.get("resynced"));
         assertEquals(new BigDecimal("650.00"),jdbc.queryForObject("SELECT commission FROM oa_hr_payroll_item WHERE payroll_id=? AND user_id=?",BigDecimal.class,regular,user));
+
+        var regularDraft=payroll.detail(regular,false);
+        service.voidPayrollDraft(regular,Map.of("revision",regularDraft.get("revision"),"reason","撤销合并并重新生成"));
+        assertEquals("void",jdbc.queryForObject("SELECT status FROM oa_hr_payroll WHERE id=?",String.class,regular));
+        assertEquals("draft",jdbc.queryForObject("SELECT status FROM oa_hr_payroll WHERE id=?",String.class,legacy));
+        assertNull(jdbc.queryForObject("SELECT merged_into_payroll_id FROM oa_hr_payroll WHERE id=?",Long.class,legacy));
+        assertEquals("linked",jdbc.queryForObject("SELECT status FROM oa_commission_batch WHERE id=?",String.class,batchId));
+        assertEquals(legacy,jdbc.queryForObject("SELECT payroll_id FROM oa_commission_batch WHERE id=?",Long.class,batchId));
+        assertEquals(legacyItem,jdbc.queryForObject("SELECT MIN(payroll_item_id) FROM oa_commission_line WHERE batch_id=?",Long.class,batchId));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(DISTINCT payroll_item_id) FROM oa_commission_line WHERE batch_id=?",Integer.class,batchId));
+    }
+
+    @Test void voidingRegularDraftRestoresDirectCommissionBatchToApproved(){
+        ready();var commissionBatch=generate();direct(commissionBatch);long batchId=CommissionService.number(commissionBatch.get("id"));
+        long regular=regularPayrollDraft();
+        service.toPayroll(batchId,Map.of("revision",service.detail(batchId).get("revision")));
+        var regularDraft=payroll.detail(regular,false);
+
+        service.voidPayrollDraft(regular,Map.of("revision",regularDraft.get("revision"),"reason","撤销提成关联"));
+
+        assertEquals("void",jdbc.queryForObject("SELECT status FROM oa_hr_payroll WHERE id=?",String.class,regular));
+        assertEquals("approved",jdbc.queryForObject("SELECT status FROM oa_commission_batch WHERE id=?",String.class,batchId));
+        assertNull(jdbc.queryForObject("SELECT payroll_id FROM oa_commission_batch WHERE id=?",Long.class,batchId));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_commission_line WHERE batch_id=? AND payroll_item_id IS NOT NULL",Integer.class,batchId));
     }
     @Test void refundsCreateNegativeDeltasAndDoNotRewriteApprovedHistory(){
         ready();var initial=generate();direct(initial);refund("2000");

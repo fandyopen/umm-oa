@@ -28,7 +28,7 @@
         ></a-table-column
       ><a-table-column title="操作"
         ><template slot-scope="_, r"
-          ><a-button type="link" @click="open(r.id)">{{ financeMode ? '办理发放' : r.mergedIntoPayrollId ? '查看合并前提成' : '查看工资表' }}</a-button><a-button v-if="!financeMode && r.batchType === 'commission' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && Number(r.linkedCommissionBatchCount) === 1 && showModuleAction('commission', 'payroll')" type="link" :loading="busy" @click="consolidateLegacyCommission(r)">并入常规工资</a-button><a-button v-if="!financeMode && r.batchType === 'regular' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && allowed('generate')" type="link" @click="voidPayrollDraft(r)">作废草稿</a-button></template
+          ><a-button type="link" @click="open(r.id)">{{ financeMode ? '办理发放' : r.mergedIntoPayrollId ? '查看合并前提成' : '查看工资表' }}</a-button><a-button v-if="!financeMode && r.batchType === 'commission' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && Number(r.linkedCommissionBatchCount) === 1 && showModuleAction('commission', 'payroll')" type="link" :loading="busy" @click="consolidateLegacyCommission(r)">并入常规工资</a-button><a-button v-if="!financeMode && r.batchType === 'regular' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && allowed('generate') && (!Number(r.linkedCommissionBatchCount) || showModuleAction('commission', 'payroll'))" type="link" @click="voidPayrollDraft(r)">作废草稿</a-button></template
         ></a-table-column
       ></a-table
     >
@@ -509,9 +509,12 @@ export default {
       }
     },
     voidPayrollDraft(row) {
+      const linked = Number(row.linkedCommissionBatchCount) > 0
       this.$antdconfirm({
         title: '作废这份常规工资草稿？',
-        content: `工资批次 #${row.id}（${row.period}）作废后会保留审计记录，你可重新生成；已纳入提成的草稿不能作废。`,
+        content: linked
+          ? `工资批次 #${row.id}（${row.period}）作废后会保留审计记录；已关联提成会解除关联并恢复到合并前状态，旧版提成工资按草稿恢复。`
+          : `工资批次 #${row.id}（${row.period}）作废后会保留审计记录，你可重新生成。`,
         okText: '确认作废',
         cancelText: '取消',
         onOk: async () => {

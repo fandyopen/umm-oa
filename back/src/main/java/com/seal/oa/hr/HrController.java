@@ -5,6 +5,7 @@ import static com.seal.oa.hr.HrData.*;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.common.ApiResult;
+import com.seal.oa.commission.CommissionService;
 import com.seal.oa.workflow.WorkflowActionService;
 
 import org.springframework.web.bind.annotation.*;
@@ -24,6 +25,7 @@ public class HrController {
     private final HrPayrollRuleService rules;
     private final HrWorkLocations workLocations;
     private final WorkflowActionService workflowActions;
+    private final CommissionService commissions;
 
     public HrController(
             HrData d,
@@ -33,7 +35,8 @@ public class HrController {
             HrReportService reports,
             HrPayrollRuleService rules,
             HrWorkLocations workLocations,
-            WorkflowActionService workflowActions) {
+            WorkflowActionService workflowActions,
+            CommissionService commissions) {
         this.d = d;
         this.employees = employees;
         this.attendance = attendance;
@@ -42,6 +45,7 @@ public class HrController {
         this.rules = rules;
         this.workLocations = workLocations;
         this.workflowActions = workflowActions;
+        this.commissions = commissions;
     }
 
     @GetMapping("/employees/work-locations")
@@ -318,7 +322,7 @@ public class HrController {
     @PostMapping("/payroll/{id}/void")
     public Map<String, Object> voidPayrollDraft(
             @PathVariable long id, @RequestBody Map<String, Object> b) {
-        payroll.voidDraft(id, b);
+        commissions.voidPayrollDraft(id, b);
         return ApiResult.ok();
     }
 

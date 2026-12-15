@@ -735,6 +735,53 @@ public class CommissionService {
         if(linked.size()!=1) throw new ApiException(409,"未找到唯一关联的已批准提成核算，请打开提成批次核对关联");
         return toPayroll(number(linked.get(0).get("id")),Map.of("revision",linked.get(0).get("revision")));
     }
+
+    @Transactional public void voidPayrollDraft(long payrollId,Map<String,Object> body) {
+        mutex();
+        one("SELECT id FROM oa_hr_payroll WHERE id=? FOR UPDATE",payrollId);
+        var linked=rows("SELECT id FROM oa_commission_batch WHERE payroll_id=? AND status='linked' ORDER BY id FOR UPDATE",payrollId);
+        var legacy=rows("SELECT id FROM oa_hr_payroll WHERE batch_type='commission' AND status='superseded' AND merged_into_payroll_id=? ORDER BY id FOR UPDATE",payrollId);
+        if(linked.isEmpty()&&legacy.isEmpty()) {
+            payroll.voidDraft(payrollId,body);
+            return;
+        }
+        require("payroll");
+        Set<Long> linkedIds=new LinkedHashSet<>();
+        linked.forEach(row->linkedIds.add(number(row.get("id"))));
+        Map<Long,Long> legacySources=new LinkedHashMap<>();
+        for(var old:legacy) {
+            long legacyId=number(old.get("id"));
+            var mergedHistory=rows("SELECT detail_json FROM oa_hr_history WHERE entity_type='payroll' AND entity_id=? AND action='并入常规工资' ORDER BY id DESC",legacyId);
+            if(mergedHistory.isEmpty()) throw new ApiException(409,"旧版提成工资缺少合并记录，暂不能安全撤销");
+            long commissionBatch=number(object(mergedHistory.get(0).get("detailJson")).get("commissionBatchId"));
+            if(!linkedIds.contains(commissionBatch)) throw new ApiException(409,"旧版提成工资与当前关联批次不一致，暂不能安全撤销");
+            if(number(one("SELECT published FROM oa_hr_payroll WHERE id=?",legacyId).get("published"))!=0
+                    ||count("SELECT COUNT(*) FROM oa_hr_payment p JOIN oa_hr_payroll_item i ON i.id=p.item_id WHERE i.payroll_id=? AND p.status='paid'",legacyId)>0)
+                throw new ApiException(409,"旧版提成工资已发布或发生付款，不能恢复为草稿");
+            if(count("SELECT COUNT(*) FROM oa_commission_line l LEFT JOIN oa_hr_payroll_item i ON i.payroll_id=? AND i.user_id=l.user_id WHERE l.batch_id=? AND i.id IS NULL",legacyId,commissionBatch)>0)
+                throw new ApiException(409,"旧版提成明细与员工工资行不匹配，暂不能安全撤销");
+            batchAccess(commissionBatch);
+            legacySources.put(commissionBatch,legacyId);
+        }
+        for(long id:linkedIds) batchAccess(id);
+
+        for(long commissionBatch:linkedIds) {
+            Long legacyId=legacySources.get(commissionBatch);
+            if(legacyId==null) {
+                jdbc.update("UPDATE oa_commission_line SET payroll_item_id=NULL WHERE batch_id=?",commissionBatch);
+                jdbc.update("UPDATE oa_commission_batch SET status='approved',payroll_id=NULL,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=? AND status='linked' AND payroll_id=?",commissionBatch,payrollId);
+                history("batch",commissionBatch,"撤销工资关联并恢复为已批准",Map.of("payrollId",payrollId));
+            } else {
+                jdbc.update("UPDATE oa_commission_line SET payroll_item_id=(SELECT i.id FROM oa_hr_payroll_item i WHERE i.payroll_id=? AND i.user_id=oa_commission_line.user_id) WHERE batch_id=?",legacyId,commissionBatch);
+                jdbc.update("UPDATE oa_commission_batch SET status='linked',payroll_id=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=? AND status='linked' AND payroll_id=?",legacyId,commissionBatch,payrollId);
+                jdbc.update("UPDATE oa_hr_payroll SET status='draft',merged_into_payroll_id=NULL,workflow_request_id=NULL,revision=revision+1 WHERE id=? AND status='superseded' AND merged_into_payroll_id=?",legacyId,payrollId);
+                history("batch",commissionBatch,"撤销常规工资合并并恢复旧版提成工资草稿",Map.of("payrollId",payrollId,"legacyPayrollId",legacyId));
+                jdbc.update("INSERT INTO oa_hr_history(entity_type,entity_id,action,detail_json,operator_id) VALUES('payroll',?,'撤销合并并恢复草稿',?,?)",legacyId,json(Map.of("payrollId",payrollId)),actor());
+            }
+        }
+        payroll.voidDraft(payrollId,body);
+    }
+
     public List<Map<String,Object>> selfOverview() {
         if(!system.hasModuleAccess(actor(),341006))throw new ApiException(403,"没有本人薪资查看权限");
         var calculated=calculate(today(),0,null,actor()).overview();var result=new ArrayList<Map<String,Object>>();
