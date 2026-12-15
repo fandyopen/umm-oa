@@ -96,25 +96,104 @@ public class HrPayrollService {
     }
 
     @Transactional
-    public long createCommissionPayroll(String period, long commissionBatch, Map<Long, BigDecimal> amounts) {
+    public Map<String, Object> mergeCommissionBatch(String selectedPeriod, long commissionBatch,
+                                                     Map<Long, BigDecimal> amounts, long legacyPayroll) {
         d.require(PAYROLL, "generate");
-        long batch = d.insert("INSERT INTO oa_hr_payroll(period,batch_type,rules_json,reason,create_by) VALUES(?,'commission','{}',?,?)",
-                period(period), "提成核算 #" + commissionBatch, AuthContext.userId());
-        for (var entry : amounts.entrySet()) {
-            var employee = d.employee(entry.getKey());
-            var snapshot = new LinkedHashMap<String, Object>();
-            for (String field : List.of("employeeNo", "nickName", "deptName", "accountName", "bankName", "bankAccount"))
-                snapshot.put(field, employee.get(field));
-            snapshot.put("commissionBatchId", commissionBatch);
-            BigDecimal amount = entry.getValue();
-            d.insert("""
-                    INSERT INTO oa_hr_payroll_item(payroll_id,user_id,snapshot_json,base_amount,allowance,commission,adjustment,gross_amount,net_amount,reason)
-                    VALUES(?,?,?,0,0,?,?,?,?,?)
-                    """,batch,entry.getKey(),d.json(snapshot),amount.max(BigDecimal.ZERO),amount.min(BigDecimal.ZERO),
-                    amount,amount,"关联提成核算 #" + commissionBatch);
+        String month = period(selectedPeriod);
+        var regular = d.rows("SELECT * FROM oa_hr_payroll WHERE regular_key=? FOR UPDATE", month);
+        if (regular.isEmpty()) throw new ApiException(409, "请先生成本月常规工资草稿，再纳入提成");
+        var batch = regular.get(0);
+        d.expect(batch, "draft", "rejected");
+        if (optionalId(batch.get("published")) != 0) throw new ApiException(409, "工资条已发布，不能再合入提成");
+        long payrollId = id(batch.get("id"));
+        access(payrollId);
+
+        if (legacyPayroll > 0) {
+            var old = d.one("SELECT * FROM oa_hr_payroll WHERE id=? FOR UPDATE", legacyPayroll);
+            if (!"commission".equals(text(old.get("batchType")))
+                    || !Set.of("draft", "rejected").contains(text(old.get("status")))
+                    || optionalId(old.get("published")) != 0
+                    || d.jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_payment p JOIN oa_hr_payroll_item i ON i.id=p.item_id WHERE i.payroll_id=? AND p.status='paid'", Long.class, legacyPayroll) > 0)
+                throw new ApiException(409, "旧提成工资批次已审批、发布或发生付款，不能并入常规工资");
+            access(legacyPayroll);
         }
-        d.history("payroll",batch,null,"接收已批准提成",Map.of("commissionBatchId",commissionBatch));
-        return batch;
+
+        int updated = 0;
+        for (var entry : amounts.entrySet()) {
+            long user = entry.getKey();
+            BigDecimal amount = money(entry.getValue());
+            var employee = d.employee(user);
+            var matches = d.rows("SELECT * FROM oa_hr_payroll_item WHERE payroll_id=? AND user_id=? FOR UPDATE", payrollId, user);
+            Map<String, Object> item;
+            if (matches.isEmpty()) {
+                var snapshot = new LinkedHashMap<String, Object>();
+                for (String field : List.of("employeeNo", "nickName", "deptId", "deptName", "entryDate", "exitDate", "accountName", "bankName", "bankAccount"))
+                    snapshot.put(field, employee.get(field));
+                snapshot.put("salaryVersions", d.effectiveSalaries(user));
+                snapshot.put("salaryBasis", "monthly_latest_v1");
+                snapshot.put("segments", List.of());
+                snapshot.put("sourceSignature", sourceSignature(user, month));
+                snapshot.put("employmentPeriods", employmentPeriods(user, month));
+                item = new LinkedHashMap<>();
+                item.put("baseAmount", BigDecimal.ZERO);
+                item.put("allowance", BigDecimal.ZERO);
+                item.put("overtime", BigDecimal.ZERO);
+                item.put("bonus", BigDecimal.ZERO);
+                item.put("commission", amount.max(BigDecimal.ZERO));
+                item.put("adjustment", amount.min(BigDecimal.ZERO));
+                item.put("deduction", BigDecimal.ZERO);
+                item.put("tax", BigDecimal.ZERO);
+                item.put("contribution", BigDecimal.ZERO);
+                item.put("snapshotJson", d.json(snapshot));
+                item.put("reason", "纳入提成核算 #" + commissionBatch);
+                item.put("taxEntered", 0);
+                item.put("id", d.insert("""
+                        INSERT INTO oa_hr_payroll_item(payroll_id,user_id,snapshot_json,base_amount,allowance,overtime,bonus,commission,adjustment,deduction,tax,tax_entered,contribution,gross_amount,net_amount,reason,verified)
+                        VALUES(?,?,?,0,0,0,0,?,?,0,0,0,0,?,?,?,0)
+                        """, payrollId, user, d.json(snapshot), amount.max(BigDecimal.ZERO), amount.min(BigDecimal.ZERO), amount, amount, item.get("reason")));
+            } else {
+                item = matches.get(0);
+            }
+            long itemId = id(item.get("id"));
+            var linkedSources = d.rows("""
+                    SELECT l.batch_id,l.amount FROM oa_commission_line l
+                    JOIN oa_commission_batch cb ON cb.id=l.batch_id
+                    JOIN oa_hr_payroll_item i ON i.id=l.payroll_item_id
+                    WHERE i.payroll_id=? AND i.user_id=? AND cb.status='linked'
+                    """, payrollId, user);
+            BigDecimal previousNegative = linkedSources.stream().map(r -> optionalMoney(r.get("amount")))
+                    .filter(v -> v.signum() < 0).reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal otherPositive = linkedSources.stream()
+                    .filter(r -> id(r.get("batchId")) != commissionBatch)
+                    .map(r -> optionalMoney(r.get("amount")).max(BigDecimal.ZERO))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal otherNegative = linkedSources.stream()
+                    .filter(r -> id(r.get("batchId")) != commissionBatch)
+                    .map(r -> optionalMoney(r.get("amount")).min(BigDecimal.ZERO))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal targetCommission = otherPositive.add(amount.max(BigDecimal.ZERO))
+                    .add(optionalMoney(item.get("commissionManualDelta")));
+            BigDecimal targetAdjustment = optionalMoney(item.get("adjustment")).subtract(previousNegative)
+                    .add(otherNegative).add(amount.min(BigDecimal.ZERO));
+            item.put("commission", money(targetCommission));
+            item.put("adjustment", money(targetAdjustment));
+            String sourceLabel = "提成核算 #" + commissionBatch;
+            if (!text(item.get("reason")).contains(sourceLabel))
+                item.put("reason", (text(item.get("reason")).isBlank() ? "" : text(item.get("reason")) + "；") + "纳入" + sourceLabel);
+            totals(item);
+            if (optionalMoney(item.get("netAmount")).signum() < 0)
+                throw new ApiException(409, "提成扣回会导致员工本月实发为负，请改用工资补发 / 扣回批次处理");
+            d.jdbc.update("UPDATE oa_hr_payroll_item SET commission=?,adjustment=?,gross_amount=?,net_amount=?,reason=?,verified=0 WHERE id=?",
+                    item.get("commission"), item.get("adjustment"), item.get("grossAmount"), item.get("netAmount"), item.get("reason"), itemId);
+            updated++;
+        }
+        d.jdbc.update("UPDATE oa_hr_payroll SET status='draft',workflow_request_id=NULL,revision=revision+1 WHERE id=?", payrollId);
+        d.history("payroll", payrollId, null, "合入提成核算", Map.of("commissionBatchId", commissionBatch, "employeeCount", updated, "legacyPayrollId", legacyPayroll));
+        if (legacyPayroll > 0) {
+            d.jdbc.update("UPDATE oa_hr_payroll SET status='superseded',merged_into_payroll_id=?,revision=revision+1 WHERE id=?", payrollId, legacyPayroll);
+            d.history("payroll", legacyPayroll, null, "并入常规工资", Map.of("payrollId", payrollId, "commissionBatchId", commissionBatch));
+        }
+        return Map.of("payrollId", payrollId, "period", month, "updatedCount", updated);
     }
 
     Map<String, Object> batch(long id, boolean lock) {
@@ -160,7 +239,7 @@ public class HrPayrollService {
                 d.rows(
                         "SELECT p.*,COALESCE(SUM(i.net_amount),0) AS net_amount,COUNT(i.id) AS"
                             + " employee_count FROM oa_hr_payroll p LEFT JOIN oa_hr_payroll_item i"
-                            + " ON i.payroll_id=p.id GROUP BY p.id ORDER BY p.period DESC,p.create_time DESC,p.id DESC")) {
+                            + " ON i.payroll_id=p.id WHERE p.status<>'void' AND (p.status<>'superseded' OR p.merged_into_payroll_id IS NOT NULL) GROUP BY p.id ORDER BY p.period DESC,p.create_time DESC,p.id DESC")) {
             if (!text(q.get("period")).isEmpty() && !q.get("period").equals(b.get("period")))
                 continue;
             if (finance && !"approved".equals(b.get("status"))) continue;
@@ -171,6 +250,14 @@ public class HrPayrollService {
             }
             b.remove("rulesJson");
             b.put("paidAmount", paidForBatch(id(b.get("id"))));
+            if (optionalId(b.get("mergedIntoPayrollId")) > 0)
+                b.put("mergedIntoPayroll", d.rows("SELECT id,period FROM oa_hr_payroll WHERE id=?", b.get("mergedIntoPayrollId")).stream().findFirst().orElse(null));
+            var linkedCommission = d.rows("SELECT id,revision FROM oa_commission_batch WHERE payroll_id=? AND status='linked' ORDER BY id", id(b.get("id")));
+            b.put("linkedCommissionBatchCount", linkedCommission.size());
+            if (linkedCommission.size() == 1) {
+                b.put("linkedCommissionBatchId", linkedCommission.get(0).get("id"));
+                b.put("linkedCommissionBatchRevision", linkedCommission.get(0).get("revision"));
+            }
             result.add(b);
         }
         return result;
@@ -220,6 +307,11 @@ public class HrPayrollService {
                             r.put("snapshot", d.object(r.remove("snapshotJson")));
                             r.put("paidAmount", paid(id(r.get("id"))));
                             r.put("commissionSources", commissionSources(id(r.get("id"))));
+                            BigDecimal sourceNegative = ((List<Map<String, Object>>) r.get("commissionSources")).stream()
+                                    .map(source -> optionalMoney(source.get("amount"))).filter(amount -> amount.signum() < 0)
+                                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+                            r.put("commissionSourceAdjustment", money(sourceNegative));
+                            r.put("manualAdjustment", money(optionalMoney(r.get("adjustment")).subtract(sourceNegative)));
                             r.put(
                                     "payments",
                                     d.rows(
@@ -336,6 +428,27 @@ public class HrPayrollService {
         return detail(batch, false);
     }
 
+    @Transactional
+    public void voidDraft(long payroll, Map<String, Object> body) {
+        d.require(PAYROLL, "generate");
+        var batch = batch(payroll, true);
+        d.revision(batch, body);
+        d.expect(batch, "draft", "rejected");
+        access(payroll);
+        if (!"regular".equals(text(batch.get("batchType"))))
+            throw new ApiException(409, "仅常规工资草稿可作废；提成批次请并入常规工资");
+        if (optionalId(batch.get("published")) != 0 || paidForBatch(payroll).signum() > 0)
+            throw new ApiException(409, "已发布或发生付款的工资不能作废");
+        if ("draft".equals(text(batch.get("status"))) && optionalId(batch.get("workflowRequestId")) > 0)
+            throw new ApiException(409, "工资已有审批记录，不能作废");
+        if (d.jdbc.queryForObject("SELECT COUNT(*) FROM oa_commission_batch WHERE payroll_id=? AND status='linked'", Long.class, payroll) > 0
+                || d.jdbc.queryForObject("SELECT COUNT(*) FROM oa_commission_line l JOIN oa_hr_payroll_item i ON i.id=l.payroll_item_id WHERE i.payroll_id=?", Long.class, payroll) > 0)
+            throw new ApiException(409, "提成已并入此工资草稿，不能作废；请先完成审批或按更正 / 补发处理");
+        String reason = required(body.get("reason"), "作废原因", 1000);
+        d.jdbc.update("UPDATE oa_hr_payroll SET status='void',regular_key=NULL,revision=revision+1 WHERE id=?", payroll);
+        d.history("payroll", payroll, null, "作废工资草稿", Map.of("reason", reason));
+    }
+
     void fill(
             long batch, String period, List<Map<String, Object>> rows, Map<String, Object> rules) {
         for (var a : rows) {
@@ -440,6 +553,10 @@ public class HrPayrollService {
         if (rows.size() != attendance.memberUserIds(source).size()) throw new ApiException(403, "考勤包含越权员工");
         if (rows.isEmpty()) throw new ApiException(400, "当前考勤没有可核算的员工");
         var rules = ruleService.forRecalculation(text(b.get("period")), body, d.object(b.get("rulesJson")));
+        var commissionReasons = new HashMap<Long, String>();
+        for (var item : previousItems)
+            if (optionalMoney(item.get("commissionManualDelta")).signum() != 0)
+                commissionReasons.put(id(item.get("userId")), text(item.get("commissionManualReason")));
         d.history(
                 "payroll",
                 batch,
@@ -454,8 +571,10 @@ public class HrPayrollService {
                         d.object(b.get("rulesJson")),
                         "reason",
                         recalcReason));
+        d.jdbc.update("UPDATE oa_commission_line SET payroll_item_id=NULL WHERE payroll_item_id IN (SELECT id FROM oa_hr_payroll_item WHERE payroll_id=?)", batch);
         d.jdbc.update("DELETE FROM oa_hr_payroll_item WHERE payroll_id=?", batch);
         fill(batch, text(b.get("period")), rows, rules);
+        relinkCommissionSources(batch, commissionReasons);
         d.jdbc.update(
                 "UPDATE oa_hr_payroll SET"
                     + " attendance_id=?,rules_json=?,status='draft',revision=revision+1 WHERE id=?",
@@ -464,6 +583,56 @@ public class HrPayrollService {
                 batch);
         d.history("payroll", batch, null, "重新核算工资", body);
         return detail(batch, false);
+    }
+
+    void relinkCommissionSources(long payroll, Map<Long, String> commissionReasons) {
+        var sources = d.rows("""
+                SELECT l.id,l.user_id,l.amount FROM oa_commission_line l
+                JOIN oa_commission_batch b ON b.id=l.batch_id
+                WHERE b.payroll_id=? AND b.status='linked' ORDER BY l.id
+                """, payroll);
+        var grouped = new TreeMap<Long, List<Map<String, Object>>>();
+        for (var source : sources) grouped.computeIfAbsent(id(source.get("userId")), ignored -> new ArrayList<>()).add(source);
+        for (var entry : grouped.entrySet()) {
+            long user = entry.getKey();
+            var matches = d.rows("SELECT * FROM oa_hr_payroll_item WHERE payroll_id=? AND user_id=? FOR UPDATE", payroll, user);
+            Map<String, Object> item;
+            if (matches.isEmpty()) {
+                var employee = d.employee(user);
+                var snapshot = new LinkedHashMap<String, Object>();
+                for (String field : List.of("employeeNo", "nickName", "deptId", "deptName", "entryDate", "exitDate", "accountName", "bankName", "bankAccount"))
+                    snapshot.put(field, employee.get(field));
+                snapshot.put("salaryVersions", d.effectiveSalaries(user));
+                snapshot.put("salaryBasis", "monthly_latest_v1");
+                snapshot.put("segments", List.of());
+                snapshot.put("sourceSignature", sourceSignature(user, text(batch(payroll, false).get("period"))));
+                snapshot.put("employmentPeriods", employmentPeriods(user, text(batch(payroll, false).get("period"))));
+                long itemId = d.insert("""
+                        INSERT INTO oa_hr_payroll_item(payroll_id,user_id,snapshot_json,base_amount,allowance,overtime,bonus,commission,adjustment,deduction,tax,tax_entered,contribution,gross_amount,net_amount,reason)
+                        VALUES(?,?,?,0,0,0,0,0,0,0,0,0,0,0,0,?)
+                        """, payroll, user, d.json(snapshot), "提成核算并入常规工资");
+                item = d.one("SELECT * FROM oa_hr_payroll_item WHERE id=?", itemId);
+            } else item = matches.get(0);
+
+            BigDecimal positive = BigDecimal.ZERO, negative = BigDecimal.ZERO;
+            for (var source : entry.getValue()) {
+                BigDecimal amount = optionalMoney(source.get("amount"));
+                if (amount.signum() > 0) positive = positive.add(amount);
+                if (amount.signum() < 0) negative = negative.add(amount);
+                d.jdbc.update("UPDATE oa_commission_line SET payroll_item_id=? WHERE id=?", item.get("id"), source.get("id"));
+            }
+            BigDecimal delta = commissionReasons.containsKey(user) ? BigDecimal.ZERO : optionalMoney(item.get("commissionManualDelta"));
+            item.put("commission", money(positive.add(delta)));
+            item.put("adjustment", money(negative));
+            totals(item);
+            if (optionalMoney(item.get("netAmount")).signum() < 0)
+                throw new ApiException(409, "提成扣回导致员工本月实发为负，请核对后改用补发 / 扣回批次处理");
+            d.jdbc.update("""
+                    UPDATE oa_hr_payroll_item SET commission=?,commission_manual_delta=?,commission_manual_reason=?,
+                    adjustment=?,gross_amount=?,net_amount=?,verified=0 WHERE id=?
+                    """, item.get("commission"), delta, delta.signum() == 0 ? null : commissionReasons.getOrDefault(user, text(item.get("commissionManualReason"))),
+                    item.get("adjustment"), item.get("grossAmount"), item.get("netAmount"), item.get("id"));
+        }
     }
 
     @Transactional
@@ -533,10 +702,11 @@ public class HrPayrollService {
             var row = new LinkedHashMap<>(old);
             for (String key : ADJUSTABLE) row.put(key, currency(
                     "tax".equals(key) && text(input.get(key)).isEmpty() ? 0 : input.get(key), key));
-            if ("commission".equals(b.get("batchType")))
+            boolean commissionPayroll = "commission".equals(b.get("batchType"));
+            if (commissionPayroll)
                 for (String key : List.of("commission", "adjustment", "bonus"))
                     if (number(row.get(key), key).compareTo(number(old.get(key), key)) != 0)
-                        throw new ApiException(409, "关联提成金额已锁定，请从提成核算生成新的差额批次；个税等项目仍需核对");
+                        throw new ApiException(409, "提成来源批次请在并入后的常规工资中调整");
             for (String key : List.of("bonus", "commission", "deduction", "tax", "contribution"))
                 if (number(row.get(key), key).signum() < 0)
                     throw new ApiException(400, "奖金、提成及扣款项目须非负，扣回使用差额批次");
@@ -546,6 +716,12 @@ public class HrPayrollService {
                     throw new ApiException(400, "基础核算项不能回传覆盖，请通过本期调整或重新核算处理");
             String reason = required(input.get("reason"), "本期核对或调整说明", 1000);
             row.put("reason", reason);
+            var sources = d.rows("SELECT amount FROM oa_commission_line WHERE payroll_item_id=?", old.get("id"));
+            BigDecimal sourceCommission = sources.stream().map(r -> optionalMoney(r.get("amount")))
+                    .filter(amount -> amount.signum() > 0).reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal commissionDelta = number(row.get("commission"), "提成").subtract(sourceCommission);
+            row.put("commissionManualDelta", money(commissionDelta));
+            row.put("commissionManualReason", commissionDelta.signum() == 0 ? null : reason);
             row.put("taxEntered", 1);
             totals(row);
             if (number(row.get("netAmount"), "实发").signum() < 0
@@ -571,10 +747,12 @@ public class HrPayrollService {
         for (var r : (List<Map<String, Object>>) preview.get("rows"))
             d.jdbc.update(
                     "UPDATE oa_hr_payroll_item SET"
-                        + " bonus=?,commission=?,adjustment=?,deduction=?,tax=?,contribution=?,gross_amount=?,net_amount=?,reason=?,verified=1,tax_entered=1,tax_reason=?,tax_operator_id=?,tax_update_time=CURRENT_TIMESTAMP"
+                        + " bonus=?,commission=?,commission_manual_delta=?,commission_manual_reason=?,adjustment=?,deduction=?,tax=?,contribution=?,gross_amount=?,net_amount=?,reason=?,verified=1,tax_entered=1,tax_reason=?,tax_operator_id=?,tax_update_time=CURRENT_TIMESTAMP"
                         + " WHERE id=?",
                     r.get("bonus"),
                     r.get("commission"),
+                    r.get("commissionManualDelta"),
+                    r.get("commissionManualReason"),
                     r.get("adjustment"),
                     r.get("deduction"),
                     r.get("tax"),
@@ -631,8 +809,66 @@ public class HrPayrollService {
     }
 
     @Transactional
-    public void verify(long batch, Map<String, Object> b) {
+    public Map<String, Object> saveItemAdjustment(long payroll, long item, Map<String, Object> body) {
         d.require(PAYROLL, "edit");
+        var batch = batch(payroll, true);
+        d.revision(batch, body);
+        d.expect(batch, "draft", "rejected");
+        if (!Set.of("regular", "supplement").contains(text(batch.get("batchType"))))
+            throw new ApiException(409, "提成来源批次请在已并入的常规工资中调整");
+        access(payroll);
+        var row = d.one("SELECT * FROM oa_hr_payroll_item WHERE payroll_id=? AND id=? FOR UPDATE", payroll, item);
+        BigDecimal bonus = currency(body.get("bonus"), "奖金");
+        BigDecimal commission = currency(body.get("commission"), "提成");
+        BigDecimal manualAdjustment = currency(body.get("adjustment"), "本期调整");
+        BigDecimal deduction = currency(body.get("deduction"), "其他扣款");
+        BigDecimal tax = currency(body.get("tax"), "个税");
+        BigDecimal contribution = currency(body.get("contribution"), "个人承担");
+        for (var entry : Map.of("奖金", bonus, "提成", commission, "其他扣款", deduction, "个税", tax, "个人承担", contribution).entrySet())
+            if (entry.getValue().signum() < 0) throw new ApiException(400, entry.getKey() + "不能为负数");
+        String reason = required(body.get("reason"), "本期调整原因", 1000);
+
+        var sources = d.rows("SELECT amount FROM oa_commission_line WHERE payroll_item_id=?", item);
+        BigDecimal sourceCommission = sources.stream().map(r -> optionalMoney(r.get("amount")))
+                .filter(amount -> amount.signum() > 0).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal sourceAdjustment = sources.stream().map(r -> optionalMoney(r.get("amount")))
+                .filter(amount -> amount.signum() < 0).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal adjustment = manualAdjustment.add(sourceAdjustment);
+        BigDecimal commissionDelta = commission.subtract(sourceCommission);
+        var next = new LinkedHashMap<String, Object>(row);
+        next.put("bonus", bonus);
+        next.put("commission", commission);
+        next.put("adjustment", adjustment);
+        next.put("deduction", deduction);
+        next.put("tax", tax);
+        next.put("contribution", contribution);
+        totals(next);
+        if (number(next.get("netAmount"), "实发").signum() < 0
+                && ("regular".equals(batch.get("batchType")) || tax.signum() != 0))
+            throw new ApiException(400, "本期调整不能导致常规工资实发金额为负");
+        boolean taxChanged = optionalMoney(row.get("tax")).compareTo(tax) != 0;
+        d.jdbc.update("""
+                UPDATE oa_hr_payroll_item SET bonus=?,commission=?,commission_manual_delta=?,commission_manual_reason=?,
+                adjustment=?,deduction=?,tax=?,tax_entered=?,tax_reason=?,tax_operator_id=?,tax_update_time=?,
+                contribution=?,gross_amount=?,net_amount=?,reason=?,verified=0 WHERE id=?
+                """, bonus, commission, commissionDelta, commissionDelta.signum() == 0 ? null : reason,
+                adjustment, deduction, tax, taxChanged ? 1 : row.get("taxEntered"),
+                taxChanged ? reason : row.get("taxReason"), taxChanged ? AuthContext.userId() : row.get("taxOperatorId"),
+                taxChanged ? java.time.LocalDateTime.now() : row.get("taxUpdateTime"), contribution,
+                next.get("grossAmount"), next.get("netAmount"), reason, item);
+        d.jdbc.update("UPDATE oa_hr_payroll SET revision=revision+1 WHERE id=?", payroll);
+        var before = new LinkedHashMap<String, Object>();
+        for (String key : List.of("bonus", "commission", "adjustment", "deduction", "tax", "contribution", "grossAmount", "netAmount")) before.put(key, row.get(key));
+        var after = new LinkedHashMap<String, Object>();
+        for (String key : List.of("bonus", "commission", "adjustment", "deduction", "tax", "contribution", "grossAmount", "netAmount")) after.put(key, next.get(key));
+        d.history("payroll", payroll, id(row.get("userId")), "单条调整工资", Map.of("itemId", item, "before", before, "after", after, "commissionSourceAmount", sourceCommission, "commissionManualDelta", commissionDelta, "reason", reason));
+        return detail(payroll, false);
+    }
+
+    @Transactional
+    public void verify(long batch, Map<String, Object> b) {
+        if (!d.allowed(PAYROLL, "edit") && !d.allowed(PAYROLL, "submit"))
+            throw new ApiException(403, "没有工资核对或提交权限");
         var row = batch(batch, true);
         d.revision(row, b);
         d.expect(row, "draft", "rejected");
@@ -641,6 +877,33 @@ public class HrPayrollService {
         d.jdbc.update("UPDATE oa_hr_payroll_item SET verified=1 WHERE payroll_id=?", batch);
         d.jdbc.update("UPDATE oa_hr_payroll SET revision=revision+1 WHERE id=?", batch);
         d.history("payroll", batch, null, "完成逐项核对", Map.of("reason", reason));
+    }
+
+    @Transactional
+    public Map<String, Object> verifyItems(long payroll, Map<String, Object> body) {
+        if (!d.allowed(PAYROLL, "edit") && !d.allowed(PAYROLL, "submit"))
+            throw new ApiException(403, "没有工资核对或提交权限");
+        var batch = batch(payroll, true);
+        d.revision(batch, body);
+        d.expect(batch, "draft", "rejected");
+        access(payroll);
+        if (!(body.get("itemIds") instanceof Collection<?> requested) || requested.isEmpty())
+            throw new ApiException(400, "请选择待核对员工");
+        var ids = new LinkedHashSet<Long>();
+        for (Object value : requested) {
+            long item = id(value);
+            if (!ids.add(item)) throw new ApiException(400, "核对员工不能重复");
+            var row = d.one("SELECT verified FROM oa_hr_payroll_item WHERE payroll_id=? AND id=? FOR UPDATE", payroll, item);
+            if (optionalId(row.get("verified")) != 0) throw new ApiException(409, "所选员工中包含已核对记录，请刷新后重试");
+        }
+        String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
+        var args = new ArrayList<Object>();
+        args.add(payroll);
+        args.addAll(ids);
+        d.jdbc.update("UPDATE oa_hr_payroll_item SET verified=1 WHERE payroll_id=? AND id IN (" + placeholders + ")", args.toArray());
+        d.jdbc.update("UPDATE oa_hr_payroll SET revision=revision+1 WHERE id=?", payroll);
+        d.history("payroll", payroll, null, ids.size() == 1 ? "核对单条工资" : "批量核对工资", Map.of("itemIds", ids, "count", ids.size()));
+        return detail(payroll, false);
     }
 
     public void validateWorkflow(WorkflowActionContext ctx) {

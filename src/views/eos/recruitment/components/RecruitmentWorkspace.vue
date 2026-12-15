@@ -243,10 +243,10 @@
               ></a-tab-pane
             >
             <a-tab-pane v-if="kind === 'applications'" key="attachments" tab="Offer / 入职凭证"
-              ><a-upload v-if="showModuleAction('applications', 'offer') || showModuleAction('applications', 'entry')" :custom-request="uploadEvidence" :show-upload-list="false" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
+              ><a-upload v-if="showModuleAction('applications', 'offer') || showModuleAction('applications', 'entry') || showModuleAction('applications', 'guarantee') || showModuleAction('applications', 'waiver')" :custom-request="uploadEvidence" :show-upload-list="false" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
                 ><a-button icon="upload" :loading="uploading">上传凭证</a-button></a-upload
               >
-              <p class="muted">先上传文件，再在Offer或入职登记中选择对应凭证。</p>
+              <p class="muted">先上传文件，再在Offer、入职或客户提前验收申请中选择对应凭证。</p>
               <a-table :columns="attachmentColumns" :data-source="detail.attachments || []" row-key="id" :pagination="false" size="small"
                 ><span slot="files" slot-scope="_, file"
                   ><a-button v-if="previewable(file)" type="link" @click="fileAction('attachments', file, true)">预览</a-button><a-button type="link" @click="fileAction('attachments', file, false)">下载</a-button></span
@@ -254,14 +254,17 @@
               ></a-tab-pane
             >
             <a-tab-pane v-if="kind === 'applications'" key="guarantee" tab="保证期处理"
-              ><a-alert v-if="detail.replacementFor" type="info" :message="'本记录替换原招聘记录 #' + detail.replacementFor" class="tw-mb-3" /><a-table
+              ><a-alert v-if="detail.replacementFor" type="info" :message="'本记录替换原招聘记录 #' + detail.replacementFor" class="tw-mb-3" /><a-alert v-if="detail.guaranteeWaiverPending" type="info" show-icon message="客户提前验收申请正在审批；审批通过前保证期状态和交付提成保持不变。" class="tw-mb-3" /><a-table
                 :columns="guaranteeColumns"
                 :data-source="detail.guaranteeHandlings || []"
                 row-key="id"
                 :pagination="false"
                 size="small"
-                ><span slot="state" slot-scope="v">{{ label(v) }}</span></a-table
-              >
+                ><span slot="state" slot-scope="v">{{ label(v) }}</span></a-table>
+              <h4 class="tw-mt-5">客户提前验收审批记录</h4>
+              <a-table :columns="approvalColumns" :data-source="detail.guaranteeWaiverApprovals || []" row-key="id" :pagination="false" size="small">
+                <span slot="state" slot-scope="v">{{ approvalStates[v] || v }}</span>
+              </a-table>
               <h4 class="tw-mt-5">关联替换候选人</h4>
               <a-table :columns="replacementColumns" :data-source="detail.replacements || []" row-key="id" :pagination="false" size="small"
                 ><span slot="state" slot-scope="v">{{ label(v) }}</span
@@ -289,7 +292,7 @@
       </a-spin>
     </a-drawer>
     <a-drawer :visible="formVisible" :title="formTitle" :width="Math.min(680, drawerWidth)" destroy-on-close @close="formVisible = false"
-      ><recruitment-form v-if="formVisible" :key="formKey" :fields="formFields" :initial="formInitial" :saving="saving" :hint="formHint" :submit-text="formSubmitText" @submit="submitForm" @cancel="formVisible = false"
+      ><recruitment-form v-if="formVisible" :key="formKey" :fields="formFields" :initial="formInitial" :saving="saving" :hint="formHint" :submit-text="formSubmitText" @submit="submitForm" @field-action="handleFormFieldAction" @cancel="formVisible = false"
     /></a-drawer>
     <a-modal :visible="warningsVisible" title="招聘预警与待处理事项" :width="900" :footer="null" @cancel="warningsVisible = false"
       ><a-table :columns="warningColumns" :data-source="warnings" row-key="key" size="small"
@@ -875,6 +878,10 @@ export default {
         this.$message.success(r?.data?.projectLinkStatus === 'pendingApproval' ? 'JD 已创建，项目关联已提交审批，通过后生效' : r && r.data && r.data.status === 'pendingApproval' ? '已提交审批，请在我的发起跟踪' : '保存成功')
         await this.load()
         await this.loadOptions()
+        if (this.kind === 'talents' && this.$route.query.returnToPipeline === '1' && r?.data?.id) {
+          await this.openDetail(r.data.id)
+          return
+        }
         if (this.detailVisible) {
           try {
             await this.reloadDetail()
@@ -891,6 +898,7 @@ export default {
       await this.loadOptions()
       const userId = (this.options.users || []).some(user => Number(user.id) === Number(this.options.currentUserId)) ? Number(this.options.currentUserId) : undefined
       if (this.kind === 'applications') {
+        const recommendationOptions = talentRecommendationOptions(this.options.talents)
         this.form(
           '创建候选人推荐',
           [
@@ -899,7 +907,12 @@ export default {
               required: true,
               labelHint: '只允许「沟通中、可推荐」两种状态可选',
               hint: '已进入招聘流程或已入职的人才会锁定，灰色选项不可选择；淘汰、撤回或离职且无其他占用后自动释放。',
-              options: talentRecommendationOptions(this.options.talents)
+              options: recommendationOptions,
+              emptyAction: {
+                key: 'createTalent',
+                label: '去新建候选人',
+                message: '当前没有可推荐候选人。新建档案后先完成联系和求职意向维护。'
+              }
             }),
             field('consultantId', '负责顾问', 'select', { required: true, options: optionRows(this.options.users) }),
             field('recommendation', '推荐说明', 'textarea', { max: 2000 })
@@ -1109,6 +1122,12 @@ export default {
           return simple([field('exitDate', '实际离职日期', 'date', { required: true })], post('guarantee', { operation: 'exit' }), '仅释放人才在职占用，保留已完成的保证期、原职位结案和招聘成果；离职日期不能早于保证期结束。')
         case 'completeGuarantee':
           return simple([], post('guarantee', { operation: 'complete' }), '请核实保证期内履约情况，确认后办理期满结案。')
+        case 'waiver':
+          return simple(
+            [field('eventDate', '客户验收日期', 'date', { required: true }), field('attachmentId', '客户确认凭据', 'select', { required: true, options: (d.attachments || []).map(file => ({ value: file.id, label: file.originalName })) })],
+            post('waiver', {}, true),
+            '须先在“Offer / 入职凭证”上传客户确认材料。此申请需审批；通过后才会提前结案并释放交付提成，原合同保证期日期保留。'
+          )
         case 'guarantee':
           return simple(
             [
@@ -1124,6 +1143,14 @@ export default {
         default:
           return undefined
       }
+    },
+    handleFormFieldAction(action) {
+      if (action !== 'createTalent' || this.kind !== 'applications') return
+      const query = { create: '1', returnToPipeline: '1' }
+      const jobId = this.formInitial.jobId || this.$route.query.jobId
+      if (jobId) query.returnJobId = String(jobId)
+      this.formVisible = false
+      this.$router.push({ name: 'RecruitmentTalents', query })
     },
     recordStatusOptions(d) {
       if (this.kind !== 'jobs')
@@ -1253,7 +1280,7 @@ export default {
     },
     async uploadEvidence(request) {
       await this.ensureModuleContexts(['applications'])
-      if (!this.showModuleAction('applications', 'offer') && !this.showModuleAction('applications', 'entry')) return this.$message.warning('没有上传Offer或入职凭证的权限')
+      if (!this.showModuleAction('applications', 'offer') && !this.showModuleAction('applications', 'entry') && !this.showModuleAction('applications', 'guarantee') && !this.showModuleAction('applications', 'waiver')) return this.$message.warning('没有上传招聘流程凭证的权限')
       await this.uploadFile(request, null, recordPath('applications', this.detail.id) + '/attachments')
     },
     async uploadFile(request, permission, path) {
@@ -1324,7 +1351,9 @@ export default {
       if (!(await this.allowedAction('view', 'applications')) || !(await this.allowedAction('add', 'applications'))) return
       if (this.kind === 'talents' && row.canRecommend !== true) return this.$message.warning(row.recommendationBlockReason || '当前人才不可推荐，请刷新状态')
       if (this.kind === 'jobs' && (row.status !== 'recruiting' || row.demandStatus !== 'approved' || Number(row.hired || 0) >= Number(row.headcount))) return this.$message.warning('请先确认需求、启动招聘并核实剩余名额')
-      this.$router.push({ name: 'RecruitmentPipeline', query: { [this.kind === 'jobs' ? 'jobId' : 'talentId']: row.id, create: '1' } })
+      const query = { [this.kind === 'jobs' ? 'jobId' : 'talentId']: row.id, create: '1' }
+      if (this.kind === 'talents' && this.$route.query.returnJobId) query.jobId = String(this.$route.query.returnJobId)
+      this.$router.push({ name: 'RecruitmentPipeline', query })
     },
     async saveSearch() {
       this.form('保存常用检索条件', [field('name', '搜索名称', 'text', { required: true })], {}, b => api('/searches', 'post', { ...b, query: this.query }))

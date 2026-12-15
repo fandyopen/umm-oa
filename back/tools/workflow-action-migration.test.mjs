@@ -25,20 +25,23 @@ const normalizeContractId = new Function('request', read('src/api/eos/crm/contra
 
 for (const scenario of [
   { file: hrRoot + 'changes.vue', name: 'submit', row: { id: 7, revision: 3, nickName: '张三' }, action: 'submit', payload: { eventId: 7, revision: 3, title: '人事异动：张三' } },
-  { file: hrRoot + 'employees.vue', name: 'submitSalary', row: { id: 8, revision: 4 }, action: 'salary_submit', payload: { salaryId: 8, revision: 4, title: '员工定薪 / 调薪审批' } },
-  { file: hrRoot + 'PayrollWorkspace.vue', name: 'submit', action: 'submit', payload: { payrollId: 9, revision: 5, title: '2026-11工资审批' } },
+  { file: hrRoot + 'employees.vue', name: 'submitSalary', row: { id: 8, revision: 4 }, action: 'salary_submit', payload: { salaryId: 8, revision: 4, title: '员工薪资审批' } },
+  { file: hrRoot + 'PayrollWorkspace.vue', name: 'confirmSubmit', action: 'submit', payload: { payrollId: 9, revision: 6, title: '2026-11工资审批' } },
   { file: financeFile, name: 'submitWorkflow', row: { id: 10, revision: 6 }, action: 'refund_submit', payload: { recordId: 10, revision: 6 } }
 ]) {
   test(scenario.name + ' preserves business identifiers and stops refresh after permission denial', async () => {
     let refreshed = 0
-    const submit = method(scenario.file, scenario.name, { hr: async path => { assert.equal(path, '/employees/11'); return { data: { userId: 11 } } } })
+    const submit = method(scenario.file, scenario.name, { hr: async path => {
+      if (scenario.file === hrRoot + 'PayrollWorkspace.vue') { assert.equal(path, '/payroll/9/verify'); return { data: {} } }
+      assert.equal(path, '/employees/11'); return { data: { userId: 11 } }
+    } })
     for (const response of [null, { data: { status: 'pendingApproval' } }, { data: { status: 'completed' } }]) {
       const sent = [], messages = []
       const vm = {
         detail: { id: 9, revision: 5, period: '2026-11' }, employee: { userId: 11 },
         submitConfiguredAction: async (...args) => { sent.push(args); return response },
         submitAction: () => 'refund_submit', needsApproval: () => true,
-        load: () => { refreshed++ }, open: async id => assert.equal(id, 9),
+        load: () => { refreshed++ }, open: async id => { assert.equal(id, 9); if (scenario.file === hrRoot + 'PayrollWorkspace.vue') vm.detail.revision = 6 },
         setEmployee: data => { assert.equal(data.userId, 11); refreshed++ },
         changed: async () => { refreshed++ }, $message: { success: text => messages.push(text) }
       }
@@ -47,10 +50,61 @@ for (const scenario of [
       assert.equal(sent[0][0], scenario.action)
       assert.deepEqual(sent[0][1], scenario.payload)
       assert.equal(messages.length, response ? 1 : 0)
-      assert.equal(refreshed - before, response ? 1 : 0)
+      const expectedRefresh = response ? scenario.name === 'submitSalary' ? 2 : 1 : 0
+      assert.equal(refreshed - before, expectedRefresh)
     }
   })
 }
+
+test('payroll submit asks for confirmation before verifying and starting approval', async () => {
+  const submit = method(hrRoot + 'PayrollWorkspace.vue', 'submit')
+  const confirmSubmit = method(hrRoot + 'PayrollWorkspace.vue', 'confirmSubmit', { hr: async path => { calls.push(['verify', path]); return { data: {} } } })
+  const calls = []; let confirmation; let opened = 0
+  const vm = {
+    detail: { id: 9, revision: 4, period: '2026-11' }, accountChanges: [],
+    guard: async () => true,
+    open: async id => { calls.push(['open', id]); if (++opened === 2) vm.detail.revision = 5 },
+    confirmSubmit,
+    submitConfiguredAction: async (...args) => { calls.push(['submit', ...args]); return null },
+    $antdconfirm: options => { confirmation = options },
+    $message: { warning: assert.fail, success: assert.fail }
+  }
+  await submit.call(vm)
+  assert.equal(calls.some(call => call[0] === 'submit' || call[0] === 'verify'), false)
+  assert.equal(confirmation.okText, '确认并提交')
+  await confirmation.onOk()
+  assert.deepEqual(calls.map(call => call[0]), ['open', 'verify', 'open', 'submit'])
+  assert.equal(calls[1][1], '/payroll/9/verify')
+  assert.deepEqual(calls[3][2], { payrollId: 9, revision: 5, title: '2026-11工资审批' })
+})
+
+test('payroll single and batch verification use confirmation only and send selected item ids', async () => {
+  const calls = []
+  const confirmVerify = method(hrRoot + 'PayrollWorkspace.vue', 'confirmVerify')
+  const verifyItems = method(hrRoot + 'PayrollWorkspace.vue', 'verifyItems', {
+    hr: async (...args) => { calls.push(args); return { data: { rows: [], revision: 3 } } }
+  })
+  let confirmation
+  const vm = {
+    detail: { id: 19, revision: 3 }, busy: false, allowed: () => true,
+    guard: async () => true, load: async () => {},
+    $antdconfirm: options => { confirmation = options },
+    $message: { success: () => {} },
+    verifyItems,
+    confirmVerify,
+    selectedVerifyItems: [{ id: 11, employeeName: '员工甲' }, { id: 12, employeeName: '员工乙' }]
+  }
+
+  confirmVerify.call(vm, [11], '确认核对 员工甲 的工资？')
+  assert.equal(confirmation.okText, '确认核对')
+  assert.equal(confirmation.content.includes('原因'), false)
+  await confirmation.onOk()
+  assert.deepEqual(calls[0], ['/payroll/19/verify-items', 'post', { revision: 3, itemIds: [11] }])
+
+  confirmVerify.call(vm, [11, 12], '确认核对选中的 2 名员工工资？')
+  await confirmation.onOk()
+  assert.deepEqual(calls[1][2], { revision: 3, itemIds: [11, 12] })
+})
 
 test('member invite transfer and dismissal keep dialogs and selection when submission is denied', async () => {
   const calls = []

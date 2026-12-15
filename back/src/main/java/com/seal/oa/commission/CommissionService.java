@@ -433,7 +433,9 @@ public class CommissionService {
             for(var source:sources) cash=cash.add(netAllocated(source,cutoff,basis));
             if(sales)cash=contractCash(number(attribution.get("contractId")),cutoff,basis);
             BigDecimal pool=cash.multiply(decimal(rule.get("poolRate"))).divide(HUNDRED,8,RoundingMode.HALF_UP);
-            boolean complete="completed".equals(a.get("guaranteeStatus")) && a.get("guaranteeEnd")!=null && !day(a.get("guaranteeEnd")).isAfter(cutoff);
+            LocalDate waiverDate=delivery?rows("SELECT event_date FROM oa_recruit_guarantee_handling WHERE application_id=? AND operation='early_acceptance' AND event_date<=? ORDER BY event_date DESC,id DESC LIMIT 1",a.get("id"),cutoff).stream().map(r->day(r.get("eventDate"))).findFirst().orElse(null):null;
+            boolean acceptedEarly=waiverDate!=null;
+            boolean complete="completed".equals(a.get("guaranteeStatus")) && (acceptedEarly || a.get("guaranteeEnd")!=null && !day(a.get("guaranteeEnd")).isAfter(cutoff));
             boolean active="active".equals(a.get("guaranteeStatus"));
             boolean previouslyCompleted=rows("SELECT l.snapshot_json FROM oa_commission_line l JOIN oa_commission_batch b ON b.id=l.batch_id WHERE l.attribution_id=? AND b.id<>? AND b.status IN ('draft','approving','approved','linked')",id,excluded)
                     .stream().anyMatch(l->"completed".equals(object(l.get("snapshotJson")).get("guaranteeStatus")));
@@ -459,14 +461,14 @@ public class CommissionService {
                     snapshot.put("contractId",attribution.get("contractId"));snapshot.put("contractName",contract.get("name"));snapshot.put("sourceType",attribution.get("sourceType"));
                     snapshot.put("rule",rule);snapshot.put("netAllocated",money(cash));snapshot.put("totalCommission",total);snapshot.put("eligible",eligible);snapshot.put("reserved",previous);
                     snapshot.put("held",total.subtract(eligible));snapshot.put("guaranteeStatus",text(a.get("guaranteeStatus"))); snapshot.put("cutoffDate",cutoff.toString());
-                    snapshot.put("holdReason",complete?"已完成保证期":active?"保证期未确认结束，按首期比例释放":"交付异常，暂缓新增释放，实际退款仍调整");
+                    snapshot.put("holdReason",acceptedEarly?"客户提前验收审批已通过":complete?"已完成保证期":active?"保证期未确认结束，按首期比例释放":"交付异常，暂缓新增释放，实际退款仍调整");
                     if(sales)snapshot.put("holdReason",cash.signum()==0?"待实际回款":"销售回款条件已满足");
                     if(acceptance)snapshot.put("holdReason","服务已验收，按分摊净回款结算");
                     personRows.add(snapshot);
                     if(amount.signum()!=0) lines.add(Map.of("attributionId",id,"userId",user,"side",side,"amount",amount,"snapshot",snapshot));
                 }
             }
-            evidence.add(List.of(attribution,basis,text(a.get("guaranteeStatus")),text(a.get("guaranteeEnd")),personRows));
+            evidence.add(List.of(attribution,basis,text(a.get("guaranteeStatus")),text(a.get("guaranteeEnd")),waiverDate==null?"":waiverDate.toString(),personRows));
             var view=new LinkedHashMap<String,Object>();view.putAll(Map.of("id",id,"applicationId",a.get("id"),"customerName",a.get("customerName"),"jobTitle",a.get("jobTitle"),"talentName",a.get("talentName"),
                     "ruleName",rule.get("name"),"netAllocated",money(cash),"participants",personRows,"guaranteeStatus",text(a.get("guaranteeStatus"))));view.put("contractId",attribution.get("contractId"));view.put("customerId",attribution.get("customerId"));view.put("contractName",contract.get("name"));view.put("sourceType",attribution.get("sourceType"));overview.add(view);
             view.put("basisDate",attribution.get("basisDate"));
@@ -604,6 +606,11 @@ public class CommissionService {
     }
     public Map<String,Object> detail(long id) {
         require("access"); batchAccess(id); var b=batch(id);
+        long linkedPayrollId=number(b.get("payrollId"));
+        if(linkedPayrollId>0) {
+            var linked=rows("SELECT p.batch_type,p.status,p.published,(SELECT COUNT(*) FROM oa_hr_payment x JOIN oa_hr_payroll_item i ON i.id=x.item_id WHERE i.payroll_id=p.id AND x.status='paid') AS paid_count FROM oa_hr_payroll p WHERE p.id=?",linkedPayrollId);
+            if(!linked.isEmpty()) {var p=linked.get(0);boolean editable=Set.of("draft","rejected").contains(text(p.get("status")))&&number(p.get("published"))==0&&number(p.get("paidCount"))==0;b.put("needsPayrollConsolidation","commission".equals(p.get("batchType"))&&editable);b.put("canResyncPayroll","regular".equals(p.get("batchType"))&&"linked".equals(b.get("status"))&&editable);}
+        }
         var lines=rows("""
                 SELECT l.*,u.nick_name AS employee_name,p.net_amount,p.payroll_id,pb.status AS payroll_status,
                 COALESCE((SELECT SUM(x.amount) FROM oa_hr_payment x WHERE x.item_id=l.payroll_item_id AND x.status='paid'),0) AS payroll_paid
@@ -693,18 +700,40 @@ public class CommissionService {
     }
     @Transactional public Map<String,Object> toPayroll(long id,Map<String,Object>b) {
         require("payroll");mutex();batchAccess(id);var old=batch(id);
-        if(number(old.get("payrollId"))>0)return Map.of("payrollId",old.get("payrollId"));
-        version(old,b);expect(old,"approved");
-        // Approved entitlements are immutable. New refunds/releases are handled by a new delta batch.
+        long legacyPayroll=0;boolean resync=false;
+        if(number(old.get("payrollId"))>0) {
+            var linked=rows("SELECT batch_type,status,published FROM oa_hr_payroll WHERE id=?",old.get("payrollId"));
+            if(linked.isEmpty())throw new ApiException(409,"关联工资批次已不存在，请联系管理员核对");
+            long linkedId=number(old.get("payrollId"));
+            long paid=jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_payment p JOIN oa_hr_payroll_item i ON i.id=p.item_id WHERE i.payroll_id=? AND p.status='paid'",Long.class,linkedId);
+            if(!Set.of("draft","rejected").contains(text(linked.get(0).get("status")))
+                    || number(linked.get(0).get("published"))!=0 || paid>0)
+                throw new ApiException(409,"工资已提交、发布或发生付款，不能再同步提成");
+            if("regular".equals(linked.get(0).get("batchType"))) {
+                version(old,b);expect(old,"linked");resync=true;
+            } else {
+                if(!"commission".equals(linked.get(0).get("batchType")))
+                    throw new ApiException(409,"当前关联的不是常规工资，不能同步提成");
+                version(old,b);expect(old,"linked");legacyPayroll=linkedId;
+            }
+        } else {version(old,b);expect(old,"approved");}
+        // Re-merging replaces this source batch's previous contribution instead of adding it twice.
         var totals=new TreeMap<Long,BigDecimal>();
         for(var l:rows("SELECT * FROM oa_commission_line WHERE batch_id=? ORDER BY id",id))
             totals.merge(number(l.get("userId")),money(l.get("amount")),BigDecimal::add);
-        long payrollId=payroll.createCommissionPayroll(text(old.get("period")),id,totals);
+        Map<String,Object> merged=payroll.mergeCommissionBatch(text(old.get("period")),id,totals,legacyPayroll);
+        long payrollId=number(merged.get("payrollId"));
         for(var row:rows("SELECT id,user_id FROM oa_hr_payroll_item WHERE payroll_id=?",payrollId))
             jdbc.update("UPDATE oa_commission_line SET payroll_item_id=? WHERE batch_id=? AND user_id=?",row.get("id"),id,row.get("userId"));
         jdbc.update("UPDATE oa_commission_batch SET status='linked',payroll_id=?,revision=revision+1 WHERE id=?",payrollId,id);
-        history("batch",id,"纳入专属工资批次",Map.of("payrollId",payrollId));
-        return Map.of("payrollId",payrollId);
+        history("batch",id,resync?"重新覆盖同步到常规工资":legacyPayroll>0?"旧提成工资并入常规工资":"纳入常规工资",Map.of("payrollId",payrollId,"legacyPayrollId",legacyPayroll));
+        return Map.of("payrollId",payrollId,"legacyMerged",legacyPayroll>0,"resynced",resync);
+    }
+    @Transactional public Map<String,Object> consolidateLegacyPayroll(long payrollId) {
+        require("payroll");mutex();
+        var linked=rows("SELECT id,revision FROM oa_commission_batch WHERE payroll_id=? AND status='linked' ORDER BY id",payrollId);
+        if(linked.size()!=1) throw new ApiException(409,"未找到唯一关联的已批准提成核算，请打开提成批次核对关联");
+        return toPayroll(number(linked.get(0).get("id")),Map.of("revision",linked.get(0).get("revision")));
     }
     public List<Map<String,Object>> selfOverview() {
         if(!system.hasModuleAccess(actor(),341006))throw new ApiException(403,"没有本人薪资查看权限");

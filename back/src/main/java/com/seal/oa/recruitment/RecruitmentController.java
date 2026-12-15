@@ -110,9 +110,9 @@ public class RecruitmentController {
     @PutMapping("/applications/{id}/interviews/{interviewId}") @RequiresModuleAction(moduleId=341303,action="interview")
     public Map<String,Object> interview(@PathVariable long id,@PathVariable long interviewId,@RequestBody Map<String,Object>b){return ApiResult.ok(pipeline.interview(id,interviewId,b));}
     @PostMapping(value="/applications/{id}/attachments",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
-    @RequiresAnyModuleAction({@ModuleActionRequirement(moduleId=341303,action="offer"),@ModuleActionRequirement(moduleId=341303,action="entry")})
+    @RequiresAnyModuleAction({@ModuleActionRequirement(moduleId=341303,action="offer"),@ModuleActionRequirement(moduleId=341303,action="entry"),@ModuleActionRequirement(moduleId=341303,action="guarantee"),@ModuleActionRequirement(moduleId=341303,action="waiver")})
     public Map<String,Object> uploadAttachment(@PathVariable long id,@RequestParam("file")MultipartFile file){return ApiResult.ok(files.uploadAttachment(id,file));}
-    @GetMapping("/attachments/{id}/file") @RequiresModuleAction(moduleId=341303,action="access")
+    @GetMapping("/attachments/{id}/file")
     public ResponseEntity<Resource> attachment(@PathVariable long id,@RequestParam(defaultValue="false")boolean preview){return files.attachment(id,preview);}
     Map<String,Object> submit(long module,long id,String action,Map<String,Object>b){s.permission(module,action);Map<String,Object>p=new LinkedHashMap<>(b);p.put("entityId",id);p.put("title","招聘申请："+action+" #"+id);return ApiResult.ok(workflows.execute(Map.of("moduleId",module,"actionCode",action,"payload",p)));}
 }

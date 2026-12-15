@@ -20,6 +20,11 @@
         <span style="white-space: pre-wrap; overflow-wrap: anywhere">{{ formatApprovalValue(field.value) }}</span>
       </a-descriptions-item>
     </a-descriptions>
+    <a-alert v-if="row.actionCode === 'waiver'" type="info" show-icon class="tw-mb-3" message="此申请获批后才会结案保证期并释放交付提成；退回不会改变候选人状态。" />
+    <a-space v-if="row.actionCode === 'waiver' && row.attachmentId" class="tw-mb-4">
+      <a-button v-if="row.attachmentContentType === 'application/pdf' || (row.attachmentContentType || '').startsWith('image/')" icon="eye" @click="openWaiverProof">预览客户确认凭据</a-button>
+      <a-button icon="download" @click="downloadWaiverProof">下载客户确认凭据</a-button>
+    </a-space>
     <template v-if="row.commissionBatch">
       <a-alert type="info" show-icon :message="'提成核算 #' + row.batchId + ' · ' + row.period + '：以下为提交时冻结的差额，审批通过后仍需纳入工资并实际发放。'" />
       <a-table :data-source="row.lines || []" row-key="id" :pagination="false" size="small">
@@ -61,6 +66,7 @@ import { followupDisplayFields, formatApprovalValue } from '/src/utils/workflowA
 import HrApprovalDetail from '/src/components/HrApprovalDetail/index.vue'
 import ContractDetail from '/src/views/eos/crm/contract/modules/ContractDetail.vue'
 import { normalizeContractId } from '/src/api/eos/crm/contracts.js'
+import { getRecruitmentFile } from '/src/api/eos/recruitment/index.js'
 
 const labels = {
   ...Object.fromEntries(followupDisplayFields.map(field => [field.field, field.label])),
@@ -135,6 +141,21 @@ export default {
   },
   methods: {
     formatApprovalValue,
+    async openWaiverProof() {
+      const blob = await getRecruitmentFile('/attachments/' + Number(this.row.attachmentId) + '/file?preview=true')
+      const url = URL.createObjectURL(blob)
+      window.open(url, '_blank', 'noopener')
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
+    },
+    async downloadWaiverProof() {
+      const blob = await getRecruitmentFile('/attachments/' + Number(this.row.attachmentId) + '/file')
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = this.row.attachmentName || '客户确认凭据'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    },
     openContract() {
       const contractId = normalizeContractId(this.row.contractId)
       if (!contractId) return this.$message.warning('合同编号无效，请刷新待办后重试')

@@ -39,6 +39,7 @@ export const applicationActions = row => {
     ['withdrawOffer', row.offerStatus === 'draft' ? '取消Offer草稿' : '撤回Offer', 'offer'],
     ['entry', '确认实际入职', 'entry'], ['expectedEntry', '调整预计入职', 'entry'], ['entryDelay', '登记入职延期', 'exception'],
     ['guarantee', '保证期处理', 'guarantee'], ['postGuaranteeExit', '登记离职（保证期已结案）', 'guarantee'], ['correctEntry', '纠正入职登记', 'entry', true],
+    ['waiver', '申请客户提前验收', 'waiver'],
     ['replacement', '创建关联替换推荐', 'guarantee'], ['replacementManage', '查看替换进度', 'guarantee'],
     ['withdrawRecommendation', '撤回推荐', 'recommend'], ['recommend', '重新提交推荐', 'recommend'],
     ['finishRecommendation', '结束本次推荐', 'exception'],
@@ -46,7 +47,7 @@ export const applicationActions = row => {
     ['customerCancel', '客户取消招聘', 'exception', true], ['followupManage', '处理跟进事项', 'exception']
   ]
   const available = new Set(row.availableOperations || [])
-  return definitions.filter(([key]) => available.has(key)).map(([key, label, permission, detailsOnly = false]) => ({ key, label, permission, detailsOnly }))
+  return definitions.filter(([key]) => available.has(key) && (key !== 'waiver' || !row.guaranteeWaiverPending)).map(([key, label, permission, detailsOnly = false]) => ({ key, label, permission, detailsOnly }))
 }
 
 // Guidance describes the next business step; executable actions still use server operations and permissions.
@@ -98,6 +99,7 @@ export const recruitmentGuidance = (kind, row, today = new Date().toLocaleDateSt
     return step('下一步：确认实际入职', '预计入职不等于实际到岗；请备好入职凭证，实际到岗后再确认。', 'entry')
   }
   if (row.stage === 'guarantee' && row.guaranteeStatus === 'active') {
+    if (row.guaranteeWaiverPending) return step('客户提前验收审批中', '审批通过前保证期和交付提成状态不变，请在保证期处理记录中查看审批进度。')
     if (available.has('completeGuarantee')) return step('保证期已到，请办理结案', '请核实履约情况后办理期满结案。', 'completeGuarantee')
     const days = Math.max(0, Math.ceil((Date.parse(row.guaranteeEnd) - Date.parse(today)) / 86400000))
     return step('保证期跟进中', row.guaranteeEnd ? `保证期截止 ${String(row.guaranteeEnd).slice(0, 10)}，剩余 ${days} 天；离职、替换或退费可登记处理。` : '持续跟进入职情况，异常情况请及时登记。', 'guarantee')
@@ -107,7 +109,7 @@ export const recruitmentGuidance = (kind, row, today = new Date().toLocaleDateSt
   if (available.has('followupManage')) return step('还有跟进事项待处理', '本次推进已结束，请完成遗留跟进并记录结果。', 'followupManage')
   return step(row.stage === 'completed' ? '本次招聘已结案' : '本次招聘推进已结束', '可查看招聘历史及办理记录。')
 }
-export const statuses = { ...jobStates, ...talentStates, ...stages, ...approvalStates, deleted: '已删除', active: '有效', disabled: '停用', scheduled: '待面试', cancelled: '已取消', issued: '已发放', accepted: '已接受', pass: '通过', fail: '未通过', interested: '有意向', need_info: '待补充', open: '待处理', closed: '已关闭', todo: '待跟进', done: '已完成', refund: '退费', replacement: '替换', exit: '离职' }
+export const statuses = { ...jobStates, ...talentStates, ...stages, ...approvalStates, early_acceptance: '客户提前验收', waiver: '提前验收审批', deleted: '已删除', active: '有效', disabled: '停用', scheduled: '待面试', cancelled: '已取消', issued: '已发放', accepted: '已接受', pass: '通过', fail: '未通过', interested: '有意向', need_info: '待补充', open: '待处理', closed: '已关闭', todo: '待跟进', done: '已完成', refund: '退费', replacement: '替换', exit: '离职' }
 export const label = value => statuses[value] || value || '—'
 export const choices = obj => Object.entries(obj).map(([value, label]) => ({ value, label }))
 export const optionRows = rows => (rows || []).map(row => ({ value: row.id, label: row.name }))

@@ -130,11 +130,11 @@
           <a-button v-if="['draft', 'rejected'].includes(detail.status) && allowed('generate')" @click="openGenerate(detail)">重新核算</a-button>
           <a-button v-if="['draft', 'rejected'].includes(detail.status) && allowed('submit')" type="primary" :loading="busy" @click="submitBatch">提交核算</a-button>
           <a-button v-if="['draft', 'rejected'].includes(detail.status) && allowed('void')" @click="voidBatch">作废</a-button>
-          <a-button v-if="detail.status === 'approved' && allowed('payroll')" :loading="busy" @click="toPayroll">纳入工资</a-button>
-          <a-button v-if="detail.payrollId" @click="openPayroll">查看工资批次 #{{ detail.payrollId }}</a-button>
+          <a-button v-if="(detail.status === 'approved' || detail.needsPayrollConsolidation || detail.canResyncPayroll) && allowed('payroll')" :loading="busy" @click="toPayroll">{{ detail.canResyncPayroll ? '覆盖同步到工资' : detail.needsPayrollConsolidation ? '并入常规工资' : '纳入工资' }}</a-button>
+          <a-button v-if="detail.payrollId" @click="openPayroll">查看常规工资 #{{ detail.payrollId }}</a-button>
           <a-button v-if="allowed('export')" icon="download" @click="exportDetail">导出明细</a-button>
         </a-space>
-        <a-alert type="info" show-icon message="正数为本次新增提成，负数为退款、冲销或重新分摊产生的扣回。纳入工资仍须核对个税、审批及实际发放，工资未结清时不会标记提成已结清。" />
+        <a-alert type="info" show-icon message="正数为新增提成，负数为扣回。已并入的核算批次保留来源记录；工资仍是草稿时可覆盖同步，工资中的单条提成修正差额会保留，不会重复累加。" />
         <a-table :data-source="detail.lines" row-key="id" :pagination="{ pageSize: 15 }" size="small" class="tw-mt-4">
           <a-table-column title="人员" data-index="employeeName" /><a-table-column title="贡献"><template slot-scope="_, r">{{ sideName(r.side) }}</template></a-table-column>
           <a-table-column title="业务来源"><template slot-scope="_, r">{{ r.snapshot.customerName }}<small>{{ r.snapshot.jobTitle }} · {{ r.snapshot.talentName }}</small></template></a-table-column>
@@ -209,7 +209,7 @@ export default {
     kindName(v) { return v === 'first' ? '新客首单' : '老客续单' },
     sideName(v) { return v === 'development' ? '客户拓展' : '招聘交付' },
     guaranteeName(v) { return { active: '保证期中', completed: '已完成', refund: '退费事项', replacement: '替换中', exit: '已退出' }[v] || '未确认入职' },
-    statusName(v) { return { draft: '草稿', approving: '审批中', approved: '已批准待纳入工资', rejected: '已退回', linked: '已纳入工资', void: '已作废' }[v] || v },
+    statusName(v) { return { draft: '草稿', approving: '审批中', approved: '已批准待纳入工资', rejected: '已退回', linked: '已并入常规工资', void: '已作废' }[v] || v },
     matches(a) { return !this.keyword || [a.customerName, a.jobTitle, a.talentName, a.contractName].some(v => String(v || '').toLowerCase().includes(this.keyword.trim().toLowerCase())) },
     async load() {
       this.loading = true
@@ -287,7 +287,7 @@ export default {
     async toPayroll() {
       await this.run(async () => {
         const result = (await commission('/batches/' + this.detail.id + '/payroll', 'post', { revision: this.detail.revision })).data
-        this.$message.success('已生成工资批次 #' + result.payrollId + '，请继续核对个税并提交工资审批')
+        this.$message.success(result.resynced ? '已按当前提成来源覆盖同步到常规工资 #' + result.payrollId : result.legacyMerged ? '旧提成草稿已并入常规工资 #' + result.payrollId + '，请检查汇总并确认后提交工资审批' : '已并入常规工资草稿 #' + result.payrollId + '，请检查汇总并确认后提交工资审批')
         await this.openBatch(this.detail.id); await this.load()
       })
     },

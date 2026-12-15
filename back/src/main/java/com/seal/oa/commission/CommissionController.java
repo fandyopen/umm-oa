@@ -33,6 +33,7 @@ public class CommissionController {
     @PostMapping("/batches/{id}/recalculate") public Map<String,Object> regenerate(@PathVariable long id,@RequestBody Map<String,Object>b){return ApiResult.ok(service.generate(id,b));}
     @PostMapping("/batches/{id}/void") public Map<String,Object> voidBatch(@PathVariable long id,@RequestBody Map<String,Object>b){service.voidBatch(id,b);return ApiResult.ok();}
     @PostMapping("/batches/{id}/payroll") public Map<String,Object> payroll(@PathVariable long id,@RequestBody Map<String,Object>b){return ApiResult.ok(service.toPayroll(id,b));}
+    @PostMapping("/legacy-payroll/{id}/consolidate") public Map<String,Object> consolidateLegacyPayroll(@PathVariable long id){return ApiResult.ok(service.consolidateLegacyPayroll(id));}
     @GetMapping("/self") public Map<String,Object> self(){return ApiResult.ok(service.self());}
     @GetMapping("/self/overview") public Map<String,Object> selfOverview(){return ApiResult.ok(service.selfOverview());}
 }

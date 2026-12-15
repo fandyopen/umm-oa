@@ -17,18 +17,18 @@
     </div>
     <a-table :loading="loading" :data-source="batches" row-key="id" :pagination="{ pageSize: 10 }"
       ><a-table-column title="批次" data-index="id" /><a-table-column title="工资月份" data-index="period" /><a-table-column title="类型" data-index="batchType"
-        ><template slot-scope="v">{{ statusNames[v] }}</template></a-table-column
+        ><template slot-scope="v, r">{{ statusNames[v] }}{{ r.mergedIntoPayrollId ? '（并入记录）' : '' }}</template></a-table-column
       ><a-table-column title="人数" data-index="employeeCount" /><a-table-column title="应付实发" data-index="netAmount"
         ><template slot-scope="v">{{ money(v) }}</template></a-table-column
       ><a-table-column title="实际已付" data-index="paidAmount"
         ><template slot-scope="v">{{ money(v) }}</template></a-table-column
       ><a-table-column title="审批状态" data-index="status"
-        ><template slot-scope="v"
-          ><a-tag>{{ statusNames[v] }}</a-tag></template
+        ><template slot-scope="v, r"
+          ><a-tag>{{ r.mergedIntoPayrollId ? '已并入常规工资 #' + r.mergedIntoPayrollId : statusNames[v] }}</a-tag></template
         ></a-table-column
       ><a-table-column title="操作"
         ><template slot-scope="_, r"
-          ><a-button type="link" @click="open(r.id)">{{ financeMode ? '办理发放' : '查看工资表' }}</a-button></template
+          ><a-button type="link" @click="open(r.id)">{{ financeMode ? '办理发放' : r.mergedIntoPayrollId ? '查看合并前提成' : '查看工资表' }}</a-button><a-button v-if="!financeMode && r.batchType === 'commission' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && Number(r.linkedCommissionBatchCount) === 1 && showModuleAction('commission', 'payroll')" type="link" :loading="busy" @click="consolidateLegacyCommission(r)">并入常规工资</a-button><a-button v-if="!financeMode && r.batchType === 'regular' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && allowed('generate')" type="link" @click="voidPayrollDraft(r)">作废草稿</a-button></template
         ></a-table-column
       ></a-table
     >
@@ -53,6 +53,20 @@
         message="引用的薪资标准、任职资料或考勤已有更新版本。草稿需重新核算，已批准或已发工资通过更正、差额批次处理，历史金额不会自动变化。"
         class="tw-mb-4"
       />
+      <a-alert
+        v-if="!financeMode && detail.batchType === 'regular'"
+        type="info"
+        show-icon
+        class="tw-mb-4"
+        message="提成已并入本月常规工资草稿"
+      >
+        <template slot="description">
+          <div class="tw-flex tw-flex-wrap tw-items-center tw-gap-2">
+            <span>提成核算审批通过并纳入后，会逐人汇总到本工资表；检查金额、个税与个人承担项目后，提交一份最终工资审批。工资已提交或批准后不能直接改写。</span>
+            <a-button v-if="showModuleAction('commission')" size="small" @click="openCommission">去提成核算</a-button>
+          </div>
+        </template>
+      </a-alert>
       <template v-if="detail.batchType === 'regular'">
         <a-alert v-if="detail.rulesChanged" type="info" show-icon message="公司计薪规则已有新版本，本批次仍使用保存的原规则。需要更新时，请在重新核算中选择本月适用规则；已批准工资按更正或差额批次处理。" class="tw-mb-4" />
         <a-collapse class="tw-mb-4"><a-collapse-panel key="rules" :header="'本批次计薪规则：' + ruleLabel(detail.rules)">
@@ -79,14 +93,19 @@
         <span class="hr-note">先勾选员工，每人填写实际流水号；同一批次可共用付款日期和凭证。</span>
       </div>
       <div v-if="!financeMode" class="hr-toolbar">
-        <a-button v-if="editable && allowed('edit') && accountChanges.length" @click="openAccountSync">同步最新收款账户（{{ accountChanges.length }} 人）</a-button><a-button v-if="editable && allowed('edit')" :disabled="allVerified" :icon="allVerified ? 'check-circle' : undefined" @click="openReason('verify')">{{ allVerified ? '本期已核对' : '确认个税与本期项目已核对' }}</a-button
-        ><a-button v-if="editable && allowed('submit')" type="primary" @click="submit">提交工资审批</a-button><a-button v-if="detail.status === 'approved' && allowed('publish') && !detail.published" type="primary" @click="action('publish')">发布工资条</a-button><a-tag v-else-if="detail.status === 'approved' && detail.published" color="green">工资条已发布</a-tag
+        <a-button v-if="editable && allowed('edit') && accountChanges.length" @click="openAccountSync">同步最新收款账户（{{ accountChanges.length }} 人）</a-button><a-button v-if="editable && allowed('submit')" type="primary" @click="submit">提交工资审批</a-button><a-button v-if="detail.status === 'approved' && allowed('publish') && !detail.published" type="primary" @click="action('publish')">发布工资条</a-button><a-tag v-else-if="detail.status === 'approved' && detail.published" color="green">工资条已发布</a-tag
         ><a-button v-if="detail.status === 'approved' && allowed('edit')" @click="openReason('reopen')">撤销批准并更正</a-button><span class="hr-note">个税及个人承担项目不自动推算，需核对后才可提交。</span>
       </div>
-      <a-alert v-if="!financeMode && editable && accountChanges.length" type="warning" show-icon :message="'有 ' + accountChanges.length + ' 人的收款账户与员工档案不一致，请点击“同步最新收款账户”预览并确认。同步后仅变更人员需要重新核对。'" class="tw-mb-4" />
+      <div v-if="canBatchVerify" class="hr-toolbar">
+        <a-checkbox :checked="allVerifySelected" :indeterminate="someVerifySelected" :disabled="!verifiableItems.length" @change="selectAllVerify">全选待核对</a-checkbox>
+        <a-button type="primary" :disabled="!selectedVerifyItems.length" @click="confirmBatchVerify">批量核对{{ selectedVerifyItems.length ? '（' + selectedVerifyItems.length + '人）' : '' }}</a-button>
+      </div>
+      <a-alert v-if="!financeMode && editable && accountChanges.length" type="warning" show-icon :message="'有 ' + accountChanges.length + ' 人的收款账户与员工档案不一致，请点击“同步最新收款账户”预览并确认。同步后请在提交工资审批时再次核对。'" class="tw-mb-4" />
       <a-alert v-if="!financeMode && editable" :type="accountChanges.length || detail.attendanceChanged || detail.sourcesChanged ? 'warning' : allVerified ? 'success' : 'info'" show-icon :message="verificationMessage" class="tw-mb-4" />
       <a-table :data-source="items" row-key="id" :pagination="{ pageSize: 15 }" :scroll="{ x: payrollTableWidth }" size="small"
-        ><a-table-column v-if="canBatchPay" fixed="left" :width="52"
+        ><a-table-column v-if="canBatchVerify" fixed="left" :width="52"
+          ><template slot-scope="_, r"><a-checkbox :checked="selectedVerifyIds.includes(r.id)" :disabled="Number(r.verified) === 1" @change="toggleVerify(r, $event)" /></template>
+        ></a-table-column><a-table-column v-if="canBatchPay" fixed="left" :width="52"
           ><template slot-scope="_, r"><a-checkbox :checked="selectedPaymentIds.includes(r.id)" :disabled="!isPayable(r)" @change="togglePayment(r, $event)" /></template>
         ></a-table-column><a-table-column title="员工" fixed="left" :width="150"
           ><template slot-scope="_, r"
@@ -97,10 +116,10 @@
           ><template slot-scope="v, r"><template v-if="f.key === 'tax'"><a v-if="!financeMode && editable && allowed('edit')" @click="openTax(r)">{{ money(v) }}</a><span v-else>{{ money(v) }}</span></template><template v-else>{{ money(v) }}</template></template></a-table-column
         ><a-table-column title="核对" fixed="right" :width="90"
           ><template slot-scope="_, r"><a-tag :color="Number(r.verified) === 1 ? 'green' : 'orange'">{{ Number(r.verified) === 1 ? '已核对' : '待核对' }}</a-tag></template></a-table-column
-        ><a-table-column title="操作" fixed="right" :width="150"
+        ><a-table-column title="操作" fixed="right" :width="210"
           ><template slot-scope="_, r"
-            ><a-button v-if="detail.status === 'approved' && allowed('pay') && Number(r.netAmount) !== Number(r.paidAmount)" type="link" @click="openPay(r)">登记发放</a-button
-            ><a-button type="link" @click="showItem(r)">明细</a-button></template
+            ><a-button v-if="canBatchVerify && Number(r.verified) !== 1" type="link" @click="confirmItemVerify(r)">核对</a-button><a-button v-if="detail.status === 'approved' && allowed('pay') && Number(r.netAmount) !== Number(r.paidAmount)" type="link" @click="openPay(r)">登记发放</a-button
+              ><a-button v-if="!financeMode && editable && allowed('edit') && ['regular', 'supplement'].includes(detail.batchType)" type="link" @click="openItemAdjustment(r)">调整</a-button><a-button type="link" @click="showItem(r)">明细</a-button></template
           ></a-table-column
         ></a-table
       >
@@ -147,6 +166,21 @@
       <a-alert type="info" show-icon message="本期个税默认0，可按实际申报结果修改；留空按0保存。修改后请重新确认本期核对。" class="tw-mb-4" />
       <a-form-model layout="vertical"><a-form-model-item label="本期个税（元）"><a-input-number v-model="taxForm.tax" :min="0" :precision="2" class="tw-w-full" placeholder="默认0" /></a-form-model-item><a-form-model-item label="填写依据 / 修改原因（选填）"><a-textarea v-model="taxForm.reason" :rows="3" :max-length="1000" placeholder="可补充填写依据或修改原因" /></a-form-model-item></a-form-model>
     </a-modal>
+    <a-modal v-model="adjustmentVisible" title="调整员工本期工资" :confirm-loading="busy" :ok-button-props="{ props: { disabled: busy } }" width="620px" @ok="saveItemAdjustment">
+      <template v-if="adjustmentItem">
+        <p>{{ adjustmentItem.employeeName }} · {{ adjustmentItem.employeeNo }} · {{ detail.period }} 工资</p>
+        <a-alert v-if="adjustmentItem.commissionSources && adjustmentItem.commissionSources.length" type="info" show-icon :message="'提成核算来源 ' + money(adjustmentItem.commissionSources.reduce((sum, source) => sum + Number(source.amount || 0), 0)) + ' 元。此处修改只形成当前工资批次的修正差额，不改写已批准的提成核算；再次同步时会保留该差额。'" class="tw-mb-4" />
+        <a-form-model layout="vertical">
+          <a-form-model-item label="奖金（元）"><a-input-number v-model="adjustmentForm.bonus" :min="0" :precision="2" class="tw-w-full" /></a-form-model-item>
+          <a-form-model-item label="提成（元）"><a-input-number v-model="adjustmentForm.commission" :min="0" :precision="2" class="tw-w-full" /></a-form-model-item>
+          <a-form-model-item label="本期调整（元）"><a-input-number v-model="adjustmentForm.adjustment" :precision="2" class="tw-w-full" /></a-form-model-item>
+          <a-form-model-item label="其他扣款（元）"><a-input-number v-model="adjustmentForm.deduction" :min="0" :precision="2" class="tw-w-full" /></a-form-model-item>
+          <a-form-model-item label="个税（元）"><a-input-number v-model="adjustmentForm.tax" :min="0" :precision="2" class="tw-w-full" /></a-form-model-item>
+          <a-form-model-item label="个人承担（元）"><a-input-number v-model="adjustmentForm.contribution" :min="0" :precision="2" class="tw-w-full" /></a-form-model-item>
+          <a-form-model-item label="调整原因（必填）"><a-textarea v-model="adjustmentForm.reason" :rows="3" :max-length="1000" /></a-form-model-item>
+        </a-form-model>
+      </template>
+    </a-modal>
     <a-modal v-model="reasonVisible" title="核对或更正说明" :confirm-loading="busy" @ok="saveReason"><a-textarea v-model="reason" :rows="4" :max-length="1000" placeholder="请填写核对依据或更正原因" /></a-modal>
     <a-modal v-model="payVisible" title="登记实际工资付款 / 扣回" :confirm-loading="busy" @ok="savePay"
       ><a-alert type="info" show-icon message="此操作登记线下真实结果，不发起银行转账。成功需上传凭证，失败需填写原因；重试不会重复累计成功金额。" class="tw-mb-4" /><a-form-model layout="vertical"
@@ -172,12 +206,12 @@
           ><a-descriptions-item label="开户人">{{ selectedItem.accountName }}</a-descriptions-item
           ><a-descriptions-item label="银行">{{ selectedItem.bankName }}</a-descriptions-item
           ><a-descriptions-item label="银行卡号">{{ selectedItem.bankAccount }}</a-descriptions-item
-          ><a-descriptions-item label="核对说明">{{ selectedItem.reason || '—' }}</a-descriptions-item></a-descriptions
+          ><a-descriptions-item label="核对说明">{{ selectedItem.reason || '—' }}</a-descriptions-item><a-descriptions-item v-if="Number(selectedItem.commissionManualDelta) !== 0" label="提成修正差额">{{ money(selectedItem.commissionManualDelta) }} · {{ selectedItem.commissionManualReason || '—' }}</a-descriptions-item></a-descriptions
         >
         <h3 class="hr-section-title">计薪分段快照</h3>
         <template v-if="selectedItem.commissionSources && selectedItem.commissionSources.length">
           <h3>提成业务来源</h3>
-          <a-alert type="info" show-icon message="提成及扣回金额由提成核算锁定。请在本批次核对个税；后续退款等变化从提成核算生成新差额批次。" />
+          <a-alert type="info" show-icon message="下方显示已批准的提成来源。当前工资草稿可记录单独的提成修正差额；再次覆盖同步时会保留该修正，原提成核算历史不变。" />
           <a-table :data-source="selectedItem.commissionSources" row-key="id" :pagination="false" size="small">
             <a-table-column title="核算批次" data-index="batchId" /><a-table-column title="客户" data-index="customerName" /><a-table-column title="职位" data-index="jobTitle" /><a-table-column title="候选人" data-index="talentName" />
             <a-table-column title="贡献"><template slot-scope="_, r">{{ r.side === 'development' ? '客户拓展' : '招聘交付' }}</template></a-table-column>
@@ -211,6 +245,7 @@
 <script>
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { hr } from '/src/api/enterprise/hr.js'
+import { commission } from '/src/api/eos/crm/commission.js'
 import PayrollRules from './PayrollRules.vue'
 import { payrollRuleFields, payrollRuleLabel } from './payrollRules.js'
 import HrTemplateDownloads from '/src/components/HrTemplateDownloads/index.vue'
@@ -224,7 +259,7 @@ export default {
   name: 'PayrollWorkspace',
   components: { HrExcelImport, HrTemplateDownloads, PayrollRules, PayrollBatchPayment },
   props: { financeMode: Boolean },
-  mixins: [withModuleContexts({ payroll: { component: 'enterprise/hr/payroll', label: '工资管理' }, finance: { component: 'eos/crm/finance/payroll', label: '工资发放' } })],
+  mixins: [withModuleContexts({ payroll: { component: 'enterprise/hr/payroll', label: '工资管理' }, finance: { component: 'eos/crm/finance/payroll', label: '工资发放' }, commission: { component: 'eos/crm/finance/commission', label: '提成核算' } })],
   data: () => ({
     period: new Date().toLocaleDateString('sv-SE').slice(0, 7),
     batches: [],
@@ -248,6 +283,9 @@ export default {
     taxVisible: false,
     taxForm: {},
     taxItem: {},
+    adjustmentVisible: false,
+    adjustmentForm: {},
+    adjustmentItem: null,
     accountSyncVisible: false,
     accountSyncChanges: [],
     accountSyncToken: '',
@@ -256,6 +294,7 @@ export default {
     importType: '',
     importExtra: {},
     selectedPaymentIds: [],
+    selectedVerifyIds: [],
     statusNames,
     ruleFields: payrollRuleFields,
     amountFields: [
@@ -291,6 +330,22 @@ export default {
     verifiedCount() {
       return this.items.filter(r => Number(r.verified) === 1).length
     },
+    canBatchVerify() {
+      return !this.financeMode && this.editable && (this.allowed('edit') || this.allowed('submit'))
+    },
+    verifiableItems() {
+      return this.items.filter(row => Number(row.verified) !== 1)
+    },
+    selectedVerifyItems() {
+      const selected = new Set(this.selectedVerifyIds.map(String))
+      return this.verifiableItems.filter(row => selected.has(String(row.id)))
+    },
+    allVerifySelected() {
+      return this.verifiableItems.length > 0 && this.selectedVerifyItems.length === this.verifiableItems.length
+    },
+    someVerifySelected() {
+      return this.selectedVerifyItems.length > 0 && !this.allVerifySelected
+    },
     allVerified() {
       return this.items.length > 0 && this.verifiedCount === this.items.length
     },
@@ -300,8 +355,8 @@ export default {
     allPaymentSelected() { return this.payableItems.length > 0 && this.selectedPaymentIds.length === this.payableItems.length },
     somePaymentSelected() { return this.selectedPaymentIds.length > 0 && !this.allPaymentSelected },
     payrollTableWidth() {
-      const selectionWidth = this.canBatchPay ? 52 : 0
-      const columnCount = this.amountFields.length + (this.canBatchPay ? 5 : 4)
+      const selectionWidth = this.canBatchPay || this.canBatchVerify ? 52 : 0
+      const columnCount = this.amountFields.length + (this.canBatchPay || this.canBatchVerify ? 5 : 4)
       return selectionWidth + 150 + 140 + this.amountFields.length * 115 + 90 + 150 + columnCount * 32
     },
     accountChanges() {
@@ -315,9 +370,9 @@ export default {
       if (this.allVerified) {
         if (this.detail.attendanceChanged || this.detail.sourcesChanged) return '本期已完成核对，但薪资、任职资料或考勤已有变化，请先重新核算后再提交工资审批。'
         if (this.accountChanges.length) return '本期已完成核对，但收款账户已有变化，请先同步最新收款账户并重新核对变更人员。'
-        return '本期 ' + this.items.length + ' 人已全部核对，下一步请点击“提交工资审批”。修改个税或同步收款账户后，变更人员需重新核对。'
+        return '本期 ' + this.items.length + ' 人已核对；提交时仍会请你确认个税与本期项目，并记录本次确认。'
       }
-      return '个税默认0，按需修改。已核对 ' + this.verifiedCount + '/' + this.items.length + ' 人。请确认本期项目已核对，再提交工资审批。'
+      return '个税默认0，按实际申报结果修改。当前已核对 ' + this.verifiedCount + '/' + this.items.length + ' 人；点击提交后会确认你已核对个税、个人承担及本期调整项目。'
     },
     items() {
       return (this.detail?.rows || []).map(row => ({ ...row, ...row.snapshot, employeeName: row.snapshot.nickName, remainingAmount: Number(row.netAmount) - Number(row.paidAmount) }))
@@ -349,7 +404,38 @@ export default {
         this.taxVisible = false
         if (this.selectedItem?.id === this.taxItem.id) this.selectedItem = this.items.find(r => r.id === this.taxItem.id)
         await this.load()
-        this.$message.success('个税已保存，实发金额已更新，请重新确认本期核对')
+        this.$message.success('个税已保存，实发金额已更新；提交工资审批时请再次确认核对')
+      } finally {
+        this.busy = false
+      }
+    },
+    openItemAdjustment(row) {
+      this.adjustmentItem = row
+      this.adjustmentForm = {
+        bonus: Number(row.bonus || 0),
+        commission: Number(row.commission || 0),
+        adjustment: Number(row.manualAdjustment ?? row.adjustment ?? 0),
+        deduction: Number(row.deduction || 0),
+        tax: Number(row.tax || 0),
+        contribution: Number(row.contribution || 0),
+        reason: ''
+      }
+      this.adjustmentVisible = true
+    },
+    async saveItemAdjustment() {
+      if (!this.adjustmentForm.reason.trim()) return this.$message.warning('请填写本期调整原因')
+      if (!(await this.guard('edit', '调整员工本期工资'))) return
+      this.busy = true
+      try {
+        this.detail = (await hr('/payroll/' + this.detail.id + '/items/' + this.adjustmentItem.id + '/adjustment', 'put', {
+          revision: this.detail.revision,
+          ...this.adjustmentForm,
+          taxChanged: Number(this.adjustmentForm.tax) !== Number(this.adjustmentItem.tax)
+        })).data
+        this.adjustmentVisible = false
+        this.adjustmentItem = null
+        await this.load()
+        this.$message.success('本行工资已调整并重新标记为待核对')
       } finally {
         this.busy = false
       }
@@ -357,6 +443,9 @@ export default {
     ruleLabel: payrollRuleLabel,
     openRules() {
       this.$refs.payrollRules.open()
+    },
+    openCommission() {
+      this.$router.push('/finance/commission')
     },
     async rulesSaved() {
       if (this.generateVisible && this.generateMode !== 'supplement') await this.loadGenerateData()
@@ -379,6 +468,85 @@ export default {
     async open(id) {
       this.detail = (await hr((this.financeMode ? '/finance' : '') + '/payroll/' + id)).data
       this.selectedPaymentIds = []
+      this.selectedVerifyIds = []
+    },
+    toggleVerify(row, event) {
+      const selected = event.target.checked
+      this.selectedVerifyIds = selected ? [...new Set([...this.selectedVerifyIds, row.id])] : this.selectedVerifyIds.filter(id => id !== row.id)
+    },
+    selectAllVerify(event) {
+      this.selectedVerifyIds = event.target.checked ? this.verifiableItems.map(row => row.id) : []
+    },
+    confirmItemVerify(row) {
+      this.confirmVerify([row.id], `确认核对 ${row.employeeName} 的工资？`)
+    },
+    confirmBatchVerify() {
+      const rows = this.selectedVerifyItems
+      if (!rows.length) return this.$message.warning('请先选择待核对员工')
+      this.confirmVerify(rows.map(row => row.id), `确认核对选中的 ${rows.length} 名员工工资？`)
+    },
+    confirmVerify(itemIds, title) {
+      this.$antdconfirm({
+        title,
+        content: '确认后将直接标记为已核对并记录操作人及时间。',
+        okText: '确认核对',
+        cancelText: '取消',
+        onOk: () => this.verifyItems(itemIds)
+      })
+    },
+    async verifyItems(itemIds) {
+      if (this.busy) return
+      const permission = this.allowed('edit') ? 'edit' : this.allowed('submit') ? 'submit' : null
+      if (!permission || !(await this.guard(permission, '核对工资'))) return
+      this.busy = true
+      try {
+        this.detail = (await hr('/payroll/' + this.detail.id + '/verify-items', 'post', { revision: this.detail.revision, itemIds })).data
+        this.selectedVerifyIds = []
+        await this.load()
+        this.$message.success(itemIds.length === 1 ? '该员工工资已核对' : `已核对 ${itemIds.length} 名员工工资`)
+      } finally {
+        this.busy = false
+      }
+    },
+    voidPayrollDraft(row) {
+      this.$antdconfirm({
+        title: '作废这份常规工资草稿？',
+        content: `工资批次 #${row.id}（${row.period}）作废后会保留审计记录，你可重新生成；已纳入提成的草稿不能作废。`,
+        okText: '确认作废',
+        cancelText: '取消',
+        onOk: async () => {
+          if (this.busy || !(await this.guard('generate', '作废工资草稿'))) return
+          this.busy = true
+          try {
+            await hr('/payroll/' + row.id + '/void', 'post', { revision: row.revision, reason: '核对后作废草稿并重新生成' })
+            if (this.detail?.id === row.id) this.detail = null
+            await this.load()
+            this.$message.success('工资草稿已作废，可重新生成')
+          } finally {
+            this.busy = false
+          }
+        }
+      })
+    },
+    consolidateLegacyCommission(row) {
+      this.$antdconfirm({
+        title: '并入本月常规工资？',
+        content: `将把工资批次 #${row.id} 中已核算的提成合并到 ${row.period} 常规工资草稿，并保留原批次历史。`,
+        okText: '并入常规工资',
+        cancelText: '取消',
+        onOk: async () => {
+          if (this.busy) return
+          this.busy = true
+          try {
+            const result = (await commission('/legacy-payroll/' + row.id + '/consolidate', 'post', {})).data
+            await this.load()
+            await this.open(result.payrollId)
+            this.$message.success(`提成已并入常规工资草稿 #${result.payrollId}`)
+          } finally {
+            this.busy = false
+          }
+        }
+      })
     },
     isPayable(row) { return Number(row.netAmount) !== Number(row.paidAmount) },
     togglePayment(row, event) {
@@ -544,19 +712,37 @@ export default {
         if (this.selectedItem) this.selectedItem = this.items.find(row => row.id === this.selectedItem.id) || null
         await this.load()
         const count = response.data.updatedCount
-        this.$message.success(count ? '已同步 ' + count + ' 人的收款账户，请重新核对这些人员' : '收款账户已是最新，无需同步')
+        this.$message.success(count ? '已同步 ' + count + ' 人的收款账户，提交工资审批时请再次确认核对' : '收款账户已是最新，无需同步')
       } finally {
         this.busy = false
       }
     },
     async submit() {
+      if (!(await this.guard('submit', '提交工资审批'))) return
       await this.open(this.detail.id)
       if (this.accountChanges.length) return this.$message.warning('收款账户已变更，请先同步最新收款账户并重新核对')
-      const response = await this.submitConfiguredAction('submit', { payrollId: this.detail.id, revision: this.detail.revision, title: this.detail.period + '工资审批' }, '提交工资审批')
-      if (!response) return
-      this.$message.success('已按配置提交审批或批准')
-      await this.open(this.detail.id)
-      this.load()
+      this.$antdconfirm({
+        title: '确认提交工资审批？',
+        content: '请确认已核对本期个税、个人承担项目及工资调整。确认后系统会记录核对并提交当前工资版本审批。',
+        okText: '确认并提交',
+        cancelText: '返回核对',
+        onOk: () => this.confirmSubmit()
+      })
+    },
+    async confirmSubmit() {
+      if (this.busy) return
+      this.busy = true
+      try {
+        await hr('/payroll/' + this.detail.id + '/verify', 'post', { revision: this.detail.revision, reason: '提交工资审批前确认已核对个税、个人承担项目及工资调整' })
+        await this.open(this.detail.id)
+        const response = await this.submitConfiguredAction('submit', { payrollId: this.detail.id, revision: this.detail.revision, title: this.detail.period + '工资审批' }, '提交工资审批')
+        if (!response) return
+        this.$message.success('已按配置提交审批或批准')
+        await this.open(this.detail.id)
+        this.load()
+      } finally {
+        this.busy = false
+      }
     },
     showItem(row) {
       this.selectedItem = row

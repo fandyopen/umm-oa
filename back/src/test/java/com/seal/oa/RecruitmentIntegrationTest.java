@@ -414,6 +414,24 @@ class RecruitmentIntegrationTest {
         JsonNode exception=app.path("exceptions").get(0);assertEquals("open",exception.path("status").asText());app=act(app,"exception",Map.of("operation","resolve","exceptionId",exception.path("id").asLong()));assertEquals("closed",app.path("exceptions").get(0).path("status").asText());
     }
 
+    @Test void earlyCustomerAcceptanceRequiresApprovalAndOnlyPassClosesGuarantee()throws Exception{
+        JsonNode application=recommend(job(),talent("提前验收候选人","13800002941"));long id=application.path("id").asLong();
+        long attachment=uploadEvidence(id);LocalDate entry=today.minusDays(5),end=today.plusDays(25);
+        jdbc.update("UPDATE oa_recruit_application SET stage='guarantee',actual_entry_date=?,guarantee_start=?,guarantee_end=?,guarantee_status='active' WHERE id=?",entry,entry,end,id);
+        Map<String,Object>payload=Map.of("entityId",id,"revision",application.path("revision").asInt(),"eventDate",today.toString(),"attachmentId",attachment,"reason","客户确认提前验收");
+        call(admin,post("/workflow/action/execute"),Map.of("moduleId",341303,"actionCode","waiver","payload",payload),409);
+        call(admin,put("/system/module/341303/actions/waiver"),Map.of("flowDesignEnabled",true),200);publishWaiver();
+        JsonNode rejected=call(admin,post("/workflow/action/execute"),Map.of("moduleId",341303,"actionCode","waiver","payload",payload),200).path("data");
+        assertEquals("pendingApproval",rejected.path("status").asText());assertEquals("guarantee",call(admin,get(base+"/applications/"+id),null,200).path("data").path("stage").asText());
+        byte[]proof=mvc.perform(get(base+"/attachments/"+attachment+"/file?preview=true").header("Authorization",reviewer)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();assertTrue(new String(proof,StandardCharsets.US_ASCII).startsWith("%PDF-"));
+        complete(reviewer,rejected,false,200);assertEquals("guarantee",call(admin,get(base+"/applications/"+id),null,200).path("data").path("stage").asText());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_recruit_guarantee_handling WHERE application_id=? AND operation='early_acceptance'",Integer.class,id));
+        JsonNode approved=call(admin,post("/workflow/action/execute"),Map.of("moduleId",341303,"actionCode","waiver","payload",payload),200).path("data");complete(reviewer,approved,true,200);
+        JsonNode detail=call(admin,get(base+"/applications/"+id),null,200).path("data");assertEquals("completed",detail.path("stage").asText());assertEquals(end.toString(),detail.path("guaranteeEnd").asText());
+        assertEquals("early_acceptance",detail.path("guaranteeHandlings").get(0).path("operation").asText());assertEquals(today.toString(),detail.path("guaranteeHandlings").get(0).path("eventDate").asText());
+        assertEquals("approved",detail.path("guaranteeWaiverApprovals").get(0).path("status").asText());
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void onlyPublishedAndEnabledButtonFlowApprovesFrozenDemand(boolean superAdmin)throws Exception{
@@ -654,6 +672,7 @@ class RecruitmentIntegrationTest {
     JsonNode act(JsonNode a,String action,Map<String,Object>extra)throws Exception{Map<String,Object>b=new LinkedHashMap<>(extra);b.put("revision",a.path("revision").asInt());b.put("reason","业务记录");return call(admin,post(base+"/applications/"+a.path("id").asLong()+"/actions/"+action),b,200).path("data");}
     long uploadEvidence(long id)throws Exception{return call(admin,multipart(base+"/applications/"+id+"/attachments").file(new MockMultipartFile("file","入职凭证.pdf","application/pdf","%PDF-1.4\nevidence".getBytes(StandardCharsets.UTF_8))),null,200).path("data").path("id").asLong();}
     void publish(String action)throws Exception{call(admin,post("/activiti/mongo/setProcess"),Map.of("tenantAppId",1,"menuId",341301,"menuName","职位管理","actionCode",action,"approvalEnabled",true,"processData",Map.of("nodes",List.of(Map.of("id","start","type","start","name","发起"),Map.of("id","review","type","approval","name","招聘需求审批","approver","17690000901"),Map.of("id","end","type","end","name","结束")),"edges",List.of(Map.of("source","start","target","review"),Map.of("source","review","target","end")))),200);}
+    void publishWaiver()throws Exception{call(admin,post("/activiti/mongo/setProcess"),Map.of("tenantAppId",1,"menuId",341303,"menuName","招聘流程","actionCode","waiver","approvalEnabled",true,"processData",Map.of("nodes",List.of(Map.of("id","start","type","start","name","发起"),Map.of("id","review","type","approval","name","提前验收审批","approver","17690000901"),Map.of("id","end","type","end","name","结束")),"edges",List.of(Map.of("source","start","target","review"),Map.of("source","review","target","end")))),200);}
     void complete(String token,JsonNode f,boolean pass,int code)throws Exception{call(token,post("/activiti/process/complete"),Map.of("instanceId",f.path("instanceId").asText(),"taskId",f.path("taskId").asText(),"variables",Map.of("pass",pass,"comment","招聘审批意见")),code);}
     String login(String name)throws Exception{return "Bearer "+call(null,post("/login"),Map.of("username",name,"password","admin123123"),200).path("token").asText();}
     JsonNode call(String token,MockHttpServletRequestBuilder req,Object body,int code)throws Exception{if(token!=null)req.header("Authorization",token);if(body!=null)req.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(body));JsonNode r=mapper.readTree(mvc.perform(req).andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));assertEquals(code,r.path("code").asInt(),r.toString());return r;}

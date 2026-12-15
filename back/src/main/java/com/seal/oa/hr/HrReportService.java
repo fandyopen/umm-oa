@@ -46,6 +46,9 @@ public class HrReportService {
                                             "salaryHistory",
                                             "attachments",
                                             "events")) e.remove(key);
+                            e.remove("reason");
+                            e.remove("salaryStatus");
+                            e.remove("revision");
                             e.remove("salaryVisible");
                             e.put("employeeName", e.get("nickName"));
                             return (Map<String, Object>) e;
@@ -90,6 +93,8 @@ public class HrReportService {
 
     public List<Map<String, Object>> summary(Map<String, String> filters, boolean finance) {
         d.require(finance ? FINANCE : PAYROLL, "export");
-        return payroll.list(filters, finance);
+        return payroll.list(filters, finance).stream()
+                .filter(row -> optionalId(row.get("mergedIntoPayrollId")) == 0)
+                .toList();
     }
 }

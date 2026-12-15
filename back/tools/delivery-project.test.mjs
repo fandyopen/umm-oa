@@ -45,6 +45,18 @@ test('assignment requires explicit staff selection and retains input after a fai
   assert.equal(messages.at(-1).type, 'error')
   vm.$destroy()
 })
+test('project status selection is reactive when the status form opens', async () => {
+  const { vm } = component(workspace)
+  const row = { id: 8, revision: 2, status: 'active' }
+  await vm.openForm('status', row)
+  let observed
+  vm.$watch('form.status', value => { observed = value })
+  vm.form.status = 'guarantee'
+  await Vue.nextTick()
+  assert.equal(vm.form.status, 'guarantee')
+  assert.equal(observed, 'guarantee')
+  vm.$destroy()
+})
 test('published approval submission refreshes server state without claiming allocation is effective', async () => {
   const { vm, messages } = component(workspace)
   let refreshed = 0, submitted

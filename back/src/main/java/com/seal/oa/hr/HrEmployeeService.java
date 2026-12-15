@@ -18,7 +18,7 @@ import java.util.*;
 @Service
 public class HrEmployeeService {
     private static final List<String> PROFILE_SALARY_FIELDS =
-            List.of("effectiveDate", "payType", "baseAmount", "allowance", "reason");
+            List.of("effectiveDate", "payType", "baseAmount", "allowance");
     private final HrData d;
     private final CrmContractService contracts;
     private final CustomerFollowupReminderService reminders;
@@ -74,6 +74,8 @@ public class HrEmployeeService {
         limited(row.get("accountName"), 100);
         limited(row.get("bankName"), 200);
         limited(row.get("bankAccount"), 100);
+        limited(row.get("socialInsurance"), 100);
+        limited(row.get("housingFund"), 100);
     }
 
     @Transactional
@@ -88,11 +90,12 @@ public class HrEmployeeService {
         String province = text(row.get("workProvince")), city = text(row.get("workCity"));
         d.jdbc.update("UPDATE oa_hr_employee SET dingtalk_user_id=?,entry_date=?,regular_date=?,employment_type=?,"
                         + "emergency_contact=?,emergency_phone=?,contract_start=?,contract_end=?,work_province=?,work_city=?,"
-                        + "account_name=?,bank_name=?,bank_account=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE user_id=?",
+                        + "account_name=?,bank_name=?,bank_account=?,social_insurance=?,housing_fund=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE user_id=?",
                 ding.isEmpty() ? null : ding, entry, regular, employmentType,
                 limited(row.get("emergencyContact"), 100), limited(row.get("emergencyPhone"), 32), start, end,
                 province, city, limited(row.get("accountName"), 100), limited(row.get("bankName"), 200),
-                limited(row.get("bankAccount"), 100), user);
+                limited(row.get("bankAccount"), 100), limited(row.get("socialInsurance"), 100),
+                limited(row.get("housingFund"), 100), user);
         if (entry != null) d.insert("INSERT INTO oa_hr_employment_period(user_id,entry_date,exit_date) VALUES(?,?,?)",
                 user, entry, null);
         d.history("employee", user, user, "导入新成员员工档案", Map.of());
@@ -195,12 +198,23 @@ public class HrEmployeeService {
             filter += " AND u.create_time<?";
             args.add(date(q.get("endTime")).plusDays(1).atStartOfDay());
         }
+        boolean salaryStatusVisible = d.allowed(EMPLOYEES, "salary_view")
+                || d.allowed(EMPLOYEES, "salary_manage")
+                || d.allowed(EMPLOYEES, "salary_submit");
+        String salaryJoin = salaryStatusVisible
+                ? " LEFT JOIN oa_hr_salary s ON s.id=(SELECT s2.id FROM oa_hr_salary s2"
+                        + " WHERE s2.user_id=u.user_id ORDER BY s2.effective_date DESC,s2.id DESC LIMIT 1)"
+                : "";
+        String salaryColumns = salaryStatusVisible
+                ? ",s.id AS latest_salary_id,s.revision AS latest_salary_revision,s.status AS salary_status"
+                : "";
         return d
                 .rows(
                         "SELECT"
                             + " u.user_id,u.user_name,u.nick_name,u.phonenumber,u.dept_id,d.dept_name,e.employee_no,e.entry_date,e.exit_date,e.regular_date,e.employment_status,e.work_province,e.work_city,e.revision"
+                            + salaryColumns
                             + " FROM sys_user u JOIN oa_hr_employee e ON e.user_id=u.user_id LEFT"
-                            + " JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.del_flag IN"
+                            + " JOIN sys_dept d ON d.dept_id=u.dept_id" + salaryJoin + " WHERE u.del_flag IN"
                             + " ('0','2') AND " + d.memberCondition("u")
                                 + filter
                                 + " ORDER BY CASE WHEN e.entry_date IS NULL THEN 1 ELSE 0 END, e.entry_date DESC, u.user_id DESC",
@@ -351,7 +365,7 @@ public class HrEmployeeService {
         }
         d.jdbc.update(
                 "UPDATE oa_hr_employee SET"
-                    + " employee_no=?,dingtalk_user_id=?,entry_date=?,regular_date=?,employment_type=?,emergency_contact=?,emergency_phone=?,contract_start=?,contract_end=?,work_province=?,work_city=?,revision=revision+1,update_time=CURRENT_TIMESTAMP"
+                    + " employee_no=?,dingtalk_user_id=?,entry_date=?,regular_date=?,employment_type=?,emergency_contact=?,emergency_phone=?,contract_start=?,contract_end=?,work_province=?,work_city=?,social_insurance=?,housing_fund=?,revision=revision+1,update_time=CURRENT_TIMESTAMP"
                     + " WHERE user_id=?",
                 no,
                 ding.isEmpty() ? null : ding,
@@ -364,6 +378,8 @@ public class HrEmployeeService {
                 end,
                 province,
                 city,
+                limited(b.getOrDefault("socialInsurance", old.get("socialInsurance")), 100),
+                limited(b.getOrDefault("housingFund", old.get("housingFund")), 100),
                 user);
         d.jdbc.update("UPDATE sys_user SET email=?,sex=?,remark=?,update_time=CURRENT_TIMESTAMP WHERE user_id=?",
                 email, sex.isEmpty() ? "2" : sex, remark, user);
@@ -456,7 +472,7 @@ public class HrEmployeeService {
         standard.put("payType", row.get("payType"));
         standard.put("baseAmount", row.get("baseAmount"));
         standard.put("allowance", row.get("allowance"));
-        standard.put("reason", row.get("reason"));
+        standard.put("reason", text(row.get("reason")).isEmpty() ? "员工信息导入" : row.get("reason"));
         salary(user, standard);
     }
 

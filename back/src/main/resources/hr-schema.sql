@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS oa_hr_employee (
     account_name VARCHAR(100),
     bank_name VARCHAR(200),
     bank_account VARCHAR(100),
+    social_insurance VARCHAR(100),
+    housing_fund VARCHAR(100),
     revision INT NOT NULL DEFAULT 0,
     update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -59,6 +61,7 @@ CREATE TABLE IF NOT EXISTS oa_hr_salary (
     status VARCHAR(24) NOT NULL DEFAULT 'draft',
     revision INT NOT NULL DEFAULT 0,
     workflow_request_id BIGINT,
+    merged_into_payroll_id BIGINT,
     base_amount DECIMAL(18,2) NOT NULL,
     allowance DECIMAL(18,2) NOT NULL,
     reason VARCHAR(1000) NOT NULL,
@@ -140,6 +143,8 @@ CREATE TABLE IF NOT EXISTS oa_hr_payroll_item (
     overtime DECIMAL(18,2) NOT NULL DEFAULT 0,
     bonus DECIMAL(18,2) NOT NULL DEFAULT 0,
     commission DECIMAL(18,2) NOT NULL DEFAULT 0,
+    commission_manual_delta DECIMAL(18,2) NOT NULL DEFAULT 0,
+    commission_manual_reason VARCHAR(1000),
     adjustment DECIMAL(18,2) NOT NULL DEFAULT 0,
     deduction DECIMAL(18,2) NOT NULL DEFAULT 0,
     tax DECIMAL(18,2) NOT NULL DEFAULT 0,

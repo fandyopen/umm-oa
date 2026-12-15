@@ -478,6 +478,66 @@ class HrIntegrationTest {
                 Map.of("period", "2026-10", "attendanceId", confirmed(), "rules", rules()));
     }
 
+    @Test
+    void regularDraftCanBeVoidedForRegenerationAndKeepsAuditHistory() {
+        var wage = draft();
+        long batch = id(wage.get("id"));
+
+        payroll.voidDraft(batch, Map.of("revision", wage.get("revision"), "reason", "测试作废并重新生成"));
+
+        assertEquals("void", jdbc.queryForObject("SELECT status FROM oa_hr_payroll WHERE id=?", String.class, batch));
+        assertTrue(payroll.list(Map.of(), false).stream().noneMatch(row -> id(row.get("id")) == batch));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM oa_hr_history WHERE entity_type='payroll' AND entity_id=? AND action='作废工资草稿'",
+                Integer.class,
+                batch));
+        assertThrows(ApiException.class, () -> payroll.voidDraft(batch, Map.of("revision", 0, "reason", "重复作废")));
+        var regenerated = payroll.generate(Map.of("period", wage.get("period"), "attendanceId", wage.get("attendanceId"), "rules", rules()));
+        assertNotEquals(batch, id(regenerated.get("id")));
+    }
+
+    @Test
+    void singlePayrollItemAdjustmentUpdatesOnlyOneEmployeeAndRetainsAudit() {
+        var wage = draft();
+        long batch = id(wage.get("id"));
+        var original = ((List<Map<String, Object>>) wage.get("rows")).get(0);
+        long item = id(original.get("id"));
+        BigDecimal expectedNet = ((BigDecimal) original.get("netAmount"))
+                .add(new BigDecimal("100.00")).add(new BigDecimal("200.00")).add(new BigDecimal("50.00"))
+                .subtract(new BigDecimal("10.00")).subtract(new BigDecimal("20.00"))
+                .subtract(new BigDecimal("30.00"));
+
+        var saved = payroll.saveItemAdjustment(batch, item, Map.of(
+                "revision", wage.get("revision"), "bonus", 100, "commission", 200,
+                "adjustment", 50, "deduction", 10, "tax", 20, "contribution", 30,
+                "reason", "单人本期工资修正"));
+
+        var changed = ((List<Map<String, Object>>) saved.get("rows")).get(0);
+        assertEquals(new BigDecimal("200.00"), changed.get("commission"));
+        assertEquals(expectedNet, changed.get("netAmount"));
+        assertEquals(0L, id(changed.get("verified")));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM oa_hr_history WHERE entity_type='payroll' AND entity_id=? AND action='单条调整工资'",
+                Integer.class,
+                batch));
+    }
+
+    @Test
+    void selectedPayrollItemsCanBeVerifiedWithoutEnteringNotes() {
+        var wage = draft();
+        long batch = id(wage.get("id"));
+        var item = ((List<Map<String, Object>>) wage.get("rows")).get(0);
+
+        var verified = payroll.verifyItems(batch, Map.of(
+                "revision", wage.get("revision"), "itemIds", List.of(item.get("id"))));
+
+        assertEquals(1L, id(((List<Map<String, Object>>) verified.get("rows")).get(0).get("verified")));
+        assertThrows(ApiException.class, () -> payroll.verifyItems(batch, Map.of(
+                "revision", verified.get("revision"), "itemIds", List.of(item.get("id")))));
+        assertThrows(ApiException.class, () -> payroll.verifyItems(batch, Map.of(
+                "revision", verified.get("revision"), "itemIds", List.of())));
+    }
+
     Map<String, Object> enterZeroTax(Map<String, Object> b) {
         long batch = id(b.get("id"));
         for (var row : (List<Map<String, Object>>) b.get("rows"))
@@ -876,6 +936,32 @@ class HrIntegrationTest {
         assertEquals(
                 new BigDecimal("2100.00"),
                 ((List<Map<String, Object>>) b.get("rows")).get(0).get("baseAmount"));
+    }
+
+    @Test
+    void employeeListExposesLatestSalaryStatusAndRevisionToAuthorizedUsers() {
+        var draft = employees.salary(user, Map.of(
+                "effectiveDate", "2026-11-01",
+                "payType", "monthly",
+                "baseAmount", 6000,
+                "allowance", 0,
+                "reason", "批量审批列表验证"));
+
+        var row = employees.list(Map.of()).stream()
+                .filter(employee -> id(employee.get("userId")) == user)
+                .findFirst()
+                .orElseThrow();
+
+        assertEquals(draft.get("id"), row.get("latestSalaryId"));
+        assertEquals(draft.get("revision"), row.get("latestSalaryRevision"));
+        assertEquals("draft", row.get("salaryStatus"));
+
+        jdbc.update("UPDATE oa_hr_salary SET status='approving' WHERE id=?", draft.get("id"));
+        row = employees.list(Map.of()).stream()
+                .filter(employee -> id(employee.get("userId")) == user)
+                .findFirst()
+                .orElseThrow();
+        assertEquals("approving", row.get("salaryStatus"));
     }
 
     @Test
@@ -1704,6 +1790,31 @@ class HrIntegrationTest {
         direct = employees.detail(user);
         direct.put("email", "");
         assertEquals("", employees.save(user, direct).get("email"));
+    }
+
+    @Test
+    void profileImportAndExportIncludeSocialBenefitsAndOmitInternalColumns() {
+        employees.importProfiles(Map.of("rows", List.of(profileImportRow(Map.of(
+                "socialInsurance", "正常缴纳", "housingFund", "正常缴纳")))));
+
+        var profile = employees.detail(user);
+        assertEquals("正常缴纳", profile.get("socialInsurance"));
+        assertEquals("正常缴纳", profile.get("housingFund"));
+        var exported = reports.employees(Map.of()).stream()
+                .filter(row -> id(row.get("userId")) == user).findFirst().orElseThrow();
+        assertEquals("正常缴纳", exported.get("socialInsurance"));
+        assertEquals("正常缴纳", exported.get("housingFund"));
+        for (String field : List.of("reason", "salaryStatus", "revision"))
+            assertFalse(exported.containsKey(field), field);
+    }
+
+    @Test
+    void profileSalaryImportUsesSystemReasonWhenReasonColumnIsOmitted() {
+        employees.importProfiles(Map.of("rows", List.of(profileImportRow(Map.of(
+                "effectiveDate", "2026-11-01", "payType", "monthly", "baseAmount", 6000, "allowance", 0)))));
+
+        assertEquals("员工信息导入", jdbc.queryForObject(
+                "SELECT reason FROM oa_hr_salary WHERE user_id=?", String.class, user));
     }
 
     @Test

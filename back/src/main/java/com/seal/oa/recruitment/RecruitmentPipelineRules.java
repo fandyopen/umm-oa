@@ -40,6 +40,7 @@ final class RecruitmentPipelineRules {
                 if("active".equals(r.get("guaranteeStatus"))) {
                     out.add("correctEntry");out.add("guarantee");
                     out.add("guaranteeExit");out.add("guaranteeReplacement");out.add("guaranteeRefund");
+                    if(!Boolean.TRUE.equals(r.get("guaranteeWaiverPending")))out.add("waiver");
                     if(r.get("guaranteeEnd")!=null&&!today().isBefore(date(r.get("guaranteeEnd"),"保证期结束")))out.add("completeGuarantee");
                 }
             }

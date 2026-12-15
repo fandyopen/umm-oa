@@ -112,7 +112,7 @@ public class ModuleActionService {
             Map.entry(341303L, List.of(ADD, EXPORT, new ActionDefinition("recommend", "提交与撤回推荐"),
                     new ActionDefinition("feedback", "登记客户反馈"), new ActionDefinition("interview", "安排面试"),
                     new ActionDefinition("offer", "管理Offer"), new ActionDefinition("entry", "登记入职"),
-                    new ActionDefinition("guarantee", "保证期管理"), new ActionDefinition("exception", "异常处理"))),
+                    new ActionDefinition("guarantee", "保证期管理"), new ActionDefinition("waiver", "申请客户提前验收", "recruit.guarantee.waiver"), new ActionDefinition("exception", "异常处理"))),
             Map.entry(341201L, List.of(ADD, EDIT, REMOVE, new ActionDefinition("submit", "提交审批", "crm.contract.submit"), new ActionDefinition("sign", "签署生效", "crm.contract.sign"), new ActionDefinition("void","作废合同","crm.contract.void"),new ActionDefinition("terminate","终止合同","crm.contract.terminate"),new ActionDefinition("withdraw","撤回审批"))),
             Map.entry(341202L, List.of(new ActionDefinition("approve", "合同审批权限"))),
             Map.entry(341203L, List.of(new ActionDefinition("receive", "登记回款"))),

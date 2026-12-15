@@ -17,8 +17,9 @@
         ><a-button icon="reload" @click="load">刷新</a-button>
         <a-button v-if="showModuleAction('employees', 'export') && (showModuleAction('employees', 'salary_view') || showModuleAction('employees', 'salary_manage'))" icon="export" @click="exportSalaries">导出薪资标准</a-button>
         <a-button v-if="showModuleAction('employees', 'export')" icon="export" @click="exportEmployees">导出员工信息</a-button>
+        <a-button v-if="showModuleAction('employees', 'salary_submit')" icon="check-square" :disabled="!selectedRowKeys.length" :loading="batchSubmitting" @click="batchSubmitSalary">批量提交薪资审批<span v-if="selectedRowKeys.length">（{{ selectedRowKeys.length }}）</span></a-button>
       </div>
-      <a-table :loading="loading" :data-source="rows" row-key="userId" :pagination="{ pageSize: 15 }"
+      <a-table :loading="loading" :data-source="rows" row-key="userId" :pagination="{ pageSize: 15 }" :row-selection="canSubmitSalary ? rowSelection : undefined"
         ><a-table-column title="员工编号" data-index="employeeNo" /><a-table-column title="姓名" data-index="nickName" /><a-table-column title="部门" data-index="deptName" /><a-table-column
           title="手机"
           data-index="phonenumber"
@@ -28,6 +29,8 @@
           ><template slot-scope="_, row"
             ><a-tag>{{ statusNames[row.employmentStatus] }}</a-tag></template
           ></a-table-column
+        ><a-table-column v-if="canViewSalaryStatus" title="薪资状态" data-index="salaryStatus"
+          ><template slot-scope="value"><a-tag v-if="value" :color="salaryStatusColor(value)">{{ statusNames[value] || value }}</a-tag><span v-else>未设置</span></template></a-table-column
         ><a-table-column title="操作" fixed="right" :width="110"
           ><template slot-scope="_, row"><a-button type="link" @click="open(row)">查看档案</a-button></template></a-table-column
         ></a-table
@@ -168,6 +171,8 @@ export default {
     rows: [],
     query: {},
     loading: false,
+    batchSubmitting: false,
+    selectedRowKeys: [],
     saving: false,
     employee: null,
     employmentTypes: [],
@@ -198,6 +203,15 @@ export default {
     ]
   }),
   computed: {
+    canSubmitSalary() {
+      return this.canModule('employees', 'salary_submit')
+    },
+    canViewSalaryStatus() {
+      return this.canModule('employees', 'salary_view') || this.canModule('employees', 'salary_manage') || this.canSubmitSalary
+    },
+    rowSelection() {
+      return { selectedRowKeys: this.selectedRowKeys, onChange: this.onSelectChange, getCheckboxProps: () => ({ disabled: this.batchSubmitting }) }
+    },
     workCities() {
       return this.workLocations.find(p => p.name === this.employee?.workProvince)?.cities || []
     },
@@ -213,6 +227,12 @@ export default {
   },
   methods: {
     dateText,
+    onSelectChange(keys) {
+      this.selectedRowKeys = keys
+    },
+    salaryStatusColor(status) {
+      return { draft: 'default', rejected: 'red', approving: 'blue', confirmed: 'green', superseded: 'default' }[status] || 'default'
+    },
     async loadLocations() {
       this.locationsLoading = true
       this.locationsError = ''
@@ -239,6 +259,7 @@ export default {
       }
     },
     async load() {
+      this.selectedRowKeys = []
       this.loading = true
       try {
         this.rows = (await hr('/employees', 'get', this.query)).data || []
@@ -295,7 +316,77 @@ export default {
       const response = await this.submitConfiguredAction('salary_submit', { salaryId: row.id, revision: row.revision, title: '员工薪资审批' }, '提交薪资审批')
       if (!response) return
       this.setEmployee((await hr('/employees/' + this.employee.userId)).data)
+      await this.load()
       this.$message.success('已按审批配置提交或生效')
+    },
+    async batchSubmitSalary() {
+      if (!this.selectedRowKeys.length) return this.$message.warning('请先选择员工')
+      if (this.batchSubmitting) return
+      if (!(await this.checkModuleAction({ module: 'employees', action: 'salary_submit', label: '批量提交薪资审批' }))) return
+      this.batchSubmitting = true
+      const selected = new Set(this.selectedRowKeys.map(String))
+      const selectedRows = this.rows.filter(row => selected.has(String(row.userId)))
+      const targets = []
+      const failed = []
+      try {
+        for (const row of selectedRows) {
+          try {
+            const employee = (await hr('/employees/' + row.userId)).data || {}
+            const latest = (employee.salaries || []).slice().sort((a, b) =>
+              String(b.effectiveDate || '').localeCompare(String(a.effectiveDate || '')) || Number(b.id) - Number(a.id)
+            )[0]
+            if (latest && ['draft', 'rejected'].includes(latest.status)) targets.push({ ...row, salaryId: latest.id, salaryRevision: latest.revision })
+          } catch (error) {
+            failed.push({ row, reason: error.message || '读取薪资记录失败' })
+          }
+        }
+        if (!targets.length) {
+          this.batchSubmitting = false
+          if (failed.length) this.$notification.warning({
+            message: `未能读取 ${failed.length} 名员工的薪资记录`,
+            description: failed.map(({ row, reason }) => `${row.nickName}：${reason}`).join('；'),
+            duration: 0
+          })
+          else this.$message.warning('所选员工的最新薪资记录均不是草稿或已退回状态')
+          return
+        }
+      this.$antdconfirm({
+        title: '批量提交薪资审批',
+        content: `将为 ${targets.length} 名员工提交最新的草稿或已退回薪资标准；审批流程按当前配置逐条发起。`,
+        onOk: async () => {
+          const succeeded = []
+          try {
+            for (const row of targets) {
+              try {
+                const response = await this.submitConfiguredAction('salary_submit', {
+                  salaryId: row.salaryId,
+                  revision: row.salaryRevision,
+                  title: '员工薪资审批：' + row.nickName
+                }, '提交薪资审批：' + row.nickName)
+                if (response) succeeded.push(row)
+                else failed.push({ row, reason: '权限校验未通过' })
+              } catch (error) {
+                failed.push({ row, reason: error.message || '提交失败' })
+              }
+            }
+            this.selectedRowKeys = []
+            await this.load()
+            if (!failed.length) this.$message.success(`已提交 ${succeeded.length} 名员工的薪资审批`)
+            else this.$notification.warning({
+              message: `批量提交完成：成功 ${succeeded.length} 项，失败 ${failed.length} 项`,
+              description: failed.map(({ row, reason }) => `${row.nickName}：${reason}`).join('；'),
+              duration: 0
+            })
+          } finally {
+            this.batchSubmitting = false
+          }
+        },
+        onCancel: () => { this.batchSubmitting = false }
+      })
+      } catch (error) {
+        this.batchSubmitting = false
+        this.$message.error(error.message || '批量薪资审批准备失败')
+      }
     },
     async openImport(type) {
       if (!(await this.checkModuleAction({ module: 'employees', action: type === 'salary' ? 'salary_manage' : 'edit', label: type === 'salary' ? '导入薪资标准' : '导入员工信息' }))) return

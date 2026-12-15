@@ -19,6 +19,9 @@
       >
         <a-select-option v-for="option in optionsFor(item)" :key="option.value" :value="option.value" :disabled="option.disabled" :title="option.disabledReason || option.label">{{ option.label }}</a-select-option>
       </a-select>
+      <div v-if="item.emptyAction && !optionsFor(item).some(option => !option.disabled)" class="empty-action">
+        {{ item.emptyAction.message }} <a-button type="link" size="small" @click="$emit('field-action', item.emptyAction.key)">{{ item.emptyAction.label }}</a-button>
+      </div>
       <a-switch v-else-if="item.type === 'boolean'" v-model="form[item.key]" :disabled="item.disabled" checked-children="需要跟进" un-checked-children="无需跟进" />
       <a-input-number
         v-else-if="item.type === 'number'"
@@ -87,6 +90,11 @@ export default {
 }
 .field-hint {
   color: #8c8c8c;
+}
+.empty-action {
+  margin-top: 4px;
+  color: #8c8c8c;
+  font-size: 12px;
 }
 .field-label-hint {
   margin-left: 8px;

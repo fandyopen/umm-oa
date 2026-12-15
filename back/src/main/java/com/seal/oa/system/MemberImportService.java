@@ -82,12 +82,12 @@ public class MemberImportService {
                 member.put("tenantId_", account.tenantId()); member.put("sex", sex); member.put("remark", remark);
                 for (String key : List.of("dingtalkUserId", "entryDate", "regularDate", "employmentType",
                         "workProvince", "workCity", "emergencyContact", "emergencyPhone", "contractStart",
-                        "contractEnd", "accountName", "bankName", "bankAccount")) {
+                        "contractEnd", "accountName", "bankName", "bankAccount", "socialInsurance", "housingFund")) {
                     if (row.containsKey(key) && !text(row.get(key)).isEmpty()) member.put(key, row.get(key));
                 }
                 boolean hasArchiveFields = List.of("dingtalkUserId", "entryDate", "regularDate", "employmentType",
                         "workProvince", "workCity", "emergencyContact", "emergencyPhone", "contractStart",
-                        "contractEnd", "accountName", "bankName", "bankAccount").stream()
+                        "contractEnd", "accountName", "bankName", "bankAccount", "socialInsurance", "housingFund").stream()
                         .anyMatch(key -> !text(row.get(key)).isEmpty());
                 if (hasArchiveFields) {
                     if (!system.hasModuleAction(account.userId(), 341002L, "edit"))
@@ -148,7 +148,7 @@ public class MemberImportService {
             long user = members.invite(row, operator);
             if (user > 0 && List.of("dingtalkUserId", "entryDate", "regularDate", "employmentType",
                     "workProvince", "workCity", "emergencyContact", "emergencyPhone", "contractStart",
-                    "contractEnd", "accountName", "bankName", "bankAccount").stream()
+                    "contractEnd", "accountName", "bankName", "bankAccount", "socialInsurance", "housingFund").stream()
                     .anyMatch(key -> !text(row.get(key)).isEmpty()))
                 employees.getObject().applyImportedProfile(user, row);
         }

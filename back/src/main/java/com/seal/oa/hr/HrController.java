@@ -315,6 +315,13 @@ public class HrController {
         return ApiResult.ok(payroll.recalculate(id, b));
     }
 
+    @PostMapping("/payroll/{id}/void")
+    public Map<String, Object> voidPayrollDraft(
+            @PathVariable long id, @RequestBody Map<String, Object> b) {
+        payroll.voidDraft(id, b);
+        return ApiResult.ok();
+    }
+
     @PostMapping("/payroll/{id}/preview")
     public Map<String, Object> previewPayroll(
             @PathVariable long id, @RequestBody Map<String, Object> b) {
@@ -334,10 +341,21 @@ public class HrController {
         return ApiResult.ok();
     }
 
+    @PostMapping("/payroll/{id}/verify-items")
+    public Map<String, Object> verifyPayrollItems(@PathVariable long id, @RequestBody Map<String, Object> b) {
+        return ApiResult.ok(payroll.verifyItems(id, b));
+    }
+
     @PutMapping("/payroll/{id}/items/{item}/tax")
     public Map<String, Object> saveTax(@PathVariable long id, @PathVariable long item,
                                       @RequestBody Map<String, Object> b) {
         return ApiResult.ok(payroll.saveTax(id, item, b));
+    }
+
+    @PutMapping("/payroll/{id}/items/{item}/adjustment")
+    public Map<String, Object> adjustPayrollItem(@PathVariable long id, @PathVariable long item,
+                                                 @RequestBody Map<String, Object> b) {
+        return ApiResult.ok(payroll.saveItemAdjustment(id, item, b));
     }
 
     @PostMapping("/payroll/{id}/accounts")
