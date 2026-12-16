@@ -780,7 +780,10 @@ public class CrmContractService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("name", required(body.get("name"), 200, "合同名称"));
         String service = required(body.get("serviceType"), 64, "服务类型");
-        if (!Set.of("猎头招聘", "招聘流程外包", "人力外包", "灵活用工", "其他服务").contains(service)) throw new ApiException(400, "服务类型无效");
+        // New contracts use the four current service categories. Legacy values remain
+        // readable and editable so historical contracts are not invalidated by this change.
+        if (!Set.of("全风险转移外包", "半风险转移外包", "岗位外包", "招聘外包",
+                "猎头招聘", "招聘流程外包", "人力外包", "灵活用工", "其他服务").contains(service)) throw new ApiException(400, "服务类型无效");
         result.put("serviceType", service);
         BigDecimal amount = money(body.get("amount"));
         if (amount.signum() <= 0) throw new ApiException(400, "合同金额必须大于0");

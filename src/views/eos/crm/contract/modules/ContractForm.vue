@@ -104,10 +104,10 @@ export default {
       saving: false,
       customers: [],
       fileList: [],
-      services: ['猎头招聘', '招聘流程外包', '人力外包', '灵活用工', '其他服务'],
+      services: ['全风险转移外包', '半风险转移外包', '岗位外包', '招聘外包'],
       uploadUrl: `${import.meta.env.VITE_APP_BASE_API}/common/upload`,
       uploadHeaders: { Authorization: `Bearer ${storage.get(ACCESS_TOKEN)}` },
-      form: { customerId: undefined, name: '', code: '', serviceType: '猎头招聘', amount: 0, startDate: today(), endDate: '', feeTerms: [newTerm()], attachment: '', remark: '', ...this.initial },
+      form: { customerId: undefined, name: '', code: '', serviceType: '全风险转移外包', amount: 0, startDate: today(), endDate: '', feeTerms: [newTerm()], attachment: '', remark: '', ...this.initial },
       rules: Object.fromEntries(['customerId', 'name', 'serviceType', 'amount', 'startDate', 'endDate'].map(key => [key, [{ required: true, message: '请完善此项', trigger: 'change' }]]))
     }
   },
