@@ -16,4 +16,5 @@ public class CommissionWorkflowHandler implements WorkflowActionHandler {
     public void validateCompletion(WorkflowActionContext context,String instance,String task,boolean pass,String comment,Long operator){service.decision(context,pass,comment,operator);}
     public Object execute(WorkflowActionContext context){return service.approve(context);}
     public void workflowStateChanged(WorkflowActionContext context,String instance,String status,String task,String name){service.rejected(context,status);}
+    public void withdrawn(WorkflowActionContext context,String instance,String task,String reason){service.withdrawn(context,reason);}
 }

@@ -91,6 +91,7 @@ public class WorkflowActionService {
         Map<String, Object> config = object(action.get("configJson"));
         Map<String, Object> payload = object(body.get("payload"));
         payload.keySet().removeIf(key -> key.startsWith("_workflow"));
+        if (moduleId == 341802L && "service_followup".equals(actionCode)) payload.remove("handlerUserId");
         String title = title(actionName, payload);
         if (WorkflowApiRegistry.HANDLER.equals(handlerKey)) {
             payload.put("_workflowApi", true);
@@ -119,6 +120,8 @@ public class WorkflowActionService {
         boolean designEnabled = ModuleActionService.enabled(action.get("flowDesignEnabled"));
         Map<String, Object> design = flowBindingService.activeDesign(1L, moduleId, actionCode);
         boolean approvalEnabled = designEnabled && !design.isEmpty();
+        if (moduleId == 341802L && "service_followup".equals(actionCode) && !approvalEnabled)
+            throw new com.seal.oa.common.ApiException(409, "项目跟进必须通过已发布的审批流程提交");
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("moduleId", moduleId);
         result.put("actionCode", actionCode);

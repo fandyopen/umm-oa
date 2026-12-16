@@ -3,12 +3,12 @@
     <a-card :bordered="false" class="workflow-management">
       <div class="workflow-heading">
         <div>
-          <h2>{{ activeTab === 'approval' ? '审批流程' : '待办消息流程' }}</h2>
-          <p>{{ activeTab === 'approval' ? '可先新建并发布审批流程，再关联模块按钮；也可继续从模块管理按钮配置流程。' : '查看审批节点和业务事件会向成员生成的待办消息。' }}</p>
+          <h2>{{ activeTab === 'approval' ? '审批流程' : activeTab === 'todo' ? '待办消息流程' : '审批工单' }}</h2>
+          <p>{{ activeTab === 'approval' ? '可先新建并发布审批流程，再关联模块按钮；也可继续从模块管理按钮配置流程。' : activeTab === 'todo' ? '查看审批节点和业务事件会向成员生成的待办消息。' : '查看全系统当前审批工单、发起人、当前节点与实际审批人。' }}</p>
         </div>
         <a-space>
           <a-button v-if="activeTab === 'approval' && canDesign" type="primary" icon="plus" @click="openCreate">新增审批流程</a-button>
-          <a-button icon="reload" :loading="activeTab === 'approval' ? loading : todoLoading" @click="refreshCurrent">刷新</a-button>
+          <a-button icon="reload" :loading="activeTab === 'approval' ? loading : activeTab === 'todo' ? todoLoading : ordersLoading" @click="refreshCurrent">刷新</a-button>
         </a-space>
       </div>
       <a-tabs v-model="activeTab" @change="tabChanged">
@@ -82,6 +82,50 @@
             <div slot="emptyText" class="workflow-empty">暂无会生成待办消息的流程或业务事件</div>
           </a-table>
         </a-tab-pane>
+        <a-tab-pane v-if="canManageOrders" key="orders" tab="审批工单">
+          <div class="workflow-stats">
+            <span>全部 <strong>{{ orderStatistics.total || 0 }}</strong></span>
+            <span>审批中 <strong class="workflow-stats__active">{{ orderStatistics.running || 0 }}</strong></span>
+            <span>已通过 <strong>{{ orderStatistics.approved || 0 }}</strong></span>
+            <span>已驳回 <strong>{{ orderStatistics.rejected || 0 }}</strong></span>
+            <span>已撤销 <strong>{{ orderStatistics.cancelled || 0 }}</strong></span>
+          </div>
+          <div class="workflow-filters">
+            <a-input v-model="orderQuery.keyword" allow-clear placeholder="搜索标题、模块、发起人或审批人" class="workflow-search" @pressEnter="searchOrders" />
+            <a-select v-model="orderQuery.moduleId" allow-clear show-search option-filter-prop="children" placeholder="所属模块" class="workflow-module-filter" @change="searchOrders">
+              <a-select-option v-for="item in orderModules" :key="item.moduleId" :value="item.moduleId">{{ item.moduleName }}</a-select-option>
+            </a-select>
+            <a-select v-model="orderQuery.state" class="workflow-select" @change="searchOrders">
+              <a-select-option value="running">审批中</a-select-option>
+              <a-select-option value="approved">已通过</a-select-option>
+              <a-select-option value="rejected">已驳回</a-select-option>
+              <a-select-option value="cancelled">已撤销</a-select-option>
+              <a-select-option value="all">全部状态</a-select-option>
+            </a-select>
+            <a-date-picker v-model="orderQuery.startDate" value-format="YYYY-MM-DD" placeholder="发起开始日期" @change="searchOrders" />
+            <a-date-picker v-model="orderQuery.endDate" value-format="YYYY-MM-DD" placeholder="发起结束日期" @change="searchOrders" />
+            <a-button type="primary" icon="search" @click="searchOrders">查询</a-button>
+            <a-button @click="resetOrders">重置</a-button>
+          </div>
+          <a-alert v-if="ordersError" type="error" show-icon :message="ordersError" class="workflow-error" />
+          <a-table
+            row-key="instanceId" size="small" :loading="ordersLoading" :columns="orderColumns" :data-source="orderRows"
+            :scroll="{ x: 1500 }" :pagination="orderPagination" @change="ordersChanged">
+            <span slot="orderTitle" slot-scope="text, row"><a @click="viewOrder(row)">{{ text }}</a><small class="order-subline">{{ row.moduleName }}<span v-if="row.actionName"> · {{ row.actionName }}</span></small></span>
+            <span slot="starter" slot-scope="_, row">{{ row.starterName || '—' }}<small class="order-subline">{{ row.starterAccount }}<span v-if="row.starterDeptName"> · {{ row.starterDeptName }}</span></small></span>
+            <span slot="assignee" slot-scope="_, row">{{ row.assigneeName || '—' }}<small class="order-subline">{{ row.approverAccount }}<span v-if="row.approverDeptName"> · {{ row.approverDeptName }}</span></small></span>
+            <span slot="state" slot-scope="_, row"><a-tag :color="{ running: 'blue', approved: 'green', rejected: 'red', cancelled: undefined }[row.instanceStatus]">{{ row.stateLabel }}</a-tag></span>
+            <span slot="time" slot-scope="text">{{ dateTime(text) }}</span>
+            <span slot="orderOperation" slot-scope="_, row">
+              <a @click="viewOrder(row)">详情</a>
+              <a-divider v-if="row.canCancel" type="vertical" />
+              <a-popconfirm v-if="row.canCancel" title="撤销此审批工单？撤销后待办会关闭，申请人可修正后重新提交。" ok-text="撤销" cancel-text="取消" @confirm="cancelOrder(row)">
+                <a class="order-cancel">撤销</a>
+              </a-popconfirm>
+            </span>
+            <div slot="emptyText" class="workflow-empty">暂无审批工单</div>
+          </a-table>
+        </a-tab-pane>
       </a-tabs>
     </a-card>
     <a-modal title="新增审批流程" :visible="createVisible" :confirm-loading="saving" @ok="create" @cancel="createVisible = false">
@@ -135,12 +179,42 @@
         </template>
       </a-spin>
     </a-drawer>
+    <a-drawer title="审批工单详情" width="min(820px, 100vw)" :visible="orderDetailVisible" :destroy-on-close="true" @close="closeOrderDetail">
+      <a-spin :spinning="orderDetailLoading">
+        <a-alert v-if="orderDetailError" type="error" show-icon :message="orderDetailError" />
+        <template v-if="orderDetail">
+          <a-descriptions bordered size="small" :column="2" class="workflow-detail-info">
+            <a-descriptions-item label="标题" :span="2">{{ orderDetail.title }}</a-descriptions-item>
+            <a-descriptions-item label="所属模块">{{ orderDetail.moduleName }}</a-descriptions-item>
+            <a-descriptions-item label="业务动作">{{ orderDetail.actionName || orderDetail.actionCode || '—' }}</a-descriptions-item>
+            <a-descriptions-item label="发起人">{{ orderDetail.starterName }}（{{ orderDetail.starterAccount || '—' }}）</a-descriptions-item>
+            <a-descriptions-item label="发起时间">{{ dateTime(orderDetail.startTime) }}</a-descriptions-item>
+            <a-descriptions-item label="当前节点">{{ orderDetail.currentNode || '流程已结束' }}</a-descriptions-item>
+            <a-descriptions-item label="当前审批人">{{ orderDetail.assigneeName || '—' }}（{{ orderDetail.approverAccount || '—' }}）</a-descriptions-item>
+            <a-descriptions-item label="节点到达时间">{{ dateTime(orderDetail.nodeReceivedAt) }}</a-descriptions-item>
+            <a-descriptions-item label="流程状态">{{ orderDetail.stateLabel }}</a-descriptions-item>
+            <a-descriptions-item v-if="orderDetail.cancellationOperatorName" label="撤销人">{{ orderDetail.cancellationOperatorName }} · {{ orderDetail.cancellationOperatorType === 'admin' ? '超级管理员' : '提交人' }}</a-descriptions-item>
+            <a-descriptions-item v-if="orderDetail.cancelledAt" label="撤销时间">{{ dateTime(orderDetail.cancelledAt) }}</a-descriptions-item>
+            <a-descriptions-item v-if="orderDetail.cancellationReason" label="撤销原因" :span="2">{{ orderDetail.cancellationReason }}</a-descriptions-item>
+          </a-descriptions>
+          <h3 class="order-history-title">审批节点记录</h3>
+          <a-timeline>
+            <a-timeline-item v-for="item in orderDetail.approvalHistory || []" :key="item.taskId" :color="item.taskStatus === 'done' ? 'green' : item.taskStatus === 'todo' ? 'blue' : 'gray'">
+              <strong>{{ item.taskName || '审批节点' }}</strong> · {{ item.assigneeName || '未分配审批人' }} · {{ item.taskStatus === 'done' ? '已处理' : item.taskStatus === 'todo' ? '待处理' : '已取消' }}
+              <div class="order-subline">到达 {{ dateTime(item.createTime) }}<span v-if="item.decisionTime"> · 处理 {{ dateTime(item.decisionTime) }}</span></div>
+              <div v-if="item.operatorName">处理人：{{ item.operatorName }} · {{ item.decision === 'approved' ? '同意' : '驳回' }}</div>
+              <div v-if="item.comment">意见：{{ item.comment }}</div>
+            </a-timeline-item>
+          </a-timeline>
+        </template>
+      </a-spin>
+    </a-drawer>
   </page-header-wrapper>
 </template>
 
 <script>
 import moment from 'moment'
-import { listWorkflowConfigurations, listTodoMessageFlows, getWorkflowConfiguration, getWorkflowCatalogOptions, createWorkflowCatalog, associateWorkflowCatalog } from '/src/api/system/workflow.js'
+import { listWorkflowConfigurations, listTodoMessageFlows, getWorkflowConfiguration, getWorkflowCatalogOptions, createWorkflowCatalog, associateWorkflowCatalog, listWorkflowOrders, getWorkflowOrder, cancelWorkflowOrder } from '/src/api/system/workflow.js'
 import WorkflowPreview from './WorkflowPreview.vue'
 
 export default {
@@ -148,6 +222,9 @@ export default {
   components: { WorkflowPreview },
   data: () => ({
     activeTab: 'approval', todoRows: [], todoLoading: false, todoLoaded: false,
+    canManageOrders: false, ordersLoading: false, ordersError: '', orderRows: [], orderModules: [], orderStatistics: {},
+    orderPage: 1, orderTotal: 0, orderSequence: 0, orderQuery: { keyword: '', state: 'running', moduleId: undefined, startDate: undefined, endDate: undefined },
+    orderDetail: null, orderDetailVisible: false, orderDetailLoading: false, orderDetailError: '', orderDetailSequence: 0,
     query: { keyword: '', module: undefined, source: undefined, state: undefined },
     rows: [], modules: [], statistics: { total: 0, active: 0, draft: 0, closed: 0 },
     createVisible: false, associateVisible: false, saving: false, optionsLoading: false, optionSequence: 0,
@@ -177,18 +254,34 @@ export default {
       { title: '消息类型', dataIndex: 'messageType', width: 110, scopedSlots: { customRender: 'type' } },
       { title: '待办接收人', dataIndex: 'recipient', width: 150, ellipsis: true },
       { title: '触发条件与处理', dataIndex: 'trigger', scopedSlots: { customRender: 'trigger' } }
+    ],
+    orderColumns: [
+      { title: '工单标题 / 模块', dataIndex: 'title', width: 250, ellipsis: true, scopedSlots: { customRender: 'orderTitle' } },
+      { title: '发起人', dataIndex: 'starterName', width: 175, scopedSlots: { customRender: 'starter' } },
+      { title: '当前节点', dataIndex: 'currentNode', width: 145, ellipsis: true },
+      { title: '实际审批人', dataIndex: 'assigneeName', width: 175, scopedSlots: { customRender: 'assignee' } },
+      { title: '状态', dataIndex: 'instanceStatus', width: 105, scopedSlots: { customRender: 'state' } },
+      { title: '发起时间', dataIndex: 'startTime', width: 165, scopedSlots: { customRender: 'time' } },
+      { title: '节点到达', dataIndex: 'nodeReceivedAt', width: 165, scopedSlots: { customRender: 'time' } },
+      { title: '操作', key: 'orderOperation', fixed: 'right', width: 120, align: 'center', scopedSlots: { customRender: 'orderOperation' } }
     ]
   }),
   computed: {
-    replacement() { return !!this.buttons.find(item => item.actionCode === this.selectedButton)?.currentProcessId }
+    replacement() { return !!this.buttons.find(item => item.actionCode === this.selectedButton)?.currentProcessId },
+    orderPagination() {
+      return { current: this.orderPage, pageSize: 15, total: this.orderTotal, showSizeChanger: false, showTotal: total => '共 ' + total + ' 条', onChange: page => { this.orderPage = page; this.loadOrders() } }
+    }
   },
   created() { this.load() },
   activated() { if (this.rows.length) this.load() },
   beforeDestroy() { this.sequence++; this.detailSequence++; this.optionSequence++ },
   methods: {
     sourceLabel(source) { return { catalog: '独立配置流程', form: '低代码表单流程', button: '模块按钮流程' }[source] || source },
-    tabChanged(key) { if (key === 'todo' && !this.todoLoaded) this.loadTodoMessages() },
-    refreshCurrent() { return this.activeTab === 'approval' ? this.load() : this.loadTodoMessages() },
+    tabChanged(key) {
+      if (key === 'todo' && !this.todoLoaded) this.loadTodoMessages()
+      if (key === 'orders' && this.canManageOrders && !this.orderRows.length) this.loadOrders()
+    },
+    refreshCurrent() { return this.activeTab === 'approval' ? this.load() : this.activeTab === 'todo' ? this.loadTodoMessages() : this.loadOrders() },
     async loadTodoMessages() {
       this.todoLoading = true
       try {
@@ -264,6 +357,8 @@ export default {
         this.modules = response.data.modules
         this.statistics = response.data.statistics
         this.canDesign = response.data.canDesign === true
+        this.canManageOrders = response.data.canManageOrders === true
+        if (!this.canManageOrders && this.activeTab === 'orders') this.activeTab = 'approval'
       } catch (error) {
         if (sequence !== this.sequence) return
         this.rows = []
@@ -271,6 +366,61 @@ export default {
       } finally {
         if (sequence === this.sequence) this.loading = false
       }
+    },
+    async loadOrders() {
+      if (!this.canManageOrders) return
+      const sequence = ++this.orderSequence
+      this.ordersLoading = true
+      this.ordersError = ''
+      try {
+        const response = await listWorkflowOrders({ ...this.orderQuery, pageNum: this.orderPage, pageSize: 15 })
+        if (sequence !== this.orderSequence) return
+        this.orderRows = response.data.rows || []
+        this.orderTotal = Number(response.data.total || 0)
+        this.orderModules = response.data.modules || []
+        this.orderStatistics = response.data.statistics || {}
+      } catch (error) {
+        if (sequence !== this.orderSequence) return
+        this.orderRows = []
+        this.orderTotal = 0
+        this.ordersError = error.message || '审批工单加载失败，请刷新重试'
+      } finally {
+        if (sequence === this.orderSequence) this.ordersLoading = false
+      }
+    },
+    searchOrders() { this.orderPage = 1; return this.loadOrders() },
+    resetOrders() {
+      this.orderQuery = { keyword: '', state: 'running', moduleId: undefined, startDate: undefined, endDate: undefined }
+      return this.searchOrders()
+    },
+    ordersChanged(pagination) {
+      if (pagination.current !== this.orderPage) { this.orderPage = pagination.current; this.loadOrders() }
+    },
+    async viewOrder(row) {
+      const sequence = ++this.orderDetailSequence
+      this.orderDetail = null
+      this.orderDetailVisible = true
+      this.orderDetailLoading = true
+      this.orderDetailError = ''
+      try {
+        const response = await getWorkflowOrder({ instanceId: row.instanceId })
+        if (sequence === this.orderDetailSequence) this.orderDetail = response.data
+      } catch (error) {
+        if (sequence === this.orderDetailSequence) this.orderDetailError = error.message || '审批详情加载失败'
+      } finally {
+        if (sequence === this.orderDetailSequence) this.orderDetailLoading = false
+      }
+    },
+    closeOrderDetail() { this.orderDetailVisible = false; this.orderDetailSequence++ },
+    async cancelOrder(row) {
+      if (this.saving || !row.canCancel) return
+      this.saving = true
+      try {
+        await cancelWorkflowOrder(row.instanceId, { reason: '' })
+        this.$message.success('审批工单已撤销，待办已关闭')
+        await this.loadOrders()
+      } catch (error) { this.$message.error(error.message || '撤销失败，请刷新后重试') }
+      finally { this.saving = false }
     },
     search() { this.page = 1; return this.load() },
     reset() {
@@ -298,7 +448,7 @@ export default {
     closeDetail() { this.detailVisible = false; this.detailSequence++ },
     design(row) {
       if (!this.canDesign || !row.moduleEnabled) return
-      if (row.workflowId) return this.$router.push({ path: '/processDesign', query: { workflowId: row.workflowId, menuId: row.moduleId } })
+      if (row.workflowId) return this.$router.push({ path: '/processDesign', query: { workflowId: row.workflowId, menuId: row.moduleId, actionCode: row.actionCode } })
       if (!row.flowDesignEnabled || row.actionStatus !== '0') return
       if (row.source === 'form') {
         return this.$router.push({ name: 'processFormDesign', params: { id: row.tenantAppId || 1, formid: row.formId } })
@@ -326,6 +476,9 @@ export default {
 .todo-trigger { white-space: normal; line-height: 1.6; color: #667085; }
 .workflow-detail-info { margin-bottom: 20px; }
 .workflow-draft-setting { color: #758195; font-size: 13px; }
+.order-subline { display: block; color: #8994a3; font-size: 12px; line-height: 1.5; }
+.order-cancel { color: #d4380d; }
+.order-history-title { margin: 22px 0 16px; font-size: 15px; color: #263445; }
 @media (max-width: 768px) {
   .workflow-search, .workflow-module-filter { width: 100%; }
   .workflow-select { flex: 1; min-width: 130px; }

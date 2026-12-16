@@ -808,14 +808,16 @@ public class DataTableService {
         }
         Map<String,Object> input = object(body,"values"), values = new LinkedHashMap<>();
         if (input.isEmpty()) throw new ApiException(400,"没有提交修改内容");
+        if (t.name.equals("sys_dict_type") && !create && BusinessDictionary.managed(Objects.toString(before.get("dict_type"),""))
+                && input.containsKey("dict_type") && !Objects.equals(scalar(before.get("dict_type")),scalar(input.get("dict_type"))))
+            throw new ApiException(400,"业务字典编码固定，只能修改字典名称或备注");
         if (t.name.equals("sys_dict_data")) {
-            if (create && ContractServiceType.DICT_TYPE.equals(input.get("dict_type"))
-                    && !ContractServiceType.CODES.contains(Objects.toString(input.get("dict_value"),"")))
-                throw new ApiException(400,"合同服务类型只能使用系统固定编码");
-            if (!create && stableContractServiceType(before)
-                    && (input.containsKey("dict_type") && !ContractServiceType.DICT_TYPE.equals(input.get("dict_type"))
+            String type = Objects.toString(create ? input.get("dict_type") : before.get("dict_type"), "");
+            if (create && BusinessDictionary.fixedOptions(type)) throw new ApiException(409,"合同服务类型为固定选项，不能新增");
+            if (!create && BusinessDictionary.managed(type)
+                    && (input.containsKey("dict_type") && !Objects.equals(scalar(before.get("dict_type")),scalar(input.get("dict_type")))
                     || input.containsKey("dict_value") && !Objects.equals(scalar(before.get("dict_value")),scalar(input.get("dict_value")))))
-                throw new ApiException(400,"合同服务类型编码固定，只能修改显示名称");
+                throw new ApiException(400,"业务字典编码固定，只能修改显示名称、顺序或启停状态");
         }
         for (var e : input.entrySet()) {
             if (!allowed.contains(e.getKey())) throw new ApiException(403,"字段不允许维护：" + e.getKey());
@@ -909,6 +911,10 @@ public class DataTableService {
         if (!canDelete(t,fullMaintenance())) throw new ApiException(403,"此表不支持当前删除操作");
         var before = current(t,body,true);
         assertContext(t,before,body);
+        if ("sys_dict_type".equals(name) && BusinessDictionary.managed(Objects.toString(before.get("dict_type"),"")))
+            throw new ApiException(409,"业务字典为系统维护类型，不能删除");
+        if ("sys_dict_data".equals(name) && BusinessDictionary.managed(Objects.toString(before.get("dict_type"),"")))
+            BusinessDictionary.requireDeletable(jdbc,Objects.toString(before.get("dict_type"),""),before.get("dict_value"));
         if (stableContractServiceType(before)) throw new ApiException(409,"合同服务类型编码为系统固定数据，不能删除");
         String block = maintenanceBlock(t,before); if (!block.isEmpty()) throw new ApiException(409,block);
         if (!references(t,before).isEmpty()) throw new ApiException(409,"存在关联数据，不能直接删除，请先在业务页面处理关联");

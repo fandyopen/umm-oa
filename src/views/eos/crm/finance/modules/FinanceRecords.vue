@@ -353,7 +353,11 @@ export default {
       return s.receivableId ? 'manual:' + s.receivableId : 'contract:' + s.contractId + ':' + s.termKey
     },
     sourceLabel(s) {
-      return s.customerName + ' · ' + (s.contractCode || s.title) + ' · ' + (s.title || s.termTitle) + ' · 待收 ' + this.money(s.outstandingAmount)
+      const contract = s.contractCode || s.title
+      const service = s.serviceTypeLabel ? ' · ' + s.serviceTypeLabel : ''
+      const billing = s.billingModeLabel ? ' · ' + s.billingModeLabel : ''
+      const term = s.monthlySettlement && s.serviceMonth ? '月度服务费（' + s.serviceMonth + '）' : (s.title || s.termTitle)
+      return s.customerName + ' · ' + contract + service + billing + ' · ' + term + ' · 待收 ' + this.money(s.outstandingAmount)
     },
     originalKey(r) {
       return r.originalReceiptId ? 'receipt:' + r.originalReceiptId : 'record:' + r.originalRecordId

@@ -15,6 +15,7 @@ public class RecruitmentActionHandler implements WorkflowActionHandler {
     @Override public void validate(WorkflowActionContext c){if(!supportsAction(c.moduleId(),c.actionCode())||!c.handlerKey().equals("recruit."+(c.moduleId()==RecruitmentService.JOB?"job.":"talent.")+c.actionCode()))throw new ApiException(400,"招聘执行器与按钮不匹配");service.validate(c);}
     @Override public void submitted(WorkflowActionContext c){service.submitted(c);}
     @Override public void workflowStateChanged(WorkflowActionContext c,String instance,String status,String taskId,String taskName){service.state(c,instance,status);}
+    @Override public void withdrawn(WorkflowActionContext c,String instance,String task,String reason){service.withdrawWorkflow(c,reason);}
     @Override public void validateCompletion(WorkflowActionContext c,String instance,String taskId,boolean pass,String comment,Long operator){service.decision(c,pass,comment,operator);}
     @Override public Object execute(WorkflowActionContext c){return service.execute(c);}
 }

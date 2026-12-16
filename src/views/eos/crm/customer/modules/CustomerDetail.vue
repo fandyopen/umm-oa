@@ -4,9 +4,9 @@
       <div>
         <div class="customer-name">{{ customer.name || '-' }}</div>
         <div class="customer-meta">
-          <a-tag color="blue">{{ customer.industry || '未设置行业' }}</a-tag>
+          <a-tag color="blue">{{ customer.industryLabel || customer.industry || '未设置行业' }}</a-tag>
           <a-tag :color="statusColor">{{ customer.cooperationStatus || '未设置状态' }}</a-tag>
-          <span>{{ customer.companyScale || '规模未设置' }}</span>
+          <span>{{ customer.companyScaleLabel || customer.companyScale || '规模未设置' }}</span>
           <span>{{ customer.region || '地区未设置' }}</span>
         </div>
       </div>
@@ -90,10 +90,10 @@
       <a-tab-pane key="overview" tab="客户档案">
         <a-descriptions bordered :column="2" size="small">
           <a-descriptions-item label="客户编号">{{ customer.serial || '-' }}</a-descriptions-item>
-          <a-descriptions-item label="客户来源">{{ customer.customerSource || '-' }}</a-descriptions-item>
-          <a-descriptions-item label="企业性质">{{ customer.enterpriseNature || '-' }}</a-descriptions-item>
+          <a-descriptions-item label="客户来源">{{ customer.customerSourceLabel || customer.customerSource || '-' }}</a-descriptions-item>
+          <a-descriptions-item label="企业性质">{{ customer.enterpriseNatureLabel || customer.enterpriseNature || '-' }}</a-descriptions-item>
           <a-descriptions-item label="税号">{{ customer.taxNumber || '-' }}</a-descriptions-item>
-          <a-descriptions-item label="纳税人类型">{{ customer.taxpayerType || '-' }}</a-descriptions-item>
+          <a-descriptions-item label="纳税人类型">{{ customer.taxpayerTypeLabel || customer.taxpayerType || '-' }}</a-descriptions-item>
           <a-descriptions-item label="创建日期">{{ customer.createTime || '-' }}</a-descriptions-item>
           <a-descriptions-item label="合同到期">{{ customer.contractExpireDate || '-' }}</a-descriptions-item>
           <a-descriptions-item label="最近回款">{{ customer.lastPaymentDate || '-' }}</a-descriptions-item>

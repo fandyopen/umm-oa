@@ -45,6 +45,7 @@ public class LocalDatabaseBootstrap implements ApplicationRunner {
             "workflow-action.sql",
             "workflow-management.sql",
             "approval-inbox.sql",
+            "approval-cancellation.sql",
             "module-management.sql",
             "docs-config.sql",
             "docs-module.sql",

@@ -698,6 +698,12 @@ public class CommissionService {
         jdbc.update("UPDATE oa_commission_batch SET status='rejected',revision=revision+1 WHERE id=?",id);
         history("batch",id,"审批退回",Map.of("requestId",c.requestId()));
     }
+    @Transactional public void withdrawn(WorkflowActionContext c,String reason) {
+        mutex();long id=number(c.payload().get("batchId"));var batch=batch(id);
+        if(!"approving".equals(text(batch.get("status")))||number(batch.get("workflowRequestId"))!=c.requestId())throw new ApiException(409,"提成申请已变化，不能撤回");
+        jdbc.update("UPDATE oa_commission_batch SET status='rejected',revision=revision+1 WHERE id=?",id);
+        history("batch",id,"撤回提成审批",Map.of("requestId",c.requestId(),"reason",reason));
+    }
     @Transactional public void voidBatch(long id,Map<String,Object>b) {
         require("void");mutex();batchAccess(id);var old=batch(id);version(old,b);expect(old,"draft","rejected");
         jdbc.update("UPDATE oa_commission_batch SET status='void',revision=revision+1 WHERE id=?",id);

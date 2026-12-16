@@ -112,6 +112,15 @@ class CustomerContractIntegrationTest {
         String termKey = "month-" + today.toString().substring(0, 7).replace("-", "");
         assertEquals(termKey, ledger.path("termKey").asText());
         assertEquals(725, ledger.path("receivableAmount").asInt());
+        assertEquals("monthly", ledger.path("billingMode").asText());
+        assertEquals("按月结算", ledger.path("billingModeLabel").asText());
+        assertEquals(today.toString().substring(0, 7), ledger.path("serviceMonth").asText());
+        JsonNode invoiceSource = call(admin, get("/project/crm/finance/options"), null, 200).path("data").path("sources");
+        JsonNode monthlySource = invoiceSource.findParents("sourceKey").stream()
+                .filter(source -> source.path("sourceKey").asText().equals("contract:" + id + ":" + termKey))
+                .findFirst().orElseThrow();
+        assertEquals("monthly", monthlySource.path("billingMode").asText());
+        assertEquals(today.toString().substring(0, 7), monthlySource.path("serviceMonth").asText());
         JsonNode detail = call(admin, get(base + "/" + id), null, 200).path("data");
         assertEquals(termKey, detail.path("effectiveFeeTerms").get(0).path("key").asText());
     }
@@ -185,6 +194,17 @@ class CustomerContractIntegrationTest {
         var detail = contracts.detail(id);
         assertEquals("full_risk_transfer", detail.get("serviceType"));
         assertEquals("风险整体转移服务", detail.get("serviceTypeLabel"));
+    }
+
+    @Test
+    void businessDictionariesSeedCustomerClassificationsAndKeepStoredValuesWhenLabelsChange() throws Exception {
+        assertEquals(4, jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND status='0'", Integer.class));
+        assertEquals(5, jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_type WHERE dict_type IN ('crm_customer_industry','crm_customer_company_scale','crm_customer_enterprise_nature','crm_customer_source','crm_customer_taxpayer_type')", Integer.class));
+        jdbc.update("UPDATE sys_dict_data SET dict_label='官网线索' WHERE dict_type=? AND dict_value=?",
+                com.seal.oa.system.BusinessDictionary.CUSTOMER_SOURCE, "官网咨询");
+        long id = call(admin, post("/project/merchant"), Map.of("name", "客户分类字典测试", "industry", "软件与信息服务", "customerSource", "官网线索", "ownerUserId", 4), 200).path("data").asLong();
+        assertEquals("官网咨询", jdbc.queryForObject("SELECT customer_source FROM oa_merchant WHERE id=?", String.class, id));
+        assertEquals("官网线索", call(admin, get("/project/merchant/{id}", id), null, 200).path("data").path("customerSourceLabel").asText());
     }
 
     @Test
@@ -965,6 +985,59 @@ class CustomerContractIntegrationTest {
         assertEquals(2,next.path("versions").size());
         completeContractTask(reviewer,next,true,"新流程正常通过",200);
         assertEquals("approved",call(admin,get(base+"/"+id),null,200).path("data").path("status").asText());
+    }
+
+    @Test
+    void submitterCanWithdrawUnprocessedWorkflowAndAdminCanReviewTheOrder() throws Exception {
+        long id=createDraft(createCustomer("提交人撤回审批客户")).path("id").asLong();
+        JsonNode pending=action(admin,id,"submit",Map.of("revision",0));
+        String instanceId=pending.path("workflow").path("instanceId").asText();
+        JsonNode started=call(admin,get("/project/activity/started"),null,200).path("rows");
+        JsonNode startedOrder=null;
+        for(JsonNode item:started) if(instanceId.equals(item.path("instanceId").asText())) startedOrder=item;
+        assertNotNull(startedOrder);
+        assertTrue(startedOrder.path("canWithdraw").asBoolean());
+
+        JsonNode orders=call(admin,get("/system/workflows/orders"),null,200).path("data");
+        JsonNode order=null;
+        for(JsonNode item:orders.path("rows")) if(instanceId.equals(item.path("instanceId").asText())) order=item;
+        assertNotNull(order);
+        assertTrue(order.path("canCancel").asBoolean());
+        assertEquals("审批中",order.path("stateLabel").asText());
+
+        call(outsider,post("/project/activity/withdraw"),Map.of("instanceId",instanceId),403);
+        call(admin,post("/project/activity/withdraw"),Map.of("instanceId",instanceId),200);
+        JsonNode detail=call(admin,get("/system/workflows/orders/detail").param("instanceId",instanceId),null,200).path("data");
+        assertEquals("cancelled",detail.path("instanceStatus").asText());
+        assertEquals("submitter",detail.path("cancellationOperatorType").asText());
+        assertFalse(detail.path("canCancel").asBoolean());
+        assertEquals("draft",call(admin,get(base+"/"+id),null,200).path("data").path("status").asText());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE process_instance_id=? AND status='todo'",Integer.class,instanceId));
+
+        long adminCancelledId=createDraft(createCustomer("管理员撤销审批客户")).path("id").asLong();
+        JsonNode adminPending=action(admin,adminCancelledId,"submit",Map.of("revision",0));
+        String adminInstanceId=adminPending.path("workflow").path("instanceId").asText();
+        call(admin,post("/system/workflows/orders/"+adminInstanceId+"/cancel"),Map.of("reason","测试管理员撤销"),200);
+        JsonNode adminDetail=call(admin,get("/system/workflows/orders/detail").param("instanceId",adminInstanceId),null,200).path("data");
+        assertEquals("admin",adminDetail.path("cancellationOperatorType").asText());
+        assertEquals("测试管理员撤销",adminDetail.path("cancellationReason").asText());
+    }
+
+    @Test
+    void submitterCannotWithdrawAfterAnyApprovalNodeHasProcessed() throws Exception {
+        publishContractFlow("17690000901","17690000902");
+        long id=createDraft(createCustomer("已处理节点不可撤回客户")).path("id").asLong();
+        JsonNode pending=action(admin,id,"submit",Map.of("revision",0));
+        completeContractTask(reviewer,pending,true,"第一节点同意",200);
+        JsonNode latest=call(admin,get(base+"/"+id),null,200).path("data");
+        String instanceId=latest.path("workflow").path("instanceId").asText();
+        JsonNode started=call(admin,get("/project/activity/started"),null,200).path("rows");
+        JsonNode startedOrder=null;
+        for(JsonNode item:started) if(instanceId.equals(item.path("instanceId").asText())) startedOrder=item;
+        assertNotNull(startedOrder);
+        assertFalse(startedOrder.path("canWithdraw").asBoolean());
+        call(admin,post("/project/activity/withdraw"),Map.of("instanceId",instanceId),409);
+        assertEquals("running",jdbc.queryForObject("SELECT status FROM oa_process_instance WHERE id=?",String.class,instanceId));
     }
 
     @Test

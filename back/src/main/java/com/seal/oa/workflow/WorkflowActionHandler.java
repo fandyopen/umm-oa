@@ -27,8 +27,16 @@ public interface WorkflowActionHandler {
                                       String businessStatus, String taskId, String taskName) {
     }
 
+    default void withdrawn(WorkflowActionContext context, String instanceId, String taskId, String reason) {
+    }
+
     default void validateCompletion(WorkflowActionContext context, String instanceId,
                                     String taskId, boolean pass, String comment, Long operatorId) {
+    }
+
+    default void validateApprovalFields(WorkflowActionContext context, java.util.Map<String, Object> fields,
+                                        Long operatorId) {
+        if (!fields.isEmpty()) throw new com.seal.oa.common.ApiException(403, "此业务不允许审批人修改申请字段");
     }
 
     Object execute(WorkflowActionContext context);

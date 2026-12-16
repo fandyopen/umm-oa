@@ -25,6 +25,7 @@ public class HrEmployeeService {
     private final TransactionTemplate transactions;
     private final HrWorkLocations workLocations;
     private final EmployeeNumberGenerator employeeNumbers;
+    private final HrEmploymentTypes employmentTypes;
 
     public HrEmployeeService(
             HrData d,
@@ -32,13 +33,15 @@ public class HrEmployeeService {
             CustomerFollowupReminderService reminders,
             PlatformTransactionManager transactionManager,
             HrWorkLocations workLocations,
-            EmployeeNumberGenerator employeeNumbers) {
+            EmployeeNumberGenerator employeeNumbers,
+            HrEmploymentTypes employmentTypes) {
         this.d = d;
         this.contracts = contracts;
         this.reminders = reminders;
         this.transactions = new TransactionTemplate(transactionManager);
         this.workLocations = workLocations;
         this.employeeNumbers = employeeNumbers;
+        this.employmentTypes = employmentTypes;
     }
 
     public void ensure(long user) {
@@ -55,6 +58,8 @@ public class HrEmployeeService {
         }
     }
 
+    public List<Map<String, String>> employmentTypes() { return employmentTypes.options(); }
+
     public void validateImportedProfile(Map<?, ?> row) {
         String ding = limited(row.get("dingtalkUserId"), 128);
         if (!ding.isEmpty() && d.jdbc.queryForObject(
@@ -67,7 +72,7 @@ public class HrEmployeeService {
         if (entry != null && regular != null && regular.isBefore(entry)
                 || start != null && end != null && end.isBefore(start))
             throw new ApiException(400, "日期先后顺序不正确");
-        HrEmploymentType.normalize(row.get("employmentType"), "");
+        employmentTypes.normalize(row.get("employmentType"), "");
         workLocations.validate(text(row.get("workProvince")), text(row.get("workCity")));
         limited(row.get("emergencyContact"), 100);
         limited(row.get("emergencyPhone"), 32);
@@ -86,7 +91,7 @@ public class HrEmployeeService {
         LocalDate regular = nullableDate(row.get("regularDate"));
         LocalDate start = nullableDate(row.get("contractStart"));
         LocalDate end = nullableDate(row.get("contractEnd"));
-        String employmentType = HrEmploymentType.normalize(row.get("employmentType"), "");
+        String employmentType = employmentTypes.normalize(row.get("employmentType"), "");
         String province = text(row.get("workProvince")), city = text(row.get("workCity"));
         d.jdbc.update("UPDATE oa_hr_employee SET dingtalk_user_id=?,entry_date=?,regular_date=?,employment_type=?,"
                         + "emergency_contact=?,emergency_phone=?,contract_start=?,contract_end=?,work_province=?,work_city=?,"
@@ -237,7 +242,7 @@ public class HrEmployeeService {
     public Map<String, Object> detail(long user) {
         d.require(EMPLOYEES, "access");
         var row = new LinkedHashMap<>(d.employee(user));
-        HrEmploymentType.describe(row);
+        employmentTypes.describe(row);
         boolean sensitive =
                 d.allowed(EMPLOYEES, "salary_view") || d.allowed(EMPLOYEES, "salary_manage");
         if (!sensitive) {
@@ -310,7 +315,7 @@ public class HrEmployeeService {
                 throw new ApiException(403, "修改发薪账户需要员工档案的薪资及账户维护权限");
         }
         String employmentType =
-                HrEmploymentType.normalize(
+                employmentTypes.normalize(
                         b.containsKey("employmentType")
                                 ? b.get("employmentType")
                                 : old.get("employmentType"),

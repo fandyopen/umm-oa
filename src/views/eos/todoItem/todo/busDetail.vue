@@ -9,10 +9,10 @@
       </a-descriptions>
       <a-alert v-if="todoItem.businessType === 'workflowAction'" type="info" show-icon message="以下为本次提交时保存的申请内容，后续修改按钮配置不会改变本次申请。" class="approval-snapshot-hint" />
     </template>
-    <component :is="detailCompName" :row="detailRow" :formId="formId" :formKey="formKey" :todo-item="todoItem" @changed="handleGetList" @close="handleClose" />
+    <component :is="detailCompName" :row="detailRow" :formId="formId" :formKey="formKey" :todo-item="todoItem" :readonly="isOnlyShowProcess" @approval-fields-change="handleApprovalFieldsChange" @changed="handleGetList" @close="handleClose" />
     <template v-if="!['crmRisk', 'crmContractApproval', 'crmCustomerFollowup', 'crmOpportunityFollowup'].includes(todoItem.businessType)">
       <a-divider>流程记录与审批</a-divider>
-      <view-verify :isOnlyShowProcess="isOnlyShowProcess" :isShowReApply="false" :todoItem="todoItem" :allowDelegate="!(todoItem.businessType === 'workflowAction' && detailRow.contractId)" @getList="handleGetList" @delegateTask="handleDelegateTask" @close="handleClose" />
+      <view-verify :isOnlyShowProcess="isOnlyShowProcess" :isShowReApply="false" :todoItem="todoItem" :approval-fields="approvalFields" :allowDelegate="!(todoItem.businessType === 'workflowAction' && detailRow.contractId)" @getList="handleGetList" @delegateTask="handleDelegateTask" @close="handleClose" />
     </template>
   </div>
 </template>
@@ -61,6 +61,7 @@ export default {
     WorkflowActionTodoDetail,
     CrmTodoDetail
   },
+  data() { return { approvalFields: {} } },
   computed: {
     isApplication() {
       return ['workflowAction', 'lowcode'].includes(this.todoItem.businessType)
@@ -74,6 +75,7 @@ export default {
     }
   },
   methods: {
+    handleApprovalFieldsChange(fields) { this.approvalFields = { ...fields } },
     handleGetList() {
       this.$emit('getList')
     },

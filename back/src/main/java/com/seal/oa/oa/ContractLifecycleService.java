@@ -105,12 +105,26 @@ public class ContractLifecycleService {
     }
     @Transactional
     public void state(long id,String action,Map<String,Object> body,long requestId,String instance,String status,String task) {
+        if ("撤回".equals(status)) {
+            Map<String,Object> row=row(id);
+            if(num(row.get("lifecycleRequestId"))!=requestId)throw new ApiException(409,"审批已撤回或合同状态已变化");
+            jdbc.update("UPDATE oa_crm_contract SET lifecycle_request_id=NULL,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",id);
+            event(row,action+"_withdrawn",reason(body),text(body.get("lifecycleSubmitUserName")));
+            return;
+        }
         if("审批未通过".equals(status)) {
             var row=row(id);
             if(num(row.get("lifecycleRequestId"))!=requestId)throw new ApiException(409,"审批已撤回");
             jdbc.update("UPDATE oa_crm_contract SET lifecycle_request_id=NULL,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",id);
             event(row,action+"_rejected",reason(body),text(body.get("lifecycleSubmitUserName")));
         } else { validate(id,action,body,requestId); approver(body,instance,task,null); }
+    }
+    @Transactional
+    public void withdrawWorkflowRequest(long id,String action,Map<String,Object> body,long requestId,String reason) {
+        Map<String,Object> row=row(id);
+        if(num(row.get("lifecycleRequestId"))!=requestId)throw new ApiException(409,"审批已撤回或合同状态已变化");
+        jdbc.update("UPDATE oa_crm_contract SET lifecycle_request_id=NULL,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",id);
+        event(row,action+"_withdrawn",reason,text(body.get("lifecycleSubmitUserName")));
     }
     @Transactional
     public Map<String,Object> execute(long id,String action,Map<String,Object> body,long requestId) {

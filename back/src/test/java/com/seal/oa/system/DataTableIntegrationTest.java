@@ -91,6 +91,19 @@ class DataTableIntegrationTest {
         assertThrows(ApiException.class,()->service.save("sys_dict_data",body(null,Map.of("dict_type",type,"dict_label","重复","dict_value","a")),true));
         service.delete("sys_dict_data",body(option,Map.of())); service.delete("sys_dict_type",body(parent,Map.of()));
     }
+
+    @Test void managedBusinessDictionaryValuesAreImmutableAndReferencedCustomerOptionsCannotBeDeleted() {
+        full();
+        var option=rows("sys_dict_data",Map.of("dictType",BusinessDictionary.CUSTOMER_SOURCE)).stream()
+                .filter(row -> "官网咨询".equals(values(row).get("dict_value"))).findFirst().orElseThrow();
+        var keyChange=body(option,Map.of("dict_value","changed-code"));
+        assertEquals(400,assertThrows(ApiException.class,()->service.save("sys_dict_data",keyChange,false)).code());
+        jdbc.update("UPDATE oa_merchant SET customer_source=? WHERE id=?","官网咨询",customer);
+        assertEquals(409,assertThrows(ApiException.class,()->service.delete("sys_dict_data",body(option,Map.of()))).code());
+        var type=rows("sys_dict_type",Map.of()).stream()
+                .filter(row -> BusinessDictionary.CUSTOMER_SOURCE.equals(values(row).get("dict_type"))).findFirst().orElseThrow();
+        assertEquals(409,assertThrows(ApiException.class,()->service.delete("sys_dict_type",body(type,Map.of()))).code());
+    }
     @Test void sensitiveFieldsAndNestedJsonCredentialsDoNotLeaveService() throws Exception {
         String text=json.writeValueAsString(service.rows("sys_user",Map.of()));
         assertFalse(text.contains("\"password\"")); assertFalse(text.contains("$2a$"));

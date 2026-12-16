@@ -18,6 +18,7 @@ public class CustomerFinanceActionHandler implements WorkflowActionHandler {
     }
     @Override public void submitted(WorkflowActionContext context) { finance.submitted(context); }
     @Override public void workflowStateChanged(WorkflowActionContext context, String instance, String status, String task, String name) { finance.workflowRejected(context, status); }
+    @Override public void withdrawn(WorkflowActionContext context, String instance, String task, String reason) { finance.workflowWithdrawn(context, reason); }
     @Override public void validateCompletion(WorkflowActionContext context, String instance, String task, boolean pass, String comment, Long operator) { finance.validateDecision(context, pass, comment, operator); }
     @Override public Object execute(WorkflowActionContext context) { return finance.execute(context); }
 }

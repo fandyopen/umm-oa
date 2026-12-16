@@ -5,6 +5,8 @@ import com.seal.oa.common.ApiResult;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.lowcode.LowCodeWorkflowService;
+import com.seal.oa.system.SystemService;
+import com.seal.oa.workflow.ApprovalWorkOrderService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,15 +27,21 @@ public class ActivityController {
     private final JdbcTemplate jdbc;
     private final ParityRecordService parityRecords;
     private final LowCodeWorkflowService workflowService;
+    private final ApprovalWorkOrderService workOrders;
+    private final SystemService system;
 
     public ActivityController(
             JdbcTemplate jdbc,
             ParityRecordService parityRecords,
-            LowCodeWorkflowService workflowService
+            LowCodeWorkflowService workflowService,
+            ApprovalWorkOrderService workOrders,
+            SystemService system
     ) {
         this.jdbc = jdbc;
         this.parityRecords = parityRecords;
         this.workflowService = workflowService;
+        this.workOrders = workOrders;
+        this.system = system;
     }
 
     @GetMapping("/project/activity/taskWaitList")
@@ -74,6 +82,12 @@ public class ActivityController {
         rows.addAll(workflowService.tasks("start", AuthContext.userId()));
         rows.sort(com.seal.oa.common.ListOrder.newestFirst("createTime"));
         return ApiResult.page(rows, rows.size());
+    }
+
+    @PostMapping("/project/activity/withdraw")
+    public Map<String, Object> withdrawStartedTask(@RequestBody Map<String, Object> body) {
+        return ApiResult.ok(workOrders.withdrawAsSubmitter(system.requireCurrentUser(),
+                String.valueOf(body.getOrDefault("instanceId", "")), body));
     }
 
     @PostMapping({"/project/activity/complete", "/project/activity/end/process",

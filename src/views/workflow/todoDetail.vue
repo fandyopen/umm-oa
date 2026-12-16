@@ -21,6 +21,7 @@
       </a-descriptions-item>
     </a-descriptions>
     <a-alert v-if="row.actionCode === 'waiver'" type="info" show-icon class="tw-mb-3" message="此申请获批后才会结案保证期并释放交付提成；退回不会改变候选人状态。" />
+    <project-service-followup-form v-if="row.deliveryProjectFollowup" :value="row" :mode="canEditHandler ? 'approval' : 'readonly'" :can-edit-handler="canEditHandler" @approval-fields-change="$emit('approval-fields-change', $event)" />
     <a-space v-if="row.actionCode === 'waiver' && row.attachmentId" class="tw-mb-4">
       <a-button v-if="row.attachmentContentType === 'application/pdf' || (row.attachmentContentType || '').startsWith('image/')" icon="eye" @click="openWaiverProof">预览客户确认凭据</a-button>
       <a-button icon="download" @click="downloadWaiverProof">下载客户确认凭据</a-button>
@@ -67,6 +68,7 @@ import HrApprovalDetail from '/src/components/HrApprovalDetail/index.vue'
 import ContractDetail from '/src/views/eos/crm/contract/modules/ContractDetail.vue'
 import { normalizeContractId } from '/src/api/eos/crm/contracts.js'
 import { getRecruitmentFile } from '/src/api/eos/recruitment/index.js'
+import ProjectServiceFollowupForm from '/src/views/eos/delivery/components/ProjectServiceFollowupForm.vue'
 
 const labels = {
   ...Object.fromEntries(followupDisplayFields.map(field => [field.field, field.label])),
@@ -121,7 +123,7 @@ const financeTypes = { invoice: '开票申请', receipt: '回款确认', refund:
 
 export default {
   name: 'WorkflowActionTodoDetail',
-  components: { SDescriptions, HrApprovalDetail },
+  components: { SDescriptions, HrApprovalDetail, ProjectServiceFollowupForm },
   data() {
     return {
       feeColumns: [
@@ -166,6 +168,7 @@ export default {
     }
   },
   computed: {
+    canEditHandler() { return this.todoItem.canApprove === true && Array.isArray(this.todoItem.approvalEditableFields) && this.todoItem.approvalEditableFields.includes('handlerUserId') },
     displayFields() {
       return Array.isArray(this.row._workflowDisplay) ? this.row._workflowDisplay.filter(field => field && typeof field.label === 'string' && field.label.trim()) : []
     },

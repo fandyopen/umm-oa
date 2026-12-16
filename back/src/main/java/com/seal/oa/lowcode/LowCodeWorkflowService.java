@@ -237,7 +237,15 @@ public class LowCodeWorkflowService {
                     """, userId);
             List<Map<String, Object>> rows = new ArrayList<>();
             for (Map<String, Object> instance : instances) {
-                rows.add(view(instance, latestTask(value(instance.get("id"), "")), "started"));
+                String instanceId = value(instance.get("id"), "");
+                Map<String, Object> item = view(instance, latestTask(instanceId), "started");
+                item.put("canWithdraw", "running".equals(value(instance.get("status"), ""))
+                        && jdbc.queryForObject("""
+                        SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM oa_process_task WHERE instance_id=? AND status='done')
+                                  AND NOT EXISTS (SELECT 1 FROM oa_approval_decision WHERE instance_id=?)
+                                  THEN 1 ELSE 0 END
+                        """, Integer.class, instanceId, instanceId) == 1);
+                rows.add(item);
             }
             return rows;
         }
@@ -328,12 +336,24 @@ public class LowCodeWorkflowService {
                 && !WorkflowApprovalContext.permits(instanceId, taskId, operatorId, number(task.get("assignee_id"), 0L))) {
             throw new ApiException(403, "当前账号不是该任务审批人");
         }
+        Map<String, Object> instance = row("SELECT * FROM oa_process_instance WHERE id = ? FOR UPDATE", instanceId);
+        if (instance.isEmpty()) throw new ApiException(404, "流程实例不存在");
 
         Map<String, Object> variables = object(body.get("variables"));
         String comment = value(variables.get("comment"), value(body.get("comment"), "同意"));
         if (comment.length() > 2000) throw new ApiException(400, "审批意见最多2000字");
         boolean pass = !"false".equalsIgnoreCase(value(variables.get("pass"), "true"));
-        actionRequestService.validateCompletion(instanceId, taskId, pass, comment, operatorId);
+        Map<String, Object> definition = definition(instance);
+        List<Map<String, Object>> processNodes = nodes(object(value(definition.get("process_data"), "{}")));
+        String currentNodeId = nodeIdFromTask(taskId);
+        Map<String, Object> currentNode = processNodes.stream()
+                .filter(node -> currentNodeId.equals(value(node.get("id"), ""))).findFirst().orElse(Map.of());
+        Set<String> editableFields = stringSet(currentNode.get("editableFields"));
+        Map<String, Object> approvalFields = object(variables.get("approvalFields"));
+        if (!editableFields.containsAll(approvalFields.keySet())) throw new ApiException(403, "当前审批节点不允许修改这些申请字段");
+        if (pass && editableFields.contains("handlerUserId") && !approvalFields.containsKey("handlerUserId"))
+            throw new ApiException(400, "请选择办事负责人");
+        actionRequestService.validateCompletion(instanceId, taskId, pass, comment, operatorId, approvalFields);
         decisions.record(instance(task), task, operatorId, pass, comment);
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
 
@@ -345,10 +365,6 @@ public class LowCodeWorkflowService {
                 """, taskId);
         saveComment(taskId, comment, operatorId, now);
 
-        Map<String, Object> instance = row(
-                "SELECT * FROM oa_process_instance WHERE id = ?",
-                instanceId
-        );
         if (!pass) {
             jdbc.update("""
                     UPDATE oa_process_instance SET status = 'rejected', end_time = ? WHERE id = ?
@@ -357,9 +373,7 @@ public class LowCodeWorkflowService {
             return existingResult(instance);
         }
 
-        Map<String, Object> definition = definition(instance);
-        List<Map<String, Object>> nodes = nodes(object(value(definition.get("process_data"), "{}")));
-        String currentNodeId = nodeIdFromTask(taskId);
+        List<Map<String, Object>> nodes = processNodes;
         Map<String, Object> nextNode = firstApproval(nodes, currentNodeId);
         if (nextNode == null) {
             jdbc.update("""
@@ -608,6 +622,11 @@ public class LowCodeWorkflowService {
         Map<String, Object> processData = object(value(definition.get("process_data"), "{}"));
         long dataId = number(instance.get("business_id"), 0L);
         Map<String, Object> data = businessData(instance);
+        if (Boolean.TRUE.equals(data.get("deliveryProjectFollowup")) && number(data.get("handlerUserId"), 0L) > 0
+                && value(data.get("handlerUserName"), "").isBlank()) {
+            Map<String,Object> handler = row("SELECT nick_name FROM sys_user WHERE user_id=?",data.get("handlerUserId"));
+            data.put("handlerUserName",value(handler.get("nick_name"),""));
+        }
         data.put("status", flowStatus(value(instance.get("status"), "running")));
         data.put("id", dataId);
         Map<String, Object> form = new LinkedHashMap<>(data);
@@ -625,9 +644,15 @@ public class LowCodeWorkflowService {
         row.put("applyUserName", value(instance.get("starter_name"), ""));
         row.put("createTime", task == null ? instance.get("start_time") : task.get("create_time"));
         row.put("type", type);
+        row.put("canApprove", "todo".equals(type) && task != null && "todo".equals(value(task.get("status"), ""))
+                && "running".equals(value(instance.get("status"), "")));
         row.put("basicSetting", basicSetting);
         row.put("formData", formData);
         row.put("processData", processData);
+        Map<String, Object> activeNode = task == null ? Map.of() : nodes(processData).stream()
+                .filter(node -> nodeIdFromTask(value(task.get("id"), "")).equals(value(node.get("id"), "")))
+                .findFirst().orElse(Map.of());
+        row.put("approvalEditableFields", stringSet(activeNode.get("editableFields")));
         row.put("fields", fields(formData));
         row.put("data", data);
         row.put("form", form);
@@ -1065,6 +1090,13 @@ public class LowCodeWorkflowService {
             }
         }
         return nodes;
+    }
+
+    private Set<String> stringSet(Object value) {
+        if (!(value instanceof List<?> values)) return Set.of();
+        return values.stream().filter(String.class::isInstance).map(String.class::cast)
+                .filter(item -> item.matches("[A-Za-z][A-Za-z0-9_]{0,63}"))
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
     }
 
     private Map<String, Object> firstApproval(

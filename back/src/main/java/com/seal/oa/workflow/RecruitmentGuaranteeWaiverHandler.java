@@ -124,6 +124,13 @@ public class RecruitmentGuaranteeWaiverHandler implements WorkflowActionHandler 
         recruitment.event("application", num(approval.get("entityId")), "waiver_rejected", "客户提前验收申请已退回，保证期状态未改变", Map.of("requestId", context.requestId()));
     }
 
+    @Override @Transactional public void withdrawn(WorkflowActionContext context, String instance, String task, String reason) {
+        Map<String, Object> approval = pending(context.requestId());
+        jdbc.update("UPDATE oa_recruit_approval SET status='withdrawn',instance_id=?,update_time=CURRENT_TIMESTAMP WHERE workflow_request_id=?",
+                instance, context.requestId());
+        recruitment.event("application", num(approval.get("entityId")), "waiver_withdrawn", reason, Map.of("requestId", context.requestId()));
+    }
+
     @Override @Transactional public Object execute(WorkflowActionContext context) {
         Map<String, Object> approval = pending(context.requestId());
         Map<String, Object> application = validateRequest(context.payload(), false, true);

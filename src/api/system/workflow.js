@@ -3,6 +3,9 @@ import request from '/src/utils/axios/request.js'
 export const listWorkflowConfigurations = params => request({ url: '/system/workflows', method: 'get', params })
 export const listTodoMessageFlows = () => request({ url: '/system/workflows/todo-messages', method: 'get' })
 export const getWorkflowConfiguration = params => request({ url: '/system/workflows/detail', method: 'get', params })
+export const listWorkflowOrders = params => request({ url: '/system/workflows/orders', method: 'get', params })
+export const getWorkflowOrder = params => request({ url: '/system/workflows/orders/detail', method: 'get', params })
+export const cancelWorkflowOrder = (instanceId, data = {}) => request({ url: `/system/workflows/orders/${encodeURIComponent(instanceId)}/cancel`, method: 'post', data })
 
 export const getWorkflowCatalogOptions = params => request({ url: '/system/workflows/catalog/options', method: 'get', params })
 export const createWorkflowCatalog = data => request({ url: '/system/workflows/catalog', method: 'post', data })

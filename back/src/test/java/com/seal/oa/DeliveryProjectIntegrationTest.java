@@ -35,6 +35,8 @@ class DeliveryProjectIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired com.seal.oa.system.ModuleActionService moduleActions;
     @Autowired com.seal.oa.recruitment.RecruitmentService recruitment;
+    @Autowired com.seal.oa.lowcode.LowCodeWorkflowService workflow;
+    @Autowired com.seal.oa.lowcode.ModuleFlowBindingService flowBindings;
     final long manager=99770, recruiter=99771, free=99772, outsider=99773, outsideDepartment=99774, role=99770, deliveryRole=99771;
     long customer, contract, job;
     @BeforeEach void setup() {
@@ -51,6 +53,7 @@ class DeliveryProjectIntegrationTest {
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES (?,341301)",role);
         for(String action:List.of("add","edit","demand","change"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341301,?)",role,action);
         for (String action : List.of("add","edit","assign","accept","jobs","unlink_job","assign_job","status")) jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,341802,?)",role,action);
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,341802,'service_followup')",role);
         for (String action : List.of("accept")) jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,341802,?)",deliveryRole,action);
         jdbc.update("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES ('项目测试客户',?,'0','0')",manager);
         customer=jdbc.queryForObject("SELECT MAX(id) FROM oa_merchant",Long.class);
@@ -70,6 +73,42 @@ class DeliveryProjectIntegrationTest {
     void link(long project) { Map<String,Object> b=body(project); b.putAll(Map.of("operation","link","jobId",job,"reason","关联招聘需求")); command("jobs",b); }
     void assign(long project,long owner) { if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_job WHERE project_id=?",Integer.class,project)==0)link(project); Map<String,Object> b=body(project); b.putAll(Map.of("ownerUserId",owner,"collaborators",List.of(free),"reason","查看现有负荷后分配")); command("assign",b); }
     Map<String,Object> person(long id) { return projects.people(Map.of()).stream().filter(p -> ((Number)p.get("id")).longValue()==id).findFirst().orElseThrow(); }
+
+    @Test void riskServiceFollowupLetsOnlyConfiguredApproverSetHandlerAndNotProjectManager() throws Exception {
+        jdbc.update("UPDATE oa_crm_contract SET service_type='full_risk_transfer' WHERE id=?",contract);
+        long project=create();
+        assertThrows(ApiException.class,()->recruitment.createJob(jd(project)));
+        var process=Map.of("nodes",List.of(
+                Map.of("id","start","type","start","name","开始"),
+                Map.of("id","approve","type","approval","name","指定办事负责人","approver","delivery"+free,"editableFields",List.of("handlerUserId")),
+                Map.of("id","end","type","end","name","结束")),
+                "edges",List.of(Map.of("source","start","target","approve"),Map.of("source","approve","target","end")));
+        jdbc.update("INSERT INTO oa_process_design(id,tenant_id,tenant_app_id,menu_id,menu_name,process_data,status) VALUES('risk-followup-flow',1,1,341802,'外包项目跟进',?,'published')",json.writeValueAsString(process));
+        jdbc.update("INSERT INTO oa_module_action_flow(module_id,action_code,process_design_id,approval_enabled) VALUES(341802,'service_followup','risk-followup-flow',1)");
+        jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1 WHERE module_id=341802 AND action_code='service_followup'");
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id=341802 AND action_code='service_followup' AND handler_key='delivery.project.service_followup' AND flow_design_enabled=1 AND status='0'",Integer.class));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_module_action_flow WHERE tenant_app_id=1 AND module_id=341802 AND action_code='service_followup' AND approval_enabled=1",Integer.class));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_process_design WHERE id='risk-followup-flow' AND status='published'",Integer.class));
+        assertFalse(flowBindings.activeDesign(1,341802,"service_followup").isEmpty());
+        assertTrue(com.seal.oa.system.ModuleActionService.enabled(moduleActions.action(341802,"service_followup").get("flowDesignEnabled")));
+        Map<String,Object> payload=body(project);
+        payload.putAll(Map.of("deliveryProjectFollowup",true,"socialInsurance","按合同购买五险","housingFund","按城市基数缴纳","commercialInsurance","购买意外险","handlerUserId",outsider));
+        Map<String,Object> response=command("service_followup",payload);
+        assertEquals("pendingApproval",response.get("status"));
+        long request=((Number)response.get("requestId")).longValue();
+        assertFalse(requests.payload(request).containsKey("handlerUserId"),"Applicant-supplied handler must be discarded");
+        assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        var detail=workflow.pendingTask(String.valueOf(response.get("taskId")),free);
+        assertEquals(Set.of("handlerUserId"),detail.get("approvalEditableFields"));
+        assertThrows(ApiException.class,()->workflow.complete(Map.of("taskId",response.get("taskId"),"instanceId",response.get("instanceId"),
+                "variables",Map.of("pass",true,"approvalFields",Map.of("managerUserId",outsider))),free));
+        workflow.complete(Map.of("taskId",response.get("taskId"),"instanceId",response.get("instanceId"),
+                "variables",Map.of("pass",true,"approvalFields",Map.of("handlerUserId",outsider))),free);
+        assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_event WHERE project_id=? AND event_type='service_followup'",Integer.class,project));
+        assertEquals(outsider,jdbc.queryForObject("SELECT user_id FROM oa_todo WHERE business_type='deliveryProjectFollowup' AND business_id=?",Long.class,project));
+        assertEquals("按合同购买五险",json.readTree(jdbc.queryForObject("SELECT payload_json FROM oa_delivery_project_event WHERE project_id=? AND event_type='service_followup'",String.class,project)).path("socialInsurance").asText());
+    }
 
     Map<String,Object> jobAssignment(long project,long jobId,String mode,long owner) {
         var payload=body(project);

@@ -18,6 +18,7 @@ public class ContractLifecycleActionHandler implements WorkflowActionHandler {
     public void validate(WorkflowActionContext c) { contracts.validate(id(c),c.actionCode(),c.payload(),c.requestId()); }
     public void submitted(WorkflowActionContext c) { c.payload().putAll(contracts.submitted(id(c),c.actionCode(),c.payload(),c.requestId())); }
     public void workflowStateChanged(WorkflowActionContext c,String instance,String status,String task,String taskName) { contracts.state(id(c),c.actionCode(),c.payload(),c.requestId(),instance,status,task); }
+    public void withdrawn(WorkflowActionContext c,String instance,String task,String reason) { contracts.withdrawWorkflowRequest(id(c),c.actionCode(),c.payload(),c.requestId(),reason); }
     public void validateCompletion(WorkflowActionContext c,String instance,String task,boolean pass,String comment,Long operator) { contracts.validateDecision(id(c),c.actionCode(),c.payload(),c.requestId(),instance,task,operator,pass,comment); }
     public Object execute(WorkflowActionContext c) { return contracts.execute(id(c),c.actionCode(),c.payload(),c.requestId()); }
 }

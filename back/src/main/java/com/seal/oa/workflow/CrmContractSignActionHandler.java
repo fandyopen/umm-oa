@@ -41,6 +41,11 @@ public class CrmContractSignActionHandler implements WorkflowActionHandler {
     }
 
     @Override
+    public void withdrawn(WorkflowActionContext context, String instanceId, String taskId, String reason) {
+        contracts.withdrawSigningWorkflow(context.requestId(), context.payload(), reason);
+    }
+
+    @Override
     public void validateCompletion(WorkflowActionContext context, String instanceId, String taskId, boolean pass, String comment, Long operatorId) {
         contracts.validateSigningDecision(context.requestId(), context.payload(), instanceId, taskId, operatorId, pass, comment);
     }

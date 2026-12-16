@@ -140,8 +140,9 @@ public class MerchantController {
     }
 
     private void updateImportedCustomer(long id, Map<String, Object> row) {
-        requireAccessibleMerchant(id);
+        Map<String, Object> existing = requireAccessibleMerchant(id);
         validateDuplicate(row, id);
+        row = normalizeCustomerDictionaries(row, existing);
         Map<String, String> columns = new LinkedHashMap<>();
         columns.put("name", "name");
         columns.put("type", "type");
@@ -212,6 +213,7 @@ public class MerchantController {
         if (!"1".equals(query.get("publicPool"))) {
             rows = customerAccess.filterRows(AuthContext.userId(), rows, "ownerUserId");
         }
+        decorateCustomerLabels(rows);
         rows.forEach(this::decorateCustomer);
         return rows;
     }
@@ -255,6 +257,7 @@ public class MerchantController {
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "access")
     public Map<String, Object> detail(@PathVariable Long id) {
         Map<String, Object> merchant = requireAccessibleMerchant(id);
+        decorateCustomerLabels(List.of(merchant));
         decorateCustomer(merchant);
         merchant.put("sealMerchantAccounts", JdbcMaps.camelCase(jdbc.queryForList(
                 "SELECT * FROM oa_merchant_account WHERE merchant_id = ? ORDER BY id", id)));
@@ -278,6 +281,7 @@ public class MerchantController {
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "add")
     public Map<String, Object> create(@RequestBody Map<String, Object> body) {
         validateDuplicate(body, 0L);
+        body = normalizeCustomerDictionaries(body, null);
         String serial = customerSerials.next();
         long ownerUserId = ownerId(body);
         requireOwnerAccess(ownerUserId);
@@ -334,6 +338,7 @@ public class MerchantController {
         Map<String, Object> customer = requireAccessibleMerchant(id);
         if ("1".equals(String.valueOf(body.get("publicPool")))) contracts.requireReleasable(id);
         validateDuplicate(body, id);
+        body = normalizeCustomerDictionaries(body, customer);
         long ownerUserId = body.containsKey("ownerUserId") ? ownerId(body) : number(customer.get("ownerUserId"), 0L);
         requireOwnerAccess(ownerUserId);
         jdbc.update("""
@@ -720,6 +725,53 @@ public class MerchantController {
         row.put("ownerDept", dept);
         row.put("contactCount", number(row.get("contactCount"), 0L));
         row.put("collaboratorCount", number(row.get("collaboratorCount"), 0L));
+    }
+
+    private void decorateCustomerLabels(List<Map<String, Object>> rows) {
+        if (rows.isEmpty()) return;
+        Map<String, Map<String, String>> labels = new LinkedHashMap<>();
+        for (Map<String, Object> dictionary : jdbc.queryForList("SELECT dict_type,dict_value,dict_label FROM sys_dict_data WHERE dict_type IN (?,?,?,?,?)",
+                com.seal.oa.system.BusinessDictionary.CUSTOMER_INDUSTRY,
+                com.seal.oa.system.BusinessDictionary.CUSTOMER_SCALE,
+                com.seal.oa.system.BusinessDictionary.CUSTOMER_NATURE,
+                com.seal.oa.system.BusinessDictionary.CUSTOMER_SOURCE,
+                com.seal.oa.system.BusinessDictionary.CUSTOMER_TAXPAYER)) {
+            labels.computeIfAbsent(String.valueOf(dictionary.get("dict_type")), ignored -> new LinkedHashMap<>())
+                    .put(String.valueOf(dictionary.get("dict_value")), String.valueOf(dictionary.get("dict_label")));
+        }
+        Map<String, String[]> fields = Map.of(
+                "industry", new String[]{com.seal.oa.system.BusinessDictionary.CUSTOMER_INDUSTRY, "industryLabel"},
+                "companyScale", new String[]{com.seal.oa.system.BusinessDictionary.CUSTOMER_SCALE, "companyScaleLabel"},
+                "enterpriseNature", new String[]{com.seal.oa.system.BusinessDictionary.CUSTOMER_NATURE, "enterpriseNatureLabel"},
+                "customerSource", new String[]{com.seal.oa.system.BusinessDictionary.CUSTOMER_SOURCE, "customerSourceLabel"},
+                "taxpayerType", new String[]{com.seal.oa.system.BusinessDictionary.CUSTOMER_TAXPAYER, "taxpayerTypeLabel"});
+        for (Map<String, Object> row : rows) for (var entry : fields.entrySet()) {
+            Object value = row.get(entry.getKey());
+            if (value == null) continue;
+            String label = labels.getOrDefault(entry.getValue()[0], Map.of()).get(String.valueOf(value));
+            if (label != null) row.put(entry.getValue()[1], label);
+        }
+    }
+
+    private Map<String, Object> normalizeCustomerDictionaries(Map<String, Object> input, Map<String, Object> existing) {
+        Map<String, Object> body = new LinkedHashMap<>(input);
+        Map<String, String[]> fields = Map.of(
+                "industry", new String[]{com.seal.oa.system.BusinessDictionary.CUSTOMER_INDUSTRY, "industry"},
+                "companyScale", new String[]{com.seal.oa.system.BusinessDictionary.CUSTOMER_SCALE, "companyScale"},
+                "enterpriseNature", new String[]{com.seal.oa.system.BusinessDictionary.CUSTOMER_NATURE, "enterpriseNature"},
+                "customerSource", new String[]{com.seal.oa.system.BusinessDictionary.CUSTOMER_SOURCE, "customerSource"},
+                "taxpayerType", new String[]{com.seal.oa.system.BusinessDictionary.CUSTOMER_TAXPAYER, "taxpayerType"});
+        for (var entry : fields.entrySet()) {
+            String field = entry.getKey();
+            String selected = value(body.get(field), "").trim();
+            if (selected.isEmpty()) continue;
+            if (existing != null && selected.equals(value(existing.get(entry.getValue()[1]), ""))) continue;
+            List<Map<String, Object>> matches = jdbc.queryForList("SELECT dict_value FROM sys_dict_data WHERE dict_type=? AND status='0' AND (dict_value=? OR dict_label=?) ORDER BY CASE WHEN dict_value=? THEN 0 ELSE 1 END LIMIT 1",
+                    entry.getValue()[0], selected, selected, selected);
+            if (matches.isEmpty()) throw new ApiException(400, "客户“" + field + "”必须选择系统启用的字典选项");
+            body.put(field, matches.get(0).get("dict_value"));
+        }
+        return body;
     }
 
     private Map<String, Object> requireMerchant(Long id) {

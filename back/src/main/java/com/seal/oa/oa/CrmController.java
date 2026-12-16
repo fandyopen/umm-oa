@@ -74,8 +74,8 @@ public class CrmController {
                 metric("回款金额", sumDecimal(customers, "receivedAmount"), "元")
         ));
         result.put("statusDistribution", distribution(customers, "cooperationStatus"));
-        result.put("sourceDistribution", distribution(customers, "customerSource"));
-        result.put("industryDistribution", distribution(customers, "industry"));
+        result.put("sourceDistribution", distribution(customers, "customerSourceLabel"));
+        result.put("industryDistribution", distribution(customers, "industryLabel"));
         result.put("topCustomers", customers.stream()
                 .sorted((left, right) -> contribution(right).compareTo(contribution(left)))
                 .limit(10)
@@ -83,7 +83,7 @@ public class CrmController {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("id", customer.get("id"));
                     row.put("name", customer.get("name"));
-                    row.put("industry", customer.get("industry"));
+                    row.put("industry", customer.getOrDefault("industryLabel", customer.get("industry")));
                     row.put("cooperationStatus", customer.get("cooperationStatus"));
                     row.put("contractAmount", decimal(customer.get("contractAmount")));
                     row.put("receivedAmount", decimal(customer.get("receivedAmount")));
@@ -128,11 +128,14 @@ public class CrmController {
 
     private List<Map<String, Object>> customerRows(boolean scoped) {
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT m.*, u.dept_id AS owner_dept_id
+                SELECT m.*, u.dept_id AS owner_dept_id,
+                       (SELECT d.dict_label FROM sys_dict_data d WHERE d.dict_type=? AND d.dict_value=m.industry LIMIT 1) AS industry_label,
+                       (SELECT d.dict_label FROM sys_dict_data d WHERE d.dict_type=? AND d.dict_value=m.customer_source LIMIT 1) AS customer_source_label
                 FROM oa_merchant m
                 LEFT JOIN sys_user u ON u.user_id = m.owner_user_id
                 WHERE m.status = '0'
-                """));
+                """, com.seal.oa.system.BusinessDictionary.CUSTOMER_INDUSTRY,
+                com.seal.oa.system.BusinessDictionary.CUSTOMER_SOURCE));
         if (!scoped) {
             return rows;
         }

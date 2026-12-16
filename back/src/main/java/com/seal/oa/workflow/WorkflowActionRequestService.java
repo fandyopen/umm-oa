@@ -150,6 +150,26 @@ public class WorkflowActionRequestService {
     }
 
     @Transactional
+    public void withdraw(long requestId, String instanceId, String taskId, Long operatorId,
+                         String operatorName, String reason) {
+        Map<String, Object> request = jdbc.queryForMap("SELECT * FROM oa_workflow_request WHERE id=? FOR UPDATE", requestId);
+        if (!"running".equals(value(request.get("status"), ""))
+                || !instanceId.equals(value(request.get("process_instance_id"), ""))
+                || !taskId.equals(value(request.get("process_task_id"), "")))
+            throw new ApiException(409, "审批申请节点已变化，请刷新后重试");
+        WorkflowActionContext saved = context(request);
+        WorkflowActionContext context = new WorkflowActionContext(saved.requestId(), saved.moduleId(), saved.actionCode(),
+                saved.handlerKey(), saved.config(), saved.payload(), operatorId, operatorName);
+        context.payload().put("withdrawalReason", reason == null ? "" : reason);
+        handler(context.handlerKey()).withdrawn(context, instanceId, taskId, reason);
+        jdbc.update("""
+                UPDATE oa_workflow_request
+                SET status='withdrawn',complete_time=CURRENT_TIMESTAMP,update_time=CURRENT_TIMESTAMP
+                WHERE id=? AND status='running'
+                """, requestId);
+    }
+
+    @Transactional
     public void updateWorkflowState(
             String instanceId,
             long requestId,
@@ -187,6 +207,11 @@ public class WorkflowActionRequestService {
 
     public void validateCompletion(String instanceId, String taskId, boolean pass,
                                    String comment, Long operatorId) {
+        validateCompletion(instanceId, taskId, pass, comment, operatorId, Map.of());
+    }
+
+    public void validateCompletion(String instanceId, String taskId, boolean pass,
+                                   String comment, Long operatorId, Map<String, Object> approvalFields) {
         List<Long> requests = jdbc.queryForList("""
                 SELECT business_id FROM oa_process_instance
                 WHERE id = ? AND business_type = 'workflowAction'
@@ -195,6 +220,12 @@ public class WorkflowActionRequestService {
         Map<String, Object> request = request(requests.get(0));
         if (request.isEmpty()) throw new ApiException(404, "审批申请不存在");
         WorkflowActionContext context = context(request);
+        if (!approvalFields.isEmpty()) {
+            handler(context.handlerKey()).validateApprovalFields(context, approvalFields, operatorId);
+            context.payload().putAll(approvalFields);
+            jdbc.update("UPDATE oa_workflow_request SET payload_json=?,update_time=CURRENT_TIMESTAMP WHERE id=?",
+                    json(context.payload()), context.requestId());
+        }
         handler(context.handlerKey()).validateCompletion(context, instanceId, taskId, pass, comment, operatorId);
     }
 

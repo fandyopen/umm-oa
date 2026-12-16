@@ -180,4 +180,11 @@ public class HrWorkflowHandler implements WorkflowActionHandler {
                 record(c),
                 c.requestId());
     }
+
+    @Override
+    @Transactional
+    public void withdrawn(WorkflowActionContext c, String instance, String task, String reason) {
+        if (c.moduleId() == PAYROLL) payroll.rejected(c, "withdrawn");
+        else workflowStateChanged(c, instance, "withdrawn", task, "");
+    }
 }

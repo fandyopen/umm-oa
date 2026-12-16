@@ -11,8 +11,9 @@
         <a-input v-model="form.dictLabel" placeholder="请输入数据标签" />
       </a-form-model-item>
       <a-form-model-item label="数据键值" prop="dictValue">
-        <a-input v-model="form.dictValue" :disabled="fixedContractServiceType" placeholder="请输入数据键值" />
-        <div v-if="fixedContractServiceType" class="field-hint">此选项使用系统固定编码，名称可以修改，编码不可修改。</div>
+        <a-input v-model="form.dictValue" :disabled="fixedBusinessValue" :placeholder="customerCategory && form.dictCode === undefined ? '留空时初始使用选项名称作为编码' : '请输入固定编码'" />
+        <div v-if="fixedBusinessValue" class="field-hint">此选项编码固定，显示名称可以修改。</div>
+        <div v-else-if="customerCategory && form.dictCode === undefined" class="field-hint">首次保存后编码固定；后续改名只改变显示名称。</div>
       </a-form-model-item>
       <a-form-model-item label="显示排序" prop="dictSort">
         <a-input-number v-model="form.dictSort" :min="0" class="tw-w-full" />
@@ -81,8 +82,11 @@ export default {
   filters: {},
   created() {},
   computed: {
-    fixedContractServiceType() {
-      return this.form.dictType === 'crm_contract_service_type' && this.form.dictCode !== undefined
+    fixedBusinessValue() {
+      return this.form.dictCode !== undefined && ['crm_contract_service_type', 'hr_employment_type', 'crm_customer_industry', 'crm_customer_company_scale', 'crm_customer_enterprise_nature', 'crm_customer_source', 'crm_customer_taxpayer_type'].includes(this.form.dictType)
+    },
+    customerCategory() {
+      return ['crm_customer_industry', 'crm_customer_company_scale', 'crm_customer_enterprise_nature', 'crm_customer_source', 'crm_customer_taxpayer_type'].includes(this.form.dictType)
     }
   },
   watch: {},
@@ -125,6 +129,7 @@ export default {
     },
     /** 提交按钮 */
     submitForm: function () {
+      if (this.customerCategory && this.form.dictCode === undefined && !this.form.dictValue) this.form.dictValue = String(this.form.dictLabel || '').trim()
       this.$refs.form.validate(valid => {
         if (valid) {
           if (this.form.dictCode !== undefined) {

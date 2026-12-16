@@ -62,6 +62,9 @@ public class CustomerFinanceService {
     private List<Map<String, Object>> ledgerRows(Map<String, String> query) {
         List<Map<String, Object>> result = new ArrayList<>();
         List<Map<String, Object>> records = rawRecords();
+        Map<String, String> serviceTypeLabels = new LinkedHashMap<>();
+        JdbcMaps.camelCase(jdbc.queryForList("SELECT dict_value,dict_label FROM sys_dict_data WHERE dict_type=? AND status='0'",
+                ContractServiceType.DICT_TYPE)).forEach(row -> serviceTypeLabels.put(text(row.get("dictValue")), text(row.get("dictLabel"))));
         List<Map<String, Object>> terms = JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT c.id,c.customer_id,c.code,c.name,c.status,c.effective_version,c.deleted,v.snapshot_json,
                        m.name AS customer_name,m.owner_user_id,m.owner_user_name
@@ -76,6 +79,8 @@ public class CustomerFinanceService {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("sourceKey", "contract:" + c.get("id") + ":" + term.get("key"));
                 row.put("contractId", c.get("id")); row.put("termKey", term.get("key"));
+                Map<String, Object> snapshot = readSnapshot(c.get("snapshotJson"));
+                decorateContractSource(row, snapshot, serviceTypeLabels);
                 row.put("contractCode", c.get("code")); row.put("contractName", c.get("name"));
                 row.put("contractStatus", c.get("status")); row.put("effectiveVersion", c.get("effectiveVersion"));
                 row.put("contractDeleted", c.get("deleted"));
@@ -102,6 +107,8 @@ public class CustomerFinanceService {
             String month = text(c.get("serviceMonth")); String key = "month-" + month.replace("-", "");
             Map<String,Object> row = new LinkedHashMap<>();
             row.put("sourceKey", "contract:" + c.get("id") + ":" + key); row.put("contractId", c.get("id")); row.put("termKey", key);
+            Map<String, Object> snapshot = readSnapshot(c.get("snapshotJson"));
+            decorateContractSource(row, snapshot, serviceTypeLabels);
             row.put("contractCode", c.get("code")); row.put("contractName", c.get("name")); row.put("contractStatus", c.get("status"));
             row.put("effectiveVersion", c.get("effectiveVersion")); row.put("contractDeleted", c.get("deleted"));
             row.put("customerId", c.get("customerId")); row.put("customerName", c.get("customerName"));
@@ -117,6 +124,7 @@ public class CustomerFinanceService {
                 """))) {
             if (!visible(r)) continue;
             r.put("manual", true); r.put("receivableId", r.get("id")); r.put("sourceKey", "manual:" + r.get("id"));
+            r.put("billingModeLabel", "手工应收");
             BigDecimal cash = BigDecimal.ZERO;
             for (Map<String, Object> doc : records) if (sameSource(r, doc) && "confirmed".equals(doc.get("status"))) {
                 String type = text(doc.get("recordType"));
@@ -131,6 +139,16 @@ public class CustomerFinanceService {
         result.sort(com.seal.oa.common.ListOrder.newestFirst("dueDate")
                 .thenComparing(r -> text(r.get("sourceKey")), Comparator.reverseOrder()));
         return result;
+    }
+
+    private void decorateContractSource(Map<String, Object> row, Map<String, Object> snapshot,
+                                        Map<String, String> serviceTypeLabels) {
+        String serviceType = ContractServiceType.code(text(snapshot.get("serviceType")));
+        String billingMode = text(snapshot.get("billingMode"));
+        row.put("serviceType", serviceType);
+        row.put("serviceTypeLabel", serviceTypeLabels.getOrDefault(serviceType, serviceType));
+        row.put("billingMode", billingMode);
+        row.put("billingModeLabel", "monthly".equals(billingMode) ? "按月结算" : "固定金额");
     }
 
     @Transactional
@@ -403,6 +421,16 @@ public class CustomerFinanceService {
         validateWorkflow(ctx); long id = positiveId(ctx.payload().get("recordId"));
         jdbc.update("UPDATE oa_finance_record SET status='rejected',revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?", id);
         history("record", id, "审批驳回", Map.of("requestId", ctx.requestId()));
+    }
+
+    @Transactional
+    public void workflowWithdrawn(WorkflowActionContext ctx, String reason) {
+        long id = positiveId(ctx.payload().get("recordId"));
+        Map<String, Object> row = record(id, true);
+        if (!"approving".equals(text(row.get("status"))) || id(row.get("workflowRequestId")) != ctx.requestId())
+            throw new ApiException(409, "财务申请已变化，不能撤回");
+        jdbc.update("UPDATE oa_finance_record SET status='draft',workflow_request_id=NULL,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?", id);
+        history("record", id, "撤回审批", Map.of("requestId", ctx.requestId(), "reason", reason));
     }
 
     public void validateDecision(WorkflowActionContext ctx, boolean pass, String comment, Long operator) {

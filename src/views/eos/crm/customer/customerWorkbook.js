@@ -3,7 +3,7 @@ export const customerSheetName = '数据'
 export function customerArchiveMatrix(fields, rows) {
   return [
     fields.map(field => field.label),
-    ...rows.map(row => fields.map(field => row[field.key] ?? ''))
+    ...rows.map(row => fields.map(field => row[field.key + 'Label'] ?? row[field.key] ?? ''))
   ]
 }
 

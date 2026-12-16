@@ -71,6 +71,7 @@ export const handleMerchantEdit = (name, merchantList, callBackFunc) => {
  */
 export const busFlowMap = {
   deliveryProject: { processName: '项目交付接单', processColor: 'cyan', busFieldProp: 'title' },
+  deliveryProjectFollowup: { processName: '项目跟进办理', processColor: 'green', busFieldProp: 'title' },
   hrPayroll:{processName:'工资发放',processColor:'blue',busFieldProp:'title'},
   hrPayslip:{processName:'工资条查阅',processColor:'green',busFieldProp:'title'},
   hrHandover:{processName:'离职交接',processColor:'orange',busFieldProp:'title'},

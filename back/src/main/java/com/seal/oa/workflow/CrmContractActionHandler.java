@@ -55,6 +55,11 @@ public class CrmContractActionHandler implements WorkflowActionHandler {
     }
 
     @Override
+    public void withdrawn(WorkflowActionContext context, String instanceId, String taskId, String reason) {
+        contracts.syncWorkflowState(context.requestId(), context.payload(), instanceId, "撤回", taskId, "");
+    }
+
+    @Override
     public void validateCompletion(WorkflowActionContext context, String instanceId,
                                     String taskId, boolean pass, String comment, Long operatorId) {
         contracts.validateWorkflowDecision(context.requestId(), context.payload(), instanceId, taskId, operatorId, pass, comment);

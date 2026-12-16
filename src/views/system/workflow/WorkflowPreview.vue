@@ -8,6 +8,7 @@
           <template v-if="node.type === 'approval'">
             <span>{{ node.approverLabel || node.approver || '未设置审批人' }}</span>
             <span class="preview-node__note">审批方式：{{ node.approvalMode === 'all' ? '会签' : '或签' }}</span>
+            <span v-if="(node.editableFields || []).includes('handlerUserId')" class="preview-node__note">审批时指定：办事负责人</span>
           </template>
           <span v-else-if="node.type === 'condition'">{{ node.condition || '未设置条件表达式' }}</span>
           <span v-else class="preview-node__note">{{ types[node.type] || node.type }}</span>

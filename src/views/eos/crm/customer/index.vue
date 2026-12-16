@@ -31,7 +31,7 @@
         </a-form-item>
         <a-form-item label="规模">
           <a-select v-model="queryParam.companyScale" allow-clear placeholder="全部" class="tw-w-[130px]">
-            <a-select-option v-for="item in options.scales" :key="item" :value="item">{{ item }}</a-select-option>
+            <a-select-option v-for="item in options.scales" :key="item.value" :value="item.value">{{ item.label }}</a-select-option>
           </a-select>
         </a-form-item>
         <a-form-item label="地区">
@@ -39,17 +39,17 @@
         </a-form-item>
         <a-form-item label="企业性质">
           <a-select v-model="queryParam.enterpriseNature" allow-clear placeholder="全部" class="tw-w-[140px]">
-            <a-select-option v-for="item in options.natures" :key="item" :value="item">{{ item }}</a-select-option>
+            <a-select-option v-for="item in options.natures" :key="item.value" :value="item.value">{{ item.label }}</a-select-option>
           </a-select>
         </a-form-item>
         <a-form-item label="客户来源">
           <a-select v-model="queryParam.customerSource" allow-clear placeholder="全部" class="tw-w-[140px]">
-            <a-select-option v-for="item in options.sources" :key="item" :value="item">{{ item }}</a-select-option>
+            <a-select-option v-for="item in options.sources" :key="item.value" :value="item.value">{{ item.label }}</a-select-option>
           </a-select>
         </a-form-item>
         <a-form-item label="合作状态">
           <a-select v-model="queryParam.cooperationStatus" allow-clear placeholder="全部" class="tw-w-[130px]">
-            <a-select-option v-for="item in options.statuses" :key="item" :value="item">{{ item }}</a-select-option>
+            <a-select-option v-for="item in options.statuses" :key="item.value" :value="item.value">{{ item.label }}</a-select-option>
           </a-select>
         </a-form-item>
         <a-form-item>
@@ -145,13 +145,9 @@ import FollowupForm from './modules/FollowupForm.vue'
 import HandoverForm from './modules/HandoverForm.vue'
 import BusinessForm from '/src/views/eos/business/modules/BusinessForm.vue'
 import { fillCustomerTemplate } from './customerWorkbook.js'
+import { loadCustomerDictionaries } from './customerDictionaries.js'
 
-const options = {
-  scales: ['1-50人', '51-100人', '101-500人', '501-1000人', '1000人以上'],
-  natures: ['民营企业', '国有企业', '外资企业', '合资企业', '事业单位', '政府机构', '其他'],
-  sources: ['官网咨询', '客户转介绍', '展会活动', '销售拓展', '渠道合作', '广告投放', '公开信息', '组织分配', '其他'],
-  statuses: ['潜在客户', '初步接洽', '合作中', '重点客户', '暂停合作', '已流失']
-}
+const cooperationStatuses = ['潜在客户', '初步接洽', '合作中', '重点客户', '暂停合作', '已流失']
 
 export default {
   mixins: [
@@ -176,12 +172,15 @@ export default {
   ],
   name: 'CrmCustomers',
   components: { IndustrySelect, RegionSelect, STable },
+  created() {
+    this.loadDictionaries()
+  },
   data() {
     return {
       activePool: 'mine',
       noData: false,
       importing: false,
-      options,
+      options: { industries: [], scales: [], natures: [], sources: [], taxpayers: [], statuses: cooperationStatuses.map(value => ({ value, label: value })) },
       filterForm: this.$form.createForm(this),
       queryParam: {},
       rowClick: record => ({
@@ -218,8 +217,8 @@ export default {
             </div>
           )
         },
-        { title: '行业', dataIndex: 'industry' },
-        { title: '规模', dataIndex: 'companyScale' },
+        { title: '行业', dataIndex: 'industryLabel' },
+        { title: '规模', dataIndex: 'companyScaleLabel' },
         { title: '地区', dataIndex: 'region', width: 90 },
         { title: '合作状态', dataIndex: 'cooperationStatus', width: 120, scopedSlots: { customRender: 'status' } },
         {
@@ -260,6 +259,14 @@ export default {
     }
   },
   methods: {
+    async loadDictionaries() {
+      try {
+        const dictionaries = await loadCustomerDictionaries()
+        this.options = { ...this.options, ...dictionaries }
+      } catch (error) {
+        this.$message.error(error.message || '客户分类选项加载失败，请刷新后重试')
+      }
+    },
     canAction(action) {
       return this.showModuleAction('customer', action)
     },

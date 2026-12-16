@@ -8,7 +8,8 @@
         <a-input v-model="form.dictName" placeholder="请输入字典名称" />
       </a-form-model-item>
       <a-form-model-item label="字典类型" prop="dictType">
-        <a-input v-model="form.dictType" placeholder="请输入字典类型" />
+        <a-input v-model="form.dictType" :disabled="fixedBusinessType" placeholder="请输入字典类型" />
+        <div v-if="fixedBusinessType" class="field-hint">业务字典编码固定，可修改字典名称和备注。</div>
       </a-form-model-item>
       <a-form-model-item label="状态" prop="status">
         <a-select placeholder="请选择" v-model="form.status">
@@ -61,7 +62,11 @@ export default {
   },
   filters: {},
   created() {},
-  computed: {},
+  computed: {
+    fixedBusinessType() {
+      return this.form.dictId !== undefined && ['crm_contract_service_type', 'hr_employment_type', 'crm_customer_industry', 'crm_customer_company_scale', 'crm_customer_enterprise_nature', 'crm_customer_source', 'crm_customer_taxpayer_type'].includes(this.form.dictType)
+    }
+  },
   watch: {},
   methods: {
     onClose() {

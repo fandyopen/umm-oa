@@ -72,6 +72,11 @@ export function findProcessStarted(query) {
   })
 }
 
+// 撤回本人尚未被审批人处理的流程
+export function withdrawStartedProcess(data) {
+  return request({ url: '/project/activity/withdraw', method: 'post', data })
+}
+
 // 查询首页我的抄送
 export function findTaskCopyList(params) {
   return request({

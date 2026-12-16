@@ -1,7 +1,10 @@
 package com.seal.oa.system;
 
 import com.seal.oa.common.ApiResult;
+import com.seal.oa.workflow.ApprovalWorkOrderService;
 import com.seal.oa.web.RequiresModuleAction;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -14,10 +17,12 @@ import java.util.Map;
 @RequiresModuleAction(moduleId = 340773L, action = "access")
 public class WorkflowManagementController {
     private final WorkflowManagementService workflows;
+    private final ApprovalWorkOrderService workOrders;
     private final SystemService system;
 
-    public WorkflowManagementController(WorkflowManagementService workflows, SystemService system) {
+    public WorkflowManagementController(WorkflowManagementService workflows, ApprovalWorkOrderService workOrders, SystemService system) {
         this.workflows = workflows;
+        this.workOrders = workOrders;
         this.system = system;
     }
 
@@ -34,5 +39,20 @@ public class WorkflowManagementController {
     @GetMapping("/detail")
     public Map<String, Object> detail(@RequestParam Map<String, String> query) {
         return ApiResult.ok(workflows.detail(system.requireCurrentUser(), query));
+    }
+
+    @GetMapping("/orders")
+    public Map<String, Object> orders(@RequestParam Map<String, String> query) {
+        return ApiResult.ok(workOrders.list(system.requireCurrentUser(), query));
+    }
+
+    @GetMapping("/orders/detail")
+    public Map<String, Object> orderDetail(@RequestParam String instanceId) {
+        return ApiResult.ok(workOrders.detail(system.requireCurrentUser(), instanceId));
+    }
+
+    @PostMapping("/orders/{instanceId}/cancel")
+    public Map<String, Object> cancelOrder(@PathVariable String instanceId, @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body) {
+        return ApiResult.ok(workOrders.cancelAsAdmin(system.requireCurrentUser(), instanceId, body));
     }
 }

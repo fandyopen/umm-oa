@@ -29,7 +29,8 @@
         <a-col :xs="24" :md="12">
           <a-form-model-item label="规模">
             <a-select v-model="form.companyScale" allow-clear placeholder="请选择公司规模">
-              <a-select-option v-for="item in options.scales" :key="item" :value="item">{{ item }}</a-select-option>
+              <a-select-option v-if="form.companyScale && !hasOption('scales', form.companyScale)" :value="form.companyScale" disabled>{{ form.companyScale }}（历史选项）</a-select-option>
+              <a-select-option v-for="item in options.scales" :key="item.value" :value="item.value">{{ item.label }}</a-select-option>
             </a-select>
           </a-form-model-item>
         </a-col>
@@ -41,14 +42,16 @@
         <a-col :xs="24" :md="12">
           <a-form-model-item label="企业性质">
             <a-select v-model="form.enterpriseNature" allow-clear placeholder="请选择企业性质">
-              <a-select-option v-for="item in options.natures" :key="item" :value="item">{{ item }}</a-select-option>
+              <a-select-option v-if="form.enterpriseNature && !hasOption('natures', form.enterpriseNature)" :value="form.enterpriseNature" disabled>{{ form.enterpriseNature }}（历史选项）</a-select-option>
+              <a-select-option v-for="item in options.natures" :key="item.value" :value="item.value">{{ item.label }}</a-select-option>
             </a-select>
           </a-form-model-item>
         </a-col>
         <a-col :xs="24" :md="12">
           <a-form-model-item label="客户来源">
             <a-select v-model="form.customerSource" allow-clear placeholder="请选择客户来源">
-              <a-select-option v-for="item in options.sources" :key="item" :value="item">{{ item }}</a-select-option>
+              <a-select-option v-if="form.customerSource && !hasOption('sources', form.customerSource)" :value="form.customerSource" disabled>{{ form.customerSource }}（历史选项）</a-select-option>
+              <a-select-option v-for="item in options.sources" :key="item.value" :value="item.value">{{ item.label }}</a-select-option>
             </a-select>
           </a-form-model-item>
         </a-col>
@@ -79,8 +82,8 @@
         <a-col :xs="24" :md="12">
           <a-form-model-item label="纳税人类别">
             <a-select v-model="form.taxpayerType" allow-clear>
-              <a-select-option value="一般纳税人">一般纳税人</a-select-option>
-              <a-select-option value="小规模纳税人">小规模纳税人</a-select-option>
+              <a-select-option v-if="form.taxpayerType && !hasOption('taxpayers', form.taxpayerType)" :value="form.taxpayerType" disabled>{{ form.taxpayerType }}（历史选项）</a-select-option>
+              <a-select-option v-for="item in options.taxpayers" :key="item.value" :value="item.value">{{ item.label }}</a-select-option>
             </a-select>
           </a-form-model-item>
         </a-col>
@@ -199,13 +202,9 @@
 import { addCustomer, getCustomer, listCustomerOwners, updateCustomer } from '/src/api/eos/crm/index.js'
 import IndustrySelect from '/src/components/IndustrySelect/index.vue'
 import RegionSelect from '/src/components/RegionSelect/index.vue'
+import { loadCustomerDictionaries } from '../customerDictionaries.js'
 
-const options = {
-  scales: ['1-50人', '51-100人', '101-500人', '501-1000人', '1000人以上'],
-  natures: ['民营企业', '国有企业', '外资企业', '合资企业', '事业单位', '政府机构', '其他'],
-  sources: ['官网咨询', '客户转介绍', '展会活动', '销售拓展', '渠道合作', '广告投放', '公开信息', '组织分配', '其他'],
-  statuses: ['潜在客户', '初步接洽', '合作中', '重点客户', '暂停合作', '已流失']
-}
+const cooperationStatuses = ['潜在客户', '初步接洽', '合作中', '重点客户', '暂停合作', '已流失']
 
 function emptyForm() {
   return {
@@ -261,9 +260,10 @@ export default {
       loading: false,
       loadFailed: false,
       saving: false,
+      dictionaryLoadFailed: false,
       form: emptyForm(),
       owners: [],
-      options,
+      options: { industries: [], scales: [], natures: [], sources: [], taxpayers: [], statuses: cooperationStatuses },
       rules: {
         name: [{ required: true, message: '请输入公司名称', trigger: 'blur' }],
         industry: [{ required: true, message: '请选择行业', trigger: 'change' }]
@@ -272,6 +272,7 @@ export default {
   },
   mounted() {
     this.loadOwners()
+    this.loadDictionaries()
     if (this.isUpdate && this.updateRow.id) {
       this.loadCustomer(this.updateRow.id)
     } else {
@@ -279,6 +280,15 @@ export default {
     }
   },
   methods: {
+    hasOption(key, value) { return (this.options[key] || []).some(item => item.value === value) },
+    async loadDictionaries() {
+      try {
+        this.options = await loadCustomerDictionaries()
+      } catch (error) {
+        this.dictionaryLoadFailed = true
+        this.$message.error(error.message || '客户分类选项加载失败，请刷新后重试')
+      }
+    },
     loadOwners(keyword = '') {
       listCustomerOwners({ keyword }).then(res => {
         this.owners = res.data || []
@@ -345,7 +355,7 @@ export default {
       })
     },
     handleSubmit() {
-      if (this.loading || this.loadFailed || this.saving) return
+      if (this.loading || this.loadFailed || this.dictionaryLoadFailed || this.saving) return
       this.$refs.form.validate(valid => {
         if (!valid) return
         if (this.form.sealMerchantUsers.some(contact => !contact.name)) {

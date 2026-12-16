@@ -10,7 +10,7 @@
 
 <script lang="jsx">
 import moment from 'moment'
-import { findProcessStarted } from '/src/api/activiti/process.js'
+import { findProcessStarted, withdrawStartedProcess } from '/src/api/activiti/process.js'
 import { busFlowMap } from '/src/views/eos/config/busUtil.js'
 
 import Ellipsis from '/src/components/Ellipsis/Ellipsis.vue'
@@ -34,6 +34,7 @@ export default {
     return {
       /* 是否有数据 */
       noData: false,
+      savingWithdraw: false,
       rowClick: record => ({
         on: {
           click: () => {
@@ -98,11 +99,39 @@ export default {
               </div>
             )
           }
+        },
+        {
+          title: '操作',
+          align: 'center',
+          width: 90,
+          customRender: (_, record) => !this.simple && record.canWithdraw
+            ? <a onClick={event => { event.stopPropagation(); this.confirmWithdraw(record) }}>撤回</a>
+            : '—'
         }
       ]
     }
   },
   methods: {
+    confirmWithdraw(row) {
+      if (this.savingWithdraw || !row.canWithdraw) return
+      this.$confirm({
+        title: '撤回这笔审批？',
+        content: '撤回后当前待办会关闭，原审批记录保留；你可以修改业务内容后重新提交。',
+        okText: '撤回',
+        cancelText: '取消',
+        onOk: () => this.withdraw(row)
+      })
+    },
+    async withdraw(row) {
+      if (this.savingWithdraw) return
+      this.savingWithdraw = true
+      try {
+        await withdrawStartedProcess({ instanceId: row.instanceId, reason: '' })
+        this.$message.success('审批已撤回')
+        this.refresh()
+      } catch (error) { this.$message.error(error.message || '撤回失败，请刷新后重试') }
+      finally { this.savingWithdraw = false }
+    },
     // 点击查看业务表单详细
     handleDetail(row, detailCompName) {
       if (this.isEmpty(detailCompName)) {

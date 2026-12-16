@@ -2,7 +2,6 @@ package com.seal.oa.system;
 
 import com.seal.oa.common.ApiResult;
 import com.seal.oa.common.JdbcMaps;
-import com.seal.oa.oa.ContractServiceType;
 import com.seal.oa.web.RequiresModuleAction;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.util.StringUtils;
@@ -85,6 +84,8 @@ public class MetadataController {
     @PostMapping("/system/dict/data")
     @RequiresModuleAction(moduleId = 340314L)
     public Map<String, Object> addDictionaryData(@RequestBody Map<String, Object> body) {
+        String type = string(body.get("dictType"));
+        if (BusinessDictionary.fixedOptions(type)) throw new com.seal.oa.common.ApiException(409, "合同服务类型为固定选项，不能新增；可修改现有选项名称");
         jdbc.update("""
                 INSERT INTO sys_dict_data (
                     dict_sort, dict_label, dict_value, dict_type, css_class,
@@ -108,10 +109,10 @@ public class MetadataController {
     public Map<String, Object> updateDictionaryData(@RequestBody Map<String, Object> body) {
         long code = number(body.get("dictCode"), 0L);
         var current = jdbc.queryForList("SELECT dict_type,dict_value FROM sys_dict_data WHERE dict_code=?", code);
-        if (!current.isEmpty() && ContractServiceType.DICT_TYPE.equals(current.get(0).get("dict_type"))
-                && (!string(body.get("dictValue")).equals(current.get(0).get("dict_value"))
-                || !ContractServiceType.DICT_TYPE.equals(string(body.get("dictType"))))) {
-            throw new com.seal.oa.common.ApiException(400, "合同服务类型编码固定，只能修改显示名称");
+        if (!current.isEmpty() && BusinessDictionary.managed(string(current.get(0).get("dict_type")))
+                && (!string(body.get("dictValue")).equals(string(current.get(0).get("dict_value")))
+                || !string(current.get(0).get("dict_type")).equals(string(body.get("dictType"))))) {
+            throw new com.seal.oa.common.ApiException(400, "业务字典编码固定，只能修改显示名称、顺序或启停状态");
         }
         jdbc.update("""
                 UPDATE sys_dict_data SET dict_sort = ?, dict_label = ?, dict_value = ?,
@@ -134,10 +135,8 @@ public class MetadataController {
     @DeleteMapping("/system/dict/data/{dictCode}")
     @RequiresModuleAction(moduleId = 340314L)
     public Map<String, Object> deleteDictionaryData(@PathVariable Long dictCode) {
-        if (jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_code=? AND dict_type=?",
-                Integer.class, dictCode, ContractServiceType.DICT_TYPE) > 0) {
-            throw new com.seal.oa.common.ApiException(409, "合同服务类型为系统固定编码，不能删除，可停用选项");
-        }
+        var rows = jdbc.queryForList("SELECT dict_type,dict_value FROM sys_dict_data WHERE dict_code=?", dictCode);
+        if (!rows.isEmpty()) BusinessDictionary.requireDeletable(jdbc, string(rows.get(0).get("dict_type")), rows.get(0).get("dict_value"));
         jdbc.update("DELETE FROM sys_dict_data WHERE dict_code = ?", dictCode);
         return ApiResult.ok();
     }
@@ -202,16 +201,24 @@ public class MetadataController {
     @PutMapping("/system/dict/type")
     @RequiresModuleAction(moduleId = 340314L)
     public Map<String, Object> updateDictionaryType(@RequestBody Map<String, Object> body) {
+        long id = number(body.get("dictId"), 0L);
+        var current = jdbc.queryForList("SELECT dict_type FROM sys_dict_type WHERE dict_id=?", id);
+        if (!current.isEmpty() && BusinessDictionary.managed(string(current.get(0).get("dict_type")))
+                && !string(current.get(0).get("dict_type")).equals(string(body.get("dictType"))))
+            throw new com.seal.oa.common.ApiException(400, "业务字典编码固定，只能修改字典名称或备注");
         jdbc.update("UPDATE sys_dict_type SET dict_name = ?, dict_type = ?, status = ?, remark = ? WHERE dict_id = ?",
                 string(body.get("dictName")), string(body.get("dictType")), string(body.get("status")),
                 string(body.get("remark")),
-                number(body.get("dictId"), 0L));
+                id);
         return ApiResult.ok();
     }
 
     @DeleteMapping("/system/dict/type/{dictId}")
     @RequiresModuleAction(moduleId = 340314L)
     public Map<String, Object> deleteDictionaryType(@PathVariable Long dictId) {
+        var current = jdbc.queryForList("SELECT dict_type FROM sys_dict_type WHERE dict_id=?", dictId);
+        if (!current.isEmpty() && BusinessDictionary.managed(string(current.get(0).get("dict_type"))))
+            throw new com.seal.oa.common.ApiException(409, "业务字典为系统维护类型，不能删除");
         jdbc.update("DELETE FROM sys_dict_type WHERE dict_id = ?", dictId);
         return ApiResult.ok();
     }

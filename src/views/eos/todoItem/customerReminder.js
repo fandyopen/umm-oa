@@ -12,7 +12,7 @@ export default {
       const id = Number(row.businessId)
       if (!Number.isSafeInteger(id) || id <= 0) return this.$message.warning('项目编号无效，请刷新待办')
       await this.ensureModuleContexts(['myProjects','delivery'])
-      const personal = this.canViewModule('myProjects')
+      const personal = row.businessType === 'deliveryProject' && this.canViewModule('myProjects')
       if (!(await this.checkModuleAction({ module: personal ? 'myProjects' : 'delivery', label: '查看待接单项目' }))) return
       this.$emit('read')
       await this.$router.push({ path: personal ? '/recruitment/my-projects' : '/delivery/projects', query: { projectId: String(id) } }).catch(() => {})

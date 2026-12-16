@@ -45,6 +45,7 @@ public class WorkflowManagementService {
                 .map(this::summary).toList();
         return Map.of("rows", rows, "total", rows.size(), "modules", modules,
                 "canDesign", canDesign(user.userId()),
+                "canManageOrders", system.isSuperAdminIdentity(user.userId()),
                 "statistics", Map.of("total", configurations.size(),
                         "active", configurations.stream().filter(row -> "active".equals(row.get("state"))).count(),
                         "draft", configurations.stream().filter(row -> Boolean.TRUE.equals(row.get("hasDraft"))).count(),
@@ -338,7 +339,7 @@ public class WorkflowManagementService {
             Map<String, Object> node = object(item);
             if (node.isEmpty()) continue;
             Map<String, Object> displayed = new LinkedHashMap<>();
-            for (String field : List.of("id", "name", "type", "approver", "approvalMode", "condition")) displayed.put(field, node.get(field));
+            for (String field : List.of("id", "name", "type", "approver", "approvalMode", "condition", "editableFields")) displayed.put(field, node.get(field));
             displayed.put("approverLabel", approver(text(node.get("approver")), tenant));
             result.add(displayed);
         }

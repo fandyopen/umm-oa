@@ -75,6 +75,7 @@ public class ModuleActionService {
                     new ActionDefinition("jobs", "关联招聘职位", "delivery.project.jobs"),
                     new ActionDefinition("unlink_job", "解除职位关联", "delivery.project.unlink_job"),
                     new ActionDefinition("assign_job", "分配职位负责人", "delivery.project.assign_job"),
+                    new ActionDefinition("service_followup", "提交项目跟进", "delivery.project.service_followup"),
                     new ActionDefinition("status", "暂停恢复与结案", "delivery.project.status"))),
             Map.entry(341305L, List.of(
                     new ActionDefinition("accept", "确认接单", "delivery.project.accept"),
@@ -216,6 +217,12 @@ public class ModuleActionService {
         migratePersonalDeliveryProjects();
         migratePersonalProjectFollowupRemoval();
         migrateProjectFollowupRemoval();
+        if (!migrationApplied("delivery_service_followup_action_v1")) {
+            insertAction(341802L, MODULE_ACTIONS.get(341802L).stream()
+                    .filter(action -> "service_followup".equals(action.code())).findFirst().orElseThrow(),
+                    "delivery:project:service_followup");
+            jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES ('delivery_service_followup_action_v1')");
+        }
         migrateProjectJobOwnership();
         migrateOpportunitySubmission();
         if(!migrationApplied("sales_supervision_rules_v1")) {

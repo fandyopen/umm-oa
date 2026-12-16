@@ -175,8 +175,12 @@ public class ApprovalInboxService {
         if (comment.length() > 2000) throw new ApiException(400, "审批意见最多2000字");
         if (!pass && comment.isBlank() && workflows.rejectionCommentRequired(instance)) throw new ApiException(400, "驳回时请填写审批意见");
         if (comment.isBlank()) comment = pass ? "同意" : "退回";
-        Map<String, Object> completion = Map.of("taskId", taskId, "instanceId", instance.get("id"),
-                "variables", Map.of("pass", pass, "comment", comment));
+        Map<String, Object> variables = new LinkedHashMap<>();
+        variables.put("pass", pass);
+        variables.put("comment", comment);
+        Map<String, Object> approvalFields = object(body.get("approvalFields"));
+        if (pass && !approvalFields.isEmpty()) variables.put("approvalFields", approvalFields);
+        Map<String, Object> completion = Map.of("taskId", taskId, "instanceId", instance.get("id"), "variables", variables);
         return WorkflowApprovalContext.decide(text(instance.get("id")), taskId, AuthContext.userId(),
                 number(task.get("assignee_id")), selfApprovalAllowed, () -> workflows.complete(completion, user.userId()));
     }
@@ -194,6 +198,13 @@ public class ApprovalInboxService {
     }
 
     private boolean pending(Map<String, Object> row) { return "todo".equals(row.get("taskStatus")) && "running".equals(row.get("instanceStatus")); }
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> object(Object value) {
+        if (!(value instanceof Map<?, ?> map)) return Map.of();
+        Map<String, Object> result = new LinkedHashMap<>();
+        map.forEach((key, item) -> result.put(String.valueOf(key), item));
+        return result;
+    }
     private static String text(Object value) { return value == null ? "" : String.valueOf(value); }
     private static long number(Object value) { return value instanceof Number n ? n.longValue() : 0L; }
     private static long positive(String value) {

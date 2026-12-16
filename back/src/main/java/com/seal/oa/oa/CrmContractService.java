@@ -334,6 +334,13 @@ public class CrmContractService {
         long id = number(row.get("id"));
         List<Map<String, Object>> tasks = jdbc.queryForList("SELECT * FROM oa_process_task WHERE id = ? AND instance_id = ?", taskId, instanceId);
         if (tasks.isEmpty()) throw new ApiException(409, "合同审批任务不存在");
+        if ("撤回".equals(businessStatus)) {
+            jdbc.update("UPDATE oa_crm_contract SET status='draft',approval_user_id=NULL,approval_comment=NULL,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?", id);
+            jdbc.update("UPDATE oa_crm_contract_version SET status='withdrawn',approval_user_id=0,approval_comment=?,approval_time=CURRENT_TIMESTAMP WHERE contract_id=? AND version_no=?",
+                    text(payload.get("withdrawalReason")), id, row.get("versionNo"));
+            event(row, "approval_withdraw", text(payload.get("withdrawalReason")), AuthContext.username());
+            return;
+        }
         long assignee = number(tasks.get(0).get("assignee_id"));
         Long activeApprover = jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE user_id = ? AND status = '0' AND del_flag = '0'", Long.class, assignee);
         if (activeApprover == null || activeApprover == 0L) throw new ApiException(400, "流程节点审批人不是有效在职成员，请检查流程设计");
@@ -351,6 +358,22 @@ public class CrmContractService {
                 status, assignee, comment, id);
         jdbc.update("UPDATE oa_crm_contract_version SET status = ?, approval_user_id = ?, approval_comment = ?, approval_time = CURRENT_TIMESTAMP WHERE contract_id = ? AND version_no = ?",
                 status, assignee, comment, id, row.get("versionNo"));
+    }
+
+    @Transactional
+    public void withdrawSigningWorkflow(long requestId, Map<String, Object> payload, String reason) {
+        long id = number(payload.get("contractId"));
+        Map<String, Object> row = require(id, true);
+        int versionNo = (int) number(payload.get("versionNo"));
+        if (!"approved".equals(text(row.get("status"))) || versionNo <= 0 || versionNo != number(row.get("versionNo")))
+            throw new ApiException(409, "签署审批申请已变化");
+        List<String> snapshots = jdbc.queryForList(
+                "SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id = ? AND version_no = ?",
+                String.class, id, versionNo);
+        if (snapshots.isEmpty() || !signingRequestIds(readMap(snapshots.get(0))).contains(requestId))
+            throw new ApiException(409, "签署审批申请已变化");
+        jdbc.update("UPDATE oa_crm_contract SET revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?", id);
+        event(row, "sign_withdraw", reason, AuthContext.username());
     }
 
     public void validateWorkflowDecision(long requestId, Map<String, Object> payload, String instanceId,
@@ -1000,6 +1023,15 @@ public class CrmContractService {
     private String json(Object value) {
         try { return mapper.writeValueAsString(value); }
         catch (Exception e) { throw new ApiException(400, "合同数据格式无效"); }
+    }
+    private void event(Map<String, Object> row, String action, String reason, String operator) {
+        try {
+            jdbc.update("INSERT INTO oa_crm_contract_history(customer_id,contract_id,action,reason,payload_json,operator_name) VALUES(?,?,?,?,?,?)",
+                    row.get("customerId"), row.get("id"), action, reason == null ? "" : reason,
+                    mapper.writeValueAsString(row), operator);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new ApiException(500, "合同操作记录保存失败");
+        }
     }
     private Map<String, Object> readMap(Object value) {
         try { return mapper.readValue(text(value), new TypeReference<LinkedHashMap<String, Object>>() {}); }

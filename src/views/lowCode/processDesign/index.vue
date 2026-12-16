@@ -32,7 +32,7 @@
     <a-alert v-if="selectedAction && !selectedAction.handlerKey" class="workflow-action-warning" type="warning" show-icon message="该按钮尚未接入业务执行器，可先设计并保存草稿；正式发布启用审批前须完成业务接入。" />
     <a-alert v-if="mockData && mockData.draft" class="workflow-action-warning" type="info" show-icon message="当前为未发布草稿；保存草稿不会改变已发布流程，发布后新申请使用新配置，进行中的审批不受影响。" />
     <div v-if="mockData" class="page__content">
-      <Process ref="processDesign" :conf="mockData.processData" tabName="processDesign" v-show="activeStep === 'processDesign'" />
+      <Process ref="processDesign" :conf="mockData.processData" :editable-field-options="editableFieldOptions" tabName="processDesign" v-show="activeStep === 'processDesign'" />
     </div>
   </div>
 </template>
@@ -80,6 +80,13 @@ export default {
     },
     selectedAction() {
       return this.moduleActions.find(item => item.actionCode === this.actionCode)
+    },
+    editableFieldOptions() {
+      const actionCode = this.catalogMode ? this.$route.query.actionCode : this.actionCode
+      const handlerKey = this.catalogMode ? '' : this.selectedAction?.handlerKey
+      return actionCode === 'service_followup' || handlerKey === 'delivery.project.service_followup'
+        ? [{ label: '办事负责人', value: 'handlerUserId' }]
+        : []
     }
   },
   methods: {

@@ -35,6 +35,7 @@ export default {
   },
   props: {
     allowDelegate: { type: Boolean, default: true },
+    approvalFields: { type: Object, default: () => ({}) },
     todoItem: {
       type: Object,
       default: () => {}
@@ -85,7 +86,7 @@ export default {
       if (this.submitting) return Promise.reject(new Error('审批正在提交'))
       this.submitting = true
       const request = this.todoItem.approvalInbox
-        ? decideApproval({ taskId: this.todoItem.taskId, pass, comment: data.comment || JSON.parse(data.variablesStr || '{}').comment })
+        ? decideApproval({ taskId: this.todoItem.taskId, pass, comment: data.comment || JSON.parse(data.variablesStr || '{}').comment, approvalFields: pass ? this.approvalFields : {} })
         : operation(data)
       return request.finally(() => { this.submitting = false })
     },
@@ -111,6 +112,7 @@ export default {
         variablesStr: JSON.stringify({
           comment: commentTmp,
           pass: isPass,
+          approvalFields: isPass ? this.approvalFields : {},
           formData: this.todoItem
         }),
         type: this.todoItem.businessType,

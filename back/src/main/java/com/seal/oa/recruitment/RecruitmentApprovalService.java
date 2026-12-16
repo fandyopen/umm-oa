@@ -90,4 +90,13 @@ public class RecruitmentApprovalService {
         s.jdbc().update("UPDATE oa_recruit_approval SET status='withdrawn',update_time=CURRENT_TIMESTAMP WHERE id=?",a.get("id"));
         if("demand".equals(a.get("actionCode")))s.jdbc().update("UPDATE oa_recruit_job SET demand_status='withdrawn' WHERE id=?",id);s.event(type,id,"withdraw",reason,Map.of("requestId",a.get("workflowRequestId")));
     }
+
+    @Transactional public void withdrawWorkflow(WorkflowActionContext c,String reason) {
+        Map<String,Object> a=s.one("SELECT * FROM oa_recruit_approval WHERE workflow_request_id=? FOR UPDATE",c.requestId());
+        if(!"pending".equals(text(a.get("status"))))throw new ApiException(409,"招聘申请已结束，不能撤回");
+        String type=text(a.get("entityType"));long id=num(a.get("entityId"));
+        s.jdbc().update("UPDATE oa_recruit_approval SET status='withdrawn',update_time=CURRENT_TIMESTAMP WHERE id=?",a.get("id"));
+        if("demand".equals(a.get("actionCode")))s.jdbc().update("UPDATE oa_recruit_job SET demand_status='withdrawn' WHERE id=?",id);
+        s.event(type,id,"withdraw",reason,Map.of("requestId",c.requestId()));
+    }
 }

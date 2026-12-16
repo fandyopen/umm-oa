@@ -2,6 +2,7 @@
   <div>
     <create-data-form ref="createDataForm" :statusOptions="statusOptions" :dictType="dictType" @ok="getList" />
     <a-alert v-if="dictType === 'crm_contract_service_type'" type="info" show-icon message="合同服务类型使用系统固定编码，可修改字典标签（显示名称），不支持新增、删除或修改编码。" class="tw-mb-3" />
+    <a-alert v-else-if="managedBusinessDictionary" type="info" show-icon message="此业务字典编码固定，可修改显示名称、排序和启停状态；已有业务记录引用的选项不能删除。" class="tw-mb-3" />
     <a-card :bordered="false" :style="{ background: 'rgb(190, 200, 200)' }">
       <div class="table-operations">
         <a-button v-if="dictType !== 'crm_contract_service_type'" type="primary" size="small" @click="$refs.createDataForm.handleAdd()" v-hasPermi="['system:dict:add']" ghost> <a-icon type="plus" />新增 </a-button>
@@ -139,6 +140,9 @@ export default {
     })
   },
   computed: {
+    managedBusinessDictionary() {
+      return ['hr_employment_type', 'crm_customer_industry', 'crm_customer_company_scale', 'crm_customer_enterprise_nature', 'crm_customer_source', 'crm_customer_taxpayer_type'].includes(this.dictType)
+    },
     rowSelection() {
       return {
         selectedRowKeys: this.selectedRowKeys,

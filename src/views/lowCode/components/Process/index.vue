@@ -64,6 +64,11 @@
               <option value="any">或签</option>
               <option value="all">会签</option>
             </select>
+            <template v-if="editableFieldOptions.length">
+              <label>审批时可编辑字段</label>
+              <a-checkbox-group v-model="selectedNode.editableFields" :options="editableFieldOptions" />
+              <p class="property-hint">仅当前节点审批人可填写；审批通过后才写入业务记录。</p>
+            </template>
           </template>
 
           <template v-if="selectedNode.type === 'condition'">
@@ -92,6 +97,10 @@ export default {
     conf: {
       type: Object,
       default: () => ({})
+    },
+    editableFieldOptions: {
+      type: Array,
+      default: () => []
     }
   },
   data() {
@@ -152,7 +161,7 @@ export default {
     },
     normalize(conf) {
       if (Array.isArray(conf?.nodes) && conf.nodes.length >= 2) {
-        return conf.nodes.map(node => ({ ...node }))
+        return conf.nodes.map(node => ({ ...node, ...(node.type === 'approval' ? { editableFields: Array.isArray(node.editableFields) ? [...node.editableFields] : [] } : {}) }))
       }
       return [
         { id: 'start', type: 'start', name: '发起人' },
@@ -169,6 +178,7 @@ export default {
         approvalMode: type === 'approval' ? 'any' : undefined,
         condition: type === 'condition' ? '' : undefined
       }
+      if (type === 'approval') this.$set(node, 'editableFields', [])
       const endIndex = this.nodes.findIndex(item => item.type === 'end')
       this.nodes.splice(endIndex < 0 ? this.nodes.length : endIndex, 0, node)
       this.selectedId = node.id
@@ -383,6 +393,7 @@ export default {
   color: #d4380d;
   font-size: 12px;
 }
+.property-hint { margin: 6px 0 0; color: #778391; font-size: 12px; line-height: 1.5; }
 
 .empty-property {
   margin-top: 48px;
