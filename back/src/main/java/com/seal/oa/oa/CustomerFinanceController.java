@@ -52,6 +52,10 @@ public class CustomerFinanceController {
     @RequiresModuleAction(moduleId = 341400, action = "add")
     public Map<String,Object> saveReceivable(@RequestBody Map<String,Object> body) { return ApiResult.ok(finance.saveReceivable(0, body)); }
 
+    @PostMapping("/monthly-settlements")
+    @RequiresModuleAction(moduleId = 341400, action = "add")
+    public Map<String,Object> saveMonthlySettlement(@RequestBody Map<String,Object> body) { return ApiResult.ok(finance.saveMonthlySettlement(body)); }
+
     @PutMapping("/receivables/{id}")
     @RequiresModuleAction(moduleId = 341400, action = "edit")
     public Map<String,Object> updateReceivable(@PathVariable long id, @RequestBody Map<String,Object> body) { return ApiResult.ok(finance.saveReceivable(id, body)); }

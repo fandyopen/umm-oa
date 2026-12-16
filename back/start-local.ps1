@@ -140,7 +140,11 @@ try {
         # Use the wrapper's PowerShell resolver without nesting its batch FOR command.
         $resolverCode = '$ErrorActionPreference = ''Stop''; $ProgressPreference = ''SilentlyContinue''; $scriptDir = ''' + $projectDir.Replace("'", "''") + '''; $script = ''mvnw.cmd''; & ([scriptblock]::Create((Get-Content -LiteralPath (Join-Path $scriptDir $script) -Raw)))'
         $encodedResolver = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($resolverCode))
-        $resolverOutput = @(& (Join-Path $PSHOME 'powershell.exe') -NoLogo -NoProfile -EncodedCommand $encodedResolver)
+        $windowsPowerShell = Get-Command powershell.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $windowsPowerShell) {
+            throw 'Windows PowerShell was not found; it is required to resolve the Maven Wrapper.'
+        }
+        $resolverOutput = @(& $windowsPowerShell.Source -NoLogo -NoProfile -EncodedCommand $encodedResolver)
         $mavenLine = $resolverOutput | Where-Object { $_ -like 'MVN_CMD=*' } | Select-Object -Last 1
         # The hybrid wrapper uses exit $?; PowerShell converts successful $true to exit code 1.
         # Validate its returned executable here; the actual build exit code is checked below.

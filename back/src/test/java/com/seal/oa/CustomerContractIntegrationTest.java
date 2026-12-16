@@ -38,6 +38,7 @@ class CustomerContractIntegrationTest {
     @Autowired ObjectMapper mapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired CrmContractService contracts;
+    @Autowired com.seal.oa.oa.ContractServiceTypeMigration contractServiceTypeMigration;
     @Autowired ModuleActionService moduleActions;
     @Autowired com.seal.oa.oa.CustomerFinanceService finance;
     String admin;
@@ -84,6 +85,35 @@ class CustomerContractIntegrationTest {
         assertEquals(340310, find(root.path("children"), 341101).path("parentId").asInt());
         assertEquals("eos/crm/contract/fees", find(roots, 341203).path("component").asText());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id = 341202 AND action_code = 'approve'", Integer.class));
+    }
+
+    @Test
+    void monthlyContractUsesActualMonthlySettlementAsReceivableSource() throws Exception {
+        long customer = createCustomer("月结合同集成测试客户");
+        Map<String,Object> request = payload(customer);
+        request.put("billingMode", "monthly");
+        request.put("feeTerms", List.of());
+        JsonNode draft = call(admin, post(base), request, 200).path("data");
+        long id = draft.path("id").asLong();
+        JsonNode pending = action(admin, id, "submit", Map.of("revision", draft.path("revision").asInt()));
+        JsonNode approved = completeContract(reviewer, id, Map.of("revision", pending.path("revision").asInt(), "decision", "approved"));
+        JsonNode active = action(admin, id, "sign", Map.of("revision", approved.path("revision").asInt(), "signedDate", today.toString()));
+        assertEquals("monthly", active.path("billingMode").asText());
+        assertEquals(0, active.path("effectiveFeeTerms").size());
+
+        com.seal.oa.auth.AuthContext.set(new com.seal.oa.auth.AuthContext.CurrentUser(1L, "13610316814"));
+        try {
+            finance.saveMonthlySettlement(Map.of("contractId", id, "serviceMonth", today.toString().substring(0, 7),
+                    "amount", 725, "dueDate", today.plusDays(30).toString()));
+        } finally {
+            com.seal.oa.auth.AuthContext.clear();
+        }
+        JsonNode ledger = call(admin, get("/project/crm/finance/ledger").param("contractId", String.valueOf(id)), null, 200).path("data").path("rows").get(0);
+        String termKey = "month-" + today.toString().substring(0, 7).replace("-", "");
+        assertEquals(termKey, ledger.path("termKey").asText());
+        assertEquals(725, ledger.path("receivableAmount").asInt());
+        JsonNode detail = call(admin, get(base + "/" + id), null, 200).path("data");
+        assertEquals(termKey, detail.path("effectiveFeeTerms").get(0).path("key").asText());
     }
 
     @Test
@@ -138,6 +168,40 @@ class CustomerContractIntegrationTest {
         assertEquals("crmContractApproval", legacy.path("rows").get(0).path("businessType").asText());
         assertEquals(0, call(outsider, get("/project/activity/taskWaitList").param("businessCategory", "contract"), null, 200).path("total").asInt());
         assertEquals(0, call(reviewer, get("/project/activity/taskWaitList").param("businessCategory", "contract").param("queryAll", "不存在的合同筛选"), null, 200).path("total").asInt());
+    }
+
+    @Test
+    void contractServiceTypeUsesStableCodeAndReadsTheCurrentDictionaryLabel() throws Exception {
+        long customer = createCustomer("合同类型编码客户");
+        var body = payload(customer);
+        body.put("serviceType", "全风险转移外包");
+
+        var contract = contracts.create(body);
+        long id = ((Number) contract.get("id")).longValue();
+
+        assertEquals("full_risk_transfer", jdbc.queryForObject(
+                "SELECT service_type FROM oa_crm_contract WHERE id=?", String.class, id));
+        jdbc.update("UPDATE sys_dict_data SET dict_label='风险整体转移服务' WHERE dict_type='crm_contract_service_type' AND dict_value='full_risk_transfer'");
+        var detail = contracts.detail(id);
+        assertEquals("full_risk_transfer", detail.get("serviceType"));
+        assertEquals("风险整体转移服务", detail.get("serviceTypeLabel"));
+    }
+
+    @Test
+    void contractServiceTypeMigrationConvertsExistingContractAndVersionLabels() throws Exception {
+        long customer = createCustomer("合同类型迁移客户");
+        long id = createDraft(customer).path("id").asLong();
+        jdbc.update("UPDATE oa_crm_contract SET service_type='岗位外包' WHERE id=?", id);
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'pending',1,0)",
+                id, mapper.writeValueAsString(Map.of("serviceType", "岗位外包")));
+
+        contractServiceTypeMigration.run(null);
+
+        assertEquals("position_outsourcing", jdbc.queryForObject(
+                "SELECT service_type FROM oa_crm_contract WHERE id=?", String.class, id));
+        var snapshot = mapper.readTree(jdbc.queryForObject(
+                "SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id=?", String.class, id));
+        assertEquals("position_outsourcing", snapshot.path("serviceType").asText());
     }
 
     @Test
@@ -1028,7 +1092,7 @@ class CustomerContractIntegrationTest {
         return new LinkedHashMap<>(Map.of("key", "first", "title", "服务费", "chargeMode", "fixed", "amount", amount, "trigger", "候选人入职", "dueDate", today.minusDays(1).toString(), "guaranteeDays", 90));
     }
     private Map<String, Object> payload(long customer) {
-        return new LinkedHashMap<>(Map.of("customerId", customer, "name", "年度招聘合同", "serviceType", "猎头招聘", "amount", 1000, "startDate", today.minusDays(30).toString(), "endDate", today.plusDays(15).toString(), "feeTerms", new ArrayList<>(List.of(term(1000)))));
+        return new LinkedHashMap<>(Map.of("customerId", customer, "name", "年度招聘合同", "serviceType", "full_risk_transfer", "amount", 1000, "startDate", today.minusDays(30).toString(), "endDate", today.plusDays(15).toString(), "feeTerms", new ArrayList<>(List.of(term(1000)))));
     }
     private JsonNode createDraft(long customer) throws Exception { return call(admin, post(base), payload(customer), 200).path("data"); }
     private JsonNode activate(JsonNode draft) throws Exception {

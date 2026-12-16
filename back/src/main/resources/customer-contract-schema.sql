@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS oa_crm_contract (
     code VARCHAR(80) NOT NULL UNIQUE,
     name VARCHAR(200) NOT NULL,
     service_type VARCHAR(64) NOT NULL,
+    billing_mode VARCHAR(16) NOT NULL DEFAULT 'fixed',
     amount DECIMAL(18, 2) NOT NULL DEFAULT 0,
     start_date DATE NOT NULL,
     end_date DATE NOT NULL,
@@ -25,6 +26,7 @@ CREATE TABLE IF NOT EXISTS oa_crm_contract (
     update_time DATETIME,
     FOREIGN KEY (customer_id) REFERENCES oa_merchant(id)
 );
+ALTER TABLE oa_crm_contract ADD COLUMN IF NOT EXISTS billing_mode VARCHAR(16) NOT NULL DEFAULT 'fixed';
 
 CREATE TABLE IF NOT EXISTS oa_crm_contract_version (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -61,5 +63,17 @@ CREATE TABLE IF NOT EXISTS oa_crm_contract_reminder_log (
     content VARCHAR(2000) NOT NULL,
     create_by VARCHAR(64),
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (contract_id) REFERENCES oa_crm_contract(id)
+);
+
+CREATE TABLE IF NOT EXISTS oa_crm_contract_monthly_settlement (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    contract_id BIGINT NOT NULL,
+    service_month CHAR(7) NOT NULL,
+    amount DECIMAL(18,2) NOT NULL,
+    due_date DATE NOT NULL,
+    create_by VARCHAR(64),
+    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_contract_service_month (contract_id, service_month),
     FOREIGN KEY (contract_id) REFERENCES oa_crm_contract(id)
 );

@@ -19,12 +19,20 @@
         <a-col :xs="24" :md="12"
           ><a-form-model-item label="服务类型" prop="serviceType"
             ><a-select v-model="form.serviceType"
-              ><a-select-option v-for="item in services" :key="item">{{ item }}</a-select-option></a-select
+              ><a-select-option v-for="item in services" :key="item.dictValue" :value="item.dictValue">{{ item.dictLabel }}</a-select-option></a-select
             ></a-form-model-item
           ></a-col
         >
+        <a-col :xs="24" :md="12">
+          <a-form-model-item label="结算方式" prop="billingMode">
+            <a-radio-group v-model="form.billingMode" button-style="solid">
+              <a-radio-button value="monthly">按月结算</a-radio-button>
+              <a-radio-button value="fixed">固定金额</a-radio-button>
+            </a-radio-group>
+          </a-form-model-item>
+        </a-col>
         <a-col :xs="24" :md="8"
-          ><a-form-model-item label="合同金额（元）" prop="amount"><a-input-number v-model="form.amount" :min="0.01" :precision="2" class="tw-w-full" /></a-form-model-item
+          ><a-form-model-item :label="form.billingMode === 'monthly' ? '预估年金额（元）' : '合同金额（元）'" prop="amount"><a-input-number v-model="form.amount" :min="0.01" :precision="2" class="tw-w-full" /></a-form-model-item
         ></a-col>
         <a-col :xs="24" :md="8"
           ><a-form-model-item label="服务开始日期" prop="startDate"><a-date-picker v-model="form.startDate" value-format="YYYY-MM-DD" class="tw-w-full" /></a-form-model-item
@@ -33,12 +41,13 @@
           ><a-form-model-item label="服务结束日期" prop="endDate"><a-date-picker v-model="form.endDate" value-format="YYYY-MM-DD" class="tw-w-full" /></a-form-model-item
         ></a-col>
       </a-row>
-      <div class="section-head">
+      <div v-if="form.billingMode === 'fixed'" class="section-head">
         <h3>收费条款</h3>
         <a-button icon="plus" @click="form.feeTerms.push(newTerm())">添加收费节点</a-button>
       </div>
-      <p class="muted">明确每次收费的触发条件和日期；提交审批前，收费合计须与合同金额一致。</p>
-      <div v-for="(term, index) in form.feeTerms" :key="term.key" class="fee-editor">
+      <p v-if="form.billingMode === 'monthly'" class="muted">预估年金额仅用于合同估算，不会生成应收。合同生效后，财务按每个服务月份登记实际结算金额，再办理开票和回款。</p>
+      <p v-else class="muted">明确每次收费的触发条件和日期；提交审批前，收费合计须与合同金额一致。</p>
+      <div v-if="form.billingMode === 'fixed'" v-for="(term, index) in form.feeTerms" :key="term.key" class="fee-editor">
         <div class="section-head">
           <strong>收费节点 {{ index + 1 }}</strong
           ><a-button type="link" icon="delete" @click="form.feeTerms.splice(index, 1)">删除</a-button>
@@ -77,7 +86,7 @@
           ></a-col>
         </a-row>
       </div>
-      <a-alert :type="balanced ? 'success' : 'warning'" show-icon :message="`收费合计 ${money(feeTotal)} / 合同金额 ${money(form.amount)}${balanced ? '，金额一致' : '，保存后仍可完善，提交前需一致'}`" class="tw-mb-5" />
+      <a-alert v-if="form.billingMode === 'fixed'" :type="balanced ? 'success' : 'warning'" show-icon :message="`收费合计 ${money(feeTotal)} / 合同金额 ${money(form.amount)}${balanced ? '，金额一致' : '，保存后仍可完善，提交前需一致'}`" class="tw-mb-5" />
       <a-form-model-item label="合同附件">
         <a-upload :action="uploadUrl" :headers="uploadHeaders" :file-list="fileList" @change="onUpload" @remove="removeFile"><a-button icon="upload">上传合同文件</a-button></a-upload>
       </a-form-model-item>
@@ -92,6 +101,7 @@
 <script>
 import storage from 'store'
 import { ACCESS_TOKEN } from '/src/store/mutation-types'
+import { getDicts } from '/src/api/system/dict/data.js'
 import { listContractCustomers, getContract, createContract, updateContract, normalizeContractId } from '/src/api/eos/crm/contracts.js'
 import { newTerm, money, today } from '../shared.js'
 
@@ -104,10 +114,10 @@ export default {
       saving: false,
       customers: [],
       fileList: [],
-      services: ['全风险转移外包', '半风险转移外包', '岗位外包', '招聘外包'],
+      services: [],
       uploadUrl: `${import.meta.env.VITE_APP_BASE_API}/common/upload`,
       uploadHeaders: { Authorization: `Bearer ${storage.get(ACCESS_TOKEN)}` },
-      form: { customerId: undefined, name: '', code: '', serviceType: '全风险转移外包', amount: 0, startDate: today(), endDate: '', feeTerms: [newTerm()], attachment: '', remark: '', ...this.initial },
+      form: { customerId: undefined, name: '', code: '', serviceType: 'full_risk_transfer', billingMode: 'monthly', amount: 0, startDate: today(), endDate: '', feeTerms: [newTerm()], attachment: '', remark: '', ...this.initial },
       rules: Object.fromEntries(['customerId', 'name', 'serviceType', 'amount', 'startDate', 'endDate'].map(key => [key, [{ required: true, message: '请完善此项', trigger: 'change' }]]))
     }
   },
@@ -122,10 +132,11 @@ export default {
   async mounted() {
     this.loading = true
     try {
-      await this.searchCustomers()
+      const [dictResponse] = await Promise.all([getDicts('crm_contract_service_type'), this.searchCustomers()])
+      this.services = dictResponse.data || []
       if (this.contractId) {
         const res = await getContract(this.contractId)
-        this.form = res.data
+        this.form = { billingMode: 'fixed', ...res.data }
       }
       if (this.form.customerId && !this.customers.some(item => item.id === this.form.customerId))
         this.customers.push({ id: this.form.customerId, name: this.form.customerName || this.initial.customerName, ownerUserName: this.form.ownerUserName })
@@ -171,7 +182,8 @@ export default {
         if (!valid) return false
         if (this.fileList.some(item => item.status === 'uploading' || item.status === 'error')) return this.$message.warning('请等待附件上传完成或移除失败的文件')
         this.form.attachment = JSON.stringify(this.fileList.map(item => ({ name: item.name, url: item.response?.url || item.url, fileName: item.response?.fileName || item.fileName })))
-        const res = this.contractId ? await updateContract(this.contractId, this.form) : await createContract(this.form)
+        const payload = { ...this.form, feeTerms: this.form.billingMode === 'monthly' ? [] : this.form.feeTerms }
+        const res = this.contractId ? await updateContract(this.contractId, payload) : await createContract(payload)
         if (!normalizeContractId(res.data?.id)) return this.$message.error('保存结果未返回有效合同编号，请刷新合同列表核对，避免重复提交')
         this.$message.success(this.contractId ? '合同修改已保存' : '合同已创建，可继续完善并提交审批')
         this.$emit('ok', res.data)

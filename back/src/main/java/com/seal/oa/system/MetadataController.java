@@ -2,6 +2,7 @@ package com.seal.oa.system;
 
 import com.seal.oa.common.ApiResult;
 import com.seal.oa.common.JdbcMaps;
+import com.seal.oa.oa.ContractServiceType;
 import com.seal.oa.web.RequiresModuleAction;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.util.StringUtils;
@@ -105,6 +106,13 @@ public class MetadataController {
     @PutMapping("/system/dict/data")
     @RequiresModuleAction(moduleId = 340314L)
     public Map<String, Object> updateDictionaryData(@RequestBody Map<String, Object> body) {
+        long code = number(body.get("dictCode"), 0L);
+        var current = jdbc.queryForList("SELECT dict_type,dict_value FROM sys_dict_data WHERE dict_code=?", code);
+        if (!current.isEmpty() && ContractServiceType.DICT_TYPE.equals(current.get(0).get("dict_type"))
+                && (!string(body.get("dictValue")).equals(current.get(0).get("dict_value"))
+                || !ContractServiceType.DICT_TYPE.equals(string(body.get("dictType"))))) {
+            throw new com.seal.oa.common.ApiException(400, "合同服务类型编码固定，只能修改显示名称");
+        }
         jdbc.update("""
                 UPDATE sys_dict_data SET dict_sort = ?, dict_label = ?, dict_value = ?,
                     dict_type = ?, css_class = ?, list_class = ?, is_default = ?, status = ?
@@ -126,6 +134,10 @@ public class MetadataController {
     @DeleteMapping("/system/dict/data/{dictCode}")
     @RequiresModuleAction(moduleId = 340314L)
     public Map<String, Object> deleteDictionaryData(@PathVariable Long dictCode) {
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_code=? AND dict_type=?",
+                Integer.class, dictCode, ContractServiceType.DICT_TYPE) > 0) {
+            throw new com.seal.oa.common.ApiException(409, "合同服务类型为系统固定编码，不能删除，可停用选项");
+        }
         jdbc.update("DELETE FROM sys_dict_data WHERE dict_code = ?", dictCode);
         return ApiResult.ok();
     }

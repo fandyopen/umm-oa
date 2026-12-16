@@ -11,7 +11,8 @@
         <a-input v-model="form.dictLabel" placeholder="请输入数据标签" />
       </a-form-model-item>
       <a-form-model-item label="数据键值" prop="dictValue">
-        <a-input v-model="form.dictValue" placeholder="请输入数据键值" />
+        <a-input v-model="form.dictValue" :disabled="fixedContractServiceType" placeholder="请输入数据键值" />
+        <div v-if="fixedContractServiceType" class="field-hint">此选项使用系统固定编码，名称可以修改，编码不可修改。</div>
       </a-form-model-item>
       <a-form-model-item label="显示排序" prop="dictSort">
         <a-input-number v-model="form.dictSort" :min="0" class="tw-w-full" />
@@ -79,7 +80,11 @@ export default {
   },
   filters: {},
   created() {},
-  computed: {},
+  computed: {
+    fixedContractServiceType() {
+      return this.form.dictType === 'crm_contract_service_type' && this.form.dictCode !== undefined
+    }
+  },
   watch: {},
   methods: {
     onClose() {

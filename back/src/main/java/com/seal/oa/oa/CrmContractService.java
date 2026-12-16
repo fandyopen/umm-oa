@@ -44,7 +44,9 @@ public class CrmContractService {
     private static final String SELECT = """
             SELECT c.*, m.name AS customer_name, m.owner_user_id, m.owner_user_name,
                    m.public_pool, m.status AS customer_status, u.dept_id AS owner_dept_id,
-                   approver.nick_name AS approval_user_name
+                   approver.nick_name AS approval_user_name,
+                   (SELECT d.dict_label FROM sys_dict_data d WHERE d.dict_type='crm_contract_service_type'
+                    AND d.dict_value=c.service_type LIMIT 1) AS service_type_label
             FROM oa_crm_contract c JOIN oa_merchant m ON m.id = c.customer_id
             LEFT JOIN sys_user u ON u.user_id = m.owner_user_id
             LEFT JOIN sys_user approver ON approver.user_id = c.approval_user_id
@@ -76,6 +78,7 @@ public class CrmContractService {
     public Map<String, Object> detail(long id) {
         Map<String, Object> row = require(id, false);
         decorate(row);
+        row.put("effectiveTerms", row.get("effectiveFeeTerms"));
         row.put("versions", versions(id));
         row.put("workflow", workflow(id));
         row.put("signingWorkflow", signingWorkflow(id));
@@ -106,6 +109,7 @@ public class CrmContractService {
                 """, id));
         result.forEach(row -> {
             Map<String, Object> snapshot = readMap(row.remove("snapshotJson"));
+            snapshot.put("serviceTypeLabel", serviceTypeLabel(text(snapshot.get("serviceType"))));
             row.put("snapshot", snapshot);
             row.put("workflow", workflowInfo(snapshot, true));
             row.put("signingWorkflow", workflowInfo(snapshot, true, "signWorkflowRequestId", "sign"));
@@ -153,11 +157,11 @@ public class CrmContractService {
         jdbc.update(connection -> {
             PreparedStatement statement = connection.prepareStatement("""
                     INSERT INTO oa_crm_contract (customer_id, opportunity_id, parent_contract_id, code, name,
-                    service_type, amount, start_date, end_date, terms_json, attachment, remark, create_by)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    service_type, billing_mode, amount, start_date, end_date, terms_json, attachment, remark, create_by)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, new String[] {"id"});
             Object[] args = {customer.get("id"), opportunityId > 0 ? opportunityId : null, parentId > 0 ? parentId : null,
-                    finalCode, fields.get("name"), fields.get("serviceType"), fields.get("amount"),
+                    finalCode, fields.get("name"), fields.get("serviceType"), fields.get("billingMode"), fields.get("amount"),
                     fields.get("startDate"), fields.get("endDate"), json(fields.get("feeTerms")),
                     fields.get("attachment"), fields.get("remark"), AuthContext.username()};
             for (int index = 0; index < args.length; index++) statement.setObject(index + 1, args[index]);
@@ -176,10 +180,10 @@ public class CrmContractService {
         Map<String, Object> fields = validate(body);
         protectPaidTerms(id, fields);
         jdbc.update("""
-                UPDATE oa_crm_contract SET name = ?, service_type = ?, amount = ?, start_date = ?, end_date = ?,
+                UPDATE oa_crm_contract SET name = ?, service_type = ?, billing_mode = ?, amount = ?, start_date = ?, end_date = ?,
                 terms_json = ?, attachment = ?, remark = ?, revision = revision + 1, update_time = CURRENT_TIMESTAMP
                 WHERE id = ?
-                """, fields.get("name"), fields.get("serviceType"), fields.get("amount"), fields.get("startDate"),
+                """, fields.get("name"), fields.get("serviceType"), fields.get("billingMode"), fields.get("amount"), fields.get("startDate"),
                 fields.get("endDate"), json(fields.get("feeTerms")), fields.get("attachment"), fields.get("remark"), id);
         return detail(id);
     }
@@ -201,8 +205,10 @@ public class CrmContractService {
         expectStatus(row, "draft", "rejected");
         List<Map<String, Object>> terms = readTerms(row.get("termsJson"));
         BigDecimal total = terms.stream().map(term -> money(term.get("amount"))).reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (terms.isEmpty() || total.compareTo(money(row.get("amount"))) != 0) throw new ApiException(400, "提交前须填写收费条款，且收费合计必须等于合同金额");
-        protectPaidTerms(id, Map.of("feeTerms", terms));
+        if ("fixed".equals(text(row.get("billingMode")))) {
+            if (terms.isEmpty() || total.compareTo(money(row.get("amount"))) != 0) throw new ApiException(400, "提交前须填写收费条款，且收费合计必须等于合同金额");
+            protectPaidTerms(id, Map.of("feeTerms", terms));
+        } else if (!"monthly".equals(text(row.get("billingMode")))) throw new ApiException(400, "合同结算方式无效");
         return row;
     }
 
@@ -215,6 +221,7 @@ public class CrmContractService {
         Map<String, Object> snapshot = new LinkedHashMap<>(row);
         snapshot.remove("termsJson");
         snapshot.put("feeTerms", terms);
+        snapshot.put("billingMode", text(row.get("billingMode")));
         snapshot.put("versionNo", version);
         snapshot.put("contractId", id);
         snapshot.put("workflowRequestId", requestId);
@@ -717,6 +724,7 @@ public class CrmContractService {
     }
 
     private Map<String, Object> decorate(Map<String, Object> row) {
+        row.put("serviceTypeLabel", serviceTypeLabel(text(row.get("serviceType"))));
         row.put("feeTerms", readTerms(row.get("termsJson")));
         row.remove("termsJson");
         Map<String, Object> effective = effective(row);
@@ -743,11 +751,15 @@ public class CrmContractService {
         if (number(row.get("effectiveVersion")) == 0) return Map.of();
         List<String> snapshots = jdbc.queryForList("SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id = ? AND version_no = ?",
                 String.class, row.get("id"), row.get("effectiveVersion"));
-        return snapshots.isEmpty() ? Map.of() : readMap(snapshots.get(0));
+        if (snapshots.isEmpty()) return Map.of();
+        Map<String,Object> snapshot = readMap(snapshots.get(0));
+        snapshot.putIfAbsent("billingMode", "fixed");
+        return snapshot;
     }
 
     private List<Map<String, Object>> feeRows(Map<String, Object> row) {
         Map<String, Object> effective = effective(row);
+        if ("monthly".equals(text(effective.get("billingMode")))) return monthlyFeeRows(row);
         List<Map<String, Object>> terms = readTerms(effective.get("feeTerms"));
         for (Map<String, Object> term : terms) {
             term.put("contractId", row.get("id"));
@@ -776,15 +788,47 @@ public class CrmContractService {
         return terms;
     }
 
+    private List<Map<String, Object>> monthlyFeeRows(Map<String, Object> row) {
+        List<Map<String,Object>> terms = JdbcMaps.camelCase(jdbc.queryForList("""
+                SELECT id,service_month,amount,due_date FROM oa_crm_contract_monthly_settlement
+                WHERE contract_id=? ORDER BY service_month DESC
+                """, row.get("id")));
+        for (Map<String,Object> term : terms) {
+            String month = text(term.get("serviceMonth"));
+            term.put("key", "month-" + month.replace("-", ""));
+            term.put("title", month + " 月度服务费");
+            term.put("trigger", "按月结算");
+            term.put("contractId", row.get("id")); term.put("contractName", row.get("name"));
+            term.put("customerId", row.get("customerId")); term.put("customerName", row.get("customerName"));
+            term.put("ownerUserName", row.get("ownerUserName")); term.put("effectiveVersion", row.get("effectiveVersion"));
+            term.put("contractStatus", row.get("status"));
+            BigDecimal received = netReceived(number(row.get("id")), text(term.get("key")));
+            BigDecimal writtenOff = jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM oa_finance_record WHERE contract_id=? AND term_key=? AND record_type='writeoff' AND status='confirmed'", BigDecimal.class, row.get("id"), term.get("key"));
+            BigDecimal outstanding = money(term.get("amount")).subtract(received).subtract(writtenOff);
+            term.put("receivedAmount", received); term.put("writeoffAmount", writtenOff); term.put("outstandingAmount", outstanding);
+            var pending = JdbcMaps.camelCase(jdbc.queryForList("SELECT id,status,amount FROM oa_finance_record WHERE contract_id=? AND term_key=? AND record_type='receipt' AND status IN ('draft','rejected','approving','approved') ORDER BY id", row.get("id"), term.get("key")));
+            term.put("pendingReceiptCount", pending.size()); term.put("pendingReceiptId", pending.isEmpty() ? null : pending.get(0).get("id"));
+            term.put("pendingReceiptStatus", pending.isEmpty() ? null : pending.get(0).get("status"));
+            BigDecimal reserved = jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM oa_finance_record WHERE contract_id=? AND term_key=? AND record_type IN ('receipt','writeoff') AND status='approving'", BigDecimal.class, row.get("id"), term.get("key"));
+            term.put("receiptAvailable", outstanding.subtract(reserved).max(BigDecimal.ZERO));
+            term.put("paymentStatus", outstanding.signum() <= 0 ? "paid" : date(term.get("dueDate"), "收费到期日").isBefore(LocalDate.now(ZONE)) ? "overdue" : "unpaid");
+            term.put("rowKey", row.get("id") + "-" + term.get("key"));
+        }
+        return terms;
+    }
+
     private Map<String, Object> validate(Map<String, Object> body) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("name", required(body.get("name"), 200, "合同名称"));
-        String service = required(body.get("serviceType"), 64, "服务类型");
-        // New contracts use the four current service categories. Legacy values remain
-        // readable and editable so historical contracts are not invalidated by this change.
-        if (!Set.of("全风险转移外包", "半风险转移外包", "岗位外包", "招聘外包",
-                "猎头招聘", "招聘流程外包", "人力外包", "灵活用工", "其他服务").contains(service)) throw new ApiException(400, "服务类型无效");
+        String service = ContractServiceType.code(required(body.get("serviceType"), 64, "服务类型"));
+        if (!ContractServiceType.CODES.contains(service)
+                || jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type=? AND dict_value=? AND status='0'",
+                        Integer.class, ContractServiceType.DICT_TYPE, service) == 0)
+            throw new ApiException(400, "服务类型无效或已停用");
         result.put("serviceType", service);
+        String billingMode = text(body.getOrDefault("billingMode", "fixed"));
+        if (!Set.of("fixed", "monthly").contains(billingMode)) throw new ApiException(400, "合同结算方式无效");
+        result.put("billingMode", billingMode);
         BigDecimal amount = money(body.get("amount"));
         if (amount.signum() <= 0) throw new ApiException(400, "合同金额必须大于0");
         result.put("amount", amount);
@@ -796,6 +840,7 @@ public class CrmContractService {
         result.put("attachment", limited(body.get("attachment"), 8000, "合同附件"));
         result.put("remark", limited(body.get("remark"), 2000, "合同备注"));
         List<Map<String, Object>> terms = readTerms(body.get("feeTerms"));
+        if ("monthly".equals(billingMode)) terms = new ArrayList<>();
         if (terms.size() > 100) throw new ApiException(400, "收费条款不能超过100条");
         Set<String> keys = new HashSet<>();
         for (Map<String, Object> term : terms) {
@@ -827,6 +872,12 @@ public class CrmContractService {
         }
         result.put("feeTerms", terms);
         return result;
+    }
+
+    private String serviceTypeLabel(String code) {
+        var labels = jdbc.query("SELECT dict_label FROM sys_dict_data WHERE dict_type=? AND dict_value=?",
+                (rs, rowNum) -> rs.getString(1), ContractServiceType.DICT_TYPE, ContractServiceType.code(code));
+        return labels.isEmpty() ? code : labels.get(0);
     }
 
     private void protectPaidTerms(long id, Map<String, Object> fields) {

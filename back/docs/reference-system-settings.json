@@ -3,7 +3,7 @@
   "username": "17630135660",
   "responses": {
     "dictTypes": {
-      "total": 34,
+      "total": 35,
       "rows": [
         {
           "searchValue": null,
@@ -480,13 +480,20 @@
           "dictName": "间接费用支出旧",
           "dictType": "seal_project_type_of_indirect_old",
           "status": "0"
+        },
+        {
+          "dictId": 100,
+          "dictName": "合同服务类型",
+          "dictType": "crm_contract_service_type",
+          "status": "0",
+          "remark": "合同数据按稳定编码保存，标签可调整"
         }
       ],
       "code": 200,
       "msg": "查询成功"
     },
     "dictData": {
-      "total": 130,
+      "total": 133,
       "rows": [
         {
           "searchValue": null,
@@ -3084,6 +3091,42 @@
           "dictType": "sys_oper_type",
           "cssClass": "",
           "listClass": "danger",
+          "isDefault": "N",
+          "status": "0",
+          "default": false
+        },
+        {
+          "dictCode": 10001,
+          "dictSort": 1,
+          "dictLabel": "全风险转移外包",
+          "dictValue": "full_risk_transfer",
+          "dictType": "crm_contract_service_type",
+          "cssClass": "",
+          "listClass": "default",
+          "isDefault": "N",
+          "status": "0",
+          "default": false
+        },
+        {
+          "dictCode": 10002,
+          "dictSort": 2,
+          "dictLabel": "半风险转移外包",
+          "dictValue": "partial_risk_transfer",
+          "dictType": "crm_contract_service_type",
+          "cssClass": "",
+          "listClass": "default",
+          "isDefault": "N",
+          "status": "0",
+          "default": false
+        },
+        {
+          "dictCode": 10003,
+          "dictSort": 3,
+          "dictLabel": "岗位外包",
+          "dictValue": "position_outsourcing",
+          "dictType": "crm_contract_service_type",
+          "cssClass": "",
+          "listClass": "default",
           "isDefault": "N",
           "status": "0",
           "default": false

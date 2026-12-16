@@ -96,6 +96,11 @@ public class CommissionService {
         var versions=rows("SELECT snapshot_json,signed_date FROM oa_crm_contract_version WHERE contract_id=? AND version_no=?",id,c.get("effectiveVersion"));
         c.put("effectiveAmount",versions.isEmpty()?money(c.get("amount")):money(object(versions.get(0).get("snapshotJson")).get("amount")));
         c.put("effectiveTerms",versions.isEmpty()?list(c.get("termsJson")):list(object(versions.get(0).get("snapshotJson")).get("feeTerms")));
+        if ("monthly".equals(text(c.get("billingMode"))) && !versions.isEmpty()) {
+            c.put("effectiveTerms", rows("SELECT service_month,amount,due_date FROM oa_crm_contract_monthly_settlement WHERE contract_id=? ORDER BY service_month DESC", id)
+                    .stream().map(month -> Map.<String,Object>of("key", "month-" + text(month.get("serviceMonth")).replace("-", ""),
+                            "title", text(month.get("serviceMonth")) + " 月度服务费", "amount", month.get("amount"), "dueDate", month.get("dueDate"))).toList());
+        }
         c.put("signedDate",versions.isEmpty()?null:versions.get(0).get("signedDate"));
         return c;
     }

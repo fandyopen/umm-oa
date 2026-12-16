@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
+import com.seal.oa.oa.ContractServiceType;
 import com.seal.oa.common.JdbcGeneratedKeys;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -739,6 +740,7 @@ public class DataTableService {
         String reason=optionalReason(body);
         for(CascadeRow item:plan.deleteOrder) {
             Table table=item.table(); Map<String,Object> row=item.row(); Map<String,Object> key=primaryKey(table,row);
+            if (stableContractServiceType(row)) throw new ApiException(409,"合同服务类型编码为系统固定数据，不能清理");
             List<Object> args=new ArrayList<>();
             String where=table.keys.stream().map(field -> {
                 args.add(convert(table.columns.get(field),key.get(field)));
@@ -806,6 +808,15 @@ public class DataTableService {
         }
         Map<String,Object> input = object(body,"values"), values = new LinkedHashMap<>();
         if (input.isEmpty()) throw new ApiException(400,"没有提交修改内容");
+        if (t.name.equals("sys_dict_data")) {
+            if (create && ContractServiceType.DICT_TYPE.equals(input.get("dict_type"))
+                    && !ContractServiceType.CODES.contains(Objects.toString(input.get("dict_value"),"")))
+                throw new ApiException(400,"合同服务类型只能使用系统固定编码");
+            if (!create && stableContractServiceType(before)
+                    && (input.containsKey("dict_type") && !ContractServiceType.DICT_TYPE.equals(input.get("dict_type"))
+                    || input.containsKey("dict_value") && !Objects.equals(scalar(before.get("dict_value")),scalar(input.get("dict_value")))))
+                throw new ApiException(400,"合同服务类型编码固定，只能修改显示名称");
+        }
         for (var e : input.entrySet()) {
             if (!allowed.contains(e.getKey())) throw new ApiException(403,"字段不允许维护：" + e.getKey());
             if (!full && !create && Set.of("merchant_id","dict_type").contains(e.getKey()) && !Objects.equals(scalar(before.get(e.getKey())),scalar(convert(t.columns.get(e.getKey()),e.getValue()))))
@@ -898,6 +909,7 @@ public class DataTableService {
         if (!canDelete(t,fullMaintenance())) throw new ApiException(403,"此表不支持当前删除操作");
         var before = current(t,body,true);
         assertContext(t,before,body);
+        if (stableContractServiceType(before)) throw new ApiException(409,"合同服务类型编码为系统固定数据，不能删除");
         String block = maintenanceBlock(t,before); if (!block.isEmpty()) throw new ApiException(409,block);
         if (!references(t,before).isEmpty()) throw new ApiException(409,"存在关联数据，不能直接删除，请先在业务页面处理关联");
         if (name.equals("oa_finance_record")) {
@@ -919,6 +931,10 @@ public class DataTableService {
         }).collect(Collectors.joining(" AND "));
         jdbc.update("DELETE FROM " + q(name) + " WHERE " + keyWhere,args.toArray());
         audit(t,"删除",key,snapshot(t,before),null,reason);
+    }
+    private boolean stableContractServiceType(Map<String,Object> row) {
+        return row != null && ContractServiceType.DICT_TYPE.equals(row.get("dict_type"))
+                && ContractServiceType.CODES.contains(Objects.toString(row.get("dict_value"),""));
     }
     public Map<String,Object> history(String name,int page,int size) {
         table(name); var tenant = admin().tenantId(); page = integer(""+page,1,1000000); size = integer(""+size,1,100);

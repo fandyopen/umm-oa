@@ -57,6 +57,7 @@ final class DataTableRegistry {
             oa_crm_contract_version|客户合同版本|客户与合同
             oa_crm_contract_history|合同操作记录|客户与合同
             oa_crm_contract_receipt|合同到账记录|财务
+            oa_crm_contract_monthly_settlement|合同月度结算|财务|应收台账
             oa_crm_contract_reminder_log|合同提醒记录|客户与合同
             oa_finance_receivable|应收台账|财务|应收台账
             oa_finance_record|财务业务记录|财务|财务与回款管理
@@ -135,7 +136,7 @@ final class DataTableRegistry {
         rel("sys_dept_module","dept_id","sys_dept","dept_id"); rel("sys_role_group_member","group_id","sys_role_group","group_id");
         rel("sys_user_post","post_id","sys_post","post_id"); rel("sys_role_menu","menu_id","sys_menu","menu_id");
         rel("sys_dict_data","dict_type","sys_dict_type","dict_type"); rel("sys_app_module","tenant_app_id","sys_app","tenant_app_id");
-        for (String table : List.of("oa_crm_contract_version","oa_crm_contract_receipt","oa_crm_contract_reminder_log","oa_finance_receivable","oa_finance_record","oa_finance_collection")) rel(table,"contract_id","oa_crm_contract","id");
+        for (String table : List.of("oa_crm_contract_version","oa_crm_contract_receipt","oa_crm_contract_monthly_settlement","oa_crm_contract_reminder_log","oa_finance_receivable","oa_finance_record","oa_finance_collection")) rel(table,"contract_id","oa_crm_contract","id");
         rel("oa_crm_contract","customer_id","oa_merchant","id"); rel("oa_crm_contract","opportunity_id","oa_business_opportunity","id");
         for (String table : List.of("oa_recruit_job","oa_finance_receivable","oa_finance_record","oa_finance_collection")) rel(table,"customer_id","oa_merchant","id");
         rel("oa_recruit_job","contract_id","oa_crm_contract","id"); rel("oa_recruit_application","job_id","oa_recruit_job","id"); rel("oa_recruit_application","talent_id","oa_recruit_talent","id");

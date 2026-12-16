@@ -49,7 +49,7 @@ public class CustomerFinanceService {
                 "SELECT id,CASE WHEN status='deleted' THEN CONCAT(title,'（职位已删除）') ELSE title END AS title,customer_id,contract_id FROM oa_recruit_job"))
                 .stream().filter(j -> ids.contains(id(j.get("customerId")))).toList();
         List<Map<String, Object>> linkedContracts = JdbcMaps.camelCase(jdbc.queryForList(
-                "SELECT id,name,code,customer_id FROM oa_crm_contract WHERE effective_version>0"))
+                "SELECT id,name,code,customer_id,billing_mode FROM oa_crm_contract WHERE effective_version>0 AND status='active' AND deleted=0"))
                 .stream().filter(c -> ids.contains(id(c.get("customerId")))).toList();
         List<Map<String, Object>> owners = JdbcMaps.camelCase(jdbc.queryForList(
                 "SELECT user_id AS id,nick_name AS name FROM sys_user u WHERE status='0' AND del_flag='0' AND " + com.seal.oa.system.MemberIdentity.condition("u") + " ORDER BY nick_name"));
@@ -71,6 +71,7 @@ public class CustomerFinanceService {
                 """));
         for (Map<String, Object> c : terms) {
             if (!visible(c)) continue;
+            if ("monthly".equals(text(readSnapshot(c.get("snapshotJson")).get("billingMode")))) continue;
             for (Map<String, Object> term : readTerms(c.get("snapshotJson"))) {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("sourceKey", "contract:" + c.get("id") + ":" + term.get("key"));
@@ -87,6 +88,28 @@ public class CustomerFinanceService {
                         c.get("id"), term.get("key"));
                 decorateBalance(row, records, cash); result.add(row);
             }
+        }
+        for (Map<String,Object> c : JdbcMaps.camelCase(jdbc.queryForList("""
+                SELECT c.id,c.customer_id,c.code,c.name,c.status,c.effective_version,c.deleted,v.snapshot_json,
+                       m.name AS customer_name,m.owner_user_id,m.owner_user_name,s.service_month,s.amount,s.due_date
+                FROM oa_crm_contract_monthly_settlement s
+                JOIN oa_crm_contract c ON c.id=s.contract_id
+                JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version
+                JOIN oa_merchant m ON m.id=c.customer_id
+                WHERE c.effective_version>0 ORDER BY s.service_month DESC,c.id DESC
+                """))) {
+            if (!visible(c) || !"monthly".equals(text(readSnapshot(c.get("snapshotJson")).get("billingMode")))) continue;
+            String month = text(c.get("serviceMonth")); String key = "month-" + month.replace("-", "");
+            Map<String,Object> row = new LinkedHashMap<>();
+            row.put("sourceKey", "contract:" + c.get("id") + ":" + key); row.put("contractId", c.get("id")); row.put("termKey", key);
+            row.put("contractCode", c.get("code")); row.put("contractName", c.get("name")); row.put("contractStatus", c.get("status"));
+            row.put("effectiveVersion", c.get("effectiveVersion")); row.put("contractDeleted", c.get("deleted"));
+            row.put("customerId", c.get("customerId")); row.put("customerName", c.get("customerName"));
+            row.put("ownerUserName", c.get("ownerUserName")); row.put("ownerUserId", c.get("ownerUserId"));
+            row.put("title", month + " 月度服务费"); row.put("serviceMonth", month); row.put("amount", c.get("amount")); row.put("dueDate", c.get("dueDate"));
+            row.put("sourceEvent", "月结合同实际结算"); row.put("status", "confirmed"); row.put("manual", false); row.put("monthlySettlement", true);
+            BigDecimal cash = sum("SELECT COALESCE(SUM(amount),0) FROM oa_crm_contract_receipt WHERE contract_id=? AND term_key=?", c.get("id"), key);
+            decorateBalance(row, records, cash); result.add(row);
         }
         for (Map<String, Object> r : JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT r.*,m.name AS customer_name,m.owner_user_id,m.owner_user_name
@@ -108,6 +131,31 @@ public class CustomerFinanceService {
         result.sort(com.seal.oa.common.ListOrder.newestFirst("dueDate")
                 .thenComparing(r -> text(r.get("sourceKey")), Comparator.reverseOrder()));
         return result;
+    }
+
+    @Transactional
+    public Map<String,Object> saveMonthlySettlement(Map<String,Object> body) {
+        long contractId = positiveId(body.get("contractId"));
+        var contract = JdbcMaps.camelCase(jdbc.queryForList("""
+                SELECT c.id,c.customer_id,c.status,c.start_date,c.end_date,c.effective_version,c.deleted,
+                       m.owner_user_id,v.snapshot_json
+                FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id
+                LEFT JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version
+                WHERE c.id=? FOR UPDATE
+                """, contractId));
+        if (contract.isEmpty()) throw new ApiException(404,"合同不存在");
+        Map<String,Object> c=contract.get(0); checkCustomer(id(c.get("customerId")));
+        if (id(c.get("deleted"))!=0 || id(c.get("effectiveVersion"))==0 || !"active".equals(text(c.get("status")))) throw new ApiException(409,"只能为已生效且履约中的合同登记月度结算");
+        if (!"monthly".equals(text(readSnapshot(c.get("snapshotJson")).get("billingMode")))) throw new ApiException(409,"此合同不是按月结算模式");
+        String month=required(body.get("serviceMonth"),7,"服务月份");
+        if (!month.matches("\\d{4}-(0[1-9]|1[0-2])")) throw new ApiException(400,"服务月份格式应为 YYYY-MM");
+        LocalDate first=LocalDate.parse(month+"-01");
+        if (first.isBefore(day(c.get("startDate")).withDayOfMonth(1)) || first.isAfter(day(c.get("endDate")).withDayOfMonth(1))) throw new ApiException(400,"服务月份超出合同服务期限");
+        BigDecimal amount=positiveMoney(body.get("amount")); Date due=Date.valueOf(day(body.get("dueDate")));
+        if (count("SELECT COUNT(*) FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND service_month=?",contractId,month)>0) throw new ApiException(409,"该合同服务月份已登记结算");
+        long id=insert("INSERT INTO oa_crm_contract_monthly_settlement(contract_id,service_month,amount,due_date,create_by) VALUES(?,?,?,?,?)",contractId,month,amount,due,AuthContext.username());
+        history("receivable",id,"登记月度结算",body);
+        return ledgerRows(Map.of()).stream().filter(r -> id(r.get("contractId"))==contractId && ("month-"+month.replace("-","" )).equals(r.get("termKey"))).findFirst().orElseThrow();
     }
 
     private void decorateBalance(Map<String, Object> r, List<Map<String, Object>> records, BigDecimal cash) {
@@ -668,6 +716,10 @@ public class CustomerFinanceService {
     private List<Map<String, Object>> readTerms(Object snapshot) {
         try { Map<String, Object> m = mapper.readValue(text(snapshot), new TypeReference<>(){}); return mapper.convertValue(m.get("feeTerms"), new TypeReference<List<Map<String, Object>>>(){}); }
         catch (Exception e) { throw new ApiException(409, "生效合同收费快照损坏，请先修复合同"); }
+    }
+    private Map<String,Object> readSnapshot(Object snapshot) {
+        try { return mapper.readValue(text(snapshot), new TypeReference<>(){}); }
+        catch (Exception e) { throw new ApiException(409, "生效合同快照损坏，请先修复合同"); }
     }
     private boolean sameSource(Map<String, Object> a, Map<String, Object> b) {
         return id(a.get("contractId")) > 0 ? id(a.get("contractId")) == id(b.get("contractId")) && text(a.get("termKey")).equals(text(b.get("termKey")))

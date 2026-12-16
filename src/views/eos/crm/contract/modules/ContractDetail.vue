@@ -12,7 +12,7 @@
         </div>
       </div>
       <div class="contract-total">
-        <span>合同金额</span><strong>{{ money(contract.amount) }}</strong>
+        <span>{{ contract.billingMode === 'monthly' ? '预估年金额' : '合同金额' }}</span><strong>{{ money(contract.amount) }}</strong>
       </div>
     </div>
     <a-alert
@@ -72,7 +72,8 @@
     <a-tabs v-model="activeTab" class="tw-mt-4">
       <a-tab-pane key="overview" tab="基本信息">
         <a-descriptions bordered size="small" :column="2">
-          <a-descriptions-item label="服务类型">{{ contract.serviceType }}</a-descriptions-item>
+          <a-descriptions-item label="服务类型">{{ contract.serviceTypeLabel || contract.serviceType }}</a-descriptions-item>
+          <a-descriptions-item label="结算方式">{{ contract.billingMode === 'monthly' ? '按月结算' : '固定金额' }}</a-descriptions-item>
           <a-descriptions-item label="服务期限">{{ contract.startDate }} 至 {{ contract.endDate }}</a-descriptions-item
           ><a-descriptions-item label="当前 / 生效版本">V{{ contract.versionNo }} / {{ contract.effectiveVersion ? `V${contract.effectiveVersion}` : '尚未生效' }}</a-descriptions-item>
           <a-descriptions-item label="生效合同额 / 已收">{{ money(contract.effectiveAmount) }} / {{ money(contract.receivedAmount) }}</a-descriptions-item
@@ -374,6 +375,8 @@ export default {
               .join('； ')
           : key === 'amount'
           ? money(value)
+          : key === 'serviceType'
+          ? String(after.serviceTypeLabel || before.serviceTypeLabel || value || '—')
           : String(value || '—')
       return Object.keys(fields)
         .filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]))

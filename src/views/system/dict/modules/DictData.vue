@@ -1,13 +1,14 @@
 <template>
   <div>
     <create-data-form ref="createDataForm" :statusOptions="statusOptions" :dictType="dictType" @ok="getList" />
+    <a-alert v-if="dictType === 'crm_contract_service_type'" type="info" show-icon message="合同服务类型使用系统固定编码，可修改字典标签（显示名称），不支持新增、删除或修改编码。" class="tw-mb-3" />
     <a-card :bordered="false" :style="{ background: 'rgb(190, 200, 200)' }">
       <div class="table-operations">
-        <a-button type="primary" size="small" @click="$refs.createDataForm.handleAdd()" v-hasPermi="['system:dict:add']" ghost> <a-icon type="plus" />新增 </a-button>
-        <a-button type="danger" :disabled="multiple" @click="handleDelete" size="small" v-hasPermi="['system:dict:remove']" ghost> <a-icon type="delete" />删除 </a-button>
+        <a-button v-if="dictType !== 'crm_contract_service_type'" type="primary" size="small" @click="$refs.createDataForm.handleAdd()" v-hasPermi="['system:dict:add']" ghost> <a-icon type="plus" />新增 </a-button>
+        <a-button v-if="dictType !== 'crm_contract_service_type'" type="danger" :disabled="multiple" @click="handleDelete" size="small" v-hasPermi="['system:dict:remove']" ghost> <a-icon type="delete" />删除 </a-button>
         <a-button type="dashed" shape="circle" :loading="loading" class="tw-float-right" icon="reload" size="small" @click="getList" />
       </div>
-      <a-table :loading="loading" rowKey="dictCode" size="small" :columns="columns" :data-source="list" :row-selection="{ selectedRowKeys: selectedRowKeys, onChange: onSelectChange }" :pagination="false">
+      <a-table :loading="loading" rowKey="dictCode" size="small" :columns="columns" :data-source="list" :row-selection="rowSelection" :pagination="false">
         <span slot="status" slot-scope="text, record">
           {{ statusFormat(record) }}
         </span>
@@ -16,8 +17,8 @@
         </span>
         <span slot="operation" slot-scope="text, record">
           <a @click="$refs.createDataForm.handleUpdate(record)" v-hasPermi="['system:dict:edit']"> <a-icon type="edit" />修改 </a>
-          <a-divider type="vertical" />
-          <a @click="handleDelete(record)" v-hasPermi="['system:dict:remove']"> <a-icon type="delete" />删除 </a>
+          <template v-if="dictType !== 'crm_contract_service_type'"><a-divider type="vertical" />
+          <a @click="handleDelete(record)" v-hasPermi="['system:dict:remove']"> <a-icon type="delete" />删除 </a></template>
         </span>
       </a-table>
     </a-card>
@@ -137,7 +138,15 @@ export default {
       this.statusOptions = response.data
     })
   },
-  computed: {},
+  computed: {
+    rowSelection() {
+      return {
+        selectedRowKeys: this.selectedRowKeys,
+        onChange: this.onSelectChange,
+        getCheckboxProps: row => ({ disabled: this.dictType === 'crm_contract_service_type' })
+      }
+    }
+  },
   watch: {},
   methods: {
     getList() {
