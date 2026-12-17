@@ -217,7 +217,24 @@ public class DeliveryProjectService {
         List<Map<String,Object>> managers = s.rows("SELECT u.user_id AS id,u.nick_name AS name FROM sys_user u LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND " + MemberIdentity.condition("u") + " ORDER BY u.user_id", tenant);
         return Map.of("managers", managers, "contracts", eligibleContracts(), "currentUserId", actor);
     }
-    public List<Map<String,Object>> followupAssignees() {
+    public List<Map<String,Object>> followupAssignees(String instanceId, String taskId) {
+        SystemService.UserAccount user = system.requireCurrentUser();
+        List<Map<String,Object>> pending = s.rows("""
+                SELECT t.assignee_id
+                FROM oa_process_instance i
+                JOIN oa_process_task t ON t.instance_id=i.id
+                JOIN oa_workflow_request w ON w.id=i.business_id AND w.tenant_id=i.tenant_id
+                WHERE i.id=? AND t.id=? AND i.tenant_id=? AND i.business_type='workflowAction'
+                  AND i.process_key='business:341802:service_followup' AND i.status='running' AND t.status='todo'
+                  AND w.status='running' AND w.handler_key='delivery.project.service_followup'
+                """,instanceId,taskId,user.tenantId());
+        if (pending.isEmpty()) throw new ApiException(409,"当前项目跟进审批节点已结束或无效");
+        long assignee=num(pending.get(0).get("assigneeId"));
+        if (assignee!=user.userId() && !system.hasModuleAction(user.userId(),341600L,"approve"))
+            throw new ApiException(403,"仅当前审批人或有代审批权限的成员可选择办事负责人");
+        return followupAssignees(user.tenantId());
+    }
+    private List<Map<String,Object>> followupAssignees(long tenant) {
         return s.rows("""
                 SELECT u.user_id AS id,u.nick_name AS name,u.dept_id AS dept_id,d.dept_name AS dept_name
                 FROM sys_user u LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id
@@ -227,7 +244,7 @@ public class DeliveryProjectService {
                   AND EXISTS(SELECT 1 FROM sys_user_role ur JOIN sys_role r ON r.role_id=ur.role_id
                     JOIN sys_role_module rm ON rm.role_id=r.role_id WHERE ur.user_id=u.user_id AND rm.module_id=341802
                       AND r.status='0' AND r.del_flag='0')
-                  AND """ + MemberIdentity.condition("u") + " ORDER BY u.nick_name,u.user_id", tenant());
+                  """ + "AND " + MemberIdentity.condition("u") + " ORDER BY u.nick_name,u.user_id", tenant);
     }
     private List<Map<String,Object>> eligibleContracts() {
         long actor = AuthContext.userId();

@@ -91,7 +91,10 @@ public class WorkflowActionService {
         Map<String, Object> config = object(action.get("configJson"));
         Map<String, Object> payload = object(body.get("payload"));
         payload.keySet().removeIf(key -> key.startsWith("_workflow"));
-        if (moduleId == 341802L && "service_followup".equals(actionCode)) payload.remove("handlerUserId");
+        if (moduleId == 341802L && "service_followup".equals(actionCode)) {
+            payload.remove("handlerUserId");
+            payload.put("deliveryProjectFollowup", true);
+        }
         String title = title(actionName, payload);
         if (WorkflowApiRegistry.HANDLER.equals(handlerKey)) {
             payload.put("_workflowApi", true);

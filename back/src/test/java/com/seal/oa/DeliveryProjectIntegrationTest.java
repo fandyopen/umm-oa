@@ -100,6 +100,9 @@ class DeliveryProjectIntegrationTest {
         assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
         var detail=workflow.pendingTask(String.valueOf(response.get("taskId")),free);
         assertEquals(Set.of("handlerUserId"),detail.get("approvalEditableFields"));
+        login(free);
+        assertTrue(projects.followupAssignees(String.valueOf(response.get("instanceId")),String.valueOf(response.get("taskId")))
+                .stream().anyMatch(person -> ((Number)person.get("id")).longValue()==outsider));
         assertThrows(ApiException.class,()->workflow.complete(Map.of("taskId",response.get("taskId"),"instanceId",response.get("instanceId"),
                 "variables",Map.of("pass",true,"approvalFields",Map.of("managerUserId",outsider))),free));
         workflow.complete(Map.of("taskId",response.get("taskId"),"instanceId",response.get("instanceId"),

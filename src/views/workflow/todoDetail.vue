@@ -21,7 +21,15 @@
       </a-descriptions-item>
     </a-descriptions>
     <a-alert v-if="row.actionCode === 'waiver'" type="info" show-icon class="tw-mb-3" message="此申请获批后才会结案保证期并释放交付提成；退回不会改变候选人状态。" />
-    <project-service-followup-form v-if="row.deliveryProjectFollowup" :value="row" :mode="canEditHandler ? 'approval' : 'readonly'" :can-edit-handler="canEditHandler" @approval-fields-change="$emit('approval-fields-change', $event)" />
+    <project-service-followup-form
+      v-if="isProjectServiceFollowup"
+      :value="row"
+      :mode="canEditHandler ? 'approval' : 'readonly'"
+      :can-edit-handler="canEditHandler"
+      :instance-id="todoItem.instanceId"
+      :task-id="todoItem.taskId"
+      @approval-fields-change="$emit('approval-fields-change', $event)"
+    />
     <a-space v-if="row.actionCode === 'waiver' && row.attachmentId" class="tw-mb-4">
       <a-button v-if="row.attachmentContentType === 'application/pdf' || (row.attachmentContentType || '').startsWith('image/')" icon="eye" @click="openWaiverProof">预览客户确认凭据</a-button>
       <a-button icon="download" @click="downloadWaiverProof">下载客户确认凭据</a-button>
@@ -168,6 +176,11 @@ export default {
     }
   },
   computed: {
+    isProjectServiceFollowup() {
+      return this.row.deliveryProjectFollowup === true
+        || this.row.actionCode === 'service_followup'
+        || this.todoItem.actionCode === 'service_followup'
+    },
     canEditHandler() { return this.todoItem.canApprove === true && Array.isArray(this.todoItem.approvalEditableFields) && this.todoItem.approvalEditableFields.includes('handlerUserId') },
     displayFields() {
       return Array.isArray(this.row._workflowDisplay) ? this.row._workflowDisplay.filter(field => field && typeof field.label === 'string' && field.label.trim()) : []

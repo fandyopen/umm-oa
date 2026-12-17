@@ -28,8 +28,10 @@ public class DeliveryProjectController {
     public Map<String,Object> jobs(@PathVariable long id) { return ApiResult.ok(service.availableJobs(id)); }
     @GetMapping("/options") @RequiresModuleAction(moduleId=341802,action="access")
     public Map<String,Object> options() { return ApiResult.ok(service.options()); }
-    @GetMapping("/followup-assignees") @RequiresModuleAction(moduleId=341600,action="approve")
-    public Map<String,Object> followupAssignees() { return ApiResult.ok(Map.of("rows",service.followupAssignees())); }
+    @GetMapping("/followup-assignees")
+    public Map<String,Object> followupAssignees(@RequestParam String instanceId, @RequestParam String taskId) {
+        return ApiResult.ok(Map.of("rows",service.followupAssignees(instanceId,taskId)));
+    }
     @GetMapping("/people")
     @RequiresAnyModuleAction({@ModuleActionRequirement(moduleId=341803,action="access"),@ModuleActionRequirement(moduleId=341802,action="assign"),@ModuleActionRequirement(moduleId=341802,action="assign_job"),@ModuleActionRequirement(moduleId=341305,action="assign_job")})
     public Map<String,Object> people(@RequestParam Map<String,String> q) { return recruitment.page(service.people(q),q); }

@@ -21,7 +21,9 @@ export default {
   props: {
     value: { type: Object, default: () => ({}) },
     mode: { type: String, default: 'readonly' },
-    canEditHandler: { type: Boolean, default: false }
+    canEditHandler: { type: Boolean, default: false },
+    instanceId: { type: String, default: '' },
+    taskId: { type: String, default: '' }
   },
   data() {
     return { form: { ...this.value }, assignees: [], loading: false }
@@ -36,7 +38,7 @@ export default {
     emitApproval() { this.$emit('approval-fields-change', { handlerUserId: this.form.handlerUserId }) },
     async loadAssignees() {
       this.loading = true
-      try { this.assignees = (await deliveryRequest('/followup-assignees')).data.rows || [] }
+      try { this.assignees = (await deliveryRequest('/followup-assignees', { instanceId: this.instanceId, taskId: this.taskId })).data.rows || [] }
       catch (error) { this.$message.error(error.message || '办事负责人列表加载失败') }
       finally { this.loading = false }
     }
