@@ -41,7 +41,7 @@
           <a-table-column title="操作"><template slot-scope="_, r"><a-button type="link" @click="editAttribution(r.id)">业绩归属</a-button></template></a-table-column>
         </a-table>
         <h3 class="tw-mt-6">实际回款分摊</h3>
-        <a-alert type="info" show-icon message="合同销售按净回款自动核算，无需分摊。这里将交付回款分摊到同一合同、收费条款下已确认的入职或验收成果；原方式归属仍按原规则计算。" />
+        <a-alert type="info" show-icon message="合同销售按净回款自动核算，无需分摊。这里将交付回款分摊到同一合同、收费条款下已确认的入职或验收成果；月结招聘按同一项目匹配，提成按账单可提成服务收入折算；原方式归属仍按原规则计算。" />
         <a-table :data-source="receiptRows" row-key="id" :pagination="{ pageSize: 8 }" size="small" class="tw-mt-3">
           <a-table-column title="到账编号" data-index="id" /><a-table-column title="客户" data-index="customerName" /><a-table-column title="合同" data-index="contractName" />
           <a-table-column title="到账金额"><template slot-scope="_, r">{{ money(r.amount) }}</template></a-table-column>
@@ -188,7 +188,7 @@ export default {
       return (this.options.rules || []).filter(r => r.businessKind === this.attributionForm.businessKind && (r.enabled || r.id === this.attributionForm.ruleId || r.id === this.currentApplication?.originalRuleId))
     },
     allocationCandidates() {
-      return [...(this.options.applications || []), ...(this.options.acceptances || [])].filter(a => a.attributionStatus === 'confirmed' && String(a.guaranteeTermKey || '') === String(this.allocationForm.receipt?.termKey || '') && Number(a.contractId) === Number(this.allocationForm.receipt?.contractId))
+      return [...(this.options.applications || []), ...(this.options.acceptances || [])].filter(a => a.attributionStatus === 'confirmed' && (String(a.guaranteeTermKey || '') === String(this.allocationForm.receipt?.termKey || '') || (a.guaranteeTermKey === 'monthly-recruitment-guarantee' && Number(a.projectId) > 0 && Number(a.projectId) === Number(this.allocationForm.receipt?.projectId))) && Number(a.contractId) === Number(this.allocationForm.receipt?.contractId))
     },
     allocationTotal() { return this.allocationForm.rows.reduce((sum, r) => sum + Number(r.amount || 0), 0) }
   },

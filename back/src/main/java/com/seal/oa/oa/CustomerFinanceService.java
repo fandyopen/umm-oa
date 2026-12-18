@@ -64,7 +64,7 @@ public class CustomerFinanceService {
                 SELECT p.id,p.contract_id,p.customer_id,p.name,p.status,c.name AS contract_name,c.code AS contract_code,m.name AS customer_name,m.owner_user_id
                 FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id AND c.tenant_id=p.tenant_id
                 JOIN oa_merchant m ON m.id=p.customer_id
-                WHERE p.tenant_id=? AND p.status NOT IN ('completed','cancelled') AND c.effective_version>0 AND c.status='active' AND c.deleted=0
+                WHERE p.tenant_id=? AND p.status<>'cancelled' AND c.effective_version>0 AND c.status='active' AND c.deleted=0
                 ORDER BY p.create_time DESC,p.id DESC
                 """,system.requireCurrentUser().tenantId())).stream().filter(this::visible).toList();
         List<Map<String,Object>> templates=JdbcMaps.camelCase(jdbc.queryForList("SELECT dict_value AS code,dict_label AS name FROM sys_dict_data WHERE dict_type='crm_monthly_settlement_template' AND status='0' ORDER BY dict_sort,dict_code"));

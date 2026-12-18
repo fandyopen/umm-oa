@@ -52,6 +52,23 @@ class CommissionIntegrationTest {
         receipt=service.insert("INSERT INTO oa_crm_contract_receipt(contract_id,term_key,amount,receipt_date) VALUES(?,'fee-main',10000,?)",contract,date);
         rule=CommissionService.number(service.saveRule(ruleBody()).get("id"));
     }
+    @Test void monthlyRecruitmentAllocatesWithinProjectAndExcludesPassThroughFunds(){
+        jdbc.update("UPDATE oa_crm_contract SET billing_mode='monthly' WHERE id=?",contract);
+        long project=service.insert("INSERT INTO oa_delivery_project(customer_id,contract_id,code,name,target_date,create_by,status) VALUES(?,?,?,'月结招聘项目',?,1,'active')",customer,contract,"CM-P"+System.nanoTime(),date.plusMonths(1));
+        jdbc.update("INSERT INTO oa_delivery_project_job(project_id,job_id) VALUES(?,?)",project,job);
+        jdbc.update("UPDATE oa_recruit_application SET guarantee_term_key='monthly-recruitment-guarantee' WHERE id=?",application);
+        String term="month-"+date.toString().substring(0,7).replace("-","")+"-p"+project;
+        service.insert("INSERT INTO oa_crm_contract_monthly_settlement(contract_id,project_id,term_key,service_month,amount,due_date,commissionable_amount,create_by) VALUES(?,?,?,?,10000,?,1000,'test')",contract,project,term,date.toString().substring(0,7),date);
+        jdbc.update("UPDATE oa_crm_contract_receipt SET term_key=? WHERE id=?",term,receipt);
+        long attribution=ready();
+        assertEquals(0,new BigDecimal("1000").compareTo(service.contractCash(contract,date,new ArrayList<>())));
+        assertEquals(0,new BigDecimal("1000").compareTo(service.netAllocated(Map.of("receiptId",receipt,"amount",10000,"allocationDate",date),date,new ArrayList<>())));
+        var source=service.receipts().stream().filter(r->CommissionService.number(r.get("id"))==receipt).findFirst().orElseThrow();
+        assertEquals(project,CommissionService.number(source.get("projectId")));
+        jdbc.update("DELETE FROM oa_delivery_project_job WHERE job_id=?",job);
+        assertThrows(ApiException.class,()->allocate(attribution,"10000"));
+    }
+
     @AfterEach void clear(){AuthContext.clear();}
     Map<String,Object> ruleBody(){return Map.of("name","测试比例，仅供测试","businessKind","first","effectiveDate",date.toString(),"poolRate",10,"developmentShare",30,"initialRelease",50);}
     Map<String,Object> saveAttribution(){return service.saveAttribution(application,Map.of("businessKind","first","ruleId",rule,"reason","核对开发维护及交付贡献","participants",List.of(Map.of("userId",user,"side","development","share",100),Map.of("userId",user,"side","delivery","share",100))));}

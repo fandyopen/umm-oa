@@ -68,6 +68,7 @@ public class CommissionService {
                 SELECT a.*,j.customer_id,j.contract_id,CASE WHEN j.status='deleted' THEN CONCAT(j.title,'（职位已删除）') ELSE j.title END AS job_title,m.name AS customer_name,
                   m.owner_user_id AS development_user_id,a.consultant_id AS delivery_user_id,t.name AS talent_name,ca.rule_id AS original_rule_id,ca.business_kind AS original_business_kind
                 FROM oa_recruit_application a JOIN oa_recruit_job j ON j.id=a.job_id
+                LEFT JOIN oa_delivery_project_job pj ON pj.job_id=j.id
                 JOIN oa_merchant m ON m.id=j.customer_id JOIN oa_recruit_talent t ON t.id=a.talent_id
                 LEFT JOIN oa_recruit_replacement rr ON rr.replacement_application_id=a.id
                 LEFT JOIN oa_commission_attribution ca ON ca.application_id=rr.original_application_id AND ca.status='confirmed' AND ca.tenant_id=a.tenant_id
@@ -94,6 +95,10 @@ public class CommissionService {
         var c=one("SELECT c.*,m.name AS customer_name,m.owner_user_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id WHERE c.id=? AND c.tenant_id=?",id,tenant());
         if(enforceScope)checkCustomer(number(c.get("customerId")));
         var versions=rows("SELECT snapshot_json,signed_date FROM oa_crm_contract_version WHERE contract_id=? AND version_no=?",id,c.get("effectiveVersion"));
+        if(!versions.isEmpty()) {
+            var signed=object(versions.get(0).get("snapshotJson"));
+            if(signed.containsKey("billingMode"))c.put("billingMode",signed.get("billingMode"));
+        }
         c.put("effectiveAmount",versions.isEmpty()?money(c.get("amount")):money(object(versions.get(0).get("snapshotJson")).get("amount")));
         c.put("effectiveTerms",versions.isEmpty()?list(c.get("termsJson")):list(object(versions.get(0).get("snapshotJson")).get("feeTerms")));
         if ("monthly".equals(text(c.get("billingMode"))) && !versions.isEmpty()) {
@@ -177,19 +182,8 @@ public class CommissionService {
     }
     BigDecimal contractCash(long id,LocalDate cutoff,List<Object> evidence) {
         BigDecimal cash=BigDecimal.ZERO;
-        boolean monthly="monthly".equals(text(contract(id,false).get("billingMode")));
         for(var receipt:rows("SELECT * FROM oa_crm_contract_receipt WHERE contract_id=? AND amount>0 ORDER BY id",id)) {
             BigDecimal received=netAllocated(Map.of("receiptId",receipt.get("id"),"amount",receipt.get("amount"),"allocationDate",receipt.get("receiptDate")),cutoff,evidence);
-            if(monthly) {
-                String key=text(receipt.get("termKey"));
-                if(!key.matches("month-\\d{6}(-p\\d+)?")) continue;
-                var basis=rows("SELECT amount,commissionable_amount FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND term_key=? AND status='active'",id,key);
-                if(basis.isEmpty()) continue;
-                BigDecimal billed=money(basis.get(0).get("amount")), commissionable=money(basis.get(0).get("commissionableAmount"));
-                if(billed.signum()<=0 || commissionable.signum()<=0) continue;
-                received=received.multiply(commissionable).divide(billed,8,RoundingMode.HALF_UP);
-                evidence.add(List.of("monthly-commission-basis",key,billed,commissionable,received));
-            }
             cash=cash.add(received);
         }
         return cash;
@@ -221,9 +215,10 @@ public class CommissionService {
         require("access");
         var applications=rows("""
                 SELECT a.id,a.stage,a.actual_entry_date,a.guarantee_status,CASE WHEN j.status='deleted' THEN CONCAT(j.title,'（职位已删除）') ELSE j.title END AS job_title,
-                j.customer_id,j.contract_id,m.name AS customer_name,m.owner_user_id,
+                j.customer_id,j.contract_id,pj.project_id,m.name AS customer_name,m.owner_user_id,
                 t.name AS talent_name,a.consultant_id,a.guarantee_term_key,c.id AS attribution_id,c.status AS attribution_status
                 FROM oa_recruit_application a JOIN oa_recruit_job j ON j.id=a.job_id
+                LEFT JOIN oa_delivery_project_job pj ON pj.job_id=j.id
                 JOIN oa_merchant m ON m.id=j.customer_id JOIN oa_recruit_talent t ON t.id=a.talent_id
                 LEFT JOIN oa_commission_attribution c ON c.application_id=a.id
                 WHERE a.tenant_id=? AND m.tenant_id=? ORDER BY a.create_time DESC,a.id DESC
@@ -339,6 +334,7 @@ public class CommissionService {
         require("access");
         return rows("""
                 SELECT r.*,c.customer_id,c.name AS contract_name,m.name AS customer_name,m.owner_user_id,
+                (SELECT MAX(s.project_id) FROM oa_crm_contract_monthly_settlement s WHERE s.contract_id=r.contract_id AND s.term_key=r.term_key AND s.status='active') AS project_id,
                 COALESCE((SELECT SUM(x.amount) FROM oa_commission_allocation x WHERE x.receipt_id=r.id),0) AS allocated_amount
                 FROM oa_crm_contract_receipt r JOIN oa_crm_contract c ON c.id=r.contract_id
                 JOIN oa_merchant m ON m.id=c.customer_id WHERE r.amount>0 AND c.tenant_id=? AND m.tenant_id=? ORDER BY r.receipt_date DESC,r.id DESC
@@ -367,8 +363,8 @@ public class CommissionService {
             if("contract".equals(a.get("sourceType")))throw new ApiException(400,"销售按合同净回款自动核算，无需分摊至销售归属");
             var plan=contractPlan(number(a.get("contractId")));
             if(!plan.isEmpty() && number(a.get("parentId"))!=number(plan.get("id")))throw new ApiException(409,"合同与交付归属不一致");
-            if(!seen.add(id) || number(a.get("contractId"))!=number(receipt.get("contractId")) || !text(a.get("termKey")).equals(text(receipt.get("termKey"))))
-                throw new ApiException(400,"分摊须关联相同合同、收费条款的唯一招聘成果");
+            if(!seen.add(id) || number(a.get("contractId"))!=number(receipt.get("contractId")) || !sameAllocationSource(a,receipt))
+                throw new ApiException(400,"分摊须关联相同合同、收费条款的成果；月结招聘须属于本账单项目");
             BigDecimal amount=money(input.get("amount")); if(amount.signum()<=0) throw new ApiException(400,"分摊金额须大于零");
             sum=sum.add(amount);
         }
@@ -379,6 +375,12 @@ public class CommissionService {
                 tenant(),receiptId,number(input.get("attributionId")),money(input.get("amount")),date);
         history("allocation",receiptId,"调整回款分摊",Map.of("rows",requested,"reason",reason,"date",date.toString()));
     }
+    boolean sameAllocationSource(Map<String,Object> attribution,Map<String,Object> receipt) {
+        if(text(attribution.get("termKey")).equals(text(receipt.get("termKey"))))return true;
+        if(!"monthly-recruitment-guarantee".equals(text(attribution.get("termKey"))) || number(attribution.get("applicationId"))<=0)return false;
+        return count("SELECT COUNT(*) FROM oa_recruit_application a JOIN oa_recruit_job j ON j.id=a.job_id JOIN oa_delivery_project_job pj ON pj.job_id=j.id JOIN oa_crm_contract_monthly_settlement s ON s.project_id=pj.project_id AND s.contract_id=j.contract_id WHERE a.id=? AND j.contract_id=? AND s.term_key=? AND s.status='active'",attribution.get("applicationId"),receipt.get("contractId"),receipt.get("termKey"))>0;
+    }
+
     public String allocationSignature(long receiptId) {
         allocation(receiptId); return hash(rows("SELECT * FROM oa_commission_allocation WHERE receipt_id=? ORDER BY id",receiptId));
     }
@@ -399,7 +401,17 @@ public class CommissionService {
         BigDecimal original=money(r.get("amount")), net=original.subtract(refunded);
         if(net.signum()<0) throw new ApiException(409,"原到账的累计退款冲销超过到账金额");
         evidence.add(List.of(allocation,r.get("amount"),r.get("receiptDate"),refunded));
-        return money(allocation.get("amount")).multiply(net).divide(original,8,RoundingMode.HALF_UP);
+        BigDecimal allocated=money(allocation.get("amount")).multiply(net).divide(original,8,RoundingMode.HALF_UP);
+        if("monthly".equals(text(contract(number(r.get("contractId")),false).get("billingMode")))) {
+            String key=text(r.get("termKey"));
+            var basis=rows("SELECT amount,commissionable_amount FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND COALESCE(term_key,CONCAT('month-',REPLACE(service_month,'-','')))=? AND status='active'",r.get("contractId"),key);
+            if(basis.isEmpty())return BigDecimal.ZERO;
+            BigDecimal billed=money(basis.get(0).get("amount")),commissionable=money(basis.get(0).get("commissionableAmount"));
+            if(billed.signum()<=0||commissionable.signum()<=0)return BigDecimal.ZERO;
+            allocated=allocated.multiply(commissionable).divide(billed,8,RoundingMode.HALF_UP);
+            evidence.add(List.of("monthly-commission-basis",key,billed,commissionable,allocated));
+        }
+        return allocated;
     }
     List<Map<String,Object>> attributions() {
         return rows("SELECT * FROM oa_commission_attribution WHERE tenant_id=? AND status='confirmed' ORDER BY id",tenant())

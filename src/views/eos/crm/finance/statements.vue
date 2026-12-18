@@ -60,7 +60,7 @@
         <a-form-model-item v-if="!legacyBill" label="本期预计税费（元）"><a-input-number v-model="form.settlementDetails.taxAmount" :min="0" :precision="2" class="full" /><div class="muted">按财务核定口径填入，用于毛利测算；差额计税不自动套用固定税率。</div></a-form-model-item>
         <a-form-model-item v-if="!legacyBill" label="其他直接成本（元）"><a-input-number v-model="form.settlementDetails.additionalCost" :min="0" :precision="2" class="full" /></a-form-model-item>
         <a-descriptions v-if="!legacyBill" bordered size="small" :column="2"><a-descriptions-item label="预计服务费／差价">{{ money(calculation.serviceFeeAmount) }}</a-descriptions-item><a-descriptions-item label="预计开票金额">{{ money(calculation.amount) }}</a-descriptions-item><a-descriptions-item label="预计直接成本">{{ money(calculation.directCostAmount) }}</a-descriptions-item><a-descriptions-item label="预计项目毛利">{{ money(calculation.grossMargin) }}</a-descriptions-item></a-descriptions>
-        <p class="muted">测算结果为合同规则下的预估；服务费提成基数按已确认实际回款及合同约定折算。上传客户确认的原始结算单后再保存。</p>
+        <p class="muted">测算结果为合同规则下的预估；服务费提成基数按已确认实际回款及合同约定折算。上传客户确认的原始结算单后再保存。修改尚未关联财务记录的账单时，会按当前合同生效版本重新计算，请再次核对费率。</p>
         <a-form-model-item label="预计付款日" prop="dueDate"><a-date-picker v-model="form.dueDate" value-format="YYYY-MM-DD" class="full" /></a-form-model-item>
         <a-form-model-item label="客户账单" required><a-upload :action="uploadUrl" :headers="uploadHeaders" :file-list="files" @change="onUpload"><a-button icon="upload">上传账单</a-button></a-upload></a-form-model-item>
         <a-form-model-item label="账单核对说明"><a-textarea v-model="form.statementSummary" :rows="3" :max-length="1000" /></a-form-model-item>

@@ -100,3 +100,16 @@ test('commission permission denial preserves the batch and does not report or su
   assert.equal(vm.busy, false)
   vm.$destroy()
 })
+
+
+test('monthly recruitment allocation matches the receipt project and excludes other projects', () => {
+  const { vm } = component()
+  vm.options = { applications: [
+    { id: 1, contractId: 7, projectId: 8, attributionStatus: 'confirmed', guaranteeTermKey: 'monthly-recruitment-guarantee' },
+    { id: 2, contractId: 7, projectId: 9, attributionStatus: 'confirmed', guaranteeTermKey: 'monthly-recruitment-guarantee' },
+    { id: 3, contractId: 7, projectId: 8, attributionStatus: 'draft', guaranteeTermKey: 'monthly-recruitment-guarantee' }
+  ] }
+  vm.allocationForm.receipt = { contractId: 7, projectId: 8, termKey: 'month-202611-p8' }
+  assert.deepEqual(vm.allocationCandidates.map(a => a.id), [1])
+  vm.$destroy()
+})
