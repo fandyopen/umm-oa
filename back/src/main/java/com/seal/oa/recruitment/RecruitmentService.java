@@ -122,6 +122,7 @@ public class RecruitmentService {
     public Map<String,Object> job(long id,boolean lock){
         if(lock)one("SELECT id FROM oa_recruit_job WHERE id=? AND tenant_id=1 FOR UPDATE",id);
         Map<String,Object> r=accessible(one(JOB_SELECT+" WHERE j.id=? AND j.tenant_id=1",id));
+        if("service".equals(r.get("jobKind"))) throw new ApiException(409,"服务 JD 请在项目管理办理，不进入招聘流程");
         if("deleted".equals(r.get("status")))throw new ApiException(409,"职位已删除，仅可查看历史记录");
         return r;
     }
@@ -140,7 +141,7 @@ public class RecruitmentService {
     static boolean filter(Map<String,Object> r,Map<String,String> q,String key){return text(q.get(key)).isBlank()||text(r.get(key)).equals(text(q.get(key)));}
     boolean dates(Map<String,Object> r,Map<String,String> q){String created=text(r.get("createTime"));return (text(q.get("startDate")).isBlank()||created.compareTo(q.get("startDate"))>=0)&&(text(q.get("endDate")).isBlank()||created.substring(0,10).compareTo(q.get("endDate"))<=0);}
 
-    public List<Map<String,Object>> jobs(Map<String,String> q){return rows(JOB_SELECT+" WHERE j.tenant_id=1 AND j.status<>'deleted' ORDER BY j.create_time DESC,j.id DESC").stream().filter(this::visible)
+    public List<Map<String,Object>> jobs(Map<String,String> q){return rows(JOB_SELECT+" WHERE j.tenant_id=1 AND j.job_kind='recruitment' AND j.status<>'deleted' ORDER BY j.create_time DESC,j.id DESC").stream().filter(this::visible)
             .filter(r->contains(r.get("title"),q.get("keyword"))||contains(r.get("code"),q.get("keyword"))||contains(r.get("customerName"),q.get("keyword")))
             .filter(r->filter(r,q,"customerId")&&filter(r,q,"ownerUserId")&&filter(r,q,"status")&&dates(r,q)).map(this::decorateJob).toList();}
     Map<String,Object> decorateJob(Map<String,Object> r){r.put("collaborators",array(r.remove("collaboratorsJson")));long hired=num(r.get("hired"));r.put("vacancies",Math.max(0,num(r.get("headcount"))-hired));
@@ -159,8 +160,10 @@ public class RecruitmentService {
         r.put("collaborators",collaborators(b.get("collaborators")));r.put("targetDate",text(b.get("targetDate")).isBlank()?null:date(b.get("targetDate"),"目标日期").toString());
         r.put("cycleDays",integer(b.getOrDefault("cycleDays",30),1,3650,"招聘周期"));r.put("minRecommendations",integer(b.getOrDefault("minRecommendations",3),0,10000,"推荐阈值"));r.put("feedbackDays",integer(b.getOrDefault("feedbackDays",3),1,365,"反馈期限"));return r;}
     void requireDeliverableContract(long id,Map<String,Object> contract) {
-        if(Set.of("full_risk_transfer","partial_risk_transfer").contains(text(contract.get("serviceType"))))
-            throw new ApiException(409,"全风险或半风险转移外包合同通过项目跟进处理，不创建招聘职位");
+        var versions=rows("SELECT v.snapshot_json FROM oa_crm_contract c JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version WHERE c.id=?",id);
+        String serviceType=versions.isEmpty()?text(contract.get("serviceType")):text(object(versions.get(0).get("snapshotJson")).get("serviceType"));
+        if(Set.of("full_risk_transfer","partial_risk_transfer").contains(com.seal.oa.oa.ContractServiceType.code(serviceType)))
+            throw new ApiException(409,"全风险或半风险转移外包合同请在项目中建立服务 JD，不进入招聘流程");
         if(num(contract.get("deleted"))!=0||Set.of("completed","void","terminated").contains(text(contract.get("status"))))
             throw new ApiException(409,"该合同已结案、终止、作废或删除，不能新增履约");
         if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_workflow_request WHERE id=? AND status='running'",Long.class,contract.get("lifecycleRequestId"))>0)

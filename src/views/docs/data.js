@@ -271,6 +271,18 @@ export const routeMapEntries = [
     permission: 'crm:contract:list'
   },
   {
+    related: ['src/views/eos/crm/contract/feeCalculator/index.vue', 'src/views/docs/components/CustomerContractRules.vue'],
+    api: ['src/api/system/dict/data.js'],
+    backend: ['MetadataController'],
+    note: '按 ServiceFeeRules 字典计算岗位服务费、工资、其他保险费与预计开票金额；仅测算，不写入业务单据。',
+    group: '客户与合同',
+    menu: '合同费用测算',
+    route: '/crm/contracts/fee-calculator',
+    component: 'eos/crm/contract/feeCalculator/index',
+    file: 'src/views/eos/crm/contract/feeCalculator/index.vue',
+    permission: 'crm:contract:list'
+  },
+  {
     related: ['src/views/eos/crm/contract/modules/LegacyContractEntry.vue'],
     api: ['src/api/eos/crm/contracts.js', 'src/api/workflow/action.js'],
     backend: ['CrmContractController', 'CrmContractService', 'CrmContractWorkflowService'],

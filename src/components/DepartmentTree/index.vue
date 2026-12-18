@@ -4,7 +4,9 @@
       <template slot="title" slot-scope="department">
         <span class="department-tree-title" :class="{ 'is-editable': editable }">
           <span class="department-tree-label" :title="department.label">{{ department.label }}</span>
+          <a-tag v-if="department.deptType === 'outsourced'" color="orange" class="department-type-tag">外包</a-tag>
           <span v-if="editable" class="department-tree-actions">
+            <a-icon type="plus" title="新建子部门" @click.stop="$emit('add', department)" />
             <a-icon type="edit" title="修改部门名称" @click.stop="$emit('edit', department)" />
             <a-icon type="delete" title="删除部门" @click.stop="$emit('delete', department)" />
           </span>
@@ -57,13 +59,14 @@ export default {
 
 .department-tree-title {
   position: relative;
-  display: block;
+  display: flex;
+  align-items: center;
   min-width: 0;
   height: 32px;
   line-height: 32px;
 
   &.is-editable {
-    padding-right: 54px;
+    padding-right: 78px;
   }
 
   &:hover .department-tree-actions,
@@ -75,10 +78,16 @@ export default {
 }
 
 .department-tree-label {
-  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.department-type-tag {
+  margin-right: 4px;
+  vertical-align: 1px;
 }
 
 .department-tree-actions {
@@ -88,7 +97,7 @@ export default {
   bottom: 0;
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+    gap: 8px;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;

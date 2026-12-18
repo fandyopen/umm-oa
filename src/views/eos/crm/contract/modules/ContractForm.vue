@@ -31,6 +31,13 @@
             </a-radio-group>
           </a-form-model-item>
         </a-col>
+        <a-col v-if="form.billingMode === 'monthly'" :xs="24" :md="12">
+          <a-form-model-item label="服务费规则">
+            <a-select v-model="form.serviceFeeRule" allow-clear placeholder="请选择服务费规则（可选）">
+              <a-select-option v-for="item in serviceFeeRules" :key="item.dictValue" :value="item.dictValue">{{ item.dictLabel }}</a-select-option>
+            </a-select>
+          </a-form-model-item>
+        </a-col>
         <a-col :xs="24" :md="8"
           ><a-form-model-item :label="form.billingMode === 'monthly' ? '预估年金额（元）' : '合同金额（元）'" prop="amount"><a-input-number v-model="form.amount" :min="0.01" :precision="2" class="tw-w-full" /></a-form-model-item
         ></a-col>
@@ -115,9 +122,10 @@ export default {
       customers: [],
       fileList: [],
       services: [],
+      serviceFeeRules: [],
       uploadUrl: `${import.meta.env.VITE_APP_BASE_API}/common/upload`,
       uploadHeaders: { Authorization: `Bearer ${storage.get(ACCESS_TOKEN)}` },
-      form: { customerId: undefined, name: '', code: '', serviceType: 'full_risk_transfer', billingMode: 'monthly', amount: 0, startDate: today(), endDate: '', feeTerms: [newTerm()], attachment: '', remark: '', ...this.initial },
+      form: { customerId: undefined, name: '', code: '', serviceType: 'full_risk_transfer', billingMode: 'monthly', serviceFeeRule: undefined, amount: 0, startDate: today(), endDate: '', feeTerms: [newTerm()], attachment: '', remark: '', ...this.initial },
       rules: Object.fromEntries(['customerId', 'name', 'serviceType', 'amount', 'startDate', 'endDate'].map(key => [key, [{ required: true, message: '请完善此项', trigger: 'change' }]]))
     }
   },
@@ -132,12 +140,14 @@ export default {
   async mounted() {
     this.loading = true
     try {
-      const [dictResponse] = await Promise.all([getDicts('crm_contract_service_type'), this.searchCustomers()])
+      const [dictResponse, serviceFeeRules] = await Promise.all([getDicts('crm_contract_service_type'), getDicts('ServiceFeeRules'), this.searchCustomers()])
       this.services = dictResponse.data || []
+      this.serviceFeeRules = serviceFeeRules.data || []
       if (this.contractId) {
         const res = await getContract(this.contractId)
         this.form = { billingMode: 'fixed', ...res.data }
       }
+      if (this.form.billingMode !== 'monthly') this.form.serviceFeeRule = undefined
       if (this.form.customerId && !this.customers.some(item => item.id === this.form.customerId))
         this.customers.push({ id: this.form.customerId, name: this.form.customerName || this.initial.customerName, ownerUserName: this.form.ownerUserName })
       try {
@@ -182,7 +192,7 @@ export default {
         if (!valid) return false
         if (this.fileList.some(item => item.status === 'uploading' || item.status === 'error')) return this.$message.warning('请等待附件上传完成或移除失败的文件')
         this.form.attachment = JSON.stringify(this.fileList.map(item => ({ name: item.name, url: item.response?.url || item.url, fileName: item.response?.fileName || item.fileName })))
-        const payload = { ...this.form, feeTerms: this.form.billingMode === 'monthly' ? [] : this.form.feeTerms }
+        const payload = { ...this.form, serviceFeeRule: this.form.billingMode === 'monthly' ? this.form.serviceFeeRule || null : null, feeTerms: this.form.billingMode === 'monthly' ? [] : this.form.feeTerms }
         const res = this.contractId ? await updateContract(this.contractId, payload) : await createContract(payload)
         if (!normalizeContractId(res.data?.id)) return this.$message.error('保存结果未返回有效合同编号，请刷新合同列表核对，避免重复提交')
         this.$message.success(this.contractId ? '合同修改已保存' : '合同已创建，可继续完善并提交审批')

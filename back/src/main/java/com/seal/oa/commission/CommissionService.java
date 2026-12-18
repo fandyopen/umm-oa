@@ -177,8 +177,22 @@ public class CommissionService {
     }
     BigDecimal contractCash(long id,LocalDate cutoff,List<Object> evidence) {
         BigDecimal cash=BigDecimal.ZERO;
-        for(var receipt:rows("SELECT * FROM oa_crm_contract_receipt WHERE contract_id=? AND amount>0 ORDER BY id",id))
-            cash=cash.add(netAllocated(Map.of("receiptId",receipt.get("id"),"amount",receipt.get("amount"),"allocationDate",receipt.get("receiptDate")),cutoff,evidence));
+        boolean monthly="monthly".equals(text(contract(id,false).get("billingMode")));
+        for(var receipt:rows("SELECT * FROM oa_crm_contract_receipt WHERE contract_id=? AND amount>0 ORDER BY id",id)) {
+            BigDecimal received=netAllocated(Map.of("receiptId",receipt.get("id"),"amount",receipt.get("amount"),"allocationDate",receipt.get("receiptDate")),cutoff,evidence);
+            if(monthly) {
+                String key=text(receipt.get("termKey"));
+                if(!key.matches("month-\\d{6}")) continue;
+                String month=key.substring(6,10)+"-"+key.substring(10,12);
+                var basis=rows("SELECT amount,commissionable_amount FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND service_month=?",id,month);
+                if(basis.isEmpty()) continue;
+                BigDecimal billed=money(basis.get(0).get("amount")), commissionable=money(basis.get(0).get("commissionableAmount"));
+                if(billed.signum()<=0 || commissionable.signum()<=0) continue;
+                received=received.multiply(commissionable).divide(billed,8,RoundingMode.HALF_UP);
+                evidence.add(List.of("monthly-commission-basis",key,billed,commissionable,received));
+            }
+            cash=cash.add(received);
+        }
         return cash;
     }
     // Split the rounded delivery budget once across every child, including the unallocated balance.

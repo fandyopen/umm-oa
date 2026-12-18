@@ -89,22 +89,31 @@ class CustomerContractIntegrationTest {
 
     @Test
     void monthlyContractUsesActualMonthlySettlementAsReceivableSource() throws Exception {
+        jdbc.update("INSERT INTO sys_dict_data (dict_label,dict_value,dict_type) VALUES ('按实际服务费结算','actual_service_fee','ServiceFeeRules')");
         long customer = createCustomer("月结合同集成测试客户");
         Map<String,Object> request = payload(customer);
         request.put("billingMode", "monthly");
+        request.put("serviceFeeRule", "actual_service_fee");
         request.put("feeTerms", List.of());
         JsonNode draft = call(admin, post(base), request, 200).path("data");
         long id = draft.path("id").asLong();
+        assertEquals("actual_service_fee", draft.path("serviceFeeRule").asText());
         JsonNode pending = action(admin, id, "submit", Map.of("revision", draft.path("revision").asInt()));
         JsonNode approved = completeContract(reviewer, id, Map.of("revision", pending.path("revision").asInt(), "decision", "approved"));
         JsonNode active = action(admin, id, "sign", Map.of("revision", approved.path("revision").asInt(), "signedDate", today.toString()));
         assertEquals("monthly", active.path("billingMode").asText());
+        assertEquals("actual_service_fee", active.path("serviceFeeRule").asText());
+        assertEquals("按实际服务费结算", active.path("serviceFeeRuleLabel").asText());
         assertEquals(0, active.path("effectiveFeeTerms").size());
 
         com.seal.oa.auth.AuthContext.set(new com.seal.oa.auth.AuthContext.CurrentUser(1L, "13610316814"));
         try {
             finance.saveMonthlySettlement(Map.of("contractId", id, "serviceMonth", today.toString().substring(0, 7),
-                    "amount", 725, "dueDate", today.plusDays(30).toString()));
+                    "amount", 725, "dueDate", today.plusDays(30).toString(),
+                    "commissionableAmount", 125,
+                    "statementAttachment", "[{\"name\":\"客户账单.xlsx\",\"url\":\"/profile/customer-bill.xlsx\",\"fileName\":\"/profile/customer-bill.xlsx\"}]",
+                    "statementSummary", "客户提供的上月员工账单"));
+            assertThrows(ApiException.class, () -> finance.reconcileMonthlySettlement(id, today.toString().substring(0, 7), Map.of()));
         } finally {
             com.seal.oa.auth.AuthContext.clear();
         }
@@ -121,6 +130,9 @@ class CustomerContractIntegrationTest {
                 .findFirst().orElseThrow();
         assertEquals("monthly", monthlySource.path("billingMode").asText());
         assertEquals(today.toString().substring(0, 7), monthlySource.path("serviceMonth").asText());
+        assertEquals("客户提供的上月员工账单", monthlySource.path("statementSummary").asText());
+        assertEquals(125, monthlySource.path("commissionableAmount").asInt());
+        assertTrue(monthlySource.path("statementAttachment").asText().contains("customer-bill.xlsx"));
         JsonNode detail = call(admin, get(base + "/" + id), null, 200).path("data");
         assertEquals(termKey, detail.path("effectiveFeeTerms").get(0).path("key").asText());
     }

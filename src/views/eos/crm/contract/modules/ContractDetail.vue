@@ -74,6 +74,7 @@
         <a-descriptions bordered size="small" :column="2">
           <a-descriptions-item label="服务类型">{{ contract.serviceTypeLabel || contract.serviceType }}</a-descriptions-item>
           <a-descriptions-item label="结算方式">{{ contract.billingMode === 'monthly' ? '按月结算' : '固定金额' }}</a-descriptions-item>
+          <a-descriptions-item v-if="contract.billingMode === 'monthly' && (contract.effectiveVersion ? contract.effectiveServiceFeeRule : contract.serviceFeeRule)" label="服务费规则">{{ contract.effectiveVersion ? contract.effectiveServiceFeeRuleLabel || contract.effectiveServiceFeeRule : contract.serviceFeeRuleLabel || contract.serviceFeeRule }}</a-descriptions-item>
           <a-descriptions-item label="服务期限">{{ contract.startDate }} 至 {{ contract.endDate }}</a-descriptions-item
           ><a-descriptions-item label="当前 / 生效版本">V{{ contract.versionNo }} / {{ contract.effectiveVersion ? `V${contract.effectiveVersion}` : '尚未生效' }}</a-descriptions-item>
           <a-descriptions-item label="生效合同额 / 已收">{{ money(contract.effectiveAmount) }} / {{ money(contract.receivedAmount) }}</a-descriptions-item

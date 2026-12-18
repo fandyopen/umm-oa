@@ -28,6 +28,12 @@ public class DeliveryProjectController {
     public Map<String,Object> jobs(@PathVariable long id) { return ApiResult.ok(service.availableJobs(id)); }
     @GetMapping("/options") @RequiresModuleAction(moduleId=341802,action="access")
     public Map<String,Object> options() { return ApiResult.ok(service.options()); }
+    @PostMapping("/projects/{projectId}/service-jobs") @RequiresModuleAction(moduleId=341802,action="service_followup")
+    public Map<String,Object> createServiceJob(@PathVariable long projectId,@RequestBody Map<String,Object> body) { return ApiResult.ok(service.saveServiceJob(projectId,0,body)); }
+    @PutMapping("/projects/{projectId}/service-jobs/{jobId}") @RequiresModuleAction(moduleId=341802,action="service_followup")
+    public Map<String,Object> editServiceJob(@PathVariable long projectId,@PathVariable long jobId,@RequestBody Map<String,Object> body) { return ApiResult.ok(service.saveServiceJob(projectId,jobId,body)); }
+    @PostMapping("/projects/{projectId}/service-jobs/{jobId}/complete") @RequiresModuleAction(moduleId=341802,action="access")
+    public Map<String,Object> completeServiceJob(@PathVariable long projectId,@PathVariable long jobId,@RequestBody Map<String,Object> body) { service.completeServiceJob(projectId,jobId,body);return ApiResult.ok(); }
     @GetMapping("/followup-assignees")
     public Map<String,Object> followupAssignees(@RequestParam String instanceId, @RequestParam String taskId) {
         return ApiResult.ok(Map.of("rows",service.followupAssignees(instanceId,taskId)));

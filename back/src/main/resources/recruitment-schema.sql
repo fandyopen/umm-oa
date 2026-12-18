@@ -4,6 +4,10 @@ CREATE TABLE IF NOT EXISTS oa_recruit_job (
     customer_id BIGINT NOT NULL,
     contract_id BIGINT,
     owner_user_id BIGINT NOT NULL,
+    job_kind VARCHAR(24) NOT NULL DEFAULT 'recruitment',
+    service_details_json TEXT,
+    handler_user_id BIGINT,
+    service_workflow_request_id BIGINT,
     title VARCHAR(200) NOT NULL,
     code VARCHAR(64) NOT NULL UNIQUE,
     city VARCHAR(100),
@@ -29,6 +33,10 @@ CREATE TABLE IF NOT EXISTS oa_recruit_job (
     FOREIGN KEY (customer_id) REFERENCES oa_merchant(id),
     FOREIGN KEY (contract_id) REFERENCES oa_crm_contract(id)
 );
+ALTER TABLE oa_recruit_job ADD COLUMN IF NOT EXISTS job_kind VARCHAR(24) NOT NULL DEFAULT 'recruitment';
+ALTER TABLE oa_recruit_job ADD COLUMN IF NOT EXISTS service_details_json TEXT;
+ALTER TABLE oa_recruit_job ADD COLUMN IF NOT EXISTS handler_user_id BIGINT;
+ALTER TABLE oa_recruit_job ADD COLUMN IF NOT EXISTS service_workflow_request_id BIGINT;
 CREATE TABLE IF NOT EXISTS oa_recruit_talent (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     tenant_id BIGINT NOT NULL DEFAULT 1,

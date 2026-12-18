@@ -36,8 +36,21 @@
               </a-menu-item>
             </a-menu>
           </div>
-          <div class="menu-type">公司</div>
-          <department-tree :tree-data="treeData" :selected-keys="selectedTreeKeys" :editable="canManageDepartments" @select="treeNodeSelect" @edit="openEditDepartment" @delete="deleteDepartment" />
+          <div class="menu-type department-heading">
+            <span>公司</span>
+            <a-button v-if="canManageDepartments" type="link" size="small" icon="plus" title="新建部门" @click="openCreateDepartment">新建部门</a-button>
+          </div>
+          <department-tree :tree-data="treeData" :selected-keys="selectedTreeKeys" :editable="canManageDepartments" @select="treeNodeSelect" @add="openCreateChildDepartment" @edit="openEditDepartment" @delete="deleteDepartment" />
+          <a-modal title="新建部门" :visible="createDepartmentVisible" :confirm-loading="savingDepartment" @ok="createDepartment" @cancel="createDepartmentVisible = false">
+            <a-form-model :model="departmentForm" layout="vertical">
+              <a-form-model-item label="部门名称" required><a-input v-model="departmentForm.deptName" :max-length="64" placeholder="请输入部门名称" @pressEnter="createDepartment" /></a-form-model-item>
+              <a-form-model-item :label="departmentForm.parentDeptName ? '部门类型（继承上级）' : '部门类型'"
+                ><a-radio-group v-model="departmentForm.deptType" :disabled="!!departmentForm.parentDeptName"
+                  ><a-radio value="internal">内部部门</a-radio><a-radio value="outsourced">外包部门</a-radio></a-radio-group
+                ></a-form-model-item
+              >
+            </a-form-model>
+          </a-modal>
           <a-modal title="修改部门名称" :visible="editDepartmentVisible" @ok="saveDepartmentName" @cancel="editDepartmentVisible = false">
             <a-input v-model="editDepartmentName" placeholder="输入部门名称" allowClear @pressEnter="saveDepartmentName" />
           </a-modal>
@@ -148,7 +161,7 @@ import MemberElement from '../components/memberElement/index.vue'
 import DepartmentTree from '/src/components/DepartmentTree/index.vue'
 import RoleElement from '../components/roleElement/index.vue'
 import AdminElement from '../components/adminElement/index.vue'
-import { getTreeMenu, editDeptName, insertRole, updateRole, updateRoleGroup, getRoleByAdmin } from '/src/api/enterprise/index.js'
+import { getTreeMenu, editDeptName, insertRole, updateRole, updateRoleGroup, getRoleByAdmin, addSystemDepchild } from '/src/api/enterprise/index.js'
 import { delDept } from '/src/api/system/dept.js'
 import { delSaasRole, delRoleGroup } from '/src/api/system/role.js'
 
@@ -180,6 +193,9 @@ export default {
       editDepartmentVisible: false,
       editDepartmentId: null,
       editDepartmentName: '',
+      createDepartmentVisible: false,
+      savingDepartment: false,
+      departmentForm: { deptName: '', deptType: 'internal' },
       mTitle: '',
       /* 部门ID */
       deptId: null,
@@ -328,6 +344,36 @@ export default {
       this.editDepartmentName = department.label
       this.editDepartmentVisible = true
     },
+    openCreateDepartment() {
+      this.departmentForm = { deptName: '', deptType: 'internal', parentId: 322, parentDeptName: '' }
+      this.createDepartmentVisible = true
+    },
+    openCreateChildDepartment(department) {
+      const parentId = Number(department?.id || department?.deptId)
+      if (!parentId) return this.$message.warning('无法识别上级部门，请刷新后重试')
+      this.departmentForm = {
+        deptName: '',
+        deptType: department.deptType === 'outsourced' ? 'outsourced' : 'internal',
+        parentId,
+        parentDeptName: department.label || department.deptName || ''
+      }
+      this.createDepartmentVisible = true
+    },
+    async createDepartment() {
+      if (this.savingDepartment) return
+      const deptName = (this.departmentForm.deptName || '').trim()
+      if (!deptName) return this.$message.warning('部门名称不能为空')
+      this.savingDepartment = true
+      try {
+        const res = await addSystemDepchild({ parentId: this.departmentForm.parentId || 322, deptName, deptType: this.departmentForm.deptType || 'internal' })
+        if (res.code !== 200) return
+        this.createDepartmentVisible = false
+        await this.initTreeMenuList(true)
+        this.$message.success('部门创建成功')
+      } finally {
+        this.savingDepartment = false
+      }
+    },
     saveDepartmentName() {
       const label = (this.editDepartmentName || '').trim()
       if (!label) {
@@ -402,12 +448,12 @@ export default {
     /* 请求部门菜单 */
     initTreeMenuList(refresh = false) {
       /* 部门 */
-      getTreeMenu().then(res => {
-        this.treeData = res.data
-      })
       if (!refresh && this.gvalue === '组织架构') {
         this.handleMemberMenu({ key: '全部成员' })
       }
+      return getTreeMenu().then(res => {
+        this.treeData = res.data
+      })
     },
     /* 添加子部门成功回调 */
     saveSuccess() {
@@ -625,6 +671,12 @@ export default {
 
 <style lang="less" scoped>
 @import './index.less';
+.department-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 8px;
+}
 .role-tree-title {
   position: relative;
   display: block;

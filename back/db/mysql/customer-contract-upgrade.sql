@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS oa_crm_contract (
     name VARCHAR(200) NOT NULL,
     service_type VARCHAR(64) NOT NULL,
     billing_mode VARCHAR(16) NOT NULL DEFAULT 'fixed',
+    service_fee_rule VARCHAR(64),
     amount DECIMAL(18, 2) NOT NULL DEFAULT 0,
     start_date DATE NOT NULL,
     end_date DATE NOT NULL,
@@ -80,12 +81,24 @@ SET @billing_mode_ddl = IF(
 PREPARE billing_mode_statement FROM @billing_mode_ddl;
 EXECUTE billing_mode_statement;
 DEALLOCATE PREPARE billing_mode_statement;
+SET @service_fee_rule_exists = (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='oa_crm_contract' AND column_name='service_fee_rule');
+SET @service_fee_rule_ddl = IF(@service_fee_rule_exists=0,'ALTER TABLE oa_crm_contract ADD COLUMN service_fee_rule VARCHAR(64) NULL','SELECT 1');
+PREPARE service_fee_rule_statement FROM @service_fee_rule_ddl;
+EXECUTE service_fee_rule_statement;
+DEALLOCATE PREPARE service_fee_rule_statement;
 CREATE TABLE IF NOT EXISTS oa_crm_contract_monthly_settlement (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     contract_id BIGINT NOT NULL,
     service_month CHAR(7) NOT NULL,
     amount DECIMAL(18,2) NOT NULL,
     due_date DATE NOT NULL,
+    commissionable_amount DECIMAL(18,2) NOT NULL DEFAULT 0,
+    statement_attachment TEXT,
+    statement_summary VARCHAR(1000),
+    reconciled_amount DECIMAL(18,2),
+    reconciled_at DATETIME,
+    reconciled_by VARCHAR(64),
+    reconciliation_note VARCHAR(1000),
     create_by VARCHAR(64),
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uk_contract_service_month (contract_id, service_month),

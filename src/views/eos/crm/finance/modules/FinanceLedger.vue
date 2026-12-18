@@ -8,7 +8,6 @@
       >
       <a-date-picker v-model="query.startDate" value-format="YYYY-MM-DD" placeholder="到期开始" @change="search" /><a-date-picker v-model="query.endDate" value-format="YYYY-MM-DD" placeholder="到期结束" @change="search" />
       <a-button icon="reload" @click="reset">重置</a-button>
-      <a-button v-if="showModuleAction('finance', 'add')" icon="calendar" @click="openMonthlySettlement" v-hasModuleAction="moduleActionBinding('finance', 'add')">登记月度结算</a-button>
       <a-button v-if="showModuleAction('finance', 'add')" type="primary" icon="plus" @click="openReceivable()" v-hasModuleAction="moduleActionBinding('finance', 'add')">新建手工应收</a-button>
     </div>
     <a-table :loading="loading" :data-source="rows" :pagination="pagination" row-key="sourceKey" size="small" @change="page">
@@ -36,11 +35,17 @@
           ><a-tag :color="colors[v]">{{ labels[v] || v }}</a-tag></template
         ></a-table-column
       >
-      <a-table-column title="操作" fixed="right" width="120"
+      <a-table-column v-if="rows.some(r => r.monthlySettlement)" title="月结核对" width="150">
+        <template slot-scope="_, r"><span v-if="r.monthlySettlement && r.monthlyReconciled">已核对 {{ money(r.reconciledAmount) }}</span><span v-else-if="r.monthlySettlement">待核对</span><span v-else>—</span></template>
+      </a-table-column>
+      <a-table-column title="操作" fixed="right" width="230"
         ><template slot-scope="r">
+          <a-button v-if="r.monthlySettlement" type="link" size="small" @click="viewMonthlyStatement(r)">账单</a-button>
           <a-tooltip v-if="canRegisterReceipt(r) && showModuleAction('finance', 'add') && showModuleAction('receipt')" :title="Number(r.receiptAvailable) <= 0 ? '待审申请已占用全部待收金额，请先处理已有申请' : '登记本次实际到账，可分次收款'">
             <a-button type="link" size="small" :disabled="Number(r.receiptAvailable) <= 0" @click="openReceipt(r)">登记回款</a-button>
           </a-tooltip>
+          <a-button v-if="r.monthlySettlement && !r.monthlyReconciled && Number(r.invoicedAmount) >= Number(r.amount) && Number(r.outstandingAmount) <= 0 && showModuleAction('finance', 'confirm')" type="link" size="small" @click="reconcileMonthly(r)" v-hasModuleAction="moduleActionBinding('finance', 'confirm')">核对月度实收</a-button>
+          <a-button v-if="r.monthlySettlement && r.monthlyReconciled" type="link" size="small" @click="goPayroll(r)">去工资核算</a-button>
           <a-button v-if="r.manual && r.status === 'draft' && showModuleAction('finance', 'confirm')" type="link" size="small" @click="confirmReceivable(r)" v-hasModuleAction="moduleActionBinding('finance', 'confirm')"
             >确认应收</a-button
           >
@@ -68,19 +73,17 @@
       </a-form-model>
       <template slot="footer"><a-button @click="receivableVisible = false">取消</a-button><a-button type="primary" :loading="saving" @click="saveReceivable">保存草稿</a-button></template>
     </a-modal>
-    <a-modal :visible="monthlyVisible" title="登记月度结算" :confirm-loading="saving" @cancel="monthlyVisible = false" @ok="saveMonthlySettlement">
-      <a-form-model :model="monthlyForm" :rules="monthlyRules" ref="monthlyForm" :label-col="{ span: 6 }" :wrapper-col="{ span: 16 }">
-        <a-form-model-item label="合同" prop="contractId">
-          <a-select v-model="monthlyForm.contractId" show-search option-filter-prop="children" placeholder="选择已生效的月结合同">
-            <a-select-option v-for="c in monthlyContracts" :key="c.id" :value="c.id">{{ c.code }} · {{ c.name }}</a-select-option>
-          </a-select>
-        </a-form-model-item>
-        <a-form-model-item label="服务月份" prop="serviceMonth"><a-month-picker v-model="monthlyForm.serviceMonth" value-format="YYYY-MM" class="tw-w-full" placeholder="选择本次实际服务月份" /></a-form-model-item>
-        <a-form-model-item label="实际结算金额" prop="amount"><a-input-number v-model="monthlyForm.amount" :min="0.01" :precision="2" class="tw-w-full" /></a-form-model-item>
-        <a-form-model-item label="应收截止日" prop="dueDate"><a-date-picker v-model="monthlyForm.dueDate" value-format="YYYY-MM-DD" class="tw-w-full" /></a-form-model-item>
-      </a-form-model>
-      <a-alert type="info" show-icon message="保存后该月金额进入合同应收台账，可按实际情况办理开票和回款；预估年金额不会自动生成应收。" />
-      <template slot="footer"><a-button @click="monthlyVisible = false">取消</a-button><a-button type="primary" :loading="saving" @click="saveMonthlySettlement">保存月度结算</a-button></template>
+    <a-modal :visible="!!monthlyStatementDetail" title="客户月度账单" :footer="null" @cancel="monthlyStatementDetail = null">
+      <a-descriptions v-if="monthlyStatementDetail" bordered size="small" :column="1">
+        <a-descriptions-item label="客户">{{ monthlyStatementDetail.customerName }}</a-descriptions-item>
+        <a-descriptions-item label="合同">{{ monthlyStatementDetail.contractCode }} · {{ monthlyStatementDetail.contractName }}</a-descriptions-item>
+        <a-descriptions-item label="服务月份">{{ monthlyStatementDetail.serviceMonth }}</a-descriptions-item>
+        <a-descriptions-item label="客户账单金额">{{ money(monthlyStatementDetail.amount) }} 元</a-descriptions-item>
+        <a-descriptions-item label="可提成服务收入">{{ money(monthlyStatementDetail.commissionableAmount) }} 元</a-descriptions-item>
+        <a-descriptions-item label="账单核对说明">{{ monthlyStatementDetail.statementSummary || '—' }}</a-descriptions-item>
+        <a-descriptions-item label="账单附件"><div v-for="(file,index) in statementFiles(monthlyStatementDetail.statementAttachment)" :key="index"><a :href="file.fileName" target="_blank" rel="noopener noreferrer">{{ file.name || '查看客户账单 ' + (index+1) }}</a></div><span v-if="!statementFiles(monthlyStatementDetail.statementAttachment).length">—</span></a-descriptions-item>
+        <a-descriptions-item v-if="monthlyStatementDetail.monthlyReconciled" label="核对实收">{{ money(monthlyStatementDetail.reconciledAmount) }} 元 · {{ monthlyStatementDetail.reconciledBy }} · {{ monthlyStatementDetail.reconciledAt }}</a-descriptions-item>
+      </a-descriptions>
     </a-modal>
   </div>
 </template>
@@ -88,7 +91,7 @@
 import storage from 'store'
 import { ACCESS_TOKEN } from '/src/store/mutation-types.js'
 import { withModuleContexts } from '/src/utils/moduleContext.js'
-import { listFinanceLedger, listFinanceOptions, createReceivable, createMonthlySettlement, updateReceivable, financeReceivableAction } from '/src/api/eos/crm/finance.js'
+import { listFinanceLedger, listFinanceOptions, createReceivable, updateReceivable, financeReceivableAction, reconcileMonthlySettlement } from '/src/api/eos/crm/finance.js'
 const context = { component: 'eos/crm/finance/index', label: '财务与回款管理' }
 export default {
   name: 'FinanceLedger',
@@ -104,7 +107,8 @@ export default {
         },
         openReceipt: { module: 'finance', action: 'add', label: '登记回款' },
         confirmReceivable: { module: 'finance', action: 'confirm', label: '确认应收' },
-        revokeReceivable: { module: 'finance', action: 'confirm', label: '撤销应收确认' }
+        revokeReceivable: { module: 'finance', action: 'confirm', label: '撤销应收确认' },
+        reconcileMonthly: { module: 'finance', action: 'confirm', label: '核对月度实收' }
       }
     )
   ],
@@ -117,18 +121,10 @@ export default {
     pageSize: 20,
     customers: [],
     receivableVisible: false,
-    monthlyVisible: false,
     files: [],
-    monthlyContracts: [],
-    monthlyForm: {},
-    monthlyRules: {
-      contractId: [{ required: true, message: '请选择月结合同' }],
-      serviceMonth: [{ required: true, message: '请选择服务月份' }],
-      amount: [{ required: true, message: '请填写实际结算金额' }],
-      dueDate: [{ required: true, message: '请选择应收截止日' }]
-    },
     query: { keyword: '', paymentStatus: undefined, startDate: undefined, endDate: undefined },
     form: {},
+    monthlyStatementDetail: null,
     labels: { draft: '草稿', unpaid: '待收', overdue: '逾期', paid: '已结清' },
     colors: { draft: undefined, unpaid: 'blue', overdue: 'red', paid: 'green' },
     rules: {
@@ -164,6 +160,12 @@ export default {
     money(v) {
       return Number(v || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2 })
     },
+    viewMonthlyStatement(row) { this.monthlyStatementDetail = row },
+    statementFiles(value) {
+      try { return JSON.parse(value || '[]').filter(file => typeof file.fileName === 'string' && file.fileName.startsWith('/profile/') && !file.fileName.includes('..')) }
+      catch (_) { return [] }
+    },
+    goPayroll(row) { this.$router.push({ path: '/hr/payroll', query: { period: row.serviceMonth } }) },
     async load() {
       this.loading = true
       try {
@@ -177,28 +179,18 @@ export default {
     async loadOptions() {
       const r = await listFinanceOptions()
       this.customers = r.data?.customers || []
-      this.monthlyContracts = (r.data?.contracts || []).filter(c => c.billingMode === 'monthly')
     },
-    async openMonthlySettlement() {
-      if (!(await this.checkModuleAction({ module: 'finance', action: 'add', label: '登记月度结算' }))) return
-      const today = new Date()
-      const currentMonth = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0')
-      const localDate = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0')
-      this.monthlyForm = { contractId: undefined, serviceMonth: currentMonth, amount: undefined, dueDate: localDate }
-      this.monthlyVisible = true
-    },
-    async saveMonthlySettlement() {
-      if (this.saving) return
-      const valid = await new Promise(resolve => this.$refs.monthlyForm.validate(resolve))
-      if (!valid) return
-      this.saving = true
-      try {
-        await createMonthlySettlement(this.monthlyForm)
-        this.monthlyVisible = false
-        this.$message.success('月度结算已登记，可继续办理开票和回款')
-        await this.load()
-        this.$emit('changed')
-      } finally { this.saving = false }
+    reconcileMonthly(row) {
+      this.$antdconfirm({
+        title: '核对月度实收',
+        content: `服务月份：${row.serviceMonth}，账单金额：${this.money(row.amount)} 元，已确认净到账：${this.money(row.netReceivedAmount)} 元。确认本月金额后，可按已到账金额进行月度核算。`,
+        onOk: async () => {
+          await reconcileMonthlySettlement(row.contractId, row.serviceMonth, { note: '账单金额与已确认到账一致' })
+          this.$message.success('本月账单与实收已核对')
+          await this.load()
+          this.$emit('changed')
+        }
+      })
     },
     search() {
       this.pageNum = 1

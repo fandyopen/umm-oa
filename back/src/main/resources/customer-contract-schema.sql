@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS oa_crm_contract (
     name VARCHAR(200) NOT NULL,
     service_type VARCHAR(64) NOT NULL,
     billing_mode VARCHAR(16) NOT NULL DEFAULT 'fixed',
+    service_fee_rule VARCHAR(64),
     amount DECIMAL(18, 2) NOT NULL DEFAULT 0,
     start_date DATE NOT NULL,
     end_date DATE NOT NULL,
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS oa_crm_contract (
     FOREIGN KEY (customer_id) REFERENCES oa_merchant(id)
 );
 ALTER TABLE oa_crm_contract ADD COLUMN IF NOT EXISTS billing_mode VARCHAR(16) NOT NULL DEFAULT 'fixed';
+ALTER TABLE oa_crm_contract ADD COLUMN IF NOT EXISTS service_fee_rule VARCHAR(64);
 
 CREATE TABLE IF NOT EXISTS oa_crm_contract_version (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -72,8 +74,22 @@ CREATE TABLE IF NOT EXISTS oa_crm_contract_monthly_settlement (
     service_month CHAR(7) NOT NULL,
     amount DECIMAL(18,2) NOT NULL,
     due_date DATE NOT NULL,
+    commissionable_amount DECIMAL(18,2) NOT NULL DEFAULT 0,
+    statement_attachment TEXT,
+    statement_summary VARCHAR(1000),
+    reconciled_amount DECIMAL(18,2),
+    reconciled_at DATETIME,
+    reconciled_by VARCHAR(64),
+    reconciliation_note VARCHAR(1000),
     create_by VARCHAR(64),
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uk_contract_service_month (contract_id, service_month),
     FOREIGN KEY (contract_id) REFERENCES oa_crm_contract(id)
 );
+ALTER TABLE oa_crm_contract_monthly_settlement ADD COLUMN IF NOT EXISTS statement_attachment TEXT;
+ALTER TABLE oa_crm_contract_monthly_settlement ADD COLUMN IF NOT EXISTS statement_summary VARCHAR(1000);
+ALTER TABLE oa_crm_contract_monthly_settlement ADD COLUMN IF NOT EXISTS reconciled_amount DECIMAL(18,2);
+ALTER TABLE oa_crm_contract_monthly_settlement ADD COLUMN IF NOT EXISTS reconciled_at DATETIME;
+ALTER TABLE oa_crm_contract_monthly_settlement ADD COLUMN IF NOT EXISTS reconciled_by VARCHAR(64);
+ALTER TABLE oa_crm_contract_monthly_settlement ADD COLUMN IF NOT EXISTS reconciliation_note VARCHAR(1000);
+ALTER TABLE oa_crm_contract_monthly_settlement ADD COLUMN IF NOT EXISTS commissionable_amount DECIMAL(18,2) NOT NULL DEFAULT 0;

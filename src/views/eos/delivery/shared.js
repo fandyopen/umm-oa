@@ -23,4 +23,4 @@ export const jobAssignmentInfo = (job, project) => {
   if (!project.ownerUserId || project.status === 'unassigned') return { label: '待分配', ownerName: '' }
   return { label: '跟随项目', ownerName: job.ownerName || project.ownerName || '—' }
 }
-export const eventLabels = { manager_reset: '纠正默认项目部负责人', add: '建立项目', edit: '修改项目', assign: '分配 / 移交', accept: '确认接单', jobs: '关联 / 分配职位', followup: '项目跟进', service_followup: '外包服务跟进', status: '状态变更' }
+export const eventLabels = { manager_reset: '纠正默认项目部负责人', add: '建立项目', edit: '修改项目', assign: '分配 / 移交', accept: '确认接单', jobs: '关联 / 分配职位', followup: '项目跟进', service_job: '保存服务 JD', service_complete: '服务办理完成', service_followup: '外包服务审批', status: '状态变更' }

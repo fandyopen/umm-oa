@@ -6,8 +6,8 @@
         >{{ item.label }}<small v-if="item.labelHint" class="field-label-hint">{{ item.labelHint }}</small></span
       >
       <industry-select v-if="item.type === 'industry'" v-model="form[item.key]" :disabled="item.disabled" :placeholder="'请选择' + item.label" />
+      <template v-else-if="['select', 'multiple', 'contract', 'project'].includes(item.type)">
       <a-select
-        v-else-if="['select', 'multiple', 'contract', 'project'].includes(item.type)"
         v-model="form[item.key]"
         :mode="item.type === 'multiple' ? 'multiple' : 'default'"
         show-search
@@ -22,6 +22,7 @@
       <div v-if="item.emptyAction && !optionsFor(item).some(option => !option.disabled)" class="empty-action">
         {{ item.emptyAction.message }} <a-button type="link" size="small" @click="$emit('field-action', item.emptyAction.key)">{{ item.emptyAction.label }}</a-button>
       </div>
+      </template>
       <a-switch v-else-if="item.type === 'boolean'" v-model="form[item.key]" :disabled="item.disabled" checked-children="需要跟进" un-checked-children="无需跟进" />
       <a-input-number
         v-else-if="item.type === 'number'"

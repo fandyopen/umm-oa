@@ -313,7 +313,7 @@ test('shared business details use the frozen request title and show the task pus
 })
 
 test('configured approval fields keep their frozen values and legacy followups retain readable labels', () => {
-  const component = options('src/views/workflow/todoDetail.vue', { SDescriptions: {}, followupDisplayFields, formatApprovalValue, HrApprovalDetail: {}, ContractDetail: {}, normalizeContractId() {} })
+  const component = options('src/views/workflow/todoDetail.vue', { SDescriptions: {}, followupDisplayFields, formatApprovalValue, HrApprovalDetail: {}, ContractDetail: {}, ProjectServiceFollowupForm: {}, normalizeContractId() {} })
   const frozen = [{ label: '沟通内容', value: '旧申请的内容' }, { label: '下一步计划', value: '' }]
   const vm = new Vue({ ...component, propsData: { row: { _workflowApi: true, content: '业务字段', _workflowDisplay: frozen } }, render: h => h('div') })
   assert.deepEqual(vm.displayFields, frozen)
@@ -325,5 +325,16 @@ test('configured approval fields keep their frozen values and legacy followups r
   assert.ok(vm.formItems.every(field => !field.prop.startsWith('_') && field.prop !== 'title'))
   vm.row = { customerName: '旧客户', content: '更早的跟进申请' }
   assert.ok(vm.formItems.some(field => field.prop === 'content' && field.label === '沟通内容'))
+  vm.$destroy()
+})
+
+test('project followup detail receives todo metadata and exposes the approver-selected handler field', () => {
+  const component = options('src/views/workflow/todoDetail.vue', { SDescriptions: {}, followupDisplayFields, formatApprovalValue, HrApprovalDetail: {}, ContractDetail: {}, ProjectServiceFollowupForm: {}, normalizeContractId() {} })
+  const vm = new Vue({ ...component, propsData: {
+    row: { deliveryProjectFollowup: true, actionCode: 'service_followup' },
+    todoItem: { canApprove: true, approvalEditableFields: ['handlerUserId'], actionCode: 'service_followup' }
+  }, render: h => h('div') })
+  assert.equal(vm.isProjectServiceFollowup, true)
+  assert.equal(vm.canEditHandler, true)
   vm.$destroy()
 })

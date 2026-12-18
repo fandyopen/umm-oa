@@ -21,6 +21,7 @@ function component(file, props = {}, overrides = {}) {
     listFinanceRecords: async () => ({ data: { rows: [], total: 0 } }),
     listFinanceLedger: async () => ({ data: { rows: [], total: 0 } }),
     createReceivable: async () => {}, updateReceivable: async () => {}, financeReceivableAction: async () => {},
+    createMonthlySettlement: async (...args) => { requests.push(args) }, reconcileMonthlySettlement: async (...args) => { requests.push(args) },
     listFinanceOptions: async () => ({ data: { sources: [], customers: [], jobs: [], owners: [] } }),
     listFinanceReceipts: async () => ({ data: [] }), listCollections: async () => ({ data: [] }),
     getFinanceRecord: async () => ({ data: {} }), executeWorkflowAction: async () => ({ data: {} }),
@@ -28,7 +29,7 @@ function component(file, props = {}, overrides = {}) {
     updateFinanceRecord: async (...args) => { requests.push(args) },
     financeRecordAction: async (...args) => { requests.push(args) },
     createCollection: async data => { requests.push(data) },
-    SDescriptions: {}, HrApprovalDetail: {}, ContractDetail: {}, normalizeContractId: value => Number(value) || null,
+    SDescriptions: {}, HrApprovalDetail: {}, ContractDetail: {}, ProjectServiceFollowupForm: {}, normalizeContractId: value => Number(value) || null,
     followupDisplayFields, formatApprovalValue,
     getFinanceReport: async () => ({ data: {} }), exportFinanceRows: async () => ({ data: [] }),
     XLSX: { utils: { book_new: () => ({}), json_to_sheet: rows => rows, book_append_sheet: () => {} }, write: () => [] },
@@ -332,6 +333,21 @@ test('adjustment list offers both writeoff and reversal and keeps their record t
   assert.equal(vm.type, 'reversal')
   await vm.openForm(null, 'writeoff')
   assert.equal(vm.type, 'writeoff')
+  vm.$destroy()
+})
+
+test('invoice workspace registers a monthly customer statement with bill proof and selected service month', async () => {
+  const { vm, requests } = record({ createMonthlySettlement: async data => { requests.push(data); return { data: {} } } })
+  vm.monthlyContracts = [{ id: 5, code: 'HT-M', name: '月结服务', customerName: '客户甲' }]
+  vm.monthlyStatement = { contractId: 5, serviceMonth: '2026-11', amount: 1200, dueDate: '2026-12-20', statementSummary: '上月员工账单' }
+  vm.monthlyStatementFiles = [proof()]
+  vm.$refs.monthlyStatementForm = { validate: callback => callback(true) }
+  await vm.saveMonthlyStatement()
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].contractId, 5)
+  assert.equal(requests[0].serviceMonth, '2026-11')
+  assert.equal(JSON.parse(requests[0].statementAttachment)[0].fileName, '/profile/receipt.pdf')
+  assert.equal(vm.monthlyStatementVisible, false)
   vm.$destroy()
 })
 

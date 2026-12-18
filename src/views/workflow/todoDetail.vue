@@ -144,6 +144,10 @@ export default {
     }
   },
   props: {
+    todoItem: {
+      type: Object,
+      default: () => ({})
+    },
     row: {
       type: Object,
       default: () => ({})

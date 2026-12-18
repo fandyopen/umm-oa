@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 @RestController
 public class SystemController {
@@ -367,7 +368,7 @@ public class SystemController {
     })
     public Map<String, Object> departments() {
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT dept_id, tenant_id, parent_id, ancestors, dept_name, order_num,
+                SELECT dept_id, tenant_id, parent_id, ancestors, dept_name, dept_type, order_num,
                        leader, phone, email, status
                 FROM sys_dept WHERE del_flag = '0' ORDER BY parent_id, order_num
                 """));
@@ -381,7 +382,7 @@ public class SystemController {
     })
     public Map<String, Object> departmentPage(@RequestParam Map<String, String> query) {
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT dept_id, tenant_id, parent_id, ancestors, dept_name, order_num,
+                SELECT dept_id, tenant_id, parent_id, ancestors, dept_name, dept_type, order_num,
                        leader, phone, email, status, create_time
                 FROM sys_dept WHERE del_flag = '0' ORDER BY parent_id, order_num
                 """));
@@ -398,7 +399,7 @@ public class SystemController {
     })
     public Map<String, Object> department(@PathVariable Long deptId) {
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT dept_id, tenant_id, parent_id, ancestors, dept_name, order_num,
+                SELECT dept_id, tenant_id, parent_id, ancestors, dept_name, dept_type, order_num,
                        leader, phone, email, status
                 FROM sys_dept WHERE dept_id = ?
                 """, deptId));
@@ -410,12 +411,14 @@ public class SystemController {
     public Map<String, Object> createDepartment(@RequestBody Map<String, Object> body) {
         long parentId = longValue(body.get("parentId"), 322L);
         List<Map<String, Object>> parents = jdbc.queryForList(
-                "SELECT ancestors FROM sys_dept WHERE dept_id = ? AND del_flag = '0'",
+                "SELECT ancestors,dept_type FROM sys_dept WHERE dept_id = ? AND del_flag = '0'",
                 parentId
         );
-        String parentAncestors = parents.isEmpty()
-                ? "0"
-                : String.valueOf(parents.get(0).get("ancestors"));
+        if (parents.isEmpty()) throw new ApiException(400, "上级部门不存在或已删除");
+        String parentAncestors = String.valueOf(parents.get(0).get("ancestors"));
+        String departmentType = parentId == 322L
+                ? departmentType(body.get("deptType"))
+                : departmentType(parents.get(0).get("dept_type"));
         String ancestors = parentId == 0L ? "0" : parentAncestors + "," + parentId;
         Long nextOrder = jdbc.queryForObject(
                 "SELECT COALESCE(MAX(order_num), -1) + 1 FROM sys_dept WHERE parent_id = ? AND del_flag = '0'",
@@ -423,8 +426,8 @@ public class SystemController {
                 parentId
         );
         Long id = JdbcGeneratedKeys.insert(jdbc, """
-                INSERT INTO sys_dept (tenant_id, parent_id, ancestors, dept_name, order_num, leader, phone, email, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO sys_dept (tenant_id, parent_id, ancestors, dept_name, dept_type, order_num, leader, phone, email, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 "dept_id",
                 "部门创建失败：未返回部门编号",
@@ -432,6 +435,7 @@ public class SystemController {
                 parentId,
                 ancestors,
                 defaultString(body.get("deptName"), "未命名部门"),
+                departmentType,
                 longValue(body.get("orderNum"), nextOrder == null ? 0L : nextOrder),
                 defaultString(body.get("leader"), ""),
                 defaultString(body.get("phone"), ""),
@@ -457,18 +461,20 @@ public class SystemController {
                 ? longValue(body.get("parentId"), longValue(existing.get("parentId"), 322L))
                 : longValue(existing.get("parentId"), 322L);
         String ancestors = defaultString(existing.get("ancestors"), "0");
+        List<Map<String, Object>> parents = jdbc.queryForList(
+                "SELECT ancestors,dept_type FROM sys_dept WHERE dept_id = ? AND del_flag = '0'",
+                parentId
+        );
+        if (parents.isEmpty()) throw new ApiException(400, "上级部门不存在或已删除");
+        String departmentType = parentId == 322L
+                ? departmentType(body.getOrDefault("deptType", existing.get("deptType")))
+                : departmentType(parents.get(0).get("dept_type"));
         if (parentId != longValue(existing.get("parentId"), 0L)) {
-            List<Map<String, Object>> parents = jdbc.queryForList(
-                    "SELECT ancestors FROM sys_dept WHERE dept_id = ? AND del_flag = '0'",
-                    parentId
-            );
-            String parentAncestors = parents.isEmpty()
-                    ? "0"
-                    : String.valueOf(parents.get(0).get("ancestors"));
-            ancestors = parentId == 0L ? "0" : parentAncestors + "," + parentId;
+            String parentAncestors = String.valueOf(parents.get(0).get("ancestors"));
+            ancestors = parentAncestors + "," + parentId;
         }
         jdbc.update("""
-                UPDATE sys_dept SET parent_id = ?, ancestors = ?, dept_name = ?, order_num = ?, leader = ?,
+                UPDATE sys_dept SET parent_id = ?, ancestors = ?, dept_name = ?, dept_type = ?, order_num = ?, leader = ?,
                     phone = ?, email = ?, status = ?, update_time = ?
                 WHERE dept_id = ?
                 """,
@@ -477,6 +483,7 @@ public class SystemController {
                 body.containsKey("deptName")
                         ? defaultString(body.get("deptName"), defaultString(existing.get("deptName"), ""))
                         : defaultString(existing.get("deptName"), ""),
+                departmentType,
                 body.containsKey("orderNum")
                         ? longValue(body.get("orderNum"), longValue(existing.get("orderNum"), 0L))
                         : longValue(existing.get("orderNum"), 0L),
@@ -1060,6 +1067,14 @@ public class SystemController {
             return 0L;
         }
         return longValue(value, 0L);
+    }
+
+    private String departmentType(Object value) {
+        String type = defaultString(value, "internal");
+        if (!Set.of("internal", "outsourced").contains(type)) {
+            throw new ApiException(400, "部门类型无效");
+        }
+        return type;
     }
 
     private List<Map<String, Object>> buildDeptTree(List<Map<String, Object>> rows) {

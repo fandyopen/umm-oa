@@ -6,6 +6,7 @@
         ><a-select-option v-for="s in visibleStatuses" :key="s.value" :value="s.value">{{ s.label }}</a-select-option></a-select
       >
       <a-button icon="reload" @click="load">刷新</a-button>
+      <a-button v-if="recordType === 'invoice' && showModuleAction('finance', 'add')" icon="file-text" @click="openMonthlyStatement" v-hasModuleAction="moduleActionBinding('finance', 'add')">登记客户账单</a-button>
       <a-button v-if="recordType !== 'adjustment' && showModuleAction('finance', 'add')" type="primary" icon="plus" @click="openForm()" v-hasModuleAction="moduleActionBinding('finance', 'add')">新建{{ typeName }}</a-button>
       <a-dropdown v-if="recordType === 'adjustment' && showModuleAction('finance', 'add')" :trigger="['click']"
         ><a-button type="primary" icon="plus" v-hasModuleAction="moduleActionBinding('finance', 'add')">登记核销或冲销<a-icon type="down" /></a-button
@@ -159,6 +160,23 @@
       </a-form-model>
       <template slot="footer"><a-button @click="visible = false">取消</a-button><a-button type="primary" :loading="saving" @click="save">保存草稿</a-button></template>
     </a-modal>
+    <a-modal :visible="monthlyStatementVisible" title="登记月结客户账单" :confirm-loading="saving" width="720px" @cancel="monthlyStatementVisible = false" @ok="saveMonthlyStatement">
+      <a-alert type="info" show-icon message="客户账单登记后立即生成本月开票应收。发票办理后在回款登记确认实际到账；到账足额后可在应收台账核对月度实收。" class="tw-mb-4" />
+      <a-form-model :model="monthlyStatement" :rules="monthlyStatementRules" ref="monthlyStatementForm" :label-col="{ span: 6 }" :wrapper-col="{ span: 16 }">
+        <a-form-model-item label="月结合同" prop="contractId">
+          <a-select v-model="monthlyStatement.contractId" show-search option-filter-prop="children" placeholder="选择全风险/半风险月结合同">
+            <a-select-option v-for="c in monthlyContracts" :key="c.id" :value="c.id">{{ c.customerName }} · {{ c.code }} · {{ c.name }}</a-select-option>
+          </a-select>
+        </a-form-model-item>
+        <a-form-model-item label="服务月份" prop="serviceMonth"><a-month-picker v-model="monthlyStatement.serviceMonth" value-format="YYYY-MM" class="tw-w-full" placeholder="通常选择上月，也可选本月" /></a-form-model-item>
+        <a-form-model-item label="账单金额（元）" prop="amount"><a-input-number v-model="monthlyStatement.amount" :min="0.01" :precision="2" class="tw-w-full" /></a-form-model-item>
+        <a-form-model-item label="可提成服务收入（元）" prop="commissionableAmount"><a-input-number v-model="monthlyStatement.commissionableAmount" :min="0" :precision="2" class="tw-w-full" /><div class="subline">只填公司实际服务费/差价，不含代付工资、社保和公积金；提成按已到账比例折算。</div></a-form-model-item>
+        <a-form-model-item label="预计付款日" prop="dueDate"><a-date-picker v-model="monthlyStatement.dueDate" value-format="YYYY-MM-DD" class="tw-w-full" /></a-form-model-item>
+        <a-form-model-item label="客户账单"><a-upload :action="uploadUrl" :headers="uploadHeaders" :file-list="monthlyStatementFiles" @change="onMonthlyStatementUpload"><a-button icon="upload">上传账单</a-button></a-upload></a-form-model-item>
+        <a-form-model-item label="账单核对说明"><a-textarea v-model="monthlyStatement.statementSummary" :max-length="1000" :rows="3" placeholder="记录客户账单口径、人数或需注意的差异" /></a-form-model-item>
+      </a-form-model>
+      <template slot="footer"><a-button @click="monthlyStatementVisible = false">取消</a-button><a-button type="primary" :loading="saving" @click="saveMonthlyStatement">登记账单</a-button></template>
+    </a-modal>
     <a-modal :visible="!!settle" :title="settle && settle.action === 'issue' ? '登记开票结果' : '登记实际退款'" :confirm-loading="saving" @cancel="settle = null" @ok="settleNow">
       <a-form-model :model="settleForm" :label-col="{ span: 6 }" :wrapper-col="{ span: 16 }">
         <a-form-model-item v-if="settle && settle.action === 'issue'" label="发票号码" required><a-input v-model="settleForm.invoiceNo" maxlength="100" /></a-form-model-item>
@@ -202,7 +220,7 @@ import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { handleProcessHistory } from '/src/views/eos/config/busUtil.js'
 import { today } from '../../contract/shared.js'
 import FinanceRecordHistory from './FinanceRecordHistory.vue'
-import { listFinanceRecords, getFinanceRecord, listFinanceOptions, listFinanceReceipts, createFinanceRecord, updateFinanceRecord, financeRecordAction } from '/src/api/eos/crm/finance.js'
+import { listFinanceRecords, getFinanceRecord, listFinanceOptions, listFinanceReceipts, createFinanceRecord, updateFinanceRecord, financeRecordAction, createMonthlySettlement } from '/src/api/eos/crm/finance.js'
 const ctx = { component: 'eos/crm/finance/index', label: '财务与回款管理' }
 const labels = { invoice: '开票申请', receipt: '回款申请', refund: '退款申请', reversal: '到账冲销', writeoff: '应收核销', cost: '直接成本' }
 const actions = { invoice: 'invoice_submit', receipt: 'receipt_confirm', refund: 'refund_submit', reversal: 'adjust_confirm', writeoff: 'adjust_confirm', cost: 'cost_confirm' }
@@ -216,6 +234,8 @@ export default {
         openForm: function (row) {
           return { module: 'finance', action: row?.id ? 'edit' : 'add', label: '编辑财务单据' }
         },
+        openMonthlyStatement: { module: 'finance', action: 'add', label: '登记月结客户账单' },
+        saveMonthlyStatement: { module: 'finance', action: 'add', label: '登记月结客户账单' },
         save: function () {
           return { module: 'finance', action: this.form.id ? 'edit' : 'add', label: '保存财务单据' }
         },
@@ -242,10 +262,20 @@ export default {
     pageSize: 20,
     query: { keyword: '', status: undefined },
     visible: false,
+    monthlyStatementVisible: false,
     openingFromRoute: false,
     form: {},
     editingType: '',
     files: [],
+    monthlyContracts: [],
+    monthlyStatementFiles: [],
+    monthlyStatement: {},
+    monthlyStatementRules: {
+      contractId: [{ required: true, message: '请选择月结合同' }],
+      serviceMonth: [{ required: true, message: '请选择服务月份' }],
+      amount: [{ required: true, message: '请填写客户账单金额' }],
+      dueDate: [{ required: true, message: '请选择预计付款日' }]
+    },
     settle: null,
     settleForm: {},
     settleFiles: [],
@@ -328,10 +358,42 @@ export default {
     async loadOptions() {
       const [o, r] = await Promise.all([listFinanceOptions(), listFinanceReceipts({ pageNum: 1, pageSize: 1000 })])
       this.sources = o.data?.sources || []
+      this.monthlyContracts = o.data?.contracts || []
       this.customers = o.data?.customers || []
       this.jobs = o.data?.jobs || []
       this.contracts = o.data?.contracts || []
       this.originals = r.data || []
+    },
+    async openMonthlyStatement() {
+      const now = new Date()
+      const previous = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+      const month = previous.getFullYear() + '-' + String(previous.getMonth() + 1).padStart(2, '0')
+      const localDate = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0')
+      this.monthlyStatement = { contractId: undefined, serviceMonth: month, amount: undefined, commissionableAmount: 0, dueDate: localDate, statementSummary: '' }
+      this.monthlyStatementFiles = []
+      await this.loadOptions()
+      this.monthlyStatementVisible = true
+    },
+    onMonthlyStatementUpload(info) {
+      this.monthlyStatementFiles = info.fileList
+      this.uploadResult(info, this.monthlyStatementFiles)
+    },
+    async saveMonthlyStatement() {
+      if (this.saving) return
+      const valid = await new Promise(resolve => this.$refs.monthlyStatementForm.validate(resolve))
+      if (!valid) return
+      if (!this.monthlyStatementFiles.length || !this.validFiles(this.monthlyStatementFiles)) return this.$message.warning('请上传客户账单并等待上传完成')
+      this.saving = true
+      try {
+        const created = await createMonthlySettlement({
+          ...this.monthlyStatement,
+          statementAttachment: JSON.stringify(this.monthlyStatementFiles.map(f => ({ name: f.name, url: f.response?.url || f.url, fileName: f.response?.fileName || f.fileName })))
+        })
+        this.monthlyStatementVisible = false
+        await this.changed()
+        this.$message.success('客户账单已登记，正在打开对应月份的开票申请')
+        if (created?.data?.sourceKey) await this.openForm(null, 'invoice', created.data.sourceKey)
+      } finally { this.saving = false }
     },
     changePage(p) {
       this.pageNum = p.current
@@ -357,7 +419,8 @@ export default {
       const service = s.serviceTypeLabel ? ' · ' + s.serviceTypeLabel : ''
       const billing = s.billingModeLabel ? ' · ' + s.billingModeLabel : ''
       const term = s.monthlySettlement && s.serviceMonth ? '月度服务费（' + s.serviceMonth + '）' : (s.title || s.termTitle)
-      return s.customerName + ' · ' + contract + service + billing + ' · ' + term + ' · 待收 ' + this.money(s.outstandingAmount)
+      const bill = s.monthlySettlement ? ' · 客户账单' + (s.statementAttachment && s.statementAttachment !== '[]' ? '已上传' : '未上传') : ''
+      return s.customerName + ' · ' + contract + service + billing + ' · ' + term + bill + ' · 待收 ' + this.money(s.outstandingAmount)
     },
     originalKey(r) {
       return r.originalReceiptId ? 'receipt:' + r.originalReceiptId : 'record:' + r.originalRecordId

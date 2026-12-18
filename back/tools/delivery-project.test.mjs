@@ -11,7 +11,7 @@ const people = read('DeliveryPeople')
 function component(parsed, overrides = {}) {
   const dependencies = {
     withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), DeliveryPeople: {}, RecruitmentForm: {},
-    jobAssignmentInfo, jobFields: () => [], recruitmentRequest: async () => ({ data: {} }),
+    jobAssignmentInfo, field: (key, label, type, extra) => ({ key, label, type, ...extra }), saveServiceJob: async () => ({ data: {} }), completeServiceJob: async () => ({}), jobFields: () => [], recruitmentRequest: async () => ({ data: {} }),
     deliveryModules: {}, projectStatuses: [], statusInfo: value => ({ label: value }), formatTime: String,
     finished: row => ['completed', 'cancelled'].includes(row.status), eventLabels: {}, ...overrides
   }
@@ -24,6 +24,44 @@ function component(parsed, overrides = {}) {
   vm.$message = Object.fromEntries(['success', 'warning', 'error'].map(type => [type, message => messages.push({ type, message })]))
   return { vm, messages }
 }
+
+test('service JD uses only basic fields and insurance notes, saves a draft without recruitment requests', async () => {
+  let saved
+  const { vm } = component(workspace, {
+    deliveryRequest: async () => ({ data: { managers: [{ id: 7, name: 'PM' }], currentUserId: 7, contracts: [] } }),
+    jobFields: () => ['title','customerId','contractId','ownerUserId','headcount','salaryMin'].map(key => ({ key })),
+    recruitmentRequest: () => assert.fail('service JD must not create a recruitment job'),
+    saveServiceJob: async (...args) => { saved = args; return { data: { id: 90 } } }
+  })
+  vm.detail = { id: 8, revision: 3, customerId: 4, contractId: 12, serviceType: 'full_risk_transfer', managerUserId: 7 }
+  await vm.createJob()
+  assert.equal(vm.jobEditor.service, true)
+  assert.deepEqual(vm.jobEditor.fields.map(item => item.key), ['title','customerId','contractId','ownerUserId','socialInsurance','housingFund','commercialInsurance'])
+  vm.load = async () => {}
+  vm.openDetail = async () => {}
+  await vm.saveProjectJob({ title: '客服挂靠', ownerUserId: 7, socialInsurance: '五险' })
+  assert.equal(saved[0], 8)
+  assert.equal(saved[2].socialInsurance, '五险')
+  vm.$destroy()
+})
+
+test('service JD submits the existing configured workflow after confirmation with its own revision', async () => {
+  const { vm } = component(workspace)
+  let confirmation, submitted
+  vm.detail = { id: 8, revision: 3 }
+  vm.$antdconfirm = value => { confirmation = value }
+  vm.submitConfiguredAction = async (...args) => { submitted = args; return { data: {} } }
+  vm.load = async () => {}
+  vm.openDetail = async () => {}
+  await vm.submitServiceJob({ id: 90, title: '客服', revision: 2 })
+  assert.equal(submitted, undefined)
+  await confirmation.onOk()
+  assert.equal(submitted[0], 'service_followup')
+  assert.equal(submitted[1].jobId, 90)
+  assert.equal(submitted[1].jobRevision, 2)
+  assert.equal(submitted[3], 'projects')
+  vm.$destroy()
+})
 
 test('project detail and staffing templates compile for Vue 2', () => {
   for (const source of [workspace, people]) assert.deepEqual(compiler.compile(source.template.content).errors, [])
@@ -97,8 +135,8 @@ test('project ledger exposes job linking beside edit and moves JD preparation in
   const row = { id: 8, revision: 3, name: '签约交付项目', status: 'unassigned' }
   const { vm } = component(workspace, { deliveryRequest: async path => ({ data: path === '/projects/8' ? { ...row, customerId: 4, contractId: 12 } : [] }) })
   const template = workspace.template.content
-  assert.match(template, /canAct\('jobs', row\).*openForm\('jobs', row\).*新增职位/)
-  assert.match(template, /新增职位<\/a><a v-if="canAct\('edit', row\)" @click="openForm\('edit', row\)">修改/)
+  assert.match(template, /canAct\('jobs', row\).*openProjectJob\(row\).*新增 JD/)
+  assert.match(template, /新增 JD<\/a><a v-if="canAct\('edit', row\)" @click="openForm\('edit', row\)">修改/)
   assert.doesNotMatch(template, />准备 JD<\/a>/)
   assert.match(template, /association-empty/)
   assert.match(template, /@click="prepareJobFromAssociation"[^>]*>新建 JD 并关联/)
@@ -192,7 +230,7 @@ test('shared project lists show all three responsibilities inside one column', (
   const template = workspace.template.content
   const responsibilities = template.slice(template.indexOf('<template slot="owners"'), template.indexOf('<template slot="progress"'))
   assert.match(responsibilities, /销售负责人：.*row.salesName/)
-  assert.match(responsibilities, /项目部负责人：.*row.managerName/)
+  assert.match(responsibilities, /项目负责人：.*row.managerName/)
   assert.match(responsibilities, /交付负责人：.*row.ownerName/)
   assert(vm.projectColumns.some(column => column.key === 'associatedJobs' && column.title === '关联职位'))
   assert.match(template, /v-for="job in row.jobs"/)

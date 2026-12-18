@@ -25,18 +25,6 @@
           <a-button type="link">修改名称</a-button>
         </a-popover>
         <a-divider v-if="!hideDepartmentNameActions" type="vertical" />
-        <a-popover trigger="click" v-model="DepVisible">
-          <template slot="content">
-            <div class="editNameInput">
-              <a-input placeholder="添加子部门" v-model="addDepchildVal" />
-            </div>
-            <div class="editNameBtn">
-              <a-button @click="addDepchild(0)"> 取消 </a-button>
-              <a-button type="primary" @click="addDepchild(1)"> 确认 </a-button>
-            </div>
-          </template>
-          <a-button type="link">添加子部门</a-button>
-        </a-popover>
         <a-popover v-if="!hideDepartmentNameActions" trigger="click">
           <template slot="content">
             <div class="editNameBtn">
@@ -178,7 +166,7 @@ import { STable } from '/src/components/index.js'
 import { parseMemberImport } from '/src/utils/memberImport.mjs'
 import { downloadFixedTemplate, getEmployeeImportTemplateSchema, previewMemberImport } from '/src/api/system/templates.js'
 import { previewDoc } from '/src/components/Office/office.js'
-import { getUserList, getDismissList, editDeptName, getTreeMenu, addSystemDepchild, setDeptPrincipal, clearDeptPrincipal } from '/src/api/enterprise/index.js'
+import { getUserList, getDismissList, editDeptName, getTreeMenu, setDeptPrincipal, clearDeptPrincipal } from '/src/api/enterprise/index.js'
 import { delDept } from '/src/api/system/dept.js'
 import { delUser } from '/src/api/system/user.js'
 import { getRoleByAdmin, replaceMemberRoles } from '/src/api/enterprise/index.js'
@@ -207,9 +195,6 @@ export default {
       clearDepartmentPrincipal: { module: 'members', action: 'manage', label: '取消部门主管' },
       editDepName: function (value) {
         return value === 1 ? { module: 'members', action: 'manage', label: '修改部门名称' } : null
-      },
-      addDepchild: function (value) {
-        return value === 1 ? { module: 'members', action: 'manage', label: '添加子部门' } : null
       },
       deleteDept: function (value) {
         return value ? { module: 'members', action: 'manage', label: '删除部门' } : null
@@ -389,11 +374,9 @@ export default {
       /* 修改名称气泡弹窗 */
       visible: false,
       /* 添加子部门气泡 */
-      DepVisible: false,
       /* 修改名称val */
       editNameVal: '',
       /* 添加子部门 */
-      addDepchildVal: '',
       /* 部门ID */
       selectTreeNodeId: null,
       /* 邀请成员弹窗 */
@@ -599,30 +582,6 @@ export default {
       }
       return true
     },
-    /* 添加子部门 */
-    addDepchild(v) {
-      if (v === 1) {
-        if (!this.addDepchildVal) {
-          return this.$message.error('输入要添加的子部门')
-        } else {
-          addSystemDepchild({ parentId: this.selectTreeNodeId, deptName: this.addDepchildVal })
-            .then(res => {
-              if (res.code === 200) {
-                this.DepVisible = false
-                this.$emit('saveSuccess')
-                return this.$message.success('添加成功')
-              }
-            })
-            .catch(err => {
-              this.DepVisible = false
-              return this.$message.error(err)
-            })
-        }
-      } else {
-        this.addDepchildVal = ''
-        this.DepVisible = false
-      }
-    },
     /* 删除部门 */
     deleteDept(isDelete) {
       if (isDelete) {
@@ -632,17 +591,14 @@ export default {
         delDept(this.selectTreeNodeId)
           .then(res => {
             if (res.code === 200) {
-              this.DepVisible = false
               this.$emit('saveSuccess')
               return this.$message.success('删除成功')
             }
           })
           .catch(err => {
-            this.DepVisible = false
             return this.$message.error(err)
           })
       } else {
-        this.DepVisible = false
       }
     },
     updateUserTitle(deptName, deptId) {

@@ -63,6 +63,7 @@ CREATE TABLE sys_dept (
     parent_id BIGINT NOT NULL DEFAULT 0,
     ancestors VARCHAR(512) NOT NULL DEFAULT '0',
     dept_name VARCHAR(64) NOT NULL,
+      dept_type VARCHAR(16) NOT NULL DEFAULT 'internal',
     order_num INT NOT NULL DEFAULT 0,
     leader VARCHAR(64),
     phone VARCHAR(32),
@@ -72,6 +73,7 @@ CREATE TABLE sys_dept (
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_time DATETIME
 );
+ALTER TABLE sys_dept ADD COLUMN IF NOT EXISTS dept_type VARCHAR(16) NOT NULL DEFAULT 'internal';
 
 CREATE TABLE sys_dept_principal (
     dept_id BIGINT PRIMARY KEY,

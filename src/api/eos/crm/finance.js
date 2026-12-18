@@ -13,6 +13,7 @@ export const createFinanceRecord = (type, data) => call('/' + type, 'post', data
 export const updateFinanceRecord = (type, id, data) => call('/' + type + '/' + id, 'put', data)
 export const createReceivable = data => call('/receivables', 'post', data)
 export const createMonthlySettlement = data => call('/monthly-settlements', 'post', data)
+export const reconcileMonthlySettlement = (contractId, serviceMonth, data) => call('/monthly-settlements/' + contractId + '/' + serviceMonth + '/reconcile', 'post', data)
 export const updateReceivable = (id, data) => call('/receivables/' + id, 'put', data)
 export const financeReceivableAction = (id, action, data) => call('/receivables/' + id + '/' + action, 'post', data)
 export const financeRecordAction = (type, id, action, data) => call('/' + type + '/' + id + '/' + action, 'post', data)

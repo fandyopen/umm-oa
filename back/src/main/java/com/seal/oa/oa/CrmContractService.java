@@ -157,11 +157,11 @@ public class CrmContractService {
         jdbc.update(connection -> {
             PreparedStatement statement = connection.prepareStatement("""
                     INSERT INTO oa_crm_contract (customer_id, opportunity_id, parent_contract_id, code, name,
-                    service_type, billing_mode, amount, start_date, end_date, terms_json, attachment, remark, create_by)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    service_type, billing_mode, service_fee_rule, amount, start_date, end_date, terms_json, attachment, remark, create_by)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, new String[] {"id"});
             Object[] args = {customer.get("id"), opportunityId > 0 ? opportunityId : null, parentId > 0 ? parentId : null,
-                    finalCode, fields.get("name"), fields.get("serviceType"), fields.get("billingMode"), fields.get("amount"),
+                    finalCode, fields.get("name"), fields.get("serviceType"), fields.get("billingMode"), fields.get("serviceFeeRule"), fields.get("amount"),
                     fields.get("startDate"), fields.get("endDate"), json(fields.get("feeTerms")),
                     fields.get("attachment"), fields.get("remark"), AuthContext.username()};
             for (int index = 0; index < args.length; index++) statement.setObject(index + 1, args[index]);
@@ -180,10 +180,10 @@ public class CrmContractService {
         Map<String, Object> fields = validate(body);
         protectPaidTerms(id, fields);
         jdbc.update("""
-                UPDATE oa_crm_contract SET name = ?, service_type = ?, billing_mode = ?, amount = ?, start_date = ?, end_date = ?,
+                UPDATE oa_crm_contract SET name = ?, service_type = ?, billing_mode = ?, service_fee_rule = ?, amount = ?, start_date = ?, end_date = ?,
                 terms_json = ?, attachment = ?, remark = ?, revision = revision + 1, update_time = CURRENT_TIMESTAMP
                 WHERE id = ?
-                """, fields.get("name"), fields.get("serviceType"), fields.get("billingMode"), fields.get("amount"), fields.get("startDate"),
+                """, fields.get("name"), fields.get("serviceType"), fields.get("billingMode"), fields.get("serviceFeeRule"), fields.get("amount"), fields.get("startDate"),
                 fields.get("endDate"), json(fields.get("feeTerms")), fields.get("attachment"), fields.get("remark"), id);
         return detail(id);
     }
@@ -753,6 +753,10 @@ public class CrmContractService {
         Map<String, Object> effective = effective(row);
         row.put("effectiveAmount", effective.isEmpty() ? BigDecimal.ZERO : money(effective.get("amount")));
         row.put("effectiveEndDate", effective.get("endDate"));
+        Object effectiveServiceFeeRule = effective.isEmpty() ? row.get("serviceFeeRule") : effective.get("serviceFeeRule");
+        row.put("effectiveServiceFeeRule", effectiveServiceFeeRule);
+        row.put("serviceFeeRuleLabel", serviceFeeRuleLabel(text(row.get("serviceFeeRule"))));
+        row.put("effectiveServiceFeeRuleLabel", serviceFeeRuleLabel(text(effectiveServiceFeeRule)));
         row.put("effectiveFeeTerms", effective.isEmpty() ? List.of() : feeRows(row));
         row.put("receivedAmount", netReceived(number(row.get("id")), null));
         row.put("outstandingAmount", feeRows(row).stream().map(term -> money(term.get("outstandingAmount"))).reduce(BigDecimal.ZERO, BigDecimal::add));
@@ -852,6 +856,13 @@ public class CrmContractService {
         String billingMode = text(body.getOrDefault("billingMode", "fixed"));
         if (!Set.of("fixed", "monthly").contains(billingMode)) throw new ApiException(400, "合同结算方式无效");
         result.put("billingMode", billingMode);
+        String serviceFeeRule = text(body.get("serviceFeeRule"));
+        if ("monthly".equals(billingMode) && !serviceFeeRule.isBlank()) {
+            if (serviceFeeRule.length() > 64 || jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='ServiceFeeRules' AND dict_value=? AND status='0'",
+                    Integer.class, serviceFeeRule) == 0) throw new ApiException(400, "服务费规则无效或已停用");
+            result.put("serviceFeeRule", serviceFeeRule);
+        } else result.put("serviceFeeRule", null);
         BigDecimal amount = money(body.get("amount"));
         if (amount.signum() <= 0) throw new ApiException(400, "合同金额必须大于0");
         result.put("amount", amount);
@@ -900,6 +911,13 @@ public class CrmContractService {
     private String serviceTypeLabel(String code) {
         var labels = jdbc.query("SELECT dict_label FROM sys_dict_data WHERE dict_type=? AND dict_value=?",
                 (rs, rowNum) -> rs.getString(1), ContractServiceType.DICT_TYPE, ContractServiceType.code(code));
+        return labels.isEmpty() ? code : labels.get(0);
+    }
+
+    private String serviceFeeRuleLabel(String code) {
+        if (blank(code)) return "";
+        var labels = jdbc.query("SELECT dict_label FROM sys_dict_data WHERE dict_type='ServiceFeeRules' AND dict_value=?",
+                (rs, rowNum) -> rs.getString(1), code);
         return labels.isEmpty() ? code : labels.get(0);
     }
 

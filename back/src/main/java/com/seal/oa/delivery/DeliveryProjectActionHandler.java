@@ -20,6 +20,9 @@ public class DeliveryProjectActionHandler implements WorkflowActionHandler {
         service.validate(c);
     }
     @Override public void submitted(WorkflowActionContext c) { service.submitted(c); }
+    @Override public void workflowStateChanged(WorkflowActionContext c,String instance,String state,String task,String taskName) {
+        if("审批未通过".equals(state)) service.serviceJobState(c,"rejected");
+    }
     @Override public void withdrawn(WorkflowActionContext c,String instance,String task,String reason) { service.withdrawn(c,reason); }
     @Override public void validateCompletion(WorkflowActionContext c,String instance,String task,boolean pass,String comment,Long operator) {
         if (pass && com.seal.oa.recruitment.RecruitmentService.num(c.payload().get("submitterId")) == operator
