@@ -63,9 +63,11 @@ export default {
       try {
         const hr = await getHrTemplateCatalog()
         const business = await fetch('/templates/business/catalog.json', { cache: 'no-store' }).then(response => response.json())
+        const finance = await fetch('/templates/finance/catalog.json', { cache: 'no-store' }).then(response => response.json())
         const items = []
         Object.entries(hr.data.templates).forEach(([key, schema]) => items.push({ key, name: schema.name, note: schema.note || '', kind: reportType(key) ? '报表' : '模板', path: 'hr/' + key }))
         Object.entries(business.templates).forEach(([key, schema]) => items.push({ key: 'business-' + key, name: schema.name, note: schema.note || '', kind: '模板', path: 'business/' + key }))
+        Object.entries(finance.templates).forEach(([key, schema]) => items.push({ key: 'finance-' + key, name: schema.name, note: schema.note || '', kind: '模板', path: 'finance/' + key }))
         this.items = items
       } catch (error) {
         this.$message.error(error.message || '模板目录加载失败')

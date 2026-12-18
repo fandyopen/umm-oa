@@ -82,3 +82,12 @@ WHERE NOT EXISTS (SELECT 1 FROM sys_module WHERE module_id = 341408);
 
 UPDATE sys_module SET redirect = '/finance/ledger'
 WHERE module_id = 341400 AND (redirect IS NULL OR redirect = '');
+
+-- Introduce the customer statement workspace once, preserving later role/menu edits.
+INSERT INTO sys_role_module(role_id,module_id)
+SELECT source.role_id,341411 FROM sys_role_module source
+WHERE source.module_id=341400 AND NOT EXISTS(SELECT 1 FROM sys_module WHERE module_id=341411)
+AND NOT EXISTS(SELECT 1 FROM sys_role_module target WHERE target.role_id=source.role_id AND target.module_id=341411);
+INSERT INTO sys_module(module_id,tenant_id,parent_id,module_name,route_name,path,component,icon,module_sort,hidden,perms,has_flow,no_cache,status)
+SELECT 341411,1,341400,'客户账单','FinanceStatements','statements','eos/crm/finance/statements','iconfont-caiwuguanli',1,0,'finance:ledger:list',0,0,'0'
+WHERE NOT EXISTS(SELECT 1 FROM sys_module WHERE module_id=341411);

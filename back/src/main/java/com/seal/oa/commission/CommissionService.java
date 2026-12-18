@@ -97,9 +97,9 @@ public class CommissionService {
         c.put("effectiveAmount",versions.isEmpty()?money(c.get("amount")):money(object(versions.get(0).get("snapshotJson")).get("amount")));
         c.put("effectiveTerms",versions.isEmpty()?list(c.get("termsJson")):list(object(versions.get(0).get("snapshotJson")).get("feeTerms")));
         if ("monthly".equals(text(c.get("billingMode"))) && !versions.isEmpty()) {
-            c.put("effectiveTerms", rows("SELECT service_month,amount,due_date FROM oa_crm_contract_monthly_settlement WHERE contract_id=? ORDER BY service_month DESC", id)
-                    .stream().map(month -> Map.<String,Object>of("key", "month-" + text(month.get("serviceMonth")).replace("-", ""),
-                            "title", text(month.get("serviceMonth")) + " 月度服务费", "amount", month.get("amount"), "dueDate", month.get("dueDate"))).toList());
+            c.put("effectiveTerms", rows("SELECT s.service_month,s.term_key,s.amount,s.due_date,p.name AS project_name FROM oa_crm_contract_monthly_settlement s LEFT JOIN oa_delivery_project p ON p.id=s.project_id WHERE s.contract_id=? AND s.status='active' ORDER BY s.service_month DESC,s.project_id", id)
+                    .stream().map(month -> Map.<String,Object>of("key", text(month.get("termKey")).isBlank() ? "month-" + text(month.get("serviceMonth")).replace("-", "") : month.get("termKey"),
+                            "title", text(month.get("serviceMonth")) + (month.get("projectName")==null?"":" · "+text(month.get("projectName"))) + " 月度服务费", "amount", month.get("amount"), "dueDate", month.get("dueDate"))).toList());
         }
         c.put("signedDate",versions.isEmpty()?null:versions.get(0).get("signedDate"));
         return c;
@@ -182,9 +182,8 @@ public class CommissionService {
             BigDecimal received=netAllocated(Map.of("receiptId",receipt.get("id"),"amount",receipt.get("amount"),"allocationDate",receipt.get("receiptDate")),cutoff,evidence);
             if(monthly) {
                 String key=text(receipt.get("termKey"));
-                if(!key.matches("month-\\d{6}")) continue;
-                String month=key.substring(6,10)+"-"+key.substring(10,12);
-                var basis=rows("SELECT amount,commissionable_amount FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND service_month=?",id,month);
+                if(!key.matches("month-\\d{6}(-p\\d+)?")) continue;
+                var basis=rows("SELECT amount,commissionable_amount FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND term_key=? AND status='active'",id,key);
                 if(basis.isEmpty()) continue;
                 BigDecimal billed=money(basis.get(0).get("amount")), commissionable=money(basis.get(0).get("commissionableAmount"));
                 if(billed.signum()<=0 || commissionable.signum()<=0) continue;

@@ -3,8 +3,10 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import compiler from 'vue-template-compiler'
-import { financeRecordTypes, financeStatuses, financeStatusColors, financeMoney, financeFiles, financeHistoryEntry } from '../../src/views/eos/crm/finance/history.js'
+import { financeRecordTypes, financeStatuses, financeStatusColors, financeMoney, financeFiles, financeHistoryEntry, financeTime } from '../../src/views/eos/crm/finance/history.js'
 
+const { invoiceDraftHandoff, previousServiceMonth } = await import('../../src/views/eos/crm/finance/statement.js')
+const { calculateSettlement, settlementTemplateSchemas, newSettlementLine, readSettlementRows } = await import('../../src/views/eos/crm/finance/settlementTemplates.js')
 const Vue = createRequire(import.meta.url)('vue')
 const read = file => fs.readFileSync(new URL('../../' + file, import.meta.url), 'utf8')
 const { followupDisplayFields, formatApprovalValue } = await import('data:text/javascript;base64,' + Buffer.from(read('src/utils/workflowApproval.js')).toString('base64'))
@@ -35,7 +37,11 @@ function component(file, props = {}, overrides = {}) {
     XLSX: { utils: { book_new: () => ({}), json_to_sheet: rows => rows, book_append_sheet: () => {} }, write: () => [] },
     saveAs: () => {},
     FinanceRecordHistory: {}, FinanceHistoryTimeline: {}, Timeline: { Item: {} },
-    financeRecordTypes, financeStatuses, financeStatusColors, financeMoney, financeFiles, financeHistoryEntry,
+    financeRecordTypes, financeStatuses, financeStatusColors, financeMoney, financeFiles, financeHistoryEntry, financeTime,
+    invoiceDraftHandoff, previousServiceMonth,
+    calculateSettlement, settlementTemplateSchemas, newSettlementLine, readSettlementRows, downloadFixedTemplate: async()=>{},
+    listMonthlyStatements: async () => ({ data: { rows: [], total: 0 } }),
+    getMonthlyStatement: async () => ({ data: {} }), updateMonthlyStatement: async (...args) => { requests.push(args) }, voidMonthlyStatement: async (...args) => { requests.push(args) },
     ...overrides
   }
   const source = parsed.script.content.replace(/^import .*$/gm, '').replaceAll('import.meta.env.VITE_APP_BASE_API', "'/api-qs'").replace('export default', 'return')
@@ -336,18 +342,93 @@ test('adjustment list offers both writeoff and reversal and keeps their record t
   vm.$destroy()
 })
 
-test('invoice workspace registers a monthly customer statement with bill proof and selected service month', async () => {
-  const { vm, requests } = record({ createMonthlySettlement: async data => { requests.push(data); return { data: {} } } })
-  vm.monthlyContracts = [{ id: 5, code: 'HT-M', name: '月结服务', customerName: '客户甲' }]
-  vm.monthlyStatement = { contractId: 5, serviceMonth: '2026-11', amount: 1200, dueDate: '2026-12-20', statementSummary: '上月员工账单' }
-  vm.monthlyStatementFiles = [proof()]
-  vm.$refs.monthlyStatementForm = { validate: callback => callback(true) }
-  await vm.saveMonthlyStatement()
+test('statement page registers a monthly bill and continues to its invoice', async () => {
+  const { vm, requests } = component(base + 'statements.vue', {}, { createMonthlySettlement: async data => { requests.push(data); return { data: { sourceKey: 'contract:5:month-202611' } } } })
+  const routes = []
+  vm.$router = { push: route => routes.push(route) }
+  vm.form = { contractId: 5, serviceMonth: '2026-11', amount: 1200, dueDate: '2026-12-20', statementSummary: '上月员工账单' }
+  vm.files = [proof()]
+  vm.continueInvoice = true
+  vm.$refs.form = { validate: callback => callback(true) }
+  await vm.save()
   assert.equal(requests.length, 1)
   assert.equal(requests[0].contractId, 5)
   assert.equal(requests[0].serviceMonth, '2026-11')
   assert.equal(JSON.parse(requests[0].statementAttachment)[0].fileName, '/profile/receipt.pdf')
-  assert.equal(vm.monthlyStatementVisible, false)
+  assert.equal(vm.visible, false)
+  assert.deepEqual(routes, [{ path: '/finance/invoice', query: { create: '1', sourceKey: 'contract:5:month-202611', resume: '1' } }])
+  vm.$destroy()
+})
+
+test('invoice entry selects contract billing mode and clears stale source and amount across contracts and months', () => {
+  const { vm } = record()
+  vm.invoiceContracts = [{ id: 1, billingMode: 'fixed' }, { id: 2, billingMode: 'monthly' }, { id: 3, billingMode: 'monthly' }]
+  vm.sources = [
+    { sourceKey: 'contract:1:first', contractId: 1, amount: 100, invoiceAvailable: 100 },
+    { sourceKey: 'contract:2:month-202611', contractId: 2, monthlySettlement: true, serviceMonth: '2026-11', amount: 500, invoiceAvailable: 400 },
+    { sourceKey: 'contract:3:month-202611', contractId: 3, monthlySettlement: true, serviceMonth: '2026-11', amount: 900, invoiceAvailable: 900 }
+  ]
+  vm.form = { sourceKey: undefined, amount: undefined }
+  vm.invoiceTarget = 'contract:1'
+  vm.invoiceTargetChanged()
+  assert.equal(vm.monthlyInvoice, false)
+  assert.deepEqual(vm.invoiceSources.map(s => s.sourceKey), ['contract:1:first'])
+  vm.form.sourceKey = 'contract:1:first'
+  vm.sourceChanged(vm.form.sourceKey)
+  assert.equal(vm.form.amount, 100)
+  vm.invoiceTarget = 'contract:2'
+  vm.invoiceTargetChanged()
+  vm.invoiceMonth = '2026-11'
+  vm.invoiceMonthChanged()
+  assert.equal(vm.monthlyInvoice, true)
+  assert.equal(vm.form.sourceKey, 'contract:2:month-202611')
+  assert.equal(vm.form.amount, 400)
+  vm.invoiceMonth = '2026-12'
+  vm.invoiceMonthChanged()
+  assert.equal(vm.form.sourceKey, undefined)
+  assert.equal(vm.form.contractId, undefined)
+  assert.equal(vm.form.amount, undefined)
+  vm.$destroy()
+})
+
+test('missing bill navigates to statements and resumes the invoice with existing input intact', async () => {
+  let bill
+  const { vm } = record({ listFinanceOptions: async () => ({ data: { sources: bill ? [bill] : [], invoiceContracts: [{ id: 2, billingMode: 'monthly' }], contracts: [{ id: 2 }] } }) })
+  await vm.openForm()
+  vm.checkModuleAction = async () => true
+  const routes = []
+  vm.$router = { push: route => routes.push(route), replace: async () => {} }
+  vm.invoiceTarget = 'contract:2'
+  vm.invoiceTargetChanged()
+  vm.invoiceMonth = '2026-12'
+  vm.invoiceMonthChanged()
+  vm.form.invoiceTitle = '保留客户抬头'
+  vm.form.taxNo = 'TAX-1'
+  const token = vm.form.createToken
+  await vm.openMonthlyStatement()
+  assert.equal(vm.visible, false)
+  assert.deepEqual(routes[0], { path: '/finance/statements', query: { create: '1', contractId: '2', serviceMonth: '2026-12', from: 'invoice' } })
+  bill = { sourceKey: 'contract:2:month-202612', contractId: 2, serviceMonth: '2026-12', monthlySettlement: true, status: 'confirmed', invoiceAvailable: 800, amount: 800 }
+  vm.$route = { path: '/finance/invoice', query: { create: '1', sourceKey: bill.sourceKey, resume: '1' } }
+  await vm.openReceiptFromRoute()
+  assert.equal(vm.visible, true)
+  assert.equal(vm.form.sourceKey, bill.sourceKey)
+  assert.equal(vm.form.amount, 800)
+  assert.equal(vm.form.invoiceTitle, '保留客户抬头')
+  assert.equal(vm.form.taxNo, 'TAX-1')
+  assert.equal(vm.form.createToken, token)
+  assert.equal(vm.invoiceMonth, '2026-12')
+  assert.equal(invoiceDraftHandoff.value, null)
+  vm.$destroy()
+})
+
+test('invoice continuation uses invoice balance even if the bill is already fully paid', async () => {
+  const source = { sourceKey: 'contract:2:month-202611', contractId: 2, monthlySettlement: true, serviceMonth: '2026-11', status: 'confirmed', contractStatus: 'active', invoiceAvailable: 800, receiptAvailable: 0 }
+  const { vm } = record({ listFinanceOptions: async () => ({ data: { sources: [source] } }) })
+  assert.equal(await vm.openForm(null, 'invoice', source.sourceKey), true)
+  assert.equal(vm.form.amount, 800)
+  assert.equal(vm.invoiceTarget, 'contract:2')
+  assert.equal(vm.invoiceMonth, '2026-11')
   vm.$destroy()
 })
 
@@ -452,5 +533,65 @@ test('changing cost contract clears an incompatible job but retains an unbound j
   vm.form.jobId = 2
   vm.contractChanged()
   assert.equal(vm.form.jobId, 2)
+  vm.$destroy()
+})
+
+test('statement list forwards all filters and pagination; opening a stale bill never permits editing', async () => {
+  const queries = []
+  const { vm } = component(base + 'statements.vue', {}, {
+    listMonthlyStatements: async query => { queries.push(query); return { data: { rows: [{ id: 9 }], total: 31 } } },
+    getMonthlyStatement: async () => ({ data: { id: 9, canEdit: false, blockedReason: '已有回款' } })
+  })
+  vm.query.serviceMonth = '2026-11'
+  vm.query.customerId = 7
+  vm.query.invoiceStatus = 'unbilled'
+  vm.pageNum = 2
+  await vm.load()
+  assert.equal(queries[0].pageNum, 2)
+  assert.equal(queries[0].serviceMonth, '2026-11')
+  assert.equal(queries[0].customerId, 7)
+  assert.equal(queries[0].invoiceStatus, 'unbilled')
+  assert.equal(vm.total, 31)
+  await vm.openForm({ id: 9 })
+  assert.equal(vm.visible, false)
+  vm.$destroy()
+})
+
+test('statements workspace compiles its list, form and safe attachment detail', () => {
+  const { vm } = component(base + 'statements.vue')
+  assert.equal(vm.$options.financeWorkspace, 'statements')
+  assert.equal(typeof vm.$options.render, 'function')
+  vm._render()
+  vm.$destroy()
+})
+
+test('the three settlement templates reproduce client examples without multiplying aggregated hours by headcount', () => {
+  const payroll=calculateSettlement('payroll_service_fee_percentage',{lines:[{name:'工资代发',baseAmount:66978.33,payableAmount:66978.33}]},{serviceFeePercent:1})
+  assert.equal(payroll.serviceFeeAmount,669.78)
+  assert.equal(payroll.amount,67648.11)
+  const hours=calculateSettlement('unit_price_quantity',{lines:[742,673,168].map(quantity=>({quantity,unitPrice:35,headcount:10}))})
+  assert.equal(hours.amount,55405)
+  const acceptance=calculateSettlement('person_acceptance_amount',{lines:[{amount:2000,passThroughAmount:1800,directCostAmount:50}],additionalAmount:60,taxAmount:40})
+  assert.equal(acceptance.amount,2060)
+  assert.equal(acceptance.grossMargin,170)
+})
+
+test('Excel settlement import uses stable field definitions and rejects precision loss in ID and bank account cells', () => {
+  const [line]=readSettlementRows([{'姓名／费用项目':'员工甲','身份证号':'03601031963010338XX','银行账号':'06214830379228447','服务费计算基数':10000,'本期代付金额':9000}],'payroll_service_fee_percentage')
+  assert.equal(line.bankAccount,'06214830379228447')
+  assert.equal(line.baseAmount,10000)
+  assert.equal(line.payableAmount,9000)
+  assert.throws(()=>readSettlementRows([{'姓名／费用项目':'甲','银行账号':6214830379228447}],'payroll_service_fee_percentage'),/文本/)
+  assert.throws(()=>readSettlementRows([{'岗位／服务地点':'跟车','实际工作量':-1}],'unit_price_quantity'),/非负数/)
+})
+
+test('monthly invoice selection separates projects within the same contract and service month', async () => {
+  const { vm }=record()
+  vm.invoiceContracts=[{id:2,billingMode:'monthly'}]
+  vm.invoiceProjects=[{id:8,contractId:2,name:'项目甲'},{id:9,contractId:2,name:'项目乙'}]
+  vm.sources=[{sourceKey:'contract:2:month-202611-p8',contractId:2,projectId:8,monthlySettlement:true,serviceMonth:'2026-11',invoiceAvailable:100},{sourceKey:'contract:2:month-202611-p9',contractId:2,projectId:9,monthlySettlement:true,serviceMonth:'2026-11',invoiceAvailable:200}]
+  vm.invoiceTarget='contract:2';vm.invoiceMonth='2026-11';vm.invoiceProjectId=8
+  vm.invoiceMonthChanged();assert.equal(vm.form.sourceKey,'contract:2:month-202611-p8');assert.equal(vm.form.amount,100)
+  vm.invoiceProjectId=9;vm.invoiceMonthChanged();assert.equal(vm.form.sourceKey,'contract:2:month-202611-p9');assert.equal(vm.form.amount,200)
   vm.$destroy()
 })

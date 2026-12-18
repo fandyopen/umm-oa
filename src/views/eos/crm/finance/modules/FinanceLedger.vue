@@ -185,7 +185,7 @@ export default {
         title: '核对月度实收',
         content: `服务月份：${row.serviceMonth}，账单金额：${this.money(row.amount)} 元，已确认净到账：${this.money(row.netReceivedAmount)} 元。确认本月金额后，可按已到账金额进行月度核算。`,
         onOk: async () => {
-          await reconcileMonthlySettlement(row.contractId, row.serviceMonth, { note: '账单金额与已确认到账一致' })
+          await reconcileMonthlySettlement(row.contractId, row.serviceMonth, { termKey: row.termKey, note: '账单金额与已确认到账一致' })
           this.$message.success('本月账单与实收已核对')
           await this.load()
           this.$emit('changed')

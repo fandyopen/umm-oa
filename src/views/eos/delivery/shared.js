@@ -1,4 +1,5 @@
 export const deliveryModules = {
+  statements: { component: 'eos/crm/finance/statements', label: '客户账单' },
   projects: { component: 'eos/delivery/projects/index', label: '项目台账' },
   my: { component: 'eos/recruitment/myProjects/index', label: '我的项目' },
   people: { component: 'eos/delivery/people/index', label: '交付人员' },

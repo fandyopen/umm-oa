@@ -1,0 +1,98 @@
+{
+  "templates": {
+    "payroll_service_fee_percentage": {
+      "name": "代付费用与服务费结算单明细模板",
+      "note": "比例计算基数与本期代付金额分别填写；例如工资代发可都填写实发工资。身份证号和银行卡请使用文本格式，不需要系统用户编号。",
+      "fields": [
+        {
+          "key": "name",
+          "label": "姓名／费用项目"
+        },
+        {
+          "key": "idNo",
+          "label": "身份证号"
+        },
+        {
+          "key": "bankAccount",
+          "label": "银行账号"
+        },
+        {
+          "key": "bankName",
+          "label": "银行名称"
+        },
+        {
+          "key": "phone",
+          "label": "手机号"
+        },
+        {
+          "key": "baseAmount",
+          "label": "服务费计算基数"
+        },
+        {
+          "key": "payableAmount",
+          "label": "本期代付金额"
+        },
+        {
+          "key": "actualCost",
+          "label": "其他直接成本"
+        }
+      ]
+    },
+    "unit_price_quantity": {
+      "name": "工作量计费结算单明细模板",
+      "note": "实际工作量填本期汇总小时、人天、人月或次数。已填汇总总工时后不再乘人数；结算单价按合同约定的含税口径填写。",
+      "fields": [
+        {
+          "key": "name",
+          "label": "岗位／服务地点"
+        },
+        {
+          "key": "unit",
+          "label": "计量单位"
+        },
+        {
+          "key": "quantity",
+          "label": "实际工作量"
+        },
+        {
+          "key": "unitPrice",
+          "label": "客户结算单价"
+        },
+        {
+          "key": "passThroughAmount",
+          "label": "代付／工资部分"
+        },
+        {
+          "key": "directCostAmount",
+          "label": "其他直接成本"
+        }
+      ]
+    },
+    "person_acceptance_amount": {
+      "name": "人员与验收费用结算单明细模板",
+      "note": "按客户确认的人员或验收项目逐项填写金额；服务期间可跨自然月，服务月份用于账单归属。额外加收须填写原因，不能把加收比例自动视作税率。",
+      "fields": [
+        {
+          "key": "name",
+          "label": "姓名／验收项目"
+        },
+        {
+          "key": "idNo",
+          "label": "身份证号"
+        },
+        {
+          "key": "amount",
+          "label": "客户确认金额"
+        },
+        {
+          "key": "passThroughAmount",
+          "label": "代付／工资部分"
+        },
+        {
+          "key": "directCostAmount",
+          "label": "其他直接成本"
+        }
+      ]
+    }
+  }
+}

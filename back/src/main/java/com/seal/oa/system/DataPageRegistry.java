@@ -39,6 +39,9 @@ final class DataPageRegistry {
                 source("oa_finance_history", "明细", "操作历史以 entity_type + entity_id 定位"),
                 source("oa_commission_allocation", "明细", "实际到账的提成分配"));
         }
+        page("finance-statements", "财务与回款管理 / 客户账单", "eos/crm/finance/statements", "/finance/statements", "oa_crm_contract_monthly_settlement", List.of(),
+            "按合同和服务月份维护客户账单。开票、回款与账单共用来源；有后续财务记录时不能直接修改或作废。",
+            source("oa_crm_contract", "关联", "服务合同"), source("oa_finance_record", "计算来源", "开票和回款办理记录"), source("oa_crm_contract_receipt", "计算来源", "实际净回款"));
         page("finance-ledger", "财务与回款管理 / 应收台账", "eos/crm/finance/ledger", "/finance/ledger", "oa_finance_receivable", List.of(),
             "组合页面：默认打开手工应收表；合同应收由生效合同版本的收费节点计算，不能用手工应收表替代完整台账。",
             source("oa_crm_contract", "计算来源", "生效合同"), source("oa_crm_contract_version", "计算来源", "签署版本的收费节点 JSON"),

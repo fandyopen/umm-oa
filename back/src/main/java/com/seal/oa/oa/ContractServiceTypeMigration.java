@@ -49,8 +49,18 @@ public class ContractServiceTypeMigration implements ApplicationRunner {
         return switch (code) {
             case ContractServiceType.FULL_RISK_TRANSFER -> 1;
             case ContractServiceType.PARTIAL_RISK_TRANSFER -> 2;
-            case ContractServiceType.POSITION_OUTSOURCING -> 3;
-            default -> 4;
+            case ContractServiceType.PARTIAL_RISK_DISPATCH -> 3;
+            case ContractServiceType.FULL_RISK_DISPATCH -> 4;
+            case ContractServiceType.PAYROLL_ONLY -> 5;
+            case ContractServiceType.SOCIAL_INSURANCE_ONLY -> 6;
+            case ContractServiceType.PAYROLL_AND_SOCIAL -> 7;
+            case ContractServiceType.LABOR_OUTSOURCING -> 8;
+            case ContractServiceType.POSITION_OUTSOURCING -> 9;
+            case ContractServiceType.BUSINESS_OUTSOURCING -> 10;
+            case ContractServiceType.LABOR_DISPATCH -> 11;
+            case ContractServiceType.FLEXIBLE_EMPLOYMENT -> 12;
+            case ContractServiceType.RECRUITMENT_OUTSOURCING -> 13;
+            default -> 14;
         };
     }
 

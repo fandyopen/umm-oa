@@ -18,8 +18,9 @@
         ></a-col>
         <a-col :xs="24" :md="12"
           ><a-form-model-item label="服务类型" prop="serviceType"
-            ><a-select v-model="form.serviceType"
-              ><a-select-option v-for="item in services" :key="item.dictValue" :value="item.dictValue">{{ item.dictLabel }}</a-select-option></a-select
+            ><a-select
+v-model="form.serviceType"
+              @change="serviceTypeChanged"><a-select-opt-group v-for="group in serviceGroups" :key="group.name" :label="group.name"><a-select-option v-for="item in group.items" :key="item.dictValue" :value="item.dictValue">{{ item.dictLabel }}{{ item.dictValue === 'recruitment_outsourcing' ? '（历史兼容）' : '' }}</a-select-option></a-select-opt-group></a-select
             ></a-form-model-item
           ></a-col
         >
@@ -31,6 +32,13 @@
             </a-radio-group>
           </a-form-model-item>
         </a-col>
+        <a-col :span="24"><a-alert type="info" show-icon :message="serviceTypeGuidance" /></a-col>
+        <a-col :xs="24" :md="12"><a-form-model-item label="是否包含招聘交付"><a-radio-group v-model="form.serviceConfig.recruitmentRequired"><a-radio :value="true">需要招聘</a-radio><a-radio :value="false">客户提供人员／不招聘</a-radio></a-radio-group><div class="muted">用于项目创建后的履约分流；不需要招聘的合同也可建立项目和月结单。</div></a-form-model-item></a-col>
+        <a-col v-if="!form.serviceConfig.recruitmentRequired" :xs="24" :md="12"><a-form-model-item label="是否需要服务事项审批"><a-radio-group v-model="form.serviceConfig.serviceJdRequired"><a-radio :value="true">需要审批并指定办事负责人</a-radio><a-radio :value="false">不需要，直接按合同结算</a-radio></a-radio-group></a-form-model-item></a-col>
+        <a-col :xs="24" :md="12"><a-form-model-item label="风险承担约定"><a-select v-model="form.serviceConfig.riskSharing"><a-select-option value="full">全风险</a-select-option><a-select-option value="partial">半风险</a-select-option><a-select-option value="none">不适用／另行约定</a-select-option></a-select></a-form-model-item></a-col>
+        <a-col :xs="24" :md="12"><a-form-model-item label="包含服务内容"><a-checkbox v-model="form.serviceConfig.payrollService">代发工资</a-checkbox><a-checkbox v-model="form.serviceConfig.socialInsuranceService">代缴社保</a-checkbox><a-checkbox v-model="form.serviceConfig.housingFundService">代缴公积金</a-checkbox><a-checkbox v-model="form.serviceConfig.commercialInsuranceService">商业保险</a-checkbox></a-form-model-item></a-col>
+        <a-col :xs="24" :md="12"><a-form-model-item label="开票约定"><a-select v-model="form.serviceConfig.invoiceType" class="half"><a-select-option value="special">增值税专用发票</a-select-option><a-select-option value="ordinary">增值税普通发票</a-select-option></a-select><a-select v-model="form.serviceConfig.taxMethod" class="half"><a-select-option value="general">一般计税</a-select-option><a-select-option value="difference">差额计税</a-select-option><a-select-option value="exempt">免税／其他</a-select-option></a-select><a-input-number v-model="form.serviceConfig.taxRate" :min="0" :max="100" :precision="2" placeholder="合同约定税率（%）" class="half" /></a-form-model-item></a-col>
+        <a-col v-if="form.settlementTemplate === 'payroll_service_fee_percentage' && form.billingMode === 'monthly'" :xs="24" :md="12"><a-form-model-item label="服务费比例（%）"><a-input-number v-model="form.serviceConfig.serviceFeePercent" :min="0" :max="100" :precision="2" class="tw-w-full" /><div class="muted">合同约定的服务费比例；系统按所选模板中的计算基数测算，不会把代付金额计为提成收入。</div></a-form-model-item></a-col>
         <a-col v-if="form.billingMode === 'monthly'" :xs="24" :md="12">
           <a-form-model-item label="服务费规则">
             <a-select v-model="form.serviceFeeRule" allow-clear placeholder="请选择服务费规则（可选）">
@@ -38,6 +46,8 @@
             </a-select>
           </a-form-model-item>
         </a-col>
+        <a-col v-if="form.billingMode === 'monthly'" :xs="24" :md="12"><a-form-model-item label="月度结算模板"><a-select v-model="form.settlementTemplate" placeholder="按合同约定选择结算表样式"><a-select-option v-for="item in settlementTemplates" :key="item.dictValue" :value="item.dictValue">{{ item.dictLabel }}</a-select-option></a-select><div class="muted">模板用于指导月结单录入和计算；每月仍以客户确认的实际明细为准。</div></a-form-model-item></a-col>
+        <a-col v-if="form.billingMode === 'monthly'" :span="24"><a-alert type="info" show-icon :message="templateGuidance" /></a-col>
         <a-col :xs="24" :md="8"
           ><a-form-model-item :label="form.billingMode === 'monthly' ? '预估年金额（元）' : '合同金额（元）'" prop="amount"><a-input-number v-model="form.amount" :min="0.01" :precision="2" class="tw-w-full" /></a-form-model-item
         ></a-col>
@@ -121,15 +131,18 @@ export default {
       saving: false,
       customers: [],
       fileList: [],
-      services: [],
+      services: [], settlementTemplates: [],
       serviceFeeRules: [],
       uploadUrl: `${import.meta.env.VITE_APP_BASE_API}/common/upload`,
       uploadHeaders: { Authorization: `Bearer ${storage.get(ACCESS_TOKEN)}` },
-      form: { customerId: undefined, name: '', code: '', serviceType: 'full_risk_transfer', billingMode: 'monthly', serviceFeeRule: undefined, amount: 0, startDate: today(), endDate: '', feeTerms: [newTerm()], attachment: '', remark: '', ...this.initial },
+      form: { customerId: undefined, name: '', code: '', serviceType: 'full_risk_transfer', billingMode: 'monthly', serviceFeeRule: undefined, settlementTemplate: 'payroll_service_fee_percentage', serviceConfig: { recruitmentRequired: false, serviceJdRequired:true, payrollService: true, socialInsuranceService: true, housingFundService: false, commercialInsuranceService: false, riskSharing: 'full', invoiceType: 'special', taxMethod: 'general', taxRate: 0, serviceFeePercent: 0 }, amount: 0, startDate: today(), endDate: '', feeTerms: [newTerm()], attachment: '', remark: '', ...this.initial },
       rules: Object.fromEntries(['customerId', 'name', 'serviceType', 'amount', 'startDate', 'endDate'].map(key => [key, [{ required: true, message: '请完善此项', trigger: 'change' }]]))
     }
   },
   computed: {
+      serviceGroups() { const codes=[['风险转移与存量人员代管',['full_risk_transfer','partial_risk_transfer','full_risk_dispatch_existing','partial_risk_dispatch_existing']],['人力资源服务',['payroll_only','social_insurance_only','payroll_and_social']]];return [...codes.map(([name,values])=>({name,items:this.services.filter(s=>values.includes(s.dictValue))})),{name:'招聘及人员交付',items:this.services.filter(s=>!codes.some(([,values])=>values.includes(s.dictValue)))}] },
+      serviceTypeGuidance() { return this.form.serviceConfig.recruitmentRequired ? '需要招聘交付：合同生效后建立项目、准备 JD 并分配交付人员；结算单按合同模板汇总实际工作量。' : '不需要招聘交付：项目用于服务履约与月结；录入人员工资、社保或客户确认金额后计算账单。' },
+      templateGuidance() { return ({ payroll_service_fee_percentage: '适用于代发工资／风险转移：导入或录入代付明细，按合同约定基数和比例计算服务费。', unit_price_quantity: '适用于按小时、天、人数等计价：单价 × 实际工作量；录入工资和保险成本后估算项目毛利。', person_acceptance_amount: '适用于人员费用或验收金额：逐人／逐项录入客户确认金额和直接成本。' })[this.form.settlementTemplate] || '请选择与合同结算条款一致的模板。' },
     feeTotal() {
       return this.form.feeTerms.reduce((sum, term) => sum + Math.round(Number(term.amount || 0) * 100), 0) / 100
     },
@@ -140,14 +153,16 @@ export default {
   async mounted() {
     this.loading = true
     try {
-      const [dictResponse, serviceFeeRules] = await Promise.all([getDicts('crm_contract_service_type'), getDicts('ServiceFeeRules'), this.searchCustomers()])
+      const [dictResponse, serviceFeeRules, templates] = await Promise.all([getDicts('crm_contract_service_type'), getDicts('ServiceFeeRules'), getDicts('crm_monthly_settlement_template'), this.searchCustomers()])
       this.services = dictResponse.data || []
       this.serviceFeeRules = serviceFeeRules.data || []
+        this.settlementTemplates = templates.data || []
       if (this.contractId) {
         const res = await getContract(this.contractId)
-        this.form = { billingMode: 'fixed', ...res.data }
+          this.form = { billingMode: 'fixed', ...res.data, serviceConfig: { ...this.initialServiceConfig(res.data.serviceType), ...(res.data.serviceConfig || {}) } }
       }
       if (this.form.billingMode !== 'monthly') this.form.serviceFeeRule = undefined
+      if (!this.form.settlementTemplate) this.form.settlementTemplate = this.defaultTemplate(this.form.serviceType)
       if (this.form.customerId && !this.customers.some(item => item.id === this.form.customerId))
         this.customers.push({ id: this.form.customerId, name: this.form.customerName || this.initial.customerName, ownerUserName: this.form.ownerUserName })
       try {
@@ -160,6 +175,14 @@ export default {
     }
   },
   methods: {
+    serviceDefaults(code) {
+      const noRecruit = ['full_risk_transfer','partial_risk_transfer','full_risk_dispatch_existing','partial_risk_dispatch_existing','payroll_only','social_insurance_only','payroll_and_social'].includes(code)
+      const risk = code.startsWith('full_risk') ? 'full' : code.startsWith('partial_risk') ? 'partial' : 'none'
+      return { recruitmentRequired: !noRecruit, serviceJdRequired:['full_risk_transfer','partial_risk_transfer','full_risk_dispatch_existing','partial_risk_dispatch_existing'].includes(code), payrollService: !['social_insurance_only','pure_recruitment_agency'].includes(code), socialInsuranceService: !['payroll_only','pure_recruitment_agency'].includes(code), housingFundService: false, commercialInsuranceService: false, riskSharing: risk, invoiceType: 'special', taxMethod: ['full_risk_dispatch_existing','partial_risk_dispatch_existing','labor_dispatch_recruitment'].includes(code) ? 'difference' : 'general', taxRate: 0, serviceFeePercent: 0 }
+    },
+    initialServiceConfig(code) { return this.serviceDefaults(code) },
+    defaultTemplate(code) { return ['pure_recruitment_agency','recruitment_outsourcing'].includes(code) ? 'person_acceptance_amount' : ['labor_outsourcing','position_outsourcing','business_outsourcing','flexible_employment'].includes(code) ? 'unit_price_quantity' : 'payroll_service_fee_percentage' },
+    serviceTypeChanged(code) { this.form.serviceConfig = this.serviceDefaults(code); if (this.form.billingMode === 'monthly') this.form.settlementTemplate = this.defaultTemplate(code) },
     money,
     newTerm,
     async searchCustomers(name = '') {
@@ -207,6 +230,7 @@ export default {
 </script>
 
 <style lang="less" scoped>
+.half { width: 48%; margin-right: 2%; margin-bottom: 8px; }
 .section-head {
   display: flex;
   align-items: center;

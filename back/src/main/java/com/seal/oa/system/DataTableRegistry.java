@@ -58,7 +58,7 @@ final class DataTableRegistry {
             oa_crm_contract_version|客户合同版本|客户与合同
             oa_crm_contract_history|合同操作记录|客户与合同
             oa_crm_contract_receipt|合同到账记录|财务
-            oa_crm_contract_monthly_settlement|合同月度结算|财务|应收台账
+            oa_crm_contract_monthly_settlement|客户月度账单|财务|客户账单
             oa_crm_contract_reminder_log|合同提醒记录|客户与合同
             oa_finance_receivable|应收台账|财务|应收台账
             oa_finance_record|财务业务记录|财务|财务与回款管理

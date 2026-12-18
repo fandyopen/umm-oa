@@ -13,6 +13,12 @@ export const routeMapEntries = [
     permission: 'finance:commission:list', note: '规则版本、两部门归属、回款分摊、保证期释放、差额审批及工资发放。详见使用文档-提成核算规则。'
   },
   {
+    group: '财务与回款管理', menu: '客户账单', route: '/finance/statements',
+    component: 'eos/crm/finance/statements', file: 'src/views/eos/crm/finance/statements.vue',
+    related: ['src/views/eos/crm/finance/modules/FinanceRecords.vue'], api: ['src/api/eos/crm/finance.js'], backend: ['CustomerFinanceController', 'CustomerFinanceService'],
+    permission: 'finance:ledger:list', note: '登记月度账单、修改、作废，跟踪开票与回款，直接进入开票或收款。有关联财务记录时需先处理后续单据。'
+  },
+  {
     group: '财务与回款管理', menu: '财务与回款管理', route: '/finance',
     component: 'eos/crm/finance/index', file: 'src/views/eos/crm/finance/index.vue',
     related: ['src/views/eos/crm/finance/modules/FinanceLedger.vue', 'src/views/eos/crm/finance/modules/FinanceRecords.vue', 'src/views/eos/crm/finance/modules/FinanceCollections.vue', 'src/views/eos/crm/finance/modules/FinanceReconcile.vue'],

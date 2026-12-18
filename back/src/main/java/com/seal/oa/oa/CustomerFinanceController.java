@@ -56,6 +56,15 @@ public class CustomerFinanceController {
     @RequiresModuleAction(moduleId = 341400, action = "add")
     public Map<String,Object> saveMonthlySettlement(@RequestBody Map<String,Object> body) { return ApiResult.ok(finance.saveMonthlySettlement(body)); }
 
+    @GetMapping("/monthly-settlements") @RequiresModuleAction(moduleId=341400,action="access")
+    public Map<String,Object> monthlyStatements(@RequestParam Map<String,String> query) { return ApiResult.ok(finance.monthlyStatements(query)); }
+    @GetMapping("/monthly-settlements/{id}") @RequiresModuleAction(moduleId=341400,action="access")
+    public Map<String,Object> monthlyStatement(@PathVariable long id) { return ApiResult.ok(finance.monthlyStatementDetail(id)); }
+    @PutMapping("/monthly-settlements/{id}") @RequiresModuleAction(moduleId=341400,action="edit")
+    public Map<String,Object> updateMonthlyStatement(@PathVariable long id,@RequestBody Map<String,Object> body) { return ApiResult.ok(finance.saveMonthlyStatement(id,body)); }
+    @PostMapping("/monthly-settlements/{id}/void") @RequiresModuleAction(moduleId=341400,action="void")
+    public Map<String,Object> voidMonthlyStatement(@PathVariable long id,@RequestBody Map<String,Object> body) { finance.voidMonthlyStatement(id,body);return ApiResult.ok(); }
+
     @PostMapping("/monthly-settlements/{contractId}/{serviceMonth}/reconcile")
     @RequiresModuleAction(moduleId = 341400, action = "confirm")
     public Map<String,Object> reconcileMonthlySettlement(@PathVariable long contractId, @PathVariable String serviceMonth,

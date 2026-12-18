@@ -161,9 +161,11 @@ public class RecruitmentService {
         r.put("cycleDays",integer(b.getOrDefault("cycleDays",30),1,3650,"招聘周期"));r.put("minRecommendations",integer(b.getOrDefault("minRecommendations",3),0,10000,"推荐阈值"));r.put("feedbackDays",integer(b.getOrDefault("feedbackDays",3),1,365,"反馈期限"));return r;}
     void requireDeliverableContract(long id,Map<String,Object> contract) {
         var versions=rows("SELECT v.snapshot_json FROM oa_crm_contract c JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version WHERE c.id=?",id);
-        String serviceType=versions.isEmpty()?text(contract.get("serviceType")):text(object(versions.get(0).get("snapshotJson")).get("serviceType"));
-        if(Set.of("full_risk_transfer","partial_risk_transfer").contains(com.seal.oa.oa.ContractServiceType.code(serviceType)))
-            throw new ApiException(409,"全风险或半风险转移外包合同请在项目中建立服务 JD，不进入招聘流程");
+        Map<String,Object> snapshot=versions.isEmpty()?Map.of():object(versions.get(0).get("snapshotJson"));
+        String serviceType=versions.isEmpty()?text(contract.get("serviceType")):text(snapshot.get("serviceType"));
+        Map<String,Object> config=object(snapshot.get("serviceConfig"));
+        if(!com.seal.oa.oa.ContractServiceType.requiresRecruitment(com.seal.oa.oa.ContractServiceType.code(serviceType),config))
+            throw new ApiException(409,"该合同约定不需要招聘；如需招聘请修改合同服务范围后再建立招聘职位");
         if(num(contract.get("deleted"))!=0||Set.of("completed","void","terminated").contains(text(contract.get("status"))))
             throw new ApiException(409,"该合同已结案、终止、作废或删除，不能新增履约");
         if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_workflow_request WHERE id=? AND status='running'",Long.class,contract.get("lifecycleRequestId"))>0)

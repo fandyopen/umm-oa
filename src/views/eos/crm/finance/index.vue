@@ -4,7 +4,7 @@
       <div v-if="!isPayroll && !isCommission" class="head">
         <div>
           <h2>{{ $route.meta.title || '财务与回款管理' }}</h2>
-          <span>{{ isPayroll ? '工资审批、实际发放与工资条发布分别留痕。' : '合同应收按签署生效版本计算，到账、退款和核销分别留痕。' }}</span>
+          <span>{{ $route.path.endsWith('/statements') ? '按服务月份登记客户账单，继续办理开票和回款，查看每月收款进度。' : '合同应收按签署生效版本计算，到账、退款和核销分别留痕。' }}</span>
         </div>
         <a-button v-if="isPayroll" icon="download" @click="exportCurrent">导出工资报表</a-button>
         <a-button v-else icon="download" :disabled="!showModuleAction('finance', 'export')" v-hasModuleAction="moduleActionBinding('finance', 'export')" @click="exportCurrent">导出当前工作区</a-button>

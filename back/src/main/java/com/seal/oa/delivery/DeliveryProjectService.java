@@ -67,8 +67,9 @@ public class DeliveryProjectService {
         return involved || (system.hasModuleAccess(user, RecruitmentService.JOB) && scopes.canAccess(user,j.get("ownerDeptId"),j.get("ownerUserId")));
     }
     private boolean riskService(Map<String,Object> project) {
-        return Set.of("full_risk_transfer","partial_risk_transfer").contains(text(project.get("serviceType")));
+        return Boolean.TRUE.equals(project.get("serviceJdRequired"));
     }
+    private boolean recruitmentProject(Map<String,Object> project) { return Boolean.TRUE.equals(project.get("recruitmentRequired")); }
     private Map<String,Object> raw(long id, long tenant, boolean lock) {
         if (lock) s.one("SELECT id FROM oa_delivery_project WHERE id=? AND tenant_id=? FOR UPDATE", id, tenant);
         Map<String,Object> result = s.one("""
@@ -82,7 +83,11 @@ public class DeliveryProjectService {
                 LEFT JOIN oa_workflow_request w ON w.id=p.workflow_request_id WHERE p.id=? AND p.tenant_id=?
                 """, id, tenant);
         Map<String,Object> effective=s.object(result.remove("effectiveContractJson"));
-        if(effective.containsKey("serviceType")) result.put("serviceType",com.seal.oa.oa.ContractServiceType.code(text(effective.get("serviceType"))));
+        Map<String,Object> config=s.object(effective.get("serviceConfig"));
+        String type=com.seal.oa.oa.ContractServiceType.code(text(effective.getOrDefault("serviceType",result.get("serviceType"))));
+        result.put("serviceType",type);result.put("serviceConfig",config);
+        result.put("recruitmentRequired",com.seal.oa.oa.ContractServiceType.requiresRecruitment(type,config));
+        result.put("serviceJdRequired",com.seal.oa.oa.ContractServiceType.requiresServiceJd(type,config));
         return result;
     }
     private Map<String,Object> accessible(long id) {
@@ -125,7 +130,7 @@ public class DeliveryProjectService {
         jobs.forEach(j -> j.put("serviceDetails",s.object(j.remove("serviceDetailsJson"))));
         p.put("servicePendingCount",jobs.stream().filter(j -> "running".equals(j.get("serviceWorkflowStatus"))).count());
         p.put("serviceApprovedCount",jobs.stream().filter(j -> "service".equals(j.get("jobKind")) && Set.of("active","completed").contains(text(j.get("status")))).count());
-        p.put("riskService", riskService(p));
+        p.put("riskService", riskService(p)); p.put("recruitmentRequired",recruitmentProject(p));
         p.put("ownerUserId", members.stream().filter(m -> "owner".equals(m.get("memberRole"))).map(m -> num(m.get("userId"))).findFirst().orElse(0L));
         p.put("ownerName", members.stream().filter(m -> "owner".equals(m.get("memberRole"))).map(m -> text(m.get("userName"))).findFirst().orElse(""));
         for (String key : List.of("headcount", "recommended", "hired", "guaranteed", "activeCandidates", "openExceptions")) p.put(key, jobs.stream().mapToLong(j -> num(j.get(key))).sum());
@@ -415,7 +420,7 @@ public class DeliveryProjectService {
                 b.put("managerUserId",manager>0?manager:null);
             }
             case "assign" -> {
-                if (riskService(p)) throw new ApiException(409,"该合同服务类型不需要分配交付人员");
+                if (!recruitmentProject(p)) throw new ApiException(409,"该合同约定不需要招聘交付，无需分配招聘交付人员");
                 deliverable(num(p.get("contractId")),tenant);
                 if ("paused".equals(p.get("status"))) throw new ApiException(409,"请先恢复项目再分配");
                 if("unassigned".equals(p.get("status")) || members(num(p.get("id"))).stream().noneMatch(m -> "owner".equals(m.get("memberRole")))) requireReadyJob(num(p.get("id")));
@@ -428,12 +433,12 @@ public class DeliveryProjectService {
                 b.put("reason",limited(b.get("reason"),2000,"分配或移交说明"));
             }
             case "accept" -> {
-                if (riskService(p)) throw new ApiException(409,"该项目不需要交付人员接单");
+                if (!recruitmentProject(p)) throw new ApiException(409,"该项目不需要招聘交付人员接单");
                 deliverable(num(p.get("contractId")),tenant);
                 if (!"pending".equals(p.get("status")) || s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_delivery_project_member WHERE project_id=? AND user_id=? AND member_role='owner'",Long.class,p.get("id"),actor) == 0) throw new ApiException(403,"只有当前主负责人可以确认待接单项目");
             }
             case "jobs" -> {
-                if (riskService(p)) throw new ApiException(409,"全风险或半风险外包项目不创建招聘职位");
+                if (!recruitmentProject(p)) throw new ApiException(409,"该合同约定不需要招聘，请按月结模板办理");
                 deliverable(num(p.get("contractId")),tenant);
                 String operation = text(b.get("operation"));
                 long jobId = num(b.get("jobId"));
@@ -477,8 +482,7 @@ public class DeliveryProjectService {
                 b.put("nextDate",date(b.get("nextDate"),"下次跟进日期").toString());
             }
             case "service_followup" -> {
-                if (!Set.of("full_risk_transfer","partial_risk_transfer").contains(text(p.get("serviceType"))))
-                    throw new ApiException(409,"仅全风险或半风险转移外包项目使用此跟进流程");
+                if (!riskService(p)) throw new ApiException(409,"该项目未配置需审批的服务事项");
                 if(num(b.get("jobId"))>0) {
                     if(c.requestId()==0 && "paused".equals(p.get("status"))) throw new ApiException(409,"请先恢复项目再提交服务 JD 审批");
                     Map<String,Object> job=serviceJob(p,num(b.get("jobId")),true);
@@ -505,9 +509,9 @@ public class DeliveryProjectService {
                         || "cancelled".equals(next);
                 if (!valid) throw new ApiException(409,"当前状态不允许此操作");
                 List<Map<String,Object>> jobs = jobs(num(p.get("id")));
-                if(riskService(p) && "guarantee".equals(next)) throw new ApiException(409,"服务项目不进入招聘保证期");
+                if(!recruitmentProject(p) && "guarantee".equals(next)) throw new ApiException(409,"不招聘的服务项目不进入候选人保证期");
                 if(riskService(p) && FINISHED.contains(next) && jobs.stream().anyMatch(j -> "running".equals(j.get("serviceWorkflowStatus")))) throw new ApiException(409,"请先处理 JD 审批");
-                if (!riskService(p) && Set.of("guarantee","completed").contains(next) && (jobs.isEmpty() || jobs.stream().anyMatch(j -> !Set.of("closed","deleted").contains(text(j.get("status"))) && num(j.get("hired"))<num(j.get("headcount"))))) throw new ApiException(409,"请先完成招聘目标，或核实并关闭不再招聘的职位");
+                if (recruitmentProject(p) && Set.of("guarantee","completed").contains(next) && (jobs.isEmpty() || jobs.stream().anyMatch(j -> !Set.of("closed","deleted").contains(text(j.get("status"))) && num(j.get("hired"))<num(j.get("headcount"))))) throw new ApiException(409,"请先完成招聘目标，或核实并关闭不再招聘的职位");
                 if (FINISHED.contains(next) && jobs.stream().anyMatch(j -> num(j.get("activeCandidates"))>0 || num(j.get("openExceptions"))>0 || !Set.of("completed","closed","deleted").contains(text(j.get("status"))))) throw new ApiException(409,riskService(p) ? "仍有未完成的服务 JD，请先完成办理后结案" : "仍有进行中职位、候选人保证期或未处理异常，请先完成或关闭后结案");
                 if ("resume".equals(next)) deliverable(num(p.get("contractId")),tenant);
             }
@@ -583,8 +587,12 @@ public class DeliveryProjectService {
         String action = action(c);
         if ("add".equals(action)) {
             id = s.insert("INSERT INTO oa_delivery_project(tenant_id,customer_id,contract_id,code,name,manager_user_id,target_date,requirements,create_by) VALUES(?,?,?,?,?,?,?,?,?)",tenant,b.get("customerId"),b.get("contractId"),"PRJ-"+UUID.randomUUID().toString().substring(0,12).toUpperCase(Locale.ROOT),b.get("name"),b.get("managerUserId"),b.get("targetDate"),b.get("requirements"),actor);
+            Map<String,Object> created=raw(id,tenant,false);
+            if(!recruitmentProject(created)) s.jdbc().update("UPDATE oa_delivery_project SET status='active' WHERE id=?",id);
         } else if ("edit".equals(action)) {
             s.jdbc().update("UPDATE oa_delivery_project SET name=?,manager_user_id=?,target_date=?,requirements=? WHERE id=?",b.get("name"),b.get("managerUserId"),b.get("targetDate"),b.get("requirements"),id);
+            Map<String,Object> edited=raw(id,tenant,false);
+            if(!recruitmentProject(edited)&&!riskService(edited)&&"unassigned".equals(edited.get("status"))&&num(edited.get("managerUserId"))>0) s.jdbc().update("UPDATE oa_delivery_project SET status='active' WHERE id=?",id);
         } else if ("assign".equals(action)) {
             List<Map<String,Object>> previous = members(id);
             b.put("previousMembers",previous);

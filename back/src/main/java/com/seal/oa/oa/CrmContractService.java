@@ -157,11 +157,11 @@ public class CrmContractService {
         jdbc.update(connection -> {
             PreparedStatement statement = connection.prepareStatement("""
                     INSERT INTO oa_crm_contract (customer_id, opportunity_id, parent_contract_id, code, name,
-                    service_type, billing_mode, service_fee_rule, amount, start_date, end_date, terms_json, attachment, remark, create_by)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    service_type, billing_mode, service_fee_rule, service_config_json, settlement_template, amount, start_date, end_date, terms_json, attachment, remark, create_by)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, new String[] {"id"});
             Object[] args = {customer.get("id"), opportunityId > 0 ? opportunityId : null, parentId > 0 ? parentId : null,
-                    finalCode, fields.get("name"), fields.get("serviceType"), fields.get("billingMode"), fields.get("serviceFeeRule"), fields.get("amount"),
+                    finalCode, fields.get("name"), fields.get("serviceType"), fields.get("billingMode"), fields.get("serviceFeeRule"), json(fields.get("serviceConfig")), fields.get("settlementTemplate"), fields.get("amount"),
                     fields.get("startDate"), fields.get("endDate"), json(fields.get("feeTerms")),
                     fields.get("attachment"), fields.get("remark"), AuthContext.username()};
             for (int index = 0; index < args.length; index++) statement.setObject(index + 1, args[index]);
@@ -180,10 +180,10 @@ public class CrmContractService {
         Map<String, Object> fields = validate(body);
         protectPaidTerms(id, fields);
         jdbc.update("""
-                UPDATE oa_crm_contract SET name = ?, service_type = ?, billing_mode = ?, service_fee_rule = ?, amount = ?, start_date = ?, end_date = ?,
+                UPDATE oa_crm_contract SET name = ?, service_type = ?, billing_mode = ?, service_fee_rule = ?, service_config_json = ?, settlement_template = ?, amount = ?, start_date = ?, end_date = ?,
                 terms_json = ?, attachment = ?, remark = ?, revision = revision + 1, update_time = CURRENT_TIMESTAMP
                 WHERE id = ?
-                """, fields.get("name"), fields.get("serviceType"), fields.get("billingMode"), fields.get("serviceFeeRule"), fields.get("amount"), fields.get("startDate"),
+                """, fields.get("name"), fields.get("serviceType"), fields.get("billingMode"), fields.get("serviceFeeRule"), json(fields.get("serviceConfig")), fields.get("settlementTemplate"), fields.get("amount"), fields.get("startDate"),
                 fields.get("endDate"), json(fields.get("feeTerms")), fields.get("attachment"), fields.get("remark"), id);
         return detail(id);
     }
@@ -222,6 +222,7 @@ public class CrmContractService {
         snapshot.remove("termsJson");
         snapshot.put("feeTerms", terms);
         snapshot.put("billingMode", text(row.get("billingMode")));
+        snapshot.put("serviceConfig",readMap(row.get("serviceConfigJson")));
         snapshot.put("versionNo", version);
         snapshot.put("contractId", id);
         snapshot.put("workflowRequestId", requestId);
@@ -749,6 +750,10 @@ public class CrmContractService {
     private Map<String, Object> decorate(Map<String, Object> row) {
         row.put("serviceTypeLabel", serviceTypeLabel(text(row.get("serviceType"))));
         row.put("feeTerms", readTerms(row.get("termsJson")));
+        row.put("serviceConfig",readMap(row.get("serviceConfigJson")));
+        Map<String,Object> effectiveConfig=effective(row);
+        row.put("effectiveSettlementTemplate",effectiveConfig.isEmpty()?row.get("settlementTemplate"):effectiveConfig.get("settlementTemplate"));
+        row.put("effectiveServiceConfig",effectiveConfig.isEmpty()?row.get("serviceConfig"):effectiveConfig.getOrDefault("serviceConfig",Map.of()));
         row.remove("termsJson");
         Map<String, Object> effective = effective(row);
         row.put("effectiveAmount", effective.isEmpty() ? BigDecimal.ZERO : money(effective.get("amount")));
@@ -817,13 +822,13 @@ public class CrmContractService {
 
     private List<Map<String, Object>> monthlyFeeRows(Map<String, Object> row) {
         List<Map<String,Object>> terms = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT id,service_month,amount,due_date FROM oa_crm_contract_monthly_settlement
-                WHERE contract_id=? ORDER BY service_month DESC
+                SELECT s.id,s.service_month,s.term_key,s.project_id,s.amount,s.due_date,p.name AS project_name FROM oa_crm_contract_monthly_settlement s LEFT JOIN oa_delivery_project p ON p.id=s.project_id
+                WHERE s.contract_id=? AND s.status='active' ORDER BY s.service_month DESC,s.project_id
                 """, row.get("id")));
         for (Map<String,Object> term : terms) {
             String month = text(term.get("serviceMonth"));
-            term.put("key", "month-" + month.replace("-", ""));
-            term.put("title", month + " 月度服务费");
+            term.put("key", text(term.get("termKey")).isBlank() ? "month-" + month.replace("-", "") : term.get("termKey"));
+            term.put("title", month + (term.get("projectName")==null?"":" · "+term.get("projectName")) + " 月度服务费");
             term.put("trigger", "按月结算");
             term.put("contractId", row.get("id")); term.put("contractName", row.get("name"));
             term.put("customerId", row.get("customerId")); term.put("customerName", row.get("customerName"));
@@ -853,6 +858,27 @@ public class CrmContractService {
                         Integer.class, ContractServiceType.DICT_TYPE, service) == 0)
             throw new ApiException(400, "服务类型无效或已停用");
         result.put("serviceType", service);
+        Map<String,Object> config=body.get("serviceConfig") instanceof Map<?,?> rawConfig ? (Map<String,Object>)rawConfig : new LinkedHashMap<>();
+        Map<String,Object> safeConfig=new LinkedHashMap<>();
+        safeConfig.put("recruitmentRequired",Boolean.TRUE.equals(config.getOrDefault("recruitmentRequired",ContractServiceType.requiresRecruitment(service,Map.of()))));
+        for(String field:List.of("payrollService","socialInsuranceService","housingFundService","commercialInsuranceService")) safeConfig.put(field,Boolean.TRUE.equals(config.getOrDefault(field,false)));
+        safeConfig.put("serviceJdRequired",!Boolean.TRUE.equals(safeConfig.get("recruitmentRequired")) && Boolean.TRUE.equals(config.getOrDefault("serviceJdRequired",ContractServiceType.requiresServiceJd(service,Map.of()))));
+        String risk=text(config.getOrDefault("riskSharing","none"));
+        if(!Set.of("full","partial","none").contains(risk)) throw new ApiException(400,"风险承担方式无效");
+        safeConfig.put("riskSharing",risk);
+        String invoiceType=text(config.getOrDefault("invoiceType","special"));
+        if(!Set.of("special","ordinary").contains(invoiceType)) throw new ApiException(400,"发票种类无效");
+        safeConfig.put("invoiceType",invoiceType);
+        String taxMethod=text(config.getOrDefault("taxMethod","general"));
+        if(!Set.of("general","difference","exempt").contains(taxMethod)) throw new ApiException(400,"计税方式无效");
+        safeConfig.put("taxMethod",taxMethod);
+        BigDecimal taxRate=money(config.getOrDefault("taxRate",0));
+        if(taxRate.signum()<0||taxRate.compareTo(BigDecimal.valueOf(100))>0) throw new ApiException(400,"税率须在0至100之间");
+        safeConfig.put("taxRate",taxRate);
+        BigDecimal serviceFeePercent=money(config.getOrDefault("serviceFeePercent",0));
+        if(serviceFeePercent.signum()<0||serviceFeePercent.compareTo(BigDecimal.valueOf(100))>0) throw new ApiException(400,"服务费比例须在0至100之间");
+        safeConfig.put("serviceFeePercent",serviceFeePercent);
+        result.put("serviceConfig",safeConfig);
         String billingMode = text(body.getOrDefault("billingMode", "fixed"));
         if (!Set.of("fixed", "monthly").contains(billingMode)) throw new ApiException(400, "合同结算方式无效");
         result.put("billingMode", billingMode);
@@ -863,6 +889,13 @@ public class CrmContractService {
                     Integer.class, serviceFeeRule) == 0) throw new ApiException(400, "服务费规则无效或已停用");
             result.put("serviceFeeRule", serviceFeeRule);
         } else result.put("serviceFeeRule", null);
+        String template=text(body.get("settlementTemplate"));
+        if("monthly".equals(billingMode)) {
+            if(template.isBlank()) template=defaultSettlementTemplate(service);
+            if(!Set.of("payroll_service_fee_percentage","unit_price_quantity","person_acceptance_amount").contains(template)) throw new ApiException(400,"请选择适用的月度结算模板");
+            if(jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='crm_monthly_settlement_template' AND dict_value=? AND status='0'",Integer.class,template)==0) throw new ApiException(400,"结算模板无效或已停用");
+        } else template=null;
+        result.put("settlementTemplate",template);
         BigDecimal amount = money(body.get("amount"));
         if (amount.signum() <= 0) throw new ApiException(400, "合同金额必须大于0");
         result.put("amount", amount);
@@ -906,6 +939,16 @@ public class CrmContractService {
         }
         result.put("feeTerms", terms);
         return result;
+    }
+
+    private String defaultSettlementTemplate(String serviceType) {
+        return switch(serviceType) {
+            case ContractServiceType.PAYROLL_ONLY,ContractServiceType.SOCIAL_INSURANCE_ONLY,ContractServiceType.PAYROLL_AND_SOCIAL,
+                 ContractServiceType.FULL_RISK_TRANSFER,ContractServiceType.PARTIAL_RISK_TRANSFER,
+                 ContractServiceType.FULL_RISK_DISPATCH,ContractServiceType.PARTIAL_RISK_DISPATCH -> "payroll_service_fee_percentage";
+            case ContractServiceType.PURE_RECRUITMENT,ContractServiceType.RECRUITMENT_OUTSOURCING -> "person_acceptance_amount";
+            default -> "unit_price_quantity";
+        };
     }
 
     private String serviceTypeLabel(String code) {
@@ -1052,6 +1095,7 @@ public class CrmContractService {
         }
     }
     private Map<String, Object> readMap(Object value) {
+        if (value == null || text(value).isBlank()) return new LinkedHashMap<>();
         try { return mapper.readValue(text(value), new TypeReference<LinkedHashMap<String, Object>>() {}); }
         catch (Exception e) { throw new ApiException(400, "合同快照格式无效"); }
     }

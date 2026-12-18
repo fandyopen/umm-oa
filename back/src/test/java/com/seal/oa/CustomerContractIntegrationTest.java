@@ -210,7 +210,7 @@ class CustomerContractIntegrationTest {
 
     @Test
     void businessDictionariesSeedCustomerClassificationsAndKeepStoredValuesWhenLabelsChange() throws Exception {
-        assertEquals(4, jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND status='0'", Integer.class));
+        assertEquals(14, jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND status='0'", Integer.class));
         assertEquals(5, jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_type WHERE dict_type IN ('crm_customer_industry','crm_customer_company_scale','crm_customer_enterprise_nature','crm_customer_source','crm_customer_taxpayer_type')", Integer.class));
         jdbc.update("UPDATE sys_dict_data SET dict_label='官网线索' WHERE dict_type=? AND dict_value=?",
                 com.seal.oa.system.BusinessDictionary.CUSTOMER_SOURCE, "官网咨询");
