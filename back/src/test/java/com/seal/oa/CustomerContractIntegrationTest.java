@@ -1125,6 +1125,25 @@ class CustomerContractIntegrationTest {
         assertEquals("",jdbc.queryForObject("SELECT content FROM oa_crm_contract_reminder_log WHERE contract_id=?",String.class,activeId));
     }
 
+    @Test void settlementOptionsUsesSignedRulesAndAllowsOnlyTheGrantedPage() throws Exception {
+        var body=payload(createCustomer("合同测算规则测试"));
+        body.put("billingMode","monthly");body.put("serviceType","payroll_only");body.put("feeTerms",List.of());
+        body.put("settlementTemplate","payroll_service_fee_percentage");
+        body.put("serviceConfig",Map.of("serviceFeePercent",1,"billingBasis","实发工资，含税"));
+        JsonNode active=activate(call(admin,post(base),body,200).path("data"));long id=active.path("id").asLong();
+        jdbc.update("UPDATE oa_crm_contract SET service_config_json=?,settlement_template=? WHERE id=?","{\"serviceFeePercent\":99}","unit_price_quantity",id);
+        JsonNode options=call(admin,get(base+"/settlement-options"),null,200).path("data");
+        JsonNode found=null;for(JsonNode row:options)if(row.path("id").asLong()==id)found=row;
+        assertNotNull(found);assertTrue(found.path("signed").asBoolean());
+        assertEquals(1,found.path("serviceConfig").path("serviceFeePercent").asInt());
+        assertEquals("实发工资，含税",found.path("serviceConfig").path("billingBasis").asText());
+        assertEquals("payroll_service_fee_percentage",found.path("settlementTemplate").asText());
+        call(reviewer,get(base+"/settlement-options"),null,403);
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(991,341206)");
+        JsonNode scoped=call(reviewer,get(base+"/settlement-options"),null,200).path("data");
+        assertTrue(scoped.isArray());
+    }
+
     private void cancelDeliveryProjects(long contract) throws Exception {
         for (var project : jdbc.queryForList("SELECT id,revision FROM oa_delivery_project WHERE contract_id=? AND status NOT IN ('completed','cancelled')",contract)) {
             call(admin,post("/workflow/action/execute"),Map.of("moduleId",341802,"actionCode","status","payload",

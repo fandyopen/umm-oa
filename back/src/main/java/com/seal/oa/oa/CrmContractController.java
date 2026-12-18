@@ -55,6 +55,10 @@ public class CrmContractController {
     })
     public Map<String, Object> customers(@RequestParam(defaultValue = "") String name) { return ApiResult.ok(contracts.customerOptions(name)); }
 
+    @GetMapping("/settlement-options")
+    @RequiresAnyModuleAction({@ModuleActionRequirement(moduleId=341201,action="access"),@ModuleActionRequirement(moduleId=341206,action="access")})
+    public Map<String,Object> settlementOptions() { return ApiResult.ok(contracts.settlementOptions()); }
+
     @GetMapping("/{id}")
     @RequiresAnyModuleAction({
             @ModuleActionRequirement(moduleId = 341201, action = "access"),

@@ -74,7 +74,7 @@
         <a-descriptions bordered size="small" :column="2">
           <a-descriptions-item label="服务类型">{{ contract.serviceTypeLabel || contract.serviceType }}</a-descriptions-item>
           <a-descriptions-item label="结算方式">{{ contract.billingMode === 'monthly' ? '按月结算' : '固定金额' }}</a-descriptions-item>
-          <a-descriptions-item label="招聘交付约定">{{ (contract.effectiveServiceConfig || contract.serviceConfig || {}).recruitmentRequired ? '需要招聘交付' : '不需要招聘／客户提供人员' }}</a-descriptions-item>
+          <a-descriptions-item label="招聘交付约定">{{ requiresRecruitment() ? '需要招聘交付' : '不需要招聘／客户提供人员' }}</a-descriptions-item>
           <a-descriptions-item v-if="contract.billingMode === 'monthly'" label="月结模板">{{ ({payroll_service_fee_percentage:'代付费用＋服务费比例',unit_price_quantity:'单价×实际工作量',person_acceptance_amount:'人员／验收固定金额'})[contract.effectiveSettlementTemplate || contract.settlementTemplate] || '历史手工账单' }}</a-descriptions-item>
           <a-descriptions-item v-if="contract.billingMode === 'monthly' && (contract.effectiveVersion ? contract.effectiveServiceFeeRule : contract.serviceFeeRule)" label="服务费规则">{{ contract.effectiveVersion ? contract.effectiveServiceFeeRuleLabel || contract.effectiveServiceFeeRule : contract.serviceFeeRuleLabel || contract.serviceFeeRule }}</a-descriptions-item>
           <a-descriptions-item label="服务期限">{{ contract.startDate }} 至 {{ contract.endDate }}</a-descriptions-item
@@ -394,6 +394,11 @@ export default {
     }
   },
   methods: {
+    requiresRecruitment() {
+      const config = this.contract.effectiveServiceConfig || this.contract.serviceConfig || {}
+      if (config.recruitmentRequired != null) return !!config.recruitmentRequired
+      return !['full_risk_transfer', 'partial_risk_transfer', 'full_risk_dispatch_existing', 'partial_risk_dispatch_existing', 'payroll_only', 'social_insurance_only', 'payroll_and_social'].includes(this.contract.serviceType)
+    },
     money,
     async approvalChanged() {
       await this.load()

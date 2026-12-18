@@ -49,6 +49,21 @@ class RecruitmentIntegrationTest {
         jdbc.update("INSERT INTO oa_crm_contract_version (contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES (?,1,?,'active',1,901)",contract,mapper.writeValueAsString(Map.of("amount",1000,"endDate",today.plusDays(365).toString(),"feeTerms",List.of(Map.of("key","entry","title","入职服务费","guaranteeDays",0)))));
     }
 
+    @Test void monthlyRecruitmentUsesIndependentGuaranteeWithoutCreatingReceivables()throws Exception{
+        JsonNode a=progressToEntry(recommend(job(),talent("月结招聘入职","13800002999")));
+        jdbc.update("UPDATE oa_crm_contract SET billing_mode='monthly' WHERE id=?",contract);
+        jdbc.update("UPDATE oa_crm_contract_version SET snapshot_json=? WHERE contract_id=? AND version_no=1",mapper.writeValueAsString(Map.of("billingMode","monthly","serviceType","labor_outsourcing","serviceConfig",Map.of("recruitmentRequired",true,"guaranteeDays",30),"feeTerms",List.of())),contract);
+        a=call(admin,get(base+"/applications/"+a.path("id").asLong()),null,200).path("data");
+        String key=a.path("guaranteeTerms").get(0).path("key").asText();
+        assertEquals("monthly-recruitment-guarantee",key);
+        a=act(a,"entry",Map.of("actualEntryDate",today.toString(),"termKey",key,"attachmentId",uploadEvidence(a.path("id").asLong())));
+        assertEquals(30,a.path("guaranteeDays").asInt());assertEquals(today.plusDays(30).toString(),a.path("guaranteeEnd").asText());
+        jdbc.update("UPDATE oa_crm_contract_version SET snapshot_json=? WHERE contract_id=? AND version_no=1",mapper.writeValueAsString(Map.of("billingMode","monthly","serviceType","labor_outsourcing","serviceConfig",Map.of("guaranteeDays",60),"feeTerms",List.of())),contract);
+        a=act(a,"entry",Map.of("operation","correct","actualEntryDate",today.toString(),"termKey",key,"attachmentId",uploadEvidence(a.path("id").asLong())));
+        assertEquals(30,a.path("guaranteeDays").asInt());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract_monthly_settlement WHERE contract_id=?",Integer.class,contract));
+    }
+
     @Test void recommendationLocksTalentAcrossListDetailOptionsAndApi()throws Exception{
         JsonNode first=job(),second=job(),t=talent("招聘占用校验","13800002901");long talentId=t.path("id").asLong();
         recommend(first,t);

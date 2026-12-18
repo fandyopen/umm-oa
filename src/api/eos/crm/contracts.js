@@ -13,6 +13,7 @@ const requestContract = async (id, config, suffix = '') => {
   return request({ ...config, url: `${base}/${contractId}${suffix}` })
 }
 export const listContracts = params => request({ url: base, method: 'get', params })
+export const listContractSettlementOptions = () => request({ url: base + '/settlement-options', method: 'get' })
 export const listContractCustomers = params => request({ url: `${base}/customers`, method: 'get', params })
 export const getContract = id => requestContract(id, { method: 'get' })
 export const getContractApprovalTask = id => requestContract(id, { method: 'get', silentError: true }, '/approval-task')

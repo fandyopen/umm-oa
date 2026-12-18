@@ -75,6 +75,20 @@ public class CrmContractService {
                 .map(this::decorate).toList();
     }
 
+    public List<Map<String,Object>> settlementOptions() {
+        return rows().stream().filter(this::visible).filter(r->number(r.get("deleted"))==0&&!Set.of("void","terminated","completed").contains(text(r.get("status"))))
+                .map(row -> {
+                    boolean signed=number(row.get("effectiveVersion"))>0; Map<String,Object> basis=signed?effective(row):row;
+                    Map<String,Object> item=new LinkedHashMap<>();
+                    for(String key:List.of("id","code","name","customerId","customerName"))item.put(key,row.get(key));
+                    item.put("serviceType",basis.get("serviceType"));item.put("serviceTypeLabel",serviceTypeLabel(text(basis.get("serviceType"))));
+                    item.put("basisVersion",signed?row.get("effectiveVersion"):row.get("versionNo"));item.put("signed",signed);
+                    item.put("settlementTemplate",basis.get("settlementTemplate"));item.put("billingMode",basis.get("billingMode"));
+                    item.put("serviceConfig",signed?basis.getOrDefault("serviceConfig",Map.of()):readMap(row.get("serviceConfigJson")));
+                    return item;
+                }).toList();
+    }
+
     public Map<String, Object> detail(long id) {
         Map<String, Object> row = require(id, false);
         decorate(row);
@@ -878,6 +892,12 @@ public class CrmContractService {
         BigDecimal serviceFeePercent=money(config.getOrDefault("serviceFeePercent",0));
         if(serviceFeePercent.signum()<0||serviceFeePercent.compareTo(BigDecimal.valueOf(100))>0) throw new ApiException(400,"服务费比例须在0至100之间");
         safeConfig.put("serviceFeePercent",serviceFeePercent);
+        int guaranteeDays;
+        try { guaranteeDays=new BigDecimal(String.valueOf(config.getOrDefault("guaranteeDays",0))).intValueExact(); }
+        catch(Exception ex) { throw new ApiException(400,"招聘保证期须为0至3650的整数天数"); }
+        if(guaranteeDays<0||guaranteeDays>3650) throw new ApiException(400,"招聘保证期须为0至3650的整数天数");
+        safeConfig.put("guaranteeDays",guaranteeDays);
+        safeConfig.put("billingBasis",limited(config.get("billingBasis"),500,"服务费基数与含税口径"));
         result.put("serviceConfig",safeConfig);
         String billingMode = text(body.getOrDefault("billingMode", "fixed"));
         if (!Set.of("fixed", "monthly").contains(billingMode)) throw new ApiException(400, "合同结算方式无效");

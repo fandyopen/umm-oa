@@ -587,6 +587,7 @@ test('Excel settlement import uses stable field definitions and rejects precisio
 
 test('monthly invoice selection separates projects within the same contract and service month', async () => {
   const { vm }=record()
+  vm.form={sourceKey:undefined,amount:undefined,contractId:undefined,customerId:undefined,termKey:undefined,receivableId:undefined}
   vm.invoiceContracts=[{id:2,billingMode:'monthly'}]
   vm.invoiceProjects=[{id:8,contractId:2,name:'项目甲'},{id:9,contractId:2,name:'项目乙'}]
   vm.sources=[{sourceKey:'contract:2:month-202611-p8',contractId:2,projectId:8,monthlySettlement:true,serviceMonth:'2026-11',invoiceAvailable:100},{sourceKey:'contract:2:month-202611-p9',contractId:2,projectId:9,monthlySettlement:true,serviceMonth:'2026-11',invoiceAvailable:200}]

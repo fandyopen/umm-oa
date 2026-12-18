@@ -1,6 +1,7 @@
 <template>
   <page-header-wrapper :breadcrumb="$store.getters.breadcrumb">
     <a-card :bordered="false">
+      <a-tabs default-active-key="settlement"><a-tab-pane key="settlement" tab="合同结算规则与测算"><settlement-estimate /></a-tab-pane><a-tab-pane key="quick" tab="按服务费单位快速测算">
       <div class="head">
         <div><h2>合同费用测算</h2><p>按合同服务费规则估算岗位服务费、工资与其他保险费，结果可用于核对客户月度账单。</p></div>
         <a-space><a-button @click="reset">重置</a-button><a-button type="primary" icon="plus" @click="addRow">添加岗位</a-button></a-space>
@@ -48,12 +49,14 @@
       </div>
       <p class="formula">{{ formulaText }}</p>
       <a-alert v-if="selectedRule" type="info" show-icon message="提成计算时只将服务费计入可提成服务收入；工资及其他保险费属于代付/成本部分，不计入服务费提成基数。实际金额以双方确认账单及财务确认到账为准。" />
+      </a-tab-pane></a-tabs>
     </a-card>
   </page-header-wrapper>
 </template>
 
 <script>
 import { getDicts } from '/src/api/system/dict/data.js'
+import SettlementEstimate from './SettlementEstimate.vue'
 
 const descriptions = {
   month: '元/人/月：服务费按单人月单价 × 当期有效在岗人数 × 结算月数计算；单月账单通常填 1 个月。适用于长期稳定人员外包、转移外包、劳务派遣等按月收取管理费的场景。',
@@ -78,6 +81,7 @@ const blankRow = () => ({ key: Date.now() + '-' + Math.random(), jobName: '', se
 
 export default {
   name: 'ContractFeeCalculator',
+  components: { SettlementEstimate },
   data: () => ({ loading: false, ruleOptions: [], ruleValue: undefined, wageUnit: undefined, serviceMonth: undefined, rows: [blankRow()], wageUnits: [{ value: 'month', label: '元/人/月' }, { value: 'day', label: '元/人/天' }, { value: 'hour', label: '元/人/小时' }, { value: 'occasion', label: '元/人/次' }] }),
   computed: {
     selectedRule() {

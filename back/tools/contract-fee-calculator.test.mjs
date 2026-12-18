@@ -8,7 +8,7 @@ const Vue = createRequire(import.meta.url)('vue')
 const file = 'src/views/eos/crm/contract/feeCalculator/index.vue'
 const source = fs.readFileSync(new URL('../../' + file, import.meta.url), 'utf8')
 const parsed = compiler.parseComponent(source)
-const dependencies = { getDicts: async () => ({ data: [] }) }
+const dependencies = { getDicts: async () => ({ data: [] }), SettlementEstimate: {} }
 const options = new Function(...Object.keys(dependencies), parsed.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(...Object.values(dependencies))
 const makeVm = () => new Vue(options)
 
@@ -43,4 +43,30 @@ test('hourly rate multiplies price, people and hours; per-occasion rate uses act
 test('calculator view template compiles', () => {
   const template = compiler.compile(parsed.template.content)
   assert.deepEqual(template.errors, [])
+})
+
+
+test('settlement estimate exposes editable template cells and shares finance calculation', async () => {
+  const shared = await import('../../src/views/eos/crm/finance/settlementTemplates.js')
+  const source = fs.readFileSync(new URL('../../src/views/eos/crm/contract/feeCalculator/SettlementEstimate.vue', import.meta.url), 'utf8')
+  const parsed = compiler.parseComponent(source)
+  const compiled = compiler.compile(parsed.template.content)
+  assert.deepEqual(compiled.errors, [])
+  const deps = { ...shared, listContractSettlementOptions: async () => ({ data: [] }), downloadFixedTemplate: async () => {}, XLSX: {} }
+  const options = new Function(...Object.keys(deps), parsed.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(...Object.values(deps))
+  const vm = new Vue(options)
+  vm.config.serviceFeePercent = 1
+  Object.assign(vm.details.lines[0], { baseAmount: 66978.33, payableAmount: 66978.33 })
+  assert.equal(vm.result.amount, 67648.11)
+  assert.equal(vm.result.serviceFeeAmount, 669.78)
+  vm.contracts = [{ id: 7, billingMode: 'fixed', serviceType: 'pure_recruitment_agency', serviceConfig: {} }]
+  vm.contractId = 7
+  vm.applyContract()
+  assert.equal(vm.template, 'person_acceptance_amount')
+  assert.equal(vm.details.lines.length, 1)
+  const renderOptions = { ...options, render: new Function(compiled.render), staticRenderFns: compiled.staticRenderFns.map(body => new Function(body)) }
+  const rendered = new Vue(renderOptions)._render()
+  const table = rendered.children.find(node => node.tag === 'a-table')
+  assert.ok(table.data.scopedSlots.baseAmount(null, vm.details.lines[0]))
+  vm.$destroy()
 })
