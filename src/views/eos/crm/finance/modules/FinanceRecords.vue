@@ -1,5 +1,6 @@
 <template>
   <div>
+    <a-alert v-if="['invoice', 'receipt'].includes(recordType)" type="info" show-icon class="tw-mb-4" :message="recordType === 'invoice' ? '下一步：选择已确认的项目月份账单申请开票，审批通过后登记实际开票结果。' : '下一步：选择已实际开票的项目月份账单登记回款，可分次收款；到账确认后核定毛利与提成。'" description="月结流程：登记客户账单 → 确认账单 → 申请开票 → 登记实际开票 → 登记回款。一个项目每个月独立关联具体账单，金额不会跨月份混用。" />
     <a-alert v-if="query.contractId && query.termKey" type="info" show-icon closable message="当前仅显示所选账单的记录，关闭提示可查看全部。" @close="$router.replace({ path: $route.path, query: {} })" class="tw-mb-4" />
     <div class="toolbar">
       <a-input-search v-model="query.keyword" allow-clear placeholder="搜索客户、合同、票号或摘要" class="tw-w-[250px]" @search="search" />
@@ -17,12 +18,12 @@
     <a-table :loading="loading" :data-source="rows" :pagination="pagination" row-key="id" size="small" @change="changePage">
       <a-table-column title="编号" data-index="id" width="75" /><a-table-column title="客户" data-index="customerName" width="160" /><a-table-column title="业务关联" width="230"
         ><template slot-scope="r"
-          >{{ r.contractName || r.jobTitle || r.projectName || '—' }}<small class="subline">{{ r.contractCode || r.category || r.referenceNo }}</small></template
+          >{{ r.projectName || r.contractName || r.jobTitle || '—' }}<small class="subline">{{ r.serviceMonth ? '服务月份 ' + r.serviceMonth : r.contractId ? '固定合同／历史合同级来源' : r.category || r.referenceNo }} · {{ r.contractCode }}</small></template
         ></a-table-column
       >
       <a-table-column title="类别 / 内容"
         ><template slot-scope="r"
-          >{{ r.invoiceTitle || r.reason || r.category || typeName }}<small class="subline">{{ r.termKey ? '收费节点 ' + r.termKey : r.sourceEvent }}</small></template
+          >{{ r.invoiceTitle || r.reason || r.category || typeName }}<small class="subline">{{ r.statementId ? '客户账单 #' + r.statementId : r.termKey ? '收费节点 ' + r.termKey : r.sourceEvent }}</small></template
         ></a-table-column
       >
       <a-table-column title="金额" data-index="amount" width="120"
@@ -87,6 +88,8 @@
           >
           <a-button v-if="r.canWithdraw" type="link" size="small" @click="withdrawRow(r)">撤回审批</a-button><a-dropdown v-if="['draft', 'rejected', 'approved'].includes(r.status) && showModuleAction('finance', 'void')" :trigger="['click']"><a>更多<a-icon type="down" /></a><a-menu slot="overlay"><a-menu-item @click="voidRow(r)">作废 / 重新新建</a-menu-item></a-menu></a-dropdown>
           <a-button key="history" type="link" size="small" @click="showDetail(r)">历史</a-button>
+          <a-button v-if="recordType === 'invoice' && r.status === 'confirmed' && canEnterReceipt(r) && showModuleAction('receipt', 'add')" type="link" size="small" @click="goReceipt(r)">登记回款</a-button>
+          <a-button v-if="recordType === 'receipt' && r.statementId && r.status === 'confirmed' && showModuleAction('statements')" type="link" size="small" @click="goAccounting(r)">核定毛利与提成</a-button>
           <a-button key="commission" v-if="recordType === 'receipt' && r.contractId && r.status === 'confirmed' && showModuleAction('commission')" type="link" size="small" @click="openCommission(r)">提成分摊</a-button>
           <div v-if="r.submissionBlockedReason" class="submission-guidance">
             <small class="submission-warning" :title="r.submissionBlockedReason">{{ r.submissionBlockedReason.split('；')[0] }}</small>
@@ -97,31 +100,23 @@
     </a-table>
     <a-modal :visible="visible" :title="(form.id ? '修改' : '新建') + typeName" :confirm-loading="saving" width="650px" @cancel="visible = false" @ok="save">
       <a-form-model :model="form" ref="form" :label-col="{ span: 6 }" :wrapper-col="{ span: 16 }">
-        <template v-if="type === 'invoice'">
-          <a-form-model-item label="服务合同" required>
-            <a-select v-model="invoiceTarget" show-search option-filter-prop="children" placeholder="请选择合同" @change="invoiceTargetChanged">
-              <a-select-option v-for="c in invoiceContractOptions" :key="'contract:' + c.id" :value="'contract:' + c.id">{{ c.customerName }} · {{ c.code }} · {{ c.name }}（{{ c.billingMode === 'monthly' ? '按月结算' : '固定金额' }}）</a-select-option>
-              <a-select-option v-for="s in manualInvoiceSources" :key="s.sourceKey" :value="s.sourceKey">手工应收 · {{ s.customerName }} · {{ s.title }}</a-select-option>
+        <template v-if="['invoice', 'receipt'].includes(type)">
+          <a-form-model-item label="项目／月份账单" required>
+            <a-select v-model="form.sourceKey" show-search option-filter-prop="children" placeholder="选择具体项目、服务月份和账单" @change="sourceChanged">
+              <a-select-option v-for="s in selectableSources" :key="s.sourceKey" :value="s.sourceKey" :disabled="!eligibleSource(s)">{{ sourceLabel(s) }}</a-select-option>
             </a-select>
           </a-form-model-item>
-          <template v-if="monthlyInvoice">
-            <a-form-model-item label="服务项目" required><a-select v-model="invoiceProjectId" show-search option-filter-prop="children" placeholder="请选择本次结算的项目" @change="invoiceMonthChanged"><a-select-option v-for="p in invoiceProjectOptions" :key="p.id" :value="p.id">{{ p.name }}</a-select-option></a-select></a-form-model-item>
-            <a-form-model-item label="服务月份" required><a-month-picker v-model="invoiceMonth" value-format="YYYY-MM" placeholder="通常选择上月，也可选择本月" class="tw-w-full" @change="invoiceMonthChanged" /></a-form-model-item>
-            <a-form-model-item label="客户月度账单">
-              <template v-if="selectedSource"><div>{{ invoiceMonth }} · 账单金额 {{ money(selectedSource.amount) }} 元</div><div class="subline">可申请开票 {{ money(selectedSource.invoiceAvailable) }} 元</div></template>
-              <template v-else><p>{{ invoiceMonth ? '该月份尚未登记客户账单，请先登记，再继续开票。' : '请选择服务月份。' }}</p><a-button v-if="invoiceMonth && canRegisterInvoiceStatement" icon="file-text" @click="openMonthlyStatement">去登记客户账单</a-button></template>
-            </a-form-model-item>
-          </template>
-          <a-form-model-item v-else-if="invoiceTarget && !invoiceTarget.startsWith('manual:')" label="收费节点" required>
-            <a-select v-model="form.sourceKey" show-search option-filter-prop="children" placeholder="请选择合同收费节点" @change="sourceChanged"><a-select-option v-for="s in invoiceSources" :key="s.sourceKey" :value="s.sourceKey">{{ s.title || s.termTitle }} · 可开票 {{ money(s.invoiceAvailable) }} 元</a-select-option></a-select>
-          </a-form-model-item>
-          <a-alert v-if="selectedSource && Number(selectedSource.invoiceAvailable) <= 0" type="warning" show-icon message="该来源金额已开票或被待审申请占用，请核对已有开票记录。" class="tw-mb-4" />
+          <a-alert v-if="!eligibleSources.length" type="warning" show-icon class="tw-mb-4" :message="type === 'invoice' ? '暂无可申请开票的项目月份账单' : '暂无已开票且仍有可登记余额的项目月份账单'" :description="type === 'invoice' ? '请先登记并确认客户账单；已开完或被待审申请占用的账单不再列出。固定金额合同使用已生效收费节点。' : '请先确认账单并完成实际开票；仅审批通过尚未登记实际开票的金额不能收款。已收齐、被待审占用或已有待处理回款申请的账单不再列出，请在列表继续处理原申请。'" />
+          <div class="tw-mb-4">
+            <a-button v-if="showModuleAction('statements')" size="small" @click="openMonthlyStatement">{{ type === 'invoice' ? '管理／登记客户账单' : '查看客户账单' }}</a-button>
+            <a-button v-if="type === 'receipt' && showModuleAction('invoice')" size="small" class="tw-ml-2" @click="goInvoice">去申请／登记实际开票</a-button>
+          </div>
+          <a-alert v-if="selectedSource && !eligibleSource(selectedSource)" type="warning" show-icon class="tw-mb-4" message="原关联来源当前不可办理，请核对账单状态、已办理金额和待审占用；修改草稿不会改变历史关联。" />
+          <a-alert v-if="selectedSource" type="info" show-icon class="tw-mb-4" :message="sourceLabel(selectedSource)" description="支持分次开票、分次回款。本次保存草稿不会确认到账，提交时将再次校验实时余额。" />
         </template>
-        <a-form-model-item v-else-if="type !== 'cost'" label="应收节点" prop="sourceKey"
-          ><a-select v-model="form.sourceKey" show-search option-filter-prop="children" placeholder="选择已确认应收节点" @change="sourceChanged"
-            ><a-select-option v-for="s in sources" :key="s.sourceKey" :value="s.sourceKey">{{ sourceLabel(s) }}</a-select-option></a-select
-          ></a-form-model-item
-        >
+        <a-form-model-item v-else-if="type !== 'cost'" label="应收节点" prop="sourceKey">
+          <a-select v-model="form.sourceKey" show-search option-filter-prop="children" placeholder="选择已确认应收节点" @change="sourceChanged"><a-select-option v-for="s in sources" :key="s.sourceKey" :value="s.sourceKey">{{ sourceLabel(s) }}</a-select-option></a-select>
+        </a-form-model-item>
         <a-alert
           v-if="selectedSource && ['receipt', 'writeoff'].includes(type)"
           class="source-balance"
@@ -131,7 +126,7 @@
         >
           <template slot="description"
             >未收余额 {{ money(selectedSource.outstandingAmount) }} 元，可提交 {{ money(Math.max(0, available)) }} 元，待审占用
-            {{ money(Number(selectedSource.outstandingAmount) - available) }} 元。保存草稿不会确认回款；无需保留的草稿可在列表作废。</template
+            {{ money(selectedSource.receiptReservedAmount) }} 元。保存草稿不会确认回款；无需保留的草稿可在列表作废。</template
           >
         </a-alert>
         <template v-if="type === 'refund' || type === 'reversal'"
@@ -160,6 +155,11 @@
         <a-form-model-item v-if="type === 'cost'" label="项目"><a-input v-model="form.projectName" maxlength="200" /></a-form-model-item>
         <a-form-model-item v-if="type === 'invoice'" label="发票抬头" prop="invoiceTitle"><a-input v-model="form.invoiceTitle" maxlength="200" /></a-form-model-item>
         <a-form-model-item v-if="type === 'invoice'" label="税号"><a-input v-model="form.taxNo" maxlength="100" /></a-form-model-item>
+        <template v-if="type === 'invoice'">
+          <a-form-model-item label="发票类型" required><a-select v-model="form.invoiceType" placeholder="按本次实际开票选择"><a-select-option value="special">增值税专用发票</a-select-option><a-select-option value="ordinary">增值税普通发票</a-select-option></a-select></a-form-model-item>
+          <a-form-model-item label="计税方式" required><a-select v-model="form.taxMethod" placeholder="请选择"><a-select-option value="general">全额计税</a-select-option><a-select-option value="difference">差额计税</a-select-option><a-select-option value="exempt">免税</a-select-option></a-select></a-form-model-item>
+          <a-form-model-item label="税率（%）" required><a-input-number v-model="form.taxRate" :min="0" :max="100" :precision="2" placeholder="请填写，免税填0" class="tw-w-full" /></a-form-model-item>
+        </template>
         <a-form-model-item v-if="type === 'cost'" label="成本类别" prop="category"
           ><a-select v-model="form.category"
             ><a-select-option v-for="c in costCategories" :key="c" :value="c">{{ c }}</a-select-option></a-select
@@ -182,6 +182,11 @@
     <a-modal :visible="!!settle" :title="settle && settle.action === 'issue' ? '登记开票结果' : '登记实际退款'" :confirm-loading="saving" @cancel="settle = null" @ok="settleNow">
       <a-form-model :model="settleForm" :label-col="{ span: 6 }" :wrapper-col="{ span: 16 }">
         <a-form-model-item v-if="settle && settle.action === 'issue'" label="发票号码" required><a-input v-model="settleForm.invoiceNo" maxlength="100" /></a-form-model-item>
+        <template v-if="settle && settle.action === 'issue'">
+          <a-form-model-item label="发票类型" required><a-select v-model="settleForm.invoiceType" placeholder="按实际发票核对"><a-select-option value="special">增值税专用发票</a-select-option><a-select-option value="ordinary">增值税普通发票</a-select-option></a-select></a-form-model-item>
+          <a-form-model-item label="计税方式" required><a-select v-model="settleForm.taxMethod" placeholder="请选择"><a-select-option value="general">全额计税</a-select-option><a-select-option value="difference">差额计税</a-select-option><a-select-option value="exempt">免税</a-select-option></a-select></a-form-model-item>
+          <a-form-model-item label="税率（%）" required><a-input-number v-model="settleForm.taxRate" :min="0" :max="100" :precision="2" /></a-form-model-item>
+        </template>
         <a-form-model-item label="实际日期" required><a-date-picker v-model="settleForm.businessDate" value-format="YYYY-MM-DD" /></a-form-model-item>
         <a-form-model-item label="业务流水号"><a-input v-model="settleForm.referenceNo" maxlength="100" /></a-form-model-item>
         <a-form-model-item label="凭证" required
@@ -225,7 +230,7 @@ import { today } from '../../contract/shared.js'
 import DocumentVoidDialog from '/src/components/DocumentVoidDialog/index.vue'
 import { withdrawDocument } from '/src/api/documentLifecycle.js'
 import FinanceRecordHistory from './FinanceRecordHistory.vue'
-import { invoiceDraftHandoff, previousServiceMonth } from '../statement.js'
+import { invoiceDraftHandoff } from '../statement.js'
 import { listFinanceRecords, getFinanceRecord, listFinanceOptions, listFinanceReceipts, createFinanceRecord, updateFinanceRecord, financeRecordAction } from '/src/api/eos/crm/finance.js'
 const ctx = { component: 'eos/crm/finance/index', label: '财务与回款管理' }
 const labels = { invoice: '开票申请', receipt: '回款申请', refund: '退款申请', reversal: '到账冲销', writeoff: '应收核销', cost: '直接成本' }
@@ -235,7 +240,7 @@ export default {
   components: { FinanceRecordHistory, DocumentVoidDialog },
   mixins: [
     withModuleContexts(
-      { finance: ctx, commission: crmModules.commission, statements: { component: 'eos/crm/finance/statements', label: '客户账单' } },
+      { finance: ctx, invoice: { component: 'eos/crm/finance/invoice', label: '开票管理' }, receipt: { component: 'eos/crm/finance/receipt', label: '回款登记' }, commission: crmModules.commission, statements: { component: 'eos/crm/finance/statements', label: '客户账单' } },
       {
         openForm: function (row) {
           return { module: 'finance', action: row?.id ? 'edit' : 'add', label: '编辑财务单据' }
@@ -268,16 +273,10 @@ export default {
     pageSize: 20,
     query: { keyword: '', status: undefined },
     visible: false,
-    invoiceTarget: undefined,
-    invoiceMonth: undefined,
-    invoiceProjectId: undefined,
-    invoiceProjects: [],
-    invoiceContracts: [],
     openingFromRoute: false,
     form: {},
     editingType: '',
     files: [],
-    monthlyContracts: [],
     settle: null,
     settleForm: {},
     settleFiles: [],
@@ -315,39 +314,15 @@ export default {
     selectedSource() {
       return this.sources.find(s => s.sourceKey === this.form.sourceKey)
     },
-    invoiceContractOptions() {
-      const contracts = new Map(this.invoiceContracts.map(c => [String(c.id), c]))
-      // Keep an existing draft's source visible even when its contract is no longer selectable for new applications.
-      for (const s of this.sources) {
-        if (s.sourceKey.startsWith('manual:') || !s.contractId || contracts.has(String(s.contractId))) continue
-        if (!this.form.id && (Number(s.contractDeleted) || (s.contractStatus && s.contractStatus !== 'active'))) continue
-        contracts.set(String(s.contractId), { id: s.contractId, name: s.contractName, code: s.contractCode, customerName: s.customerName, billingMode: s.billingMode || (s.monthlySettlement ? 'monthly' : 'fixed') })
-      }
-      return [...contracts.values()]
+    eligibleSources() {
+      return this.sources.filter(s => this.eligibleSource(s))
     },
-    selectedInvoiceContract() {
-      return this.invoiceContractOptions.find(c => 'contract:' + c.id === this.invoiceTarget)
+    selectableSources() {
+      const rows = [...this.eligibleSources]
+      if (this.selectedSource && !rows.some(s => s.sourceKey === this.selectedSource.sourceKey)) rows.unshift(this.selectedSource)
+      return rows
     },
-    monthlyInvoice() {
-      return this.selectedInvoiceContract?.billingMode === 'monthly'
-    },
-    invoiceProjectOptions() {
-      const rows=new Map(this.invoiceProjects.filter(p=>'contract:'+p.contractId===this.invoiceTarget).map(p=>[Number(p.id),p]))
-      this.invoiceSources.forEach(s=>{const id=Number(s.projectId||0);if(!rows.has(id))rows.set(id,{id,name:s.projectName|| (id?'项目 '+id:'历史合同级账单')})})
-      return [...rows.values()]
-    },
-    canRegisterInvoiceStatement() {
-      return this.monthlyContracts.some(c => 'contract:' + c.id === this.invoiceTarget)
-    },
-    manualInvoiceSources() {
-      return this.sources.filter(s => s.sourceKey.startsWith('manual:'))
-    },
-    invoiceSources() {
-      return this.sources.filter(s => !s.sourceKey.startsWith('manual:') && 'contract:' + s.contractId === this.invoiceTarget)
-    },
-    available() {
-      return this.type === 'invoice' ? Number(this.selectedSource?.invoiceAvailable || 0) : Number(this.selectedSource?.receiptAvailable || 0)
-    },
+    available() { return this.sourceAvailable(this.selectedSource) },
     originalsForSource() {
       return this.originals.filter(r => this.form.sourceKey && this.sourceKey(r) === this.form.sourceKey)
     },
@@ -391,20 +366,45 @@ export default {
     async loadOptions() {
       const [o, r] = await Promise.all([listFinanceOptions(), listFinanceReceipts({ pageNum: 1, pageSize: 1000 })])
       this.sources = o.data?.sources || []
-      this.invoiceContracts = o.data?.invoiceContracts || []
-      this.invoiceProjects = o.data?.projects || []
-      this.monthlyContracts = o.data?.contracts || []
       this.customers = o.data?.customers || []
       this.jobs = o.data?.jobs || []
       this.contracts = o.data?.contracts || []
       this.originals = r.data || []
     },
     async openMonthlyStatement() {
-      if (!this.monthlyInvoice || !this.invoiceMonth || !this.canRegisterInvoiceStatement || this.selectedSource) return
-      if (!(await this.checkModuleAction({ module: 'statements', label: '登记客户账单' }))) return
-      invoiceDraftHandoff.value = { form: { ...this.form }, files: [...this.files], contractId: this.selectedInvoiceContract.id, projectId:this.invoiceProjectId,serviceMonth: this.invoiceMonth }
+      if (!(await this.checkModuleAction({ module: 'statements', label: '客户账单' }))) return
+      const source = this.selectedSource
       this.visible = false
-      await this.$router.push({ path: '/finance/statements', query: { create: '1', contractId: String(this.selectedInvoiceContract.id), ...(this.invoiceProjectId>0?{projectId:String(this.invoiceProjectId)}:{}),serviceMonth: this.invoiceMonth, from: 'invoice' } })
+      await this.$router.push({ path: '/finance/statements', query: source?.statementId ? { statementId: String(source.statementId) } : {} })
+    },
+    async goInvoice() {
+      if (!(await this.checkModuleAction({ module: 'invoice', label: '开票管理' }))) return
+      this.visible = false
+      await this.$router.push({ path: '/finance/invoice' })
+    },
+    canEnterReceipt(row) {
+      const source=this.sources.find(s=>s.sourceKey===this.sourceKey(row))
+      return source && source.status==='confirmed' && this.sourceAvailable(source,'receipt')>0
+    },
+    async goReceipt(row) {
+      if (!(await this.checkModuleAction({ module: 'receipt', action: 'add', label: '登记回款' }))) return
+      await this.$router.push({ path: '/finance/receipt', query: { create: '1', sourceKey: this.sourceKey(row) } })
+    },
+    async goAccounting(row) {
+      if (!(await this.checkModuleAction({ module: 'statements', label: '核定毛利与提成' }))) return
+      await this.$router.push({ path: '/finance/statements', query: { statementId: String(row.statementId) } })
+    },
+    sourceAvailable(source, type = this.type) {
+      if (!source) return 0
+      if (type === 'invoice') return Math.max(0, Number(source.invoiceAvailable || 0))
+      if (type === 'receipt') {
+        const balance = source.invoicedReceiptAvailable ?? (source.invoicedAmount !== undefined ? Math.min(Number(source.outstandingAmount || 0), Number(source.invoicedAmount || 0) - Number(source.netReceivedAmount || 0)) - Number(source.receiptReservedAmount || 0) : source.receiptAvailable)
+        return Math.max(0, Number(balance || 0))
+      }
+      return Number(source.receiptAvailable || 0)
+    },
+    eligibleSource(source) {
+      return (this.type !== 'receipt' || !source.pendingReceiptId || Number(source.pendingReceiptId) === Number(this.form.id)) && source.status === 'confirmed' && !Number(source.contractDeleted) && source.contractStatus !== 'completed' && this.sourceAvailable(source) > 0
     },
     changePage(p) {
       this.pageNum = p.current
@@ -426,12 +426,8 @@ export default {
       return s.receivableId ? 'manual:' + s.receivableId : 'contract:' + s.contractId + ':' + s.termKey
     },
     sourceLabel(s) {
-      const contract = s.contractCode || s.title
-      const service = s.serviceTypeLabel ? ' · ' + s.serviceTypeLabel : ''
-      const billing = s.billingModeLabel ? ' · ' + s.billingModeLabel : ''
-      const term = s.monthlySettlement && s.serviceMonth ? '月度服务费（' + s.serviceMonth + '）' : (s.title || s.termTitle)
-      const bill = s.monthlySettlement ? ' · 客户账单' + (s.statementAttachment && s.statementAttachment !== '[]' ? '已上传' : '未上传') : ''
-      return s.customerName + ' · ' + contract + service + billing + ' · ' + term + bill + ' · 待收 ' + this.money(s.outstandingAmount)
+      const identity = s.projectId ? (s.projectName || '项目 #' + s.projectId) + ' · ' + (s.serviceMonth || '未标记月份') : s.monthlySettlement ? '历史合同级月结账单 · ' + s.serviceMonth : s.manual || s.receivableId ? '手工应收 · ' + s.title : '固定合同／历史合同级收费节点 · ' + (s.title || s.termTitle || s.termKey)
+      return [identity, s.statementId ? '账单 #' + s.statementId : '', s.customerName, s.contractCode, '已开票 ' + this.money(s.invoicedAmount), '已回款 ' + this.money(s.netReceivedAmount), (this.type === 'invoice' ? '可开票 ' : '可登记 ') + this.money(this.sourceAvailable(s))].filter(Boolean).join(' · ')
     },
     originalKey(r) {
       return r.originalReceiptId ? 'receipt:' + r.originalReceiptId : 'record:' + r.originalRecordId
@@ -459,19 +455,12 @@ export default {
         const opened = await this.openForm(null, this.recordType, sourceKey)
         if (opened && this.recordType === 'invoice') {
           const draft = invoiceDraftHandoff.value
-          const target = sourceKey ? this.selectedSource : { contractId: this.$route.query.contractId, serviceMonth: this.$route.query.serviceMonth }
-          if (this.$route.query.resume === '1' && draft && String(draft.contractId) === String(target?.contractId) && Number(draft.projectId||0) === Number(target?.projectId||this.$route.query.projectId||0) && draft.serviceMonth === target?.serviceMonth) {
-            this.form = { ...draft.form, sourceKey }
+          if (this.$route.query.resume === '1' && draft && this.selectedSource && String(draft.contractId) === String(this.selectedSource.contractId) && Number(draft.projectId || 0) === Number(this.selectedSource.projectId || 0) && draft.serviceMonth === this.selectedSource.serviceMonth) {
+            this.form = { ...draft.form, sourceKey, projectBillBinding: true }
             this.files = draft.files
-            if (sourceKey) this.sourceChanged(sourceKey)
+            this.sourceChanged(sourceKey)
           }
           invoiceDraftHandoff.value = null
-          if (!sourceKey && target?.contractId) {
-            this.invoiceTarget = 'contract:' + target.contractId
-            this.invoiceProjectId=Number(this.$route.query.projectId||0)
-            this.invoiceMonth = target.serviceMonth
-            this.invoiceMonthChanged()
-          }
         }
         if (opened && this.$route.query.sourceKey === sourceKey && this.$route.query.create === '1') {
           const query = { ...this.$route.query }
@@ -496,7 +485,11 @@ export default {
           this.$message.warning('应收节点不存在、不可收款或不在数据范围内，请返回应收台账刷新')
           return false
         }
-        if (Number(type === 'invoice' ? source.invoiceAvailable : source.receiptAvailable) <= 0) {
+        if(type==='receipt' && source.pendingReceiptId) {
+          this.$message.warning('该账单已有待处理回款申请，请继续办理或作废原申请，避免重复登记')
+          await this.showDetail({id:source.pendingReceiptId});return false
+        }
+        if (this.sourceAvailable(source, type) <= 0) {
           this.$message.warning(type === 'invoice' ? '该来源已开票或待审申请已占用可开票金额，请核对已有开票记录' : '该节点已收齐或待审申请已占用待收金额，请核对已有回款')
           return false
         }
@@ -518,12 +511,7 @@ export default {
         this.form.sourceKey = sourceKey
         this.sourceChanged(sourceKey)
       }
-      if (type === 'invoice') {
-        const source = this.selectedSource
-        this.invoiceTarget = source ? (source.sourceKey.startsWith('manual:') ? source.sourceKey : 'contract:' + source.contractId) : undefined
-        this.invoiceMonth = source?.serviceMonth
-        this.invoiceProjectId=source ? Number(source.projectId||0) : undefined
-      }
+      if (['invoice', 'receipt'].includes(type)) this.$set(this.form, 'projectBillBinding', true)
       this.files = this.parseFiles(row?.attachment)
       this.visible = true
       return true
@@ -546,35 +534,6 @@ export default {
         this.form.termKey = s.termKey
         this.form.receivableId = s.receivableId
         if (['receipt', 'invoice', 'writeoff'].includes(this.type) && this.available > 0) this.form.amount = Math.min(Number(this.form.amount || 0) || this.available, this.available)
-      }
-    },
-    clearInvoiceSource() {
-      this.form.sourceKey = undefined
-      this.form.customerId = undefined
-      this.form.contractId = undefined
-      this.form.termKey = undefined
-      this.form.receivableId = undefined
-      this.form.amount = undefined
-    },
-    invoiceTargetChanged() {
-      this.clearInvoiceSource()
-      this.invoiceMonth = undefined
-      this.invoiceProjectId = undefined
-      if (this.invoiceTarget?.startsWith('manual:')) {
-        this.form.sourceKey = this.invoiceTarget
-        this.sourceChanged(this.invoiceTarget)
-      } else if (this.monthlyInvoice) {
-        if(this.invoiceProjectOptions.length===1)this.invoiceProjectId=Number(this.invoiceProjectOptions[0].id)
-        this.invoiceMonth = previousServiceMonth()
-        this.invoiceMonthChanged()
-      }
-    },
-    invoiceMonthChanged() {
-      this.clearInvoiceSource()
-      const source = this.invoiceSources.find(s => s.monthlySettlement && s.serviceMonth === this.invoiceMonth && Number(s.projectId||0)===Number(this.invoiceProjectId||0))
-      if (source) {
-        this.form.sourceKey = source.sourceKey
-        this.sourceChanged(source.sourceKey)
       }
     },
     originalChanged(key) {
@@ -613,7 +572,9 @@ export default {
     },
     async save() {
       if (this.saving) return
-      if (!this.form.sourceKey && this.type !== 'cost') return this.$message.warning(this.type === 'invoice' ? (this.monthlyInvoice ? '请选择服务月份并登记客户账单' : '请选择合同及收费节点或手工应收') : '请选择应收节点')
+      if (!this.form.sourceKey && this.type !== 'cost') return this.$message.warning('请选择具体项目月份账单或合同收费来源')
+      if (['invoice', 'receipt'].includes(this.type) && (!this.selectedSource || !this.eligibleSource(this.selectedSource) || Number(this.form.amount) > this.available)) return this.$message.warning('所选来源当前不可办理或金额超过余额，请刷新核对')
+      if (this.type === 'invoice' && (!this.form.invoiceType || !this.form.taxMethod || this.form.taxRate === undefined || this.form.taxRate === null)) return this.$message.warning('请选择本次发票类型、计税方式并填写税率')
       if (['refund', 'reversal'].includes(this.type) && !this.form.originalKey) return this.$message.warning('请选择原到账')
       if (['refund', 'reversal', 'writeoff'].includes(this.type) && !this.form.reason?.trim()) return this.$message.warning('请填写办理原因')
       if (this.type === 'invoice' && !this.form.invoiceTitle?.trim()) return this.$message.warning('请填写发票抬头')
@@ -661,13 +622,14 @@ export default {
     },
     openSettle(r, action) {
       this.settle = { ...r, action }
-      this.settleForm = { revision: r.revision, businessDate: today() }
+      this.settleForm = { revision: r.revision, businessDate: today(), invoiceType: r.invoiceType, taxMethod: r.taxMethod, taxRate: r.taxRate }
       this.settleFiles = []
     },
     async settleNow() {
       if (this.saving || !this.settle) return
       if (!this.settleForm.businessDate) return this.$message.warning('请选择实际办理日期')
       if (this.settle.action === 'issue' && !this.settleForm.invoiceNo?.trim()) return this.$message.warning('请填写发票号码')
+      if (this.settle.action === 'issue' && (!this.settleForm.invoiceType || !this.settleForm.taxMethod || this.settleForm.taxRate === undefined || this.settleForm.taxRate === null)) return this.$message.warning('请核对实际发票类型、计税方式和税率')
       if (!this.settleFiles.length || !this.validFiles(this.settleFiles)) return this.$message.warning('请上传实际办理凭证，并等待全部上传完成')
       this.saving = true
       try {

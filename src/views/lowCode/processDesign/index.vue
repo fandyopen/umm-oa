@@ -84,7 +84,7 @@ export default {
     editableFieldOptions() {
       const actionCode = this.catalogMode ? this.$route.query.actionCode : this.actionCode
       const handlerKey = this.catalogMode ? '' : this.selectedAction?.handlerKey
-      return actionCode === 'service_followup' || handlerKey === 'delivery.project.service_followup'
+      return ['service_followup', 'handover_submit'].includes(actionCode) || ['delivery.project.service_followup', 'delivery.space.handover'].includes(handlerKey)
         ? [{ label: '办事负责人', value: 'handlerUserId' }]
         : []
     }

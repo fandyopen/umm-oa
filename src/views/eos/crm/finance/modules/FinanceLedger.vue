@@ -13,7 +13,7 @@
     <a-table :loading="loading" :data-source="rows" :pagination="pagination" row-key="sourceKey" size="small" @change="page">
       <a-table-column title="客户" data-index="customerName" width="170" /><a-table-column title="应收来源" width="250"
         ><template slot-scope="r"
-          >{{ r.manual ? '手工应收' : r.monthlySettlement ? '合同月度结算' : '生效合同收费节点' }}<small class="subline">{{ r.contractCode || r.sourceEvent }}</small></template
+          >{{ r.manual ? '手工应收' : r.monthlySettlement ? (r.projectName || '历史合同级月结账单') : '固定合同／历史合同级收费节点' }}<small class="subline">{{ r.serviceMonth ? r.serviceMonth + ' · ' : '' }}{{ r.contractCode || r.sourceEvent }}</small></template
         ></a-table-column
       >
       <a-table-column title="应收项目" data-index="title" width="180" /><a-table-column title="到期日" data-index="dueDate" width="110" />
@@ -22,6 +22,7 @@
       ><a-table-column title="净回款" data-index="netReceivedAmount" width="120"
         ><template slot-scope="v">{{ money(v) }}</template></a-table-column
       >
+      <a-table-column title="已开票" data-index="invoicedAmount" width="120"><template slot-scope="v">{{ money(v) }}</template></a-table-column>
       <a-table-column title="已核销" data-index="writeoffAmount" width="110"
         ><template slot-scope="v">{{ money(v) }}</template></a-table-column
       ><a-table-column title="待收" data-index="outstandingAmount" width="120"
@@ -41,9 +42,12 @@
       <a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作" fixed="right" width="230"
         ><template slot-scope="r">
           <a-button v-if="r.monthlySettlement" type="link" size="small" @click="viewMonthlyStatement(r)">账单</a-button>
-          <a-tooltip v-if="canRegisterReceipt(r) && showModuleAction('finance', 'add') && showModuleAction('receipt')" :title="Number(r.receiptAvailable) <= 0 ? '待审申请已占用全部待收金额，请先处理已有申请' : '登记本次实际到账，可分次收款'">
-            <a-button type="link" size="small" :disabled="Number(r.receiptAvailable) <= 0" @click="openReceipt(r)">登记回款</a-button>
+          <a-tooltip v-if="canRegisterReceipt(r) && showModuleAction('finance', 'add') && showModuleAction('receipt')" :title="r.pendingReceiptId ? '已有待处理回款申请，请继续办理或作废后再登记' : receiptAvailable(r) <= 0 ? '待审申请已占用全部待收金额，请先处理已有申请' : '登记本次实际到账，可分次收款'">
+            <a-button type="link" size="small" :disabled="receiptAvailable(r) <= 0 || !!r.pendingReceiptId" @click="openReceipt(r)">登记回款</a-button>
           </a-tooltip>
+          <a-button v-if="r.pendingReceiptId && showModuleAction('receipt')" type="link" size="small" @click="$router.push({path:'/finance/receipt',query:{review:'1',contractId:String(r.contractId),termKey:r.termKey}})">查看待处理回款</a-button>
+          <a-button v-if="r.status === 'confirmed' && Number(r.invoiceAvailable) > 0 && showModuleAction('invoice', 'add')" type="link" size="small" @click="openInvoice(r)">申请开票</a-button>
+          <small v-if="r.status === 'confirmed' && Number(r.outstandingAmount) > 0 && !canRegisterReceipt(r)">请先完成实际开票</small>
           <a-button v-if="r.monthlySettlement && !r.monthlyReconciled && Number(r.invoicedAmount) >= Number(r.amount) && Number(r.outstandingAmount) <= 0 && showModuleAction('finance', 'confirm')" type="link" size="small" @click="reconcileMonthly(r)" v-hasModuleAction="moduleActionBinding('finance', 'confirm')">核对月度实收</a-button>
           <a-button v-if="r.monthlySettlement && r.monthlyReconciled" type="link" size="small" @click="goPayroll(r)">去工资核算</a-button>
           <a-button v-if="r.manual && r.status === 'draft' && showModuleAction('finance', 'confirm')" type="link" size="small" @click="confirmReceivable(r)" v-hasModuleAction="moduleActionBinding('finance', 'confirm')"
@@ -97,7 +101,7 @@ export default {
   name: 'FinanceLedger',
   mixins: [
     withModuleContexts(
-      { finance: context, receipt: { component: 'eos/crm/finance/receipt', label: '回款登记' } },
+      { finance: context, invoice: { component: 'eos/crm/finance/invoice', label: '开票管理' }, receipt: { component: 'eos/crm/finance/receipt', label: '回款登记' } },
       {
         openReceivable: function (row) {
           return { module: 'finance', action: row?.id ? 'edit' : 'add', label: '编辑手工应收' }
@@ -151,10 +155,14 @@ export default {
   },
   methods: {
     canRegisterReceipt(row) {
-      return row.status === 'confirmed' && Number(row.outstandingAmount) > 0 && !Number(row.contractDeleted) && row.contractStatus !== 'completed'
+      return row.status === 'confirmed' && Number(row.outstandingAmount) > 0 && (row.invoicedAmount === undefined || Number(row.invoicedAmount) > Number(row.netReceivedAmount || 0)) && !Number(row.contractDeleted) && row.contractStatus !== 'completed'
+    },
+    receiptAvailable(row) { return Number(row.invoicedReceiptAvailable ?? row.receiptAvailable ?? 0) },
+    async openInvoice(row) {
+      if (await this.checkModuleAction({ module: 'invoice', action: 'add', label: '申请开票' })) this.$router.push({ path: '/finance/invoice', query: { create: '1', sourceKey: row.sourceKey } })
     },
     async openReceipt(row) {
-      if (!this.canRegisterReceipt(row)) return this.$message.warning('此应收当前不能登记回款，请刷新后核对余额和状态')
+      if (!this.canRegisterReceipt(row) || this.receiptAvailable(row) <= 0) return this.$message.warning('此应收当前不能登记回款，请刷新后核对余额和状态')
       if (await this.checkModuleAction({ module: 'receipt', label: '登记回款' })) this.$router.push({ path: '/finance/receipt', query: { create: '1', sourceKey: row.sourceKey } })
     },
     money(v) {

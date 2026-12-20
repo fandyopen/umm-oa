@@ -183,7 +183,7 @@ public class SalesPerformanceController {
         summary.put("signedAmount",staff.stream().map(p->decimal(p.get("signedAmount"))).reduce(BigDecimal.ZERO,BigDecimal::add));summary.put("receivedAmount",staff.stream().map(p->decimal(p.get("receivedAmount"))).reduce(BigDecimal.ZERO,BigDecimal::add));
         return ApiResult.ok(Map.of("period",Map.of("from",start,"to",end),"department",members.get(0).get("dept_name"),"manager",manager,"summary",summary,"staff",staff,"attention",attention,
                 "rules",rules,"canManageRules",system.hasModuleAction(actor,MODULE_ID,"rule_manage"),
-                "scope",system.isUnrestricted(actor)?"all":scopes.resolve(actor).selfOnly()?"self":"department"));
+                "scope",scopes.scopeName(actor)));
     }
     private LocalDateTime time(Object value){if(value==null)return null;if(value instanceof java.sql.Timestamp t)return t.toLocalDateTime();try{return LocalDateTime.parse(value.toString().replace(' ','T'));}catch(Exception ignored){return null;}}
     private long sum(List<Map<String,Object>> rows,String key){return rows.stream().mapToLong(r->number(r.get(key))).sum();}

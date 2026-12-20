@@ -70,7 +70,7 @@
           </a-dropdown>
         </span>
       </a-table>
-      <p class="service-summary-note">服务类型仅用于分类；是否招聘、服务内容及责任按生效版本展示，尚未生效的合同显示当前填写内容。</p>
+      <p class="service-summary-note">合同管理协议信息；是否招聘、服务内容和服务费规则请进入对应项目查看或维护。</p>
       <contract-lifecycle-dialog v-if="lifecycleRecord" :record="lifecycleRecord" :action="lifecycleAction" @close="lifecycleRecord = null" @success="load" />
       <contract-name-dialog v-if="renameRecord" :record="renameRecord" :module-meta="moduleContexts.contract" @close="renameRecord=null" @success="load" />
     </a-card>
@@ -145,9 +145,6 @@ export default {
       return [
         col('合同名称 / 编号', 'name', 'contract'),
         col('客户', 'customerName', 'customer'),
-        col('责任约定', 'serviceType', 'serviceType'),
-        col('是否招聘', 'recruitmentRequired', 'recruitment', 86),
-        col('服务内容', 'serviceConfig', 'services', 170),
         col('状态', 'status', 'status'),
         col('合同金额', 'amount', 'money'),
         col('负责人', 'ownerUserName', null),

@@ -139,7 +139,7 @@ public class CrmContractService {
 
     public List<Map<String, Object>> customerOptions(String name) {
         return JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT m.id, m.name, m.owner_user_id, m.owner_user_name, u.dept_id AS owner_dept_id
+                SELECT m.id, m.tenant_id, m.name, m.owner_user_id, m.owner_user_name, u.dept_id AS owner_dept_id
                 FROM oa_merchant m LEFT JOIN sys_user u ON u.user_id = m.owner_user_id
                 WHERE m.status = '0' AND m.public_pool = '0' AND m.owner_user_id IS NOT NULL
                 AND LOWER(m.name) LIKE ? ORDER BY m.name
@@ -739,7 +739,7 @@ public class CrmContractService {
     }
 
     private boolean customerVisible(Map<String, Object> row) {
-        return customerAccess.canAccessOwner(AuthContext.userId(), row.get("ownerUserId"));
+        return customerAccess.canAccessRow(AuthContext.userId(), row, "ownerUserId");
     }
 
     private void requireCustomerAccess(Map<String, Object> row) {
@@ -918,6 +918,7 @@ public class CrmContractService {
             throw new ApiException(400, "服务类型无效或已停用");
         result.put("serviceType", service);
         Map<String,Object> safeConfig=new LinkedHashMap<>();
+        if("project".equals(config.get("configurationScope")))safeConfig.put("configurationScope","project");
         safeConfig.put("recruitmentRequired",Boolean.TRUE.equals(config.getOrDefault("recruitmentRequired",false)));
         for(String field:List.of("payrollService","socialInsuranceService","housingFundService","commercialInsuranceService")) safeConfig.put(field,Boolean.TRUE.equals(config.getOrDefault(field,false)));
         String responsibility=text(config.getOrDefault("responsibility","none"));

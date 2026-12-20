@@ -7,6 +7,7 @@ public class ProjectSpaceController {
     private final ProjectSpaceService space;
     public ProjectSpaceController(ProjectSpaceService space){this.space=space;}
     @GetMapping("/projects/{id}/space") public Map<String,Object> view(@PathVariable long id){return ApiResult.ok(space.view(id));}
+    @GetMapping("/projects/{id}/handover/{record}/approval") public Map<String,Object> approval(@PathVariable long id,@PathVariable long record){return ApiResult.ok(space.approval(id,record));}
     @PostMapping("/projects/{id}/handover") public Map<String,Object> save(@PathVariable long id,@RequestBody Map<String,Object> b){return ApiResult.ok(space.saveHandover(id,b));}
     @PostMapping("/projects/{id}/handover/{record}/confirm") public Map<String,Object> confirm(@PathVariable long id,@PathVariable long record,@RequestBody Map<String,Object> b){space.confirm(id,record,b);return ApiResult.ok();}
     @PostMapping("/projects/{id}/handover/{record}/withdraw") public Map<String,Object> withdraw(@PathVariable long id,@PathVariable long record,@RequestBody Map<String,Object> b){space.withdraw(id,record,b);return ApiResult.ok();}

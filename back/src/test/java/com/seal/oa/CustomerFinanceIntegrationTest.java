@@ -587,7 +587,7 @@ class CustomerFinanceIntegrationTest {
         confirmBill(statement);
         var invoice=finance.save("invoice",0,Map.of("contractId",contract,"termKey","month-202611","amount",100,"invoiceTitle","客户","createToken",UUID.randomUUID().toString()));
         assertEquals("pending",finance.monthlyStatementDetail(statement).get("invoiceStatus"));
-        assertEquals(false,finance.monthlyStatementDetail(statement).get("canInvoice"));
+        assertEquals(true,finance.monthlyStatementDetail(statement).get("canInvoice"),"draft invoices do not reserve a confirmed invoice quota");
         assertEquals(false,finance.monthlyStatementDetail(statement).get("canReceipt"));
         body.put("revision",0);
         assertThrows(ApiException.class,()->finance.saveMonthlyStatement(statement,body));
@@ -702,6 +702,105 @@ class CustomerFinanceIntegrationTest {
         assertEquals("Fee6",details.path("serviceFeeRule").asText());
         assertEquals("h",details.path("serviceConfig").path("managementFeeUnit").asText());
         assertEquals(2,details.path("serviceConfig").path("serviceFeePercent").asInt());
+    }
+
+    @Test void manualAccountingUsesTheLiveInvoiceBasisAndNeverTrustsSubmittedProfit() {
+        var row=manualAccountingStatement();long statement=number(row.get("id"));
+        var input=accountingInput(row,94000,1000);input.put("grossMargin",999999);input.put("commissionableAmount",999999);
+        var forecast=finance.accountMonthlyStatement(statement,input);
+        assertEquals(true,forecast.get("accountingEstimated"));assertEquals(false,forecast.get("accountingConfirmed"));
+        assertEquals(new BigDecimal("5000.00"),forecast.get("grossMargin"));assertEquals(new BigDecimal("0.00"),forecast.get("commissionableAmount"));
+        var staleInput=accountingInput(forecast,45000,0);
+        accountingInvoice(forecast,50000,"confirmed",text(forecast.get("termKey")));
+        assertThrows(ApiException.class,()->finance.accountMonthlyStatement(statement,staleInput));
+        var current=finance.monthlyStatementDetail(statement);
+        assertEquals(true,current.get("accountingNeedsReview"));assertNull(current.get("grossMargin"));
+        var actual=finance.accountMonthlyStatement(statement,accountingInput(current,45000,0));
+        assertEquals("invoice",actual.get("accountingBasisSource"));assertEquals(true,actual.get("accountingConfirmed"));
+        assertEquals(new BigDecimal("50000.00"),actual.get("accountingBasisAmount"));
+        assertEquals(new BigDecimal("5000.00"),actual.get("grossMargin"));assertEquals(new BigDecimal("5000.00"),actual.get("commissionableAmount"));
+        accountingInvoice(actual,10000,"confirmed",text(actual.get("termKey")));
+        var changed=finance.monthlyStatementDetail(statement);
+        assertEquals(false,changed.get("accountingConfirmed"));assertEquals(true,changed.get("accountingNeedsReview"));
+        assertEquals(new BigDecimal("0.00"),changed.get("commissionableAmount"));
+    }
+
+    @Test void accountingExcludesUnissuedAndOtherSourcesAndSupportsLossAndServiceFeeBasis() {
+        var row=manualAccountingStatement();long statement=number(row.get("id"));String term=text(row.get("termKey"));
+        accountingInvoice(row,100000,"confirmed",term+"-other-project");
+        accountingInvoice(row,10000,"draft",term);accountingInvoice(row,10000,"approved",term);
+        accountingInvoice(row,40000,"confirmed",term);accountingInvoice(row,-5000,"confirmed",term);
+        row=finance.monthlyStatementDetail(statement);
+        assertEquals(new BigDecimal("35000.00"),row.get("invoicedAmount"));
+        var loss=finance.accountMonthlyStatement(statement,accountingInput(row,40000,1000));
+        assertEquals(new BigDecimal("-6000.00"),loss.get("grossMargin"));assertEquals(new BigDecimal("0.00"),loss.get("commissionableAmount"));
+        var feeInput=accountingInput(loss,30000,0);feeInput.put("commissionBasis","service_fee");
+        assertThrows(ApiException.class,()->finance.accountMonthlyStatement(statement,feeInput));
+        feeInput.put("serviceFeeAmount",2000);
+        var fee=finance.accountMonthlyStatement(statement,feeInput);
+        assertEquals(new BigDecimal("5000.00"),fee.get("grossMargin"));assertEquals(new BigDecimal("2000.00"),fee.get("commissionableAmount"));
+        var invalid=accountingInput(fee,0,0);invalid.put("accountingTaxAmount",-1);
+        assertThrows(ApiException.class,()->finance.accountMonthlyStatement(statement,invalid));
+        invalid.put("accountingTaxAmount","0.001");assertThrows(ApiException.class,()->finance.accountMonthlyStatement(statement,invalid));
+        AuthContext.set(new AuthContext.CurrentUser(999999L,"unrelated-user"));
+        assertThrows(ApiException.class,()->finance.accountMonthlyStatement(statement,accountingInput(fee,0,0)));
+    }
+
+    @Test void projectMonthInvoiceContextIsAuthoritativeAndReceiptRequiresActualIssuedBalance() throws Exception {
+        long contract=monthlyContract(),first=monthlyProject(contract,"项目甲"),second=monthlyProject(contract,"项目乙");
+        Map<String,Object> firstRow=null;
+        for(long project:List.of(first,second))for(String month:List.of("2026-11","2026-12")) {
+            var b=bill(contract,month,1000);b.put("projectId",project);b.put("manualEntry",true);
+            var saved=finance.saveMonthlySettlement(b);confirmBill(number(saved.get("id")));
+            if(project==first&&month.equals("2026-11"))firstRow=finance.monthlyStatementDetail(number(saved.get("id")));
+        }
+        final var selected=firstRow;String term=text(selected.get("termKey"));
+        var input=new LinkedHashMap<String,Object>(Map.of("contractId",contract,"termKey",term,"amount",400,"businessDate","2026-11-01","createToken",UUID.randomUUID().toString(),"invoiceTitle","客户抬头","projectBillBinding",true,"projectId",second,"serviceMonth","2026-12"));
+        assertThrows(ApiException.class,()->finance.save("receipt",0,input));
+        input.put("invoiceType","special");input.put("taxMethod","difference");input.put("taxRate",5);
+        var invoice=finance.save("invoice",0,input);
+        assertEquals(first,number(invoice.get("projectId")));assertEquals("2026-11",invoice.get("serviceMonth"));assertEquals(number(selected.get("id")),number(invoice.get("statementId")));
+        assertEquals("special",invoice.get("invoiceType"));assertEquals("difference",invoice.get("taxMethod"));
+        approveDirect(invoice,"invoice_submit");
+        assertThrows(ApiException.class,()->finance.save("receipt",0,input),"approved but unissued invoice cannot authorize cash");
+        var approved=finance.detail(number(invoice.get("id")));
+        finance.operate(number(invoice.get("id")),"issue",Map.of("revision",approved.get("revision"),"businessDate","2026-11-01","invoiceNo","INV-project-month","attachment",proof()));
+        input.put("createToken",UUID.randomUUID().toString());input.put("amount",401);
+        assertThrows(ApiException.class,()->finance.save("receipt",0,input));
+        input.put("amount",200);input.put("attachment",proof());
+        var receipt=finance.save("receipt",0,input);approveDirect(receipt,"receipt_confirm");
+        var row=finance.monthlyStatementDetail(number(selected.get("id")));
+        assertEquals(new BigDecimal("200.00"),row.get("invoicedReceiptAvailable"));assertEquals(true,row.get("canReceipt"));
+        input.put("amount",200);input.put("createToken",UUID.randomUUID().toString());
+        var remainder=finance.save("receipt",0,input);approveDirect(remainder,"receipt_confirm");
+        row=finance.monthlyStatementDetail(number(selected.get("id")));
+        assertEquals(new BigDecimal("0.00"),row.get("invoicedReceiptAvailable"));assertEquals(false,row.get("canReceipt"));assertEquals(new BigDecimal("600.00"),row.get("outstandingAmount"));
+        var other=(List<Map<String,Object>>)finance.monthlyStatements(Map.of("projectId",String.valueOf(second))).get("rows");
+        assertTrue(other.stream().allMatch(r->new BigDecimal("0.00").compareTo((BigDecimal)r.get("netReceivedAmount"))==0));
+    }
+
+    @Test void invoicedCashCapacityDeductsPendingAmountsAndInvoiceAmountsCannotExceedTheBill() {
+        var row=manualAccountingStatement();confirmBill(number(row.get("id")));
+        accountingInvoice(row,50000,"confirmed",text(row.get("termKey")));
+        jdbc.update("INSERT INTO oa_finance_record(record_type,customer_id,contract_id,term_key,amount,status,create_token) VALUES('receipt',?,?,?,10000,'approving',?)",customerId,row.get("contractId"),row.get("termKey"),UUID.randomUUID().toString());
+        var current=finance.monthlyStatementDetail(number(row.get("id")));
+        assertEquals(new BigDecimal("40000.00"),current.get("invoicedReceiptAvailable"));assertEquals(new BigDecimal("10000.00"),current.get("receiptReservedAmount"));
+        var oversized=finance.save("invoice",0,Map.of("contractId",row.get("contractId"),"termKey",row.get("termKey"),"invoiceTitle","客户","amount",50001,"createToken",UUID.randomUUID().toString()));
+        assertThrows(ApiException.class,()->approveDirect(oversized,"invoice_submit"));
+    }
+
+    private Map<String,Object> manualAccountingStatement() {
+        long contract=monthlyContract(),project=monthlyProject(contract,"独立财务核算项目");
+        var body=bill(contract,"2026-11",100000);body.put("projectId",project);body.put("manualEntry",true);
+        finance.saveMonthlySettlement(body);
+        long statement=jdbc.queryForObject("SELECT id FROM oa_crm_contract_monthly_settlement WHERE project_id=?",Long.class,project);
+        return finance.monthlyStatementDetail(statement);
+    }
+    private Map<String,Object> accountingInput(Map<String,Object> row,int cost,int tax) {
+        return new LinkedHashMap<>(Map.of("revision",row.get("revision"),"invoicedAmount",row.get("invoicedAmount"),"accountingBasisAmount",row.get("accountingBasisAmount"),"directCostAmount",cost,"accountingTaxAmount",tax,"commissionBasis","gross_margin"));
+    }
+    private void accountingInvoice(Map<String,Object> row,int amount,String status,String term) {
+        jdbc.update("INSERT INTO oa_finance_record(record_type,customer_id,contract_id,term_key,amount,status,create_token) VALUES('invoice',?,?,?,?,?,?)",customerId,row.get("contractId"),term,amount,status,UUID.randomUUID().toString());
     }
 
     private long confirmedReceivable(String amount) {

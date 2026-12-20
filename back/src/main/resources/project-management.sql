@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS oa_delivery_project (
     previous_status VARCHAR(32),
     target_date DATE NOT NULL,
     requirements VARCHAR(4000),
+    service_settings_json LONGTEXT,
+    service_settings_version INT NOT NULL DEFAULT 0,
     revision INT NOT NULL DEFAULT 0,
     workflow_request_id BIGINT,
     create_by BIGINT NOT NULL,

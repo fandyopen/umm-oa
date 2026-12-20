@@ -715,7 +715,7 @@ public class SystemController {
                 roleName,
                 roleKey,
                 longValue(body.get("roleSort"), 10L),
-                defaultString(body.get("dataScope"), "1"),
+                DataScopeService.validatedScope(body.get("dataScope"), "5"),
                 defaultString(body.get("status"), "0"),
                 defaultString(body.get("remark"), "")
         );
@@ -762,7 +762,7 @@ public class SystemController {
                 roleName,
                 roleKey,
                 longValue(body.get("roleSort"), longValue(existing.get("roleSort"), 0L)),
-                defaultString(body.get("dataScope"), defaultString(existing.get("dataScope"), "1")),
+                DataScopeService.validatedScope(body.get("dataScope"), defaultString(existing.get("dataScope"), "5")),
                 defaultString(body.get("status"), defaultString(existing.get("status"), "0")),
                 defaultString(body.get("remark"), defaultString(existing.get("remark"), "")),
                 Timestamp.valueOf(LocalDateTime.now()),
@@ -847,7 +847,7 @@ public class SystemController {
     @RequiresModuleAction(moduleId = 340597L, action = "access")
     public Map<String, Object> adminRoles() {
         List<Map<String, Object>> roles = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT r.role_id, r.role_name, r.role_key, r.role_sort,
+                SELECT r.role_id, r.role_name, r.role_key, r.role_sort, r.data_scope,
                        COALESCE(rgm.group_id, 50) AS group_id
                 FROM sys_role r
                 LEFT JOIN sys_role_group_member rgm ON rgm.role_id = r.role_id
@@ -983,7 +983,7 @@ public class SystemController {
         for (Map<String, Object> group : groups) {
             long groupId = longValue(group.get("groupId"), 0L);
             group.put("roles", JdbcMaps.camelCase(jdbc.queryForList("""
-                    SELECT r.role_id, r.role_name, r.role_key, r.role_sort, r.status,
+                    SELECT r.role_id, r.role_name, r.role_key, r.role_sort, r.status, r.data_scope,
                            ? AS group_id
                     FROM sys_role r
                     JOIN sys_role_group_member rgm ON rgm.role_id = r.role_id
@@ -992,7 +992,7 @@ public class SystemController {
                     """, groupId, groupId)));
         }
         List<Map<String, Object>> ungroupedRoles = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT r.role_id, r.role_name, r.role_key, r.role_sort, r.status, 0 AS group_id
+                SELECT r.role_id, r.role_name, r.role_key, r.role_sort, r.status, r.data_scope, 0 AS group_id
                 FROM sys_role r
                 WHERE r.del_flag = '0' AND r.role_id <> 1
                   AND NOT EXISTS (

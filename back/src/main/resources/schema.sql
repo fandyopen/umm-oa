@@ -110,7 +110,7 @@ CREATE TABLE sys_role (
     role_name VARCHAR(64) NOT NULL,
     role_key VARCHAR(64) NOT NULL,
     role_sort INT NOT NULL DEFAULT 0,
-    data_scope VARCHAR(1) NOT NULL DEFAULT '1',
+    data_scope VARCHAR(1) NOT NULL DEFAULT '5',
     status VARCHAR(1) NOT NULL DEFAULT '0',
     del_flag VARCHAR(1) NOT NULL DEFAULT '0',
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

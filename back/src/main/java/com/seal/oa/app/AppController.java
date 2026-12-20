@@ -6,6 +6,8 @@ import com.seal.oa.common.ApiResult;
 import com.seal.oa.common.JdbcGeneratedKeys;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.system.ModuleActionService;
+import com.seal.oa.system.DataScopeService;
+import org.springframework.transaction.annotation.Transactional;
 import com.seal.oa.web.RequiresModuleAction;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -120,6 +122,7 @@ public class AppController {
 
     @PostMapping("/app/user/addModule")
     @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @Transactional
     public Map<String, Object> addModule(@RequestBody Map<String, Object> body) {
         if (body.get("tenantModuleIds") instanceof List<?> moduleIds) {
             saveModulePermissions(body, moduleIds);
@@ -234,6 +237,8 @@ public class AppController {
         Map<String, Object> result = ApiResult.ok();
         result.put("menus", roots);
         result.put("checkedKeys", checkedKeys);
+        result.put("superAdmin", roleKeys.contains("admin"));
+        result.put("dataScope", roleKeys.contains("admin") ? "1" : jdbc.queryForObject("SELECT data_scope FROM sys_role WHERE role_id=?", String.class, roleId));
         return result;
     }
 
@@ -283,7 +288,9 @@ public class AppController {
         if (roleId <= 0L) {
             throw new ApiException(400, "模块授权仅支持角色");
         }
+        String scope = body.containsKey("dataScope") ? DataScopeService.validatedScope(body.get("dataScope"), "5") : null;
         moduleActionService.syncRole(roleId, moduleIds, moduleIds);
+        if (scope != null) jdbc.update("UPDATE sys_role SET data_scope=?,update_time=CURRENT_TIMESTAMP WHERE role_id=? AND role_key<>'admin'",scope,roleId);
     }
 
     private long number(Object value, long defaultValue) {

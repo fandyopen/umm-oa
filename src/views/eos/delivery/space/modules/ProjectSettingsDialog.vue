@@ -10,8 +10,8 @@
           ><small v-if="classificationLocked">交接已提交或确认，服务类型调整请发起项目变更。</small></a-form-model-item
         >
         <a-form-model-item label="项目负责人"
-          ><a-select v-model="form.managerUserId" show-search allow-clear option-filter-prop="children" placeholder="选择内部项目负责人"
-            ><a-select-option v-for="u in managers" :key="u.id" :value="u.id">{{ u.name }}</a-select-option></a-select
+          ><a-select v-model="form.managerUserId" show-search allow-clear option-filter-prop="children" placeholder="选择项目部及其下属部门人员"
+            ><a-select-option v-for="u in managers" :key="u.id" :value="u.id" :disabled="u.disabled">{{ u.name }}{{ u.disabled ? '（已不在可选范围，请重新选择）' : u.deptName ? ' · ' + u.deptName : '' }}</a-select-option></a-select
           ></a-form-model-item
         >
         <a-row :gutter="16"
@@ -22,6 +22,7 @@
         ></a-row>
         <a-form-model-item label="履约期限" required><a-date-picker v-model="form.targetDate" value-format="YYYY-MM-DD" style="width: 100%" /></a-form-model-item>
         <a-form-model-item label="项目要求"><a-textarea v-model="form.requirements" :rows="3" :max-length="4000" placeholder="选填" /></a-form-model-item>
+        <project-service-settings v-model="form" :options="options" :recruitment-locked="classificationLocked" :billing-mode="project.billingMode || 'monthly'" />
       </a-form-model>
     </a-spin>
   </a-modal>
@@ -29,8 +30,10 @@
 <script>
 import { deliveryRequest } from '/src/api/eos/delivery/index.js'
 import { withModuleContexts } from '/src/utils/moduleContext.js'
+import ProjectServiceSettings from '../../components/ProjectServiceSettings.vue'
 export default {
   name: 'ProjectSpaceSettings',
+  components: { ProjectServiceSettings },
   props: { visible: Boolean, project: { type: Object, required: true }, classificationLocked: Boolean },
   mixins: [withModuleContexts({ projects: { component: 'eos/delivery/projects/index', label: '项目总览' } })],
   data: () => ({ busy: false, loading: false, form: {}, options: {} }),
@@ -42,7 +45,7 @@ export default {
     },
     managers() {
       const values = [...(this.options.managers || [])]
-      if (this.form.managerUserId && !values.some(u => u.id === this.form.managerUserId)) values.push({ id: this.form.managerUserId, name: this.project.managerName || '原项目负责人' })
+      if (this.form.managerUserId && !values.some(u => u.id === this.form.managerUserId)) values.push({ id: this.form.managerUserId, name: this.project.managerName || '原项目负责人', disabled: true })
       return values
     }
   },
@@ -64,7 +67,9 @@ export default {
         serviceType: this.project.serviceType,
         managerUserId: this.project.managerUserId || undefined,
         targetDate: this.project.targetDate,
-        requirements: this.project.requirements || ''
+        requirements: this.project.requirements || '',
+        serviceConfig: { ...(this.project.serviceConfig || {}) },
+        serviceFeeRule: this.project.serviceFeeRule || ''
       }
       this.loading = true
       try {
@@ -79,6 +84,7 @@ export default {
     async save() {
       if (this.busy || this.loading) return
       if (!this.form.name?.trim() || !this.form.serviceType || !this.form.targetDate) return this.$message.warning('请填写项目名称、项目服务类型和履约期限')
+      if (this.form.managerUserId && !(this.options.managers || []).some(u => u.id === this.form.managerUserId)) return this.$message.warning('请重新选择项目部及其下属部门的在职负责人，或清空负责人')
       this.busy = true
       try {
         const response = await this.submitConfiguredAction('edit', { ...this.form, title: '修改项目：' + this.form.name }, '修改项目设置', 'projects')

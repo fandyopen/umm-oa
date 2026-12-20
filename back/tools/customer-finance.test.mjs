@@ -30,7 +30,7 @@ function component(file, props = {}, overrides = {}) {
   const parsed = compiler.parseComponent(read(file))
   const requests = [], messages = []
   const dependencies = {
-    StatementPayrollTable:{},normalizeStatementPayroll,statementSourceCostHint,DocumentVoidDialog:{},withdrawDocument:async()=>{},
+    StatementAccountingDialog:{},StatementPayrollTable:{},normalizeStatementPayroll,statementSourceCostHint,DocumentVoidDialog:{},withdrawDocument:async()=>{},
     crmModules: { commission: { component: 'eos/crm/finance/commission', label: '提成核算' } },
     withModuleContexts: () => ({}), storage: { get: () => '' }, ACCESS_TOKEN: 'token',
     today: () => '2026-11-04', window: { crypto: { randomUUID: () => 'finance-test-token' } },
@@ -430,65 +430,40 @@ test('invoice handoff reuses an existing monthly draft instead of creating a dup
   vm.$destroy()
 })
 
-test('invoice entry selects contract billing mode and clears stale source and amount across contracts and months', () => {
+test('invoice entry lists eligible concrete bills and preserves unavailable historical draft sources', () => {
   const { vm } = record()
-  vm.invoiceContracts = [{ id: 1, billingMode: 'fixed' }, { id: 2, billingMode: 'monthly' }, { id: 3, billingMode: 'monthly' }]
   vm.sources = [
-    { sourceKey: 'contract:1:first', contractId: 1, amount: 100, invoiceAvailable: 100 },
-    { sourceKey: 'contract:2:month-202611', contractId: 2, monthlySettlement: true, serviceMonth: '2026-11', amount: 500, invoiceAvailable: 400 },
-    { sourceKey: 'contract:3:month-202611', contractId: 3, monthlySettlement: true, serviceMonth: '2026-11', amount: 900, invoiceAvailable: 900 }
+    { sourceKey: 'contract:2:month-202611-p8', projectId: 8, projectName: '项目甲', statementId: 1, contractId: 2, serviceMonth: '2026-11', status: 'confirmed', invoiceAvailable: 400 },
+    { sourceKey: 'contract:2:month-202612-p8', projectId: 8, projectName: '项目甲', statementId: 2, contractId: 2, serviceMonth: '2026-12', status: 'confirmed', invoiceAvailable: 0 },
+    { sourceKey: 'contract:2:month-202611-p9', projectId: 9, projectName: '项目乙', statementId: 3, contractId: 2, serviceMonth: '2026-11', status: 'confirmed', invoiceAvailable: 900 }
   ]
-  vm.form = { sourceKey: undefined, amount: undefined }
-  vm.invoiceTarget = 'contract:1'
-  vm.invoiceTargetChanged()
-  assert.equal(vm.monthlyInvoice, false)
-  assert.deepEqual(vm.invoiceSources.map(s => s.sourceKey), ['contract:1:first'])
-  vm.form.sourceKey = 'contract:1:first'
-  vm.sourceChanged(vm.form.sourceKey)
-  assert.equal(vm.form.amount, 100)
-  vm.invoiceTarget = 'contract:2'
-  vm.invoiceTargetChanged()
-  vm.invoiceMonth = '2026-11'
-  vm.invoiceMonthChanged()
-  assert.equal(vm.monthlyInvoice, true)
-  assert.equal(vm.form.sourceKey, 'contract:2:month-202611')
-  assert.equal(vm.form.amount, 400)
-  vm.invoiceMonth = '2026-12'
-  vm.invoiceMonthChanged()
-  assert.equal(vm.form.sourceKey, undefined)
-  assert.equal(vm.form.contractId, undefined)
-  assert.equal(vm.form.amount, undefined)
+  assert.equal(vm.eligibleSources.length, 2)
+  assert.match(vm.sourceLabel(vm.sources[0]), /项目甲.*2026-11.*账单 #1/)
+  vm.form = { sourceKey: vm.sources[1].sourceKey, amount: 100 }
+  assert.equal(vm.selectableSources.length, 3)
+  assert.equal(vm.eligibleSource(vm.selectedSource), false)
+  vm.form.sourceKey = vm.sources[0].sourceKey; vm.sourceChanged(vm.form.sourceKey)
+  assert.equal(vm.form.contractId, 2); assert.equal(vm.form.amount, 100)
   vm.$destroy()
 })
 
-test('missing bill navigates to statements and resumes the invoice with existing input intact', async () => {
-  let bill
-  const { vm } = record({ listFinanceOptions: async () => ({ data: { sources: bill ? [bill] : [], invoiceContracts: [{ id: 2, billingMode: 'monthly' }], contracts: [{ id: 2 }] } }) })
-  await vm.openForm()
-  vm.checkModuleAction = async () => true
-  const routes = []
-  vm.$router = { push: route => routes.push(route), replace: async () => {} }
-  vm.invoiceTarget = 'contract:2'
-  vm.invoiceTargetChanged()
-  vm.invoiceMonth = '2026-12'
-  vm.invoiceMonthChanged()
-  vm.form.invoiceTitle = '保留客户抬头'
-  vm.form.taxNo = 'TAX-1'
-  const token = vm.form.createToken
+test('empty bill entry explains prerequisites and navigates to authorized statement management', async () => {
+  const {vm}=record();const routes=[]
+  vm.checkModuleAction=async()=>true;vm.$router={push:route=>routes.push(route)}
+  await vm.openForm();assert.equal(vm.eligibleSources.length,0)
+  assert(read(base+'modules/FinanceRecords.vue').includes('请先登记并确认客户账单'))
   await vm.openMonthlyStatement()
-  assert.equal(vm.visible, false)
-  assert.deepEqual(routes[0], { path: '/finance/statements', query: { create: '1', contractId: '2', serviceMonth: '2026-12', from: 'invoice' } })
-  bill = { sourceKey: 'contract:2:month-202612', contractId: 2, serviceMonth: '2026-12', monthlySettlement: true, status: 'confirmed', invoiceAvailable: 800, amount: 800 }
-  vm.$route = { path: '/finance/invoice', query: { create: '1', sourceKey: bill.sourceKey, resume: '1' } }
-  await vm.openReceiptFromRoute()
-  assert.equal(vm.visible, true)
-  assert.equal(vm.form.sourceKey, bill.sourceKey)
-  assert.equal(vm.form.amount, 800)
-  assert.equal(vm.form.invoiceTitle, '保留客户抬头')
-  assert.equal(vm.form.taxNo, 'TAX-1')
-  assert.equal(vm.form.createToken, token)
-  assert.equal(vm.invoiceMonth, '2026-12')
-  assert.equal(invoiceDraftHandoff.value, null)
+  assert.equal(vm.visible,false);assert.deepEqual(routes,[{path:'/finance/statements',query:{}}])
+  vm.checkModuleAction=async()=>false;await vm.openMonthlyStatement();assert.equal(routes.length,1)
+  vm.$destroy()
+})
+
+test('receipt picker excludes uninvoiced, fully paid and fully reserved bills and permits partial cash',()=>{
+  const {vm}=component(base+'modules/FinanceRecords.vue',{recordType:'receipt'})
+  const source={status:'confirmed',contractId:2,projectId:8,serviceMonth:'2026-11',amount:1000,outstandingAmount:800,invoicedAmount:600,netReceivedAmount:200,receiptReservedAmount:100}
+  vm.sources=[{...source,sourceKey:'a'},{...source,sourceKey:'b',invoicedAmount:0},{...source,sourceKey:'c',receiptReservedAmount:400},{...source,sourceKey:'d',outstandingAmount:0}]
+  assert.deepEqual(vm.eligibleSources.map(s=>s.sourceKey),['a'])
+  vm.form={sourceKey:'a',amount:100};vm.sourceChanged('a');assert.equal(vm.available,300);assert.equal(vm.form.amount,100)
   vm.$destroy()
 })
 
@@ -497,14 +472,14 @@ test('invoice continuation uses invoice balance even if the bill is already full
   const { vm } = record({ listFinanceOptions: async () => ({ data: { sources: [source] } }) })
   assert.equal(await vm.openForm(null, 'invoice', source.sourceKey), true)
   assert.equal(vm.form.amount, 800)
-  assert.equal(vm.invoiceTarget, 'contract:2')
-  assert.equal(vm.invoiceMonth, '2026-11')
+  assert.equal(vm.selectedSource.serviceMonth, '2026-11')
+  assert.equal(vm.form.projectBillBinding, true)
   vm.$destroy()
 })
 
 test('actual settlement carries record revision and complete proof', async () => {
   const { vm, requests } = record()
-  vm.openSettle({ id: 8, revision: 4, recordType: 'invoice' }, 'issue')
+  vm.openSettle({ id: 8, revision: 4, recordType: 'invoice', invoiceType: 'special', taxMethod: 'general', taxRate: 6 }, 'issue')
   vm.settleForm.invoiceNo = 'INV-8'
   vm.settleFiles = [proof()]
   await vm.settleNow()
@@ -519,7 +494,7 @@ test('actual settlement carries record revision and complete proof', async () =>
 test('unfinished or failed vouchers block settlement even when another upload succeeded', async () => {
   for (const status of ['uploading', 'error']) {
     const { vm, requests } = record()
-    vm.openSettle({ id: 8, revision: 4, recordType: 'invoice' }, 'issue')
+    vm.openSettle({ id: 8, revision: 4, recordType: 'invoice', invoiceType: 'special', taxMethod: 'general', taxRate: 6 }, 'issue')
     vm.settleForm.invoiceNo = 'INV-8'
     vm.settleFiles = [proof(), { name: 'pending.pdf', status }]
     await vm.settleNow()
@@ -655,15 +630,13 @@ test('Excel settlement import uses stable field definitions and rejects precisio
   assert.throws(()=>readSettlementRows([{'岗位／服务地点':'跟车','实际工作量':-1}],'unit_price_quantity'),/非负数/)
 })
 
-test('monthly invoice selection separates projects within the same contract and service month', async () => {
-  const { vm }=record()
-  vm.form={sourceKey:undefined,amount:undefined,contractId:undefined,customerId:undefined,termKey:undefined,receivableId:undefined}
-  vm.invoiceContracts=[{id:2,billingMode:'monthly'}]
-  vm.invoiceProjects=[{id:8,contractId:2,name:'项目甲'},{id:9,contractId:2,name:'项目乙'}]
-  vm.sources=[{sourceKey:'contract:2:month-202611-p8',contractId:2,projectId:8,monthlySettlement:true,serviceMonth:'2026-11',invoiceAvailable:100},{sourceKey:'contract:2:month-202611-p9',contractId:2,projectId:9,monthlySettlement:true,serviceMonth:'2026-11',invoiceAvailable:200}]
-  vm.invoiceTarget='contract:2';vm.invoiceMonth='2026-11';vm.invoiceProjectId=8
-  vm.invoiceMonthChanged();assert.equal(vm.form.sourceKey,'contract:2:month-202611-p8');assert.equal(vm.form.amount,100)
-  vm.invoiceProjectId=9;vm.invoiceMonthChanged();assert.equal(vm.form.sourceKey,'contract:2:month-202611-p9');assert.equal(vm.form.amount,200)
+test('monthly bill selection keeps both project and month independent on the same contract', () => {
+  const {vm}=record()
+  vm.sources=[{sourceKey:'contract:2:month-202611-p8',contractId:2,projectId:8,monthlySettlement:true,serviceMonth:'2026-11',invoiceAvailable:100,status:'confirmed'},{sourceKey:'contract:2:month-202611-p9',contractId:2,projectId:9,monthlySettlement:true,serviceMonth:'2026-11',invoiceAvailable:200,status:'confirmed'},{sourceKey:'contract:2:month-202612-p8',contractId:2,projectId:8,serviceMonth:'2026-12',invoiceAvailable:300,status:'confirmed'}]
+  vm.form={};vm.$set(vm.form,'sourceKey',vm.sources[0].sourceKey);vm.sourceChanged(vm.form.sourceKey)
+  assert.equal(vm.selectedSource.projectId,8);assert.equal(vm.available,100)
+  vm.form.sourceKey=vm.sources[1].sourceKey;vm.sourceChanged(vm.form.sourceKey);assert.equal(vm.selectedSource.projectId,9);assert.equal(vm.available,200)
+  vm.form.sourceKey=vm.sources[2].sourceKey;vm.sourceChanged(vm.form.sourceKey);assert.equal(vm.selectedSource.serviceMonth,'2026-12');assert.equal(vm.available,300)
   vm.$destroy()
 })
 

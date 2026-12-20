@@ -21,11 +21,12 @@ public class ContractDeliveryProjectService {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
     private final com.seal.oa.oa.ContractServiceConfiguration configurations;
+    private final ProjectServiceConfiguration projectConfigurations;
 
-    public ContractDeliveryProjectService(JdbcTemplate jdbc, PlatformTransactionManager transactionManager,com.seal.oa.oa.ContractServiceConfiguration configurations) {
+    public ContractDeliveryProjectService(JdbcTemplate jdbc, PlatformTransactionManager transactionManager,com.seal.oa.oa.ContractServiceConfiguration configurations,ProjectServiceConfiguration projectConfigurations) {
         this.jdbc = jdbc;
         this.transactions = new TransactionTemplate(transactionManager);
-        this.configurations=configurations;
+        this.configurations=configurations;this.projectConfigurations=projectConfigurations;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -75,6 +76,8 @@ public class ContractDeliveryProjectService {
                 return statement;
             }, keys);
             long projectId = JdbcGeneratedKeys.requireLong(keys, "项目创建失败：未返回项目编号");
+            projectConfigurations.save(projectId,projectConfigurations.inherited(contractId));
+            jdbc.update("UPDATE oa_delivery_project SET service_type=? WHERE id=?",contract.get("serviceType"),projectId);
             jdbc.update("""
                     INSERT INTO oa_delivery_project_event(project_id,event_type,content,operator_id)
                     VALUES(?,'add','合同签署生效，自动建立待分配项目；项目部负责人留空，等待项目部指定；交付期限沿用合同结束日期',?)

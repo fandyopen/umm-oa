@@ -348,7 +348,7 @@ public class LowCodeWorkflowService {
         String currentNodeId = nodeIdFromTask(taskId);
         Map<String, Object> currentNode = processNodes.stream()
                 .filter(node -> currentNodeId.equals(value(node.get("id"), ""))).findFirst().orElse(Map.of());
-        Set<String> editableFields = stringSet(currentNode.get("editableFields"));
+        Set<String> editableFields = approvalEditableFields(instance,currentNode,processNodes);
         Map<String, Object> approvalFields = object(variables.get("approvalFields"));
         if (!editableFields.containsAll(approvalFields.keySet())) throw new ApiException(403, "当前审批节点不允许修改这些申请字段");
         if (pass && editableFields.contains("handlerUserId") && !approvalFields.containsKey("handlerUserId"))
@@ -622,7 +622,7 @@ public class LowCodeWorkflowService {
         Map<String, Object> processData = object(value(definition.get("process_data"), "{}"));
         long dataId = number(instance.get("business_id"), 0L);
         Map<String, Object> data = businessData(instance);
-        if (Boolean.TRUE.equals(data.get("deliveryProjectFollowup")) && number(data.get("handlerUserId"), 0L) > 0
+        if ((Boolean.TRUE.equals(data.get("deliveryProjectFollowup")) || Boolean.TRUE.equals(data.get("projectHandover"))) && number(data.get("handlerUserId"), 0L) > 0
                 && value(data.get("handlerUserName"), "").isBlank()) {
             Map<String,Object> handler = row("SELECT nick_name FROM sys_user WHERE user_id=?",data.get("handlerUserId"));
             data.put("handlerUserName",value(handler.get("nick_name"),""));
@@ -652,7 +652,7 @@ public class LowCodeWorkflowService {
         Map<String, Object> activeNode = task == null ? Map.of() : nodes(processData).stream()
                 .filter(node -> nodeIdFromTask(value(task.get("id"), "")).equals(value(node.get("id"), "")))
                 .findFirst().orElse(Map.of());
-        row.put("approvalEditableFields", stringSet(activeNode.get("editableFields")));
+        row.put("approvalEditableFields", approvalEditableFields(instance,activeNode,nodes(processData)));
         row.put("fields", fields(formData));
         row.put("data", data);
         row.put("form", form);
@@ -1090,6 +1090,18 @@ public class LowCodeWorkflowService {
             }
         }
         return nodes;
+    }
+
+    private Set<String> approvalEditableFields(Map<String,Object> instance,Map<String,Object> node,List<Map<String,Object>> nodes) {
+        var fields=new LinkedHashSet<>(stringSet(node.get("editableFields")));
+        // Handover requires an executor. Older frozen definitions could not configure this field in the designer.
+        // Preserve explicitly configured nodes; otherwise assign this responsibility to the final approval node only.
+        if("workflowAction".equals(value(instance.get("business_type"),""))
+                && "business:341802:handover_submit".equals(value(instance.get("process_key"),""))
+                && "approval".equals(value(node.get("type"),""))
+                && nodes.stream().filter(n->"approval".equals(value(n.get("type"),""))).noneMatch(n->stringSet(n.get("editableFields")).contains("handlerUserId"))
+                && firstApproval(nodes,value(node.get("id"),""))==null)fields.add("handlerUserId");
+        return fields;
     }
 
     private Set<String> stringSet(Object value) {

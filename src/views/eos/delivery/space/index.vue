@@ -38,7 +38,7 @@
         <a-tab-pane key="overview" tab="项目概览"
           ><a-card title="当前服务约定" :bordered="false"
             ><handover-view :data="confirmed?.data || latest?.data || info.defaults" :project="project" />
-            <p v-if="confirmed">销售提交：{{ confirmed.submitName }} · {{ confirmed.submitTime }}　接收确认：{{ confirmed.confirmedName }} · {{ confirmed.confirmedTime }}</p>
+            <handover-participants v-if="confirmed" :handover="confirmed" :project="project" />
             <a @click="openHandover(confirmed?.id)">查看完整交接表与版本</a></a-card
           ><a-card title="最新项目动态" class="notice"
             ><a-timeline
@@ -56,59 +56,19 @@
             ><a-button v-if="!latest && info.canEditHandover" @click="newDraft">填写首次交接表</a-button>
           </div>
           <a-alert v-if="selected?.status === 'confirmed'" type="success" show-icon message="本交接版本已确认并锁定。首次内容永久保留，后续调整请发起项目变更。" class="notice" />
-          <a-form-model v-if="editing" layout="vertical">
-            <a-row :gutter="20"
-              ><a-col :md="12" :xs="24"
-                ><a-form-model-item label="客户／合同"><a-input :value="project.customerName + ' / ' + project.contractName" disabled /></a-form-model-item></a-col
-              ><a-col :md="12" :xs="24"
-                ><a-form-model-item label="项目服务类型" required
-                  ><a-select v-model="editing.serviceType" show-search option-filter-prop="children"
-                    ><a-select-option v-for="t in serviceTypes" :key="t.value" :value="t.value">{{ t.label }}</a-select-option></a-select
-                  ></a-form-model-item
-                ></a-col
-              ><a-col :md="12" :xs="24"
-                ><a-form-model-item label="服务地点"><a-input v-model="editing.location" :max-length="200" /></a-form-model-item></a-col
-              ><a-col :md="12" :xs="24"
-                ><a-form-model-item label="客户行业"><a-input v-model="editing.industry" :max-length="200" /></a-form-model-item></a-col
-            ></a-row>
-            <a-form-model-item label="服务岗位及初始人数"
-              ><a-table :data-source="editing.positions" :pagination="false" size="small" :row-key="(_, i) => i"
-                ><a-table-column title="服务岗位"
-                  ><template slot-scope="_, r"><a-input v-model="r.name" placeholder="岗位名称，不创建招聘JD" /></template></a-table-column
-                ><a-table-column title="初始人数" :width="130"
-                  ><template slot-scope="_, r"><a-input-number v-model="r.count" :min="0" :precision="0" /></template></a-table-column
-                ><a-table-column title="服务地点"
-                  ><template slot-scope="_, r"><a-input v-model="r.location" /></template></a-table-column
-                ><a-table-column title="备注"
-                  ><template slot-scope="_, r"><a-input v-model="r.remark" /></template></a-table-column
-                ><a-table-column title="操作" :width="70"
-                  ><template slot-scope="_, r, i"><a @click="editing.positions.splice(i, 1)">移除</a></template></a-table-column
-                ></a-table
-              ><a-button icon="plus" @click="editing.positions.push({ name: '', count: 0, location: '', remark: '' })">添加服务岗位</a-button></a-form-model-item
-            >
-            <a-row :gutter="20"
-              ><a-col v-for="f in dateFields" :key="f[0]" :md="12" :xs="24"
-                ><a-form-model-item :label="f[1]"
-                  ><a-select v-model="editing[f[0] + 'MonthOffset']" style="width: 90px"><a-select-option :value="0">当月</a-select-option><a-select-option :value="1">次月</a-select-option></a-select
-                  ><span> 每月 </span><a-input-number v-model="editing[f[0] + 'Day']" :min="1" :max="31" :precision="0" /><span> 日（小月按月末）</span></a-form-model-item
-                ></a-col
-              ></a-row
-            >
-            <a-row :gutter="20"
-              ><a-col v-for="f in notes" :key="f[0]" :md="12" :xs="24"
-                ><a-form-model-item :label="f[1]"><a-textarea v-model="editing[f[0]]" :rows="3" :max-length="4000" placeholder="选填" /></a-form-model-item></a-col
-            ></a-row>
-            <a-space><a-button :loading="busy" type="primary" @click="save">保存交接草稿</a-button><a-button @click="editing = null">取消编辑</a-button></a-space>
-          </a-form-model>
+          <handover-editor v-if="editing" v-model="editing" :project="project" :service-types="serviceTypes" :is-change="!!confirmed">
+            <a-space class="notice"><a-button :loading="busy" type="primary" @click="save">保存交接草稿</a-button><a-button @click="editing = null">取消编辑</a-button></a-space>
+          </handover-editor>
           <template v-else-if="selected"
             ><handover-view :data="selected.data" :project="project" /><a-space class="notice"
               ><a-button v-if="editable(selected)" @click="editing = clone(selected.data)">修改草稿</a-button
               ><a-button v-if="editable(selected) && info.canSubmitHandover" type="primary" :loading="busy" @click="submitHandover">提交交接</a-button
               ><a-button v-if="selected.status === 'submitted' && info.canConfirmHandover" type="primary" @click="confirmHandover">确认接收并锁定</a-button
               ><a-button v-if="selected.status === 'submitted' && canWithdraw" @click="withdraw">撤回交接</a-button
+              ><a-button v-if="selected.processInstanceId" :loading="approvalOpening" @click="openApproval(selected)">查看交接审批</a-button
               ><a-button v-if="selected.status === 'approving' && canWithdraw" @click="withdrawApproval">撤回审批</a-button></a-space
             >
-            <p>销售提交：{{ selected.submitName || '—' }} · {{ selected.submitTime || '—' }}　接收确认：{{ selected.confirmedName || '—' }} · {{ selected.confirmedTime || '—' }}</p></template
+            <handover-participants :handover="selected" :project="project" /></template
           ><a-empty v-else description="尚未填写首次交接表" />
         </a-tab-pane>
         <a-tab-pane key="people" tab="人员台账"
@@ -164,21 +124,30 @@
           <p>关联生效合同：{{ project.contractName }}（{{ project.contractCode }}），合同原件在合同详情查看。</p></a-tab-pane
         >
         <a-tab-pane key="members" tab="成员"
-          ><p>内部协作成员。外包员工请在“人员台账”维护。</p>
-          <a-descriptions bordered size="small"
-            ><a-descriptions-item label="销售负责人">{{ project.salesName || '—' }}</a-descriptions-item
-            ><a-descriptions-item label="项目负责人">{{ project.managerName || '未指定' }}</a-descriptions-item></a-descriptions
-          ><a-select v-if="info.canManageMembers" v-model="memberIds" mode="multiple" show-search option-filter-prop="children" style="width: 100%; margin: 16px 0" placeholder="选择内部协作人员"
-            ><a-select-option v-for="u in info.internalPeople || []" :key="u.id" :value="u.id">{{ u.name }} · {{ u.deptName }}</a-select-option></a-select
-          ><a-button v-if="info.canManageMembers" type="primary" @click="saveMembers">保存协作成员</a-button
-          ><a-table :data-source="project.members || []" row-key="userId" :pagination="false" size="small"
-            ><a-table-column title="成员" data-index="userName" /><a-table-column title="项目分工"
-              ><template slot-scope="_, m">{{ m.memberRole === 'collaborator' ? '内部协作' : '负责人' }}</template></a-table-column
-            ></a-table
-          ></a-tab-pane
-        >
+          ><p>已关联本项目的内部人员自动列为项目成员，无需重复添加。同一人兼任多项职责时合并展示；负责人调整后随关联关系更新。外包员工请在“人员台账”维护。</p>
+          <a-table :data-source="info.internalMembers || []" row-key="userId" :pagination="false" size="small">
+            <a-table-column title="成员"
+              ><template slot-scope="_, m">{{ m.userName }} <a-tag v-if="m.employmentStatus === 'departed'">已离职</a-tag><a-tag v-else-if="m.accountStatus !== '0'">已停用</a-tag></template></a-table-column
+            >
+            <a-table-column title="部门" data-index="deptName" />
+            <a-table-column title="项目分工"
+              ><template slot-scope="_, m"
+                ><a-tag v-for="role in m.roles" :key="role">{{ role }}</a-tag></template
+              ></a-table-column
+            >
+          </a-table>
+          <a-collapse v-if="info.canManageMembers" class="notice">
+            <a-collapse-panel key="supplement" header="补充其他协作成员（可选）">
+              <p>仅用于添加尚未通过负责人、职位或办理事项关联的内部协作人员。清空补充成员不会移除上述业务关联人员。</p>
+              <a-select v-model="memberIds" mode="multiple" show-search option-filter-prop="children" style="width: 100%; margin-bottom: 16px" placeholder="可补充其他内部协作人员">
+                <a-select-option v-for="u in info.internalPeople || []" :key="u.id" :value="u.id">{{ u.name }} · {{ u.deptName }}</a-select-option>
+              </a-select>
+              <a-button type="primary" @click="saveMembers">保存补充成员</a-button>
+            </a-collapse-panel>
+          </a-collapse>
+        </a-tab-pane>
       </a-tabs>
-      <a-collapse v-if="info.canViewPeople && Number(info.legacyFormCount)>0" class="notice" @change="legacyOpened = true"
+      <a-collapse v-if="info.canViewPeople && Number(info.legacyFormCount) > 0" class="notice" @change="legacyOpened = true"
         ><a-collapse-panel key="legacy" header="历史服务表单（只读查阅）"><legacy-project-forms v-if="legacyOpened" :project="project" /></a-collapse-panel
       ></a-collapse>
       <project-settings-dialog
@@ -194,6 +163,7 @@
 </template>
 <script>
 import storage from 'store'
+import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import { Timeline, Empty } from 'ant-design-vue'
 import 'ant-design-vue/es/timeline/style'
 import 'ant-design-vue/es/empty/style'
@@ -205,17 +175,33 @@ import { cancelWorkflowOrder } from '/src/api/system/workflow.js'
 import ProjectWorkforce from '../components/ProjectWorkforce.vue'
 import ProjectMonthlyPayroll from '../components/ProjectMonthlyPayroll.vue'
 import HandoverView from './modules/HandoverView.vue'
+import HandoverEditor from './modules/HandoverEditor.vue'
+import HandoverParticipants from './modules/HandoverParticipants.vue'
+import HandoverApprovalDetail from '/src/views/eos/todoItem/todo/busDetail.vue'
 import FinanceStatements from '../../crm/finance/statements.vue'
 import ProjectSettingsDialog from './modules/ProjectSettingsDialog.vue'
 import LegacyProjectForms from './modules/LegacyProjectForms.vue'
 import { projectSpaceTab, projectSpaceStep } from '/src/utils/projectSpace.js'
 export default {
   name: 'DeliveryProjectSpace',
-  components: { ATimeline: Timeline, ATimelineItem: Timeline.Item, AEmpty: Empty, ProjectWorkforce, ProjectMonthlyPayroll, HandoverView, FinanceStatements, ProjectSettingsDialog, LegacyProjectForms },
+  components: {
+    ATimeline: Timeline,
+    ATimelineItem: Timeline.Item,
+    AEmpty: Empty,
+    ProjectWorkforce,
+    ProjectMonthlyPayroll,
+    HandoverView,
+    HandoverEditor,
+    HandoverParticipants,
+    FinanceStatements,
+    ProjectSettingsDialog,
+    LegacyProjectForms
+  },
   mixins: [withModuleContexts({ projects: { component: 'eos/delivery/projects/index' }, payroll: { component: 'enterprise/hr/payroll' } })],
   data: () => ({
     loading: false,
     busy: false,
+    approvalOpening: false,
     info: {},
     settingsVisible: false,
     legacyOpened: false,
@@ -224,23 +210,7 @@ export default {
     selectedId: null,
     editing: null,
     memberIds: [],
-    states: { draft: '草稿', submitted: '待项目负责人确认', approving: '审批中', rejected: '已退回', withdrawn: '已撤回', confirmed: '已确认并锁定' },
-    dateFields: [
-      ['collection', '约定收款日'],
-      ['payroll', '约定发薪日']
-    ],
-    notes: [
-      ['socialInsurance', '社保购买说明'],
-      ['housingFund', '公积金购买说明'],
-      ['commercialInsurance', '商保购买说明'],
-      ['settlementNote', '回款周期／结算约定'],
-      ['invoiceNote', '开票约定补充'],
-      ['requirements', '项目需求摘要'],
-      ['agreements', '项目关键约定'],
-      ['risks', '风险提示'],
-      ['remark', '备注'],
-      ['changeSummary', '本次变更说明']
-    ]
+    states: { draft: '草稿', submitted: '待项目负责人确认', approving: '审批中', rejected: '已退回', withdrawn: '已撤回', confirmed: '已确认并锁定' }
   }),
   computed: {
     project() {
@@ -323,22 +293,49 @@ export default {
       if (id) this.selectedId = id
       this.editing = null
       this.tab = 'handover'
-      this.changeTab('handover')
+      return this.changeTab('handover')
     },
     runNextStep() {
       if (this.nextStep.action === 'settings') {
         this.settingsVisible = true
         return
       }
+      if (this.nextStep.action === 'approval') return this.openApproval(this.latest)
       if (this.nextStep.tab === 'handover' && !this.latest && this.info.canEditHandover) this.newDraft()
       else {
         this.tab = this.nextStep.tab
         if (this.tab === 'handover') this.selectedId = this.latest?.id || null
       }
-      this.changeTab(this.tab)
+      return this.changeTab(this.tab)
     },
-    changeTab(tab) {
-      this.$router.replace({ path: this.$route.path, query: { ...this.$route.query, tab } })
+    async openApproval(handover) {
+      if (this.approvalOpening || !handover?.id) return
+      this.approvalOpening = true
+      try {
+        const { data: task } = await this.api('/handover/' + handover.id + '/approval')
+        this.$createAntdDrawer({
+          stopPropagation: true,
+          drawerProps: { title: task.canApprove ? '项目交接审批' : '交接审批详情', width: 'min(1200px, 96vw)', maskClosable: true },
+          content: {
+            template: HandoverApprovalDetail,
+            props: { todoItem: task, detailCompName: 'WorkflowActionTodoDetail', row: task.data || task.form || {}, formId: task.formId, formKey: task.formKey, isOnlyShowProcess: !task.canApprove },
+            on: { getList: () => this.load() }
+          }
+        })
+      } catch (error) {
+        if (!error.notified) this.$message.error(error.message || '交接审批加载失败，请刷新后重试')
+      } finally {
+        this.approvalOpening = false
+      }
+    },
+    async changeTab(tab) {
+      const target = { path: this.$route.path, query: { ...this.$route.query, tab }, hash: this.$route.hash }
+      if (this.$router.resolve(target).route.fullPath === this.$route.fullPath) return
+      try {
+        await this.$router.replace(target)
+      } catch (error) {
+        if (!isNavigationFailure(error, NavigationFailureType.duplicated)) throw error
+      }
     },
     editable(h) {
       return this.info.canEditHandover && ['draft', 'rejected', 'withdrawn'].includes(h.status)

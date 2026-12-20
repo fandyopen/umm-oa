@@ -40,6 +40,71 @@ class ProjectSpaceIntegrationTest {
     Map<String,Object> save(){return space.saveHandover(project,Map.of("data",handover()));}
     Map<String,Object> submit(Map<String,Object> h){return actions.execute(new LinkedHashMap<>(Map.of("moduleId",341802,"actionCode","handover_submit","submissionKey","space_"+UUID.randomUUID(),"payload",Map.of("projectId",project,"handoverId",h.get("id"),"handoverRevision",h.get("revision"),"handlerUserId",outsider))));}
     void confirm(Map<String,Object> h){space.confirm(project,((Number)h.get("id")).longValue(),Map.of("revision",jdbc.queryForObject("SELECT revision FROM oa_project_handover WHERE id=?",Integer.class,h.get("id"))));}
+    @SuppressWarnings("unchecked")
+    List<Map<String,Object>> internalMembers(){return (List<Map<String,Object>>)space.view(project).get("internalMembers");}
+    @Test void associatedLeadsAppearWithoutManualMembershipAndRefreshAfterReassignment(){
+        var initial=internalMembers();assertEquals(List.of(sales,manager),initial.stream().map(m->((Number)m.get("userId")).longValue()).toList());
+        assertEquals(List.of("销售负责人"),initial.get(0).get("roles"));assertEquals(List.of("项目负责人"),initial.get(1).get("roles"));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_member WHERE project_id=?",Integer.class,project));
+        jdbc.update("UPDATE oa_delivery_project SET manager_user_id=? WHERE id=?",sales,project);
+        assertEquals(1,internalMembers().size());assertEquals(List.of("销售负责人","项目负责人"),internalMembers().get(0).get("roles"));
+        jdbc.update("UPDATE oa_merchant SET owner_user_id=? WHERE id=?",outsider,customer);
+        assertEquals(List.of(outsider,sales),internalMembers().stream().map(m->((Number)m.get("userId")).longValue()).toList());
+    }
+    @Test void rosterMergesBusinessRolesWithoutIncludingOutsourcedOtherTenantOrUnrelatedPeople()throws Exception{
+        long external=99704,foreign=99705;
+        long dept=jdbc.queryForObject("SELECT MIN(dept_id) FROM sys_dept WHERE dept_type='outsourced' AND status='0'",Long.class);
+        jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,password,status,del_flag) VALUES(?,1,?,'spaceExternal','外包人员','test','0','0')",external,dept);
+        jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,password,status,del_flag) VALUES(?,2,325,'spaceOtherTenant','其他租户','test','0','0')",foreign);
+        jdbc.update("INSERT INTO oa_delivery_project_member(project_id,user_id,member_role) VALUES(?,?,'owner')",project,manager);
+        jdbc.update("INSERT INTO oa_recruit_job(customer_id,contract_id,owner_user_id,title,code,job_kind,handler_user_id,collaborators_json,create_by) VALUES(?,?,?,'成员测试JD','SPACE-MEMBERS-JD','service',?,?,?)",customer,contract,manager,outsider,json.writeValueAsString(List.of(manager,outsider,external,foreign)),sales);
+        long job=max("oa_recruit_job");jdbc.update("INSERT INTO oa_delivery_project_job(project_id,job_id) VALUES(?,?)",project,job);
+        var members=internalMembers();assertEquals(3,members.size());
+        var lead=members.stream().filter(m->((Number)m.get("userId")).longValue()==manager).findFirst().orElseThrow();
+        assertEquals(List.of("项目负责人","交付负责人","服务 JD 负责人","职位协作"),lead.get("roles"));
+        assertEquals(1,members.stream().filter(m->((Number)m.get("userId")).longValue()==manager).count());
+        assertTrue(members.stream().noneMatch(m->Set.of(1L,external,foreign).contains(((Number)m.get("userId")).longValue())));
+        space.members(project,Map.of("userIds",List.of(sales,outsider)));
+        assertEquals(3,internalMembers().size());
+        space.members(project,Map.of("userIds",List.of()));
+        assertEquals(3,internalMembers().size()); // Removing supplements never removes business roles.
+        jdbc.update("DELETE FROM oa_delivery_project_job WHERE job_id=?",job);
+        assertEquals(2,internalMembers().size());
+        login(outsider);assertThrows(ApiException.class,()->space.view(project));
+    }
+    @SuppressWarnings("unchecked")
+    @Test void handoverReferenceFieldsPersistAsTextAndAreVisibleToApprovers()throws Exception{
+        jdbc.update("UPDATE oa_merchant SET industry='物流供应链',address='开票地址',tax_number='09130120671170131D' WHERE id=?",customer);
+        jdbc.update("INSERT INTO oa_merchant_account(merchant_id,account,account_name,bank) VALUES(?,'00352600040011325','空间客户','测试银行')",customer);
+        var defaults=(Map<String,Object>)space.view(project).get("defaults");
+        assertEquals("空间客户",defaults.get("partyAName"));assertEquals("物流供应链",defaults.get("industry"));
+        assertEquals("00352600040011325",defaults.get("invoiceBankAccount"));assertEquals("",defaults.get("partyBName"));
+        var data=new LinkedHashMap<>(defaults);data.putAll(handover());
+        data.put("partyBName","合同乙方全称");data.put("businessNature","半风险劳务外包");data.put("initialHeadcountNote","当前2人，后续预计10人以上");
+        data.put("commercialInsuranceType","雇主责任险");data.put("commercialInsuranceCost","70元/人/年，按合同约定承担");
+        data.put("collectionDay",15);data.put("collectionTiming","by");data.put("payrollDay",18);data.put("payrollTiming","on");
+        data.put("invoiceType","special");data.put("taxMethod","difference");data.put("invoiceCategory","生产生活服务－商务辅助服务");
+        data.put("invoiceBankBranch","开户网点");data.put("invoiceBankRoutingNumber","00102651000315");data.put("invoicePhone","021-65756675");
+        data.put("requirements","初始2人\n后续增员");data.put("agreements","居间费按约定核对\n另有三方主体责任说明");data.put("risks","合同责任条款\n"+"风险说明".repeat(1500));
+        data.put("startDate","2099-01-01");
+        var h=space.saveHandover(project,Map.of("data",data));long id=((Number)h.get("id")).longValue();
+        var stored=json.readValue(jdbc.queryForObject("SELECT data_json FROM oa_project_handover WHERE id=?",String.class,id),Map.class);
+        assertEquals("2026-01-01",stored.get("startDate"));assertEquals(data.get("risks"),stored.get("risks"));
+        for(String field:List.of("partyBName","businessNature","initialHeadcountNote","commercialInsuranceType","commercialInsuranceCost","invoiceBankAccount","invoiceBankRoutingNumber","invoiceCategory","requirements","agreements"))assertEquals(data.get(field),stored.get(field));
+        var payload=new LinkedHashMap<String,Object>(Map.of("projectId",project,"handoverId",id,"handoverRevision",h.get("revision")));
+        space.validate(new WorkflowActionContext(0,341802,"handover_submit","delivery.space.handover",Map.of(),payload,1L,"13610316814"));
+        var display=(List<Map<String,Object>>)payload.get("_workflowDisplay");
+        assertTrue(display.stream().anyMatch(f->"项目收款日期".equals(f.get("label"))&&"每月 15 日前".equals(f.get("value"))));
+        assertTrue(display.stream().anyMatch(f->"发票类型".equals(f.get("label"))&&"增值税专用发票".equals(f.get("value"))));
+        assertTrue(display.stream().anyMatch(f->"计税方式".equals(f.get("label"))&&"差额计税".equals(f.get("value"))));
+        assertTrue(display.stream().anyMatch(f->"合同风险要点".equals(f.get("label"))&&data.get("risks").equals(f.get("value"))));
+        assertTrue(display.stream().anyMatch(f->"岗位及初始人数".equals(f.get("label"))&&"客服：2人".equals(f.get("value"))));
+        var invalid=new LinkedHashMap<>(data);invalid.put("invoiceType","unsupported");
+        assertThrows(ApiException.class,()->space.saveHandover(project,Map.of("id",id,"revision",h.get("revision"),"data",invalid)));
+        invalid.put("invoiceType","special");invalid.put("collectionTiming","invalid");
+        assertThrows(ApiException.class,()->space.saveHandover(project,Map.of("id",id,"revision",h.get("revision"),"data",invalid)));
+    }
+
     @Test void initialHandoverLocksThenChangesCreateSeparateVersions(){
         login(sales);var h=save();submit(h);assertEquals("submitted",jdbc.queryForObject("SELECT status FROM oa_project_handover WHERE id=?",String.class,h.get("id")));assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE user_id=? AND business_type='deliveryProjectFollowup' AND business_id=? AND status='todo'",Integer.class,manager,project));
         assertThrows(ApiException.class,()->space.saveHandover(project,Map.of("id",h.get("id"),"revision",1,"data",handover())));
@@ -62,7 +127,58 @@ class ProjectSpaceIntegrationTest {
         workflow.complete(Map.of("taskId",pending.get("taskId"),"instanceId",pending.get("instanceId"),"variables",Map.of("pass",true,"approvalFields",Map.of("handlerUserId",outsider))),manager);
         assertEquals("confirmed",jdbc.queryForObject("SELECT status FROM oa_project_handover WHERE id=?",String.class,h.get("id")));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE user_id=? AND business_type='deliveryProjectFollowup' AND task_id=? AND status='todo'",Integer.class,outsider,"project-handover-handler-"+h.get("id")));
+        assertTrue(internalMembers().stream().anyMatch(m->((Number)m.get("userId")).longValue()==outsider&&((List<?>)m.get("roles")).contains("办事负责人")));
     }
+    void publishHandover(List<Map<String,Object>> nodes)throws Exception{
+        var edges=new ArrayList<Map<String,String>>();for(int i=1;i<nodes.size();i++)edges.add(Map.of("source",String.valueOf(nodes.get(i-1).get("id")),"target",String.valueOf(nodes.get(i).get("id"))));
+        jdbc.update("INSERT INTO oa_process_design(id,tenant_id,tenant_app_id,menu_id,menu_name,process_data,status) VALUES('space-handler-fallback',1,1,341802,'项目交接',?,'published')",json.writeValueAsString(Map.of("nodes",nodes,"edges",edges)));
+        jdbc.update("INSERT INTO oa_module_action_flow(module_id,action_code,process_design_id,approval_enabled) VALUES(341802,'handover_submit','space-handler-fallback',1)");
+        jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1 WHERE module_id=341802 AND action_code='handover_submit'");
+    }
+    @SuppressWarnings("unchecked")
+    @Test void existingHandoverWithoutEditableConfigurationRequiresExecutorAtFinalApprovalAndShowsFourResponsibilities()throws Exception{
+        publishHandover(List.of(Map.of("id","start","type","start"),Map.of("id","review","type","approval","name","中后台审批","approver","space"+manager),Map.of("id","end","type","end")));
+        login(sales);var h=save();long handover=((Number)h.get("id")).longValue();var pending=submit(h);
+        var viewer=space.approval(project,handover);assertEquals(false,viewer.get("canApprove"));assertTrue(((Collection<?>)viewer.get("approvalEditableFields")).isEmpty());
+        login(manager);var task=workflow.pendingTask(String.valueOf(pending.get("taskId")),manager);
+        assertTrue(((Collection<?>)task.get("approvalEditableFields")).contains("handlerUserId"));
+        assertEquals(true,space.approval(project,handover).get("canApprove"));assertFalse(space.assignees(String.valueOf(pending.get("instanceId")),String.valueOf(pending.get("taskId"))).isEmpty());
+        assertThrows(ApiException.class,()->workflow.complete(Map.of("taskId",pending.get("taskId"),"instanceId",pending.get("instanceId"),"variables",Map.of("pass",true)),manager));
+        assertEquals("approving",jdbc.queryForObject("SELECT status FROM oa_project_handover WHERE id=?",String.class,handover));
+        workflow.complete(Map.of("taskId",pending.get("taskId"),"instanceId",pending.get("instanceId"),"variables",Map.of("pass",true,"approvalFields",Map.of("handlerUserId",outsider))),manager);
+        var versions=(List<Map<String,Object>>)space.view(project).get("handovers");var version=versions.get(0);
+        assertEquals("confirmed",version.get("status"));assertEquals("测试"+sales,version.get("submitName"));assertEquals("测试"+manager,version.get("projectManagerName"));assertEquals("测试"+outsider,version.get("executorName"));
+        var history=(List<Map<String,Object>>)version.get("backofficeApprovals");assertEquals(1,history.size());assertEquals("测试"+manager,((Map<?,?>)history.get(0).get("audit")).get("operatorName"));
+        assertEquals(false,space.approval(project,handover).get("canApprove"));
+        login(sales);assertThrows(ApiException.class,()->space.approval(project,handover+999));
+    }
+    @Test void linkedAdministratorIsIncludedAsBackofficeReviewerButUnrelatedAdministratorsAreNot()throws Exception{
+        assertTrue(internalMembers().stream().noneMatch(m->((Number)m.get("userId")).longValue()==1));
+        publishHandover(List.of(Map.of("id","start","type","start"),Map.of("id","review","type","approval","name","中后台审批","approver","13610316814"),Map.of("id","end","type","end")));
+        login(sales);var h=save();var pending=submit(h);
+        var admin=internalMembers().stream().filter(m->((Number)m.get("userId")).longValue()==1).findFirst().orElseThrow();
+        assertTrue(((List<?>)admin.get("roles")).contains("中后台审批人"));
+        login(1);workflow.complete(Map.of("taskId",pending.get("taskId"),"instanceId",pending.get("instanceId"),"variables",Map.of("pass",true,"approvalFields",Map.of("handlerUserId",outsider))),1L);
+        assertTrue(internalMembers().stream().anyMatch(m->((Number)m.get("userId")).longValue()==1&&((List<?>)m.get("roles")).contains("中后台审批人")));
+        assertEquals(1,internalMembers().stream().filter(m->((Number)m.get("userId")).longValue()==1).count());
+        jdbc.update("UPDATE oa_project_handover SET status='withdrawn' WHERE id=?",h.get("id"));
+        assertTrue(internalMembers().stream().noneMatch(m->((Number)m.get("userId")).longValue()==1));
+    }
+
+    @Test void multipleNodeHandoverAddsFallbackOnlyAtFinalNodeAndKeepsReadAccessScoped()throws Exception{
+        publishHandover(List.of(Map.of("id","start","type","start"),Map.of("id","first","type","approval","name","项目复核","approver","space"+manager),Map.of("id","final","type","approval","name","中后台审批","approver","space"+outsider),Map.of("id","end","type","end")));
+        login(sales);var h=save();var pending=submit(h);
+        login(manager);assertFalse(((Collection<?>)workflow.pendingTask(String.valueOf(pending.get("taskId")),manager).get("approvalEditableFields")).contains("handlerUserId"));
+        workflow.complete(Map.of("taskId",pending.get("taskId"),"instanceId",pending.get("instanceId"),"variables",Map.of("pass",true)),manager);
+        String last=jdbc.queryForObject("SELECT id FROM oa_process_task WHERE instance_id=? AND status='todo'",String.class,pending.get("instanceId"));
+        login(outsider);assertTrue(((Collection<?>)workflow.pendingTask(last,outsider).get("approvalEditableFields")).contains("handlerUserId"));
+        assertThrows(ApiException.class,()->space.approval(project,((Number)h.get("id")).longValue()));
+        assertFalse(space.assignees(String.valueOf(pending.get("instanceId")),last).isEmpty());
+        workflow.complete(Map.of("taskId",last,"instanceId",pending.get("instanceId"),"variables",Map.of("pass",true,"approvalFields",Map.of("handlerUserId",manager))),outsider);
+        assertEquals("confirmed",jdbc.queryForObject("SELECT status FROM oa_project_handover WHERE id=?",String.class,h.get("id")));
+        assertThrows(ApiException.class,()->space.view(project)); // Approval does not grant project-wide access.
+    }
+
     @Test void nonRecruitmentSigningCreatesOneSetupReminderWithoutAutomaticProject(){jdbc.update("DELETE FROM oa_delivery_project WHERE id=?",project);contractProjects.ensureProject(contract,1);contractProjects.ensureProject(contract,1);assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='deliveryProjectSetup' AND business_id=?",Integer.class,contract));}
     @Test void pendingContractsAreScopedAndSpacePermissionsReflectReadOnlyStatus(){
         var active=space.view(project);assertEquals(true,active.get("canEditProject"));assertEquals(true,active.get("canViewPeople"));
@@ -80,7 +196,7 @@ class ProjectSpaceIntegrationTest {
         var saved=finance.saveMonthlySettlement(b);long id=((Number)saved.get("id")).longValue();assertEquals(0,((Number)saved.get("commissionableAmount")).intValue());assertNull(saved.get("grossMargin"));assertNull(saved.get("sourceFormId"));
         var confirmed=finance.confirmStatement(new WorkflowActionContext(0,341400,"statement_confirm","crm.finance.statement_confirm",Map.of(),new LinkedHashMap<>(Map.of("statementId",id,"revision",saved.get("revision"))),1L,"13610316814"));
         var current=finance.monthlyStatementDetail(id);assertEquals("active",current.get("status"));assertEquals("待核算",current.get("accountingStatus"));
-        var accounted=finance.accountMonthlyStatement(id,Map.of("revision",current.get("revision"),"serviceFeeAmount",1000,"directCostAmount",100000,"grossMargin",1000,"commissionableAmount",1000));assertEquals("已核算",accounted.get("accountingStatus"));assertEquals(1000,((Number)accounted.get("grossMargin")).intValue());
+        var accounted=finance.accountMonthlyStatement(id,Map.of("revision",current.get("revision"),"invoicedAmount",0,"accountingBasisAmount",101000,"serviceFeeAmount",1000,"directCostAmount",100000,"grossMargin",999999,"commissionableAmount",999999));assertEquals(true,accounted.get("accountingEstimated"));assertEquals(0,((Number)accounted.get("commissionableAmount")).intValue());assertEquals(1000,((Number)accounted.get("grossMargin")).intValue());
     }
     @Test void peopleStayOutsourcedAndMonthlyPayrollCanBeReturnedWithoutBilling()throws Exception{
         var h=save();submit(h);confirm(h);

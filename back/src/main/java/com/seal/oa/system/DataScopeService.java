@@ -1,6 +1,7 @@
 package com.seal.oa.system;
 
 import com.seal.oa.auth.AuthContext;
+import com.seal.oa.common.ApiException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -37,6 +38,18 @@ public class DataScopeService {
             case "2", "4" -> new Scope(false, false, currentDepartments(userId, true));
             default -> new Scope(false, true, List.of());
         };
+    }
+
+    public static String validatedScope(Object value, String fallback) {
+        String scope = value == null ? fallback : String.valueOf(value).trim();
+        if (!java.util.Set.of("1", "2", "3", "4", "5").contains(scope))
+            throw new ApiException(400, "数据范围无效，请重新选择");
+        return scope;
+    }
+
+    public String scopeName(Long userId) {
+        Scope scope = resolve(userId);
+        return scope.all() ? "all" : scope.selfOnly() ? "self" : "department";
     }
 
     public String userFilter(Long userId, List<Object> arguments) {

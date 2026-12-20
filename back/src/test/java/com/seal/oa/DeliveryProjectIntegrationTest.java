@@ -25,6 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 class DeliveryProjectIntegrationTest {
     @Autowired DeliveryProjectService projects;
+    @Autowired com.seal.oa.delivery.ProjectServiceConfiguration projectConfiguration;
     @Autowired com.seal.oa.delivery.ContractDeliveryProjectService contractProjects;
     @Autowired WorkflowActionService actions;
     @Autowired com.seal.oa.workflow.WorkflowActionRequestService requests;
@@ -43,6 +44,7 @@ class DeliveryProjectIntegrationTest {
     long customer, contract, job;
     @BeforeEach void setup() {
         jdbc.update("INSERT INTO sys_dept(dept_id,dept_name) VALUES (99770,'项目测试部'),(99771,'其他测试部')");
+        jdbc.update("UPDATE sys_dept SET parent_id=330,ancestors='0,330' WHERE dept_id=99770");
         jdbc.update("MERGE INTO sys_dept(dept_id,dept_name,dept_type) KEY(dept_id) VALUES (335,'招聘交付部','internal')");
         jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES (?,'项目测试','project_test','1'),(?,'交付测试','delivery_test','5')",role,deliveryRole);
         for (long id : List.of(manager,recruiter,free,outsider,outsideDepartment)) {
@@ -77,6 +79,40 @@ class DeliveryProjectIntegrationTest {
     void link(long project) { Map<String,Object> b=body(project); b.putAll(Map.of("operation","link","jobId",job,"reason","关联招聘需求")); command("jobs",b); }
     void assign(long project,long owner) { if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_job WHERE project_id=?",Integer.class,project)==0)link(project); Map<String,Object> b=body(project); b.putAll(Map.of("ownerUserId",owner,"collaborators",List.of(free),"reason","查看现有负荷后分配")); command("assign",b); }
     Map<String,Object> person(long id) { return projects.people(Map.of()).stream().filter(p -> ((Number)p.get("id")).longValue()==id).findFirst().orElseThrow(); }
+
+    private void projectRuleDictionaries() {
+        for(String code:List.of("Fee1","Fee5","Fee6"))jdbc.update("INSERT INTO sys_dict_data(dict_type,dict_value,dict_label,status) SELECT 'ServiceFeeRules',?,?,'0' WHERE NOT EXISTS(SELECT 1 FROM sys_dict_data WHERE dict_type='ServiceFeeRules' AND dict_value=?)",code,code,code);
+        jdbc.update("INSERT INTO sys_dict_data(dict_type,dict_value,dict_label,status) SELECT 'FeeJldw','m','元/人/月','0' WHERE NOT EXISTS(SELECT 1 FROM sys_dict_data WHERE dict_type='FeeJldw' AND dict_value='m')");
+    }
+    @Test void projectServiceSettingsAreIndependentAndLegacyBackfillDoesNotOverwriteProjectOverrides() throws Exception {
+        projectRuleDictionaries();
+        assertTrue(((List<Map<String,Object>>)projects.options().get("serviceFeeRules")).stream().anyMatch(r->"Fee1".equals(r.get("value"))));
+        var base=new LinkedHashMap<String,Object>(Map.of("name","项目服务配置甲","contractId",contract,"serviceType","recruitment_outsourcing","managerUserId",manager,"targetDate",LocalDate.now().plusDays(30).toString(),"serviceFeeRule","Fee1","serviceConfig",Map.of("recruitmentRequired",true,"payrollService",true,"managementFeeUnit","m","guaranteeDays",21)));
+        long first=((Number)((Map<?,?>)command("add",base).get("result")).get("id")).longValue();
+        base.put("name","项目服务配置乙");base.put("serviceFeeRule","Fee5");base.put("serviceConfig",Map.of("recruitmentRequired",false,"socialInsuranceService",true,"serviceFeePercent",2));
+        long second=((Number)((Map<?,?>)command("add",base).get("result")).get("id")).longValue();
+        var a=projects.detail(first);var b=projects.detail(second);
+        assertEquals(true,a.get("recruitmentRequired"));assertEquals(false,b.get("recruitmentRequired"));assertEquals("Fee1",a.get("serviceFeeRule"));assertEquals("Fee5",b.get("serviceFeeRule"));
+        assertEquals(21,((Number)((Map<?,?>)a.get("serviceConfig")).get("guaranteeDays")).intValue());
+        assertEquals(2,projects.projects(Map.of("contractId",String.valueOf(contract))).size());assertTrue(projects.projects(Map.of("contractId","999999999")).isEmpty());
+        String frozen=jdbc.queryForObject("SELECT service_settings_json FROM oa_delivery_project WHERE id=?",String.class,second);
+        jdbc.update("UPDATE oa_contract_service_compat SET config_json='{\"recruitmentRequired\":false}' WHERE contract_id=?",contract);
+        projectConfiguration.run(null);projectConfiguration.run(null);
+        assertEquals(frozen,jdbc.queryForObject("SELECT service_settings_json FROM oa_delivery_project WHERE id=?",String.class,second));
+        assertEquals(true,projects.detail(first).get("recruitmentRequired"));
+        var invalid=new LinkedHashMap<>(base);invalid.put("serviceFeeRule","not-a-rule");assertThrows(ApiException.class,()->command("add",invalid));
+        invalid.put("serviceFeeRule","Fee5");invalid.put("serviceConfig",Map.of("serviceFeePercent",101));assertThrows(ApiException.class,()->command("add",invalid));
+    }
+
+    @Test void recruitmentJdCreationAndEditingUseProjectScopeEvenWhenContractHasNoRecruitmentSetting() throws Exception {
+        jdbc.update("UPDATE oa_contract_service_compat SET config_json='{\"recruitmentRequired\":false}' WHERE contract_id=?",contract);
+        var input=new LinkedHashMap<String,Object>(Map.of("name","项目招聘独立开关","contractId",contract,"serviceType","recruitment_outsourcing","managerUserId",manager,"targetDate",LocalDate.now().plusDays(30).toString(),"serviceConfig",Map.of("recruitmentRequired",true)));
+        long project=((Number)((Map<?,?>)command("add",input).get("result")).get("id")).longValue();
+        var fields=new LinkedHashMap<String,Object>(Map.of("projectId",project,"customerId",customer,"contractId",contract,"ownerUserId",recruiter,"title","项目独立职位","headcount",2));
+        var jd=recruitment.createJob(fields);long id=((Number)jd.get("id")).longValue();
+        fields.remove("projectId");fields.put("revision",jd.get("revision"));fields.put("title","修改后的项目职位");
+        assertEquals("修改后的项目职位",recruitment.updateJob(id,fields).get("title"));
+    }
 
     @Test void unifiedWorkspacePaginatesAllProjectsAndUsesTheSameScopedPopulationForStatistics() {
         for(int n=0;n<11;n++)create();
@@ -623,6 +659,26 @@ class DeliveryProjectIntegrationTest {
         assertThrows(ApiException.class,()->command("followup",body(project)));
     }
 
+    @Test void projectManagersUseStableDepartmentIdsAndRejectOtherDepartmentsAtSave() {
+        jdbc.update("UPDATE sys_dept SET dept_name='项目部改名也可选' WHERE dept_id=330");
+        jdbc.update("UPDATE sys_user SET dept_id=330 WHERE user_id=?",free);
+        var managers=(List<Map<String,Object>>)projects.options().get("managers");
+        assertTrue(managers.stream().anyMatch(u -> ((Number)u.get("id")).longValue()==manager));
+        assertTrue(managers.stream().anyMatch(u -> ((Number)u.get("id")).longValue()==free));
+        assertFalse(managers.stream().anyMatch(u -> ((Number)u.get("id")).longValue()==recruiter));
+        long project=create();
+        var edit=body(project);edit.putAll(Map.of("name","负责人范围校验","managerUserId",recruiter,"targetDate",LocalDate.now().plusDays(10).toString()));
+        assertTrue(assertThrows(ApiException.class,()->command("edit",edit)).getMessage().contains("项目负责人须选择项目部"));
+        var add=new LinkedHashMap<String,Object>(Map.of("name","新增范围校验","contractId",contract,"managerUserId",recruiter,"targetDate",LocalDate.now().plusDays(10).toString()));
+        assertThrows(ApiException.class,()->command("add",add));
+        jdbc.update("UPDATE oa_hr_employee SET employment_status='departed' WHERE user_id=?",free);
+        jdbc.update("UPDATE sys_dept SET status='1' WHERE dept_id=99770");
+        var unavailable=(List<Map<String,Object>>)projects.options().get("managers");
+        assertFalse(unavailable.stream().anyMatch(u -> Set.of(manager,free).contains(((Number)u.get("id")).longValue())));
+        edit.put("managerUserId",free);
+        assertThrows(ApiException.class,()->command("edit",edit));
+    }
+
     @Test void alreadySubmittedLegacyJobAssignmentRemainsExecutableAfterPermissionSplit() {
         long project=create();link(project);
         var payload=body(project);payload.putAll(Map.of("operation","assign","jobId",job,"jobRevision",jdbc.queryForObject("SELECT revision FROM oa_recruit_job WHERE id=?",Integer.class,job),"ownerUserId",recruiter,"reason","历史审批通过后执行","submitterId",manager));
@@ -644,6 +700,7 @@ class DeliveryProjectIntegrationTest {
         assertEquals(jdbc.queryForObject("SELECT end_date FROM oa_crm_contract WHERE id=?",java.sql.Date.class,contract), detail.get("targetDate"));
         assertEquals(1L, ((Map<?,?>) projects.overview().get("summary")).get("unassigned"));
         var edit = body(project);
+        jdbc.update("UPDATE sys_user SET dept_id=99770 WHERE user_id=?",free);
         edit.putAll(Map.of("name","调整后的交付项目","managerUserId",free,"targetDate",LocalDate.now().plusDays(20).toString(),"requirements","先交付首批人员"));
         command("edit",edit);
         contractProjects.reconcileSignedContracts();
@@ -651,7 +708,8 @@ class DeliveryProjectIntegrationTest {
         assertEquals("调整后的交付项目", projects.detail(project).get("name"));
         assertEquals(free, projects.detail(project).get("managerUserId"));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));
-        assign(project, recruiter);
+        link(project);
+        var assignment=body(project);assignment.putAll(Map.of("ownerUserId",recruiter,"collaborators",List.of(),"reason","指定交付部执行人"));command("assign",assignment);
         assertEquals("pending", projects.detail(project).get("status"));
         login(outsider);
         assertTrue(projects.projects(Map.of()).isEmpty());
@@ -692,6 +750,7 @@ class DeliveryProjectIntegrationTest {
         assertNull(projects.detail(project).get("managerUserId"));
         assertEquals(recruiter,projects.detail(project).get("ownerUserId"));
         assertEquals("pending",projects.detail(project).get("status"));
+        jdbc.update("UPDATE sys_user SET dept_id=99770 WHERE user_id=?",free);
         var edit=body(project); edit.putAll(Map.of("name","明确指定负责人","managerUserId",free,"targetDate",LocalDate.now().plusDays(5).toString())); command("edit",edit);
         contractProjects.clearLegacyAutomaticManagers();
         assertEquals(free,projects.detail(project).get("managerUserId"));

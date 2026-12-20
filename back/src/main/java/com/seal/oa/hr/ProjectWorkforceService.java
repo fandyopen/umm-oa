@@ -28,9 +28,11 @@ public class ProjectWorkforceService {
     private final ProjectFormEmployeeService formEmployees;
     private final ProjectPayrollCostService projectCosts;
     private final com.seal.oa.oa.DocumentLifecycleService lifecycle;
-    public ProjectWorkforceService(HrData d, DeliveryProjectService projects, HrMemberService members,com.seal.oa.system.ProjectEmployeeRoleService projectRoles,ProjectFormEmployeeService formEmployees,ProjectPayrollCostService projectCosts,com.seal.oa.oa.DocumentLifecycleService lifecycle) {
+    private final com.seal.oa.delivery.ProjectServiceConfiguration projectConfiguration;
+    public ProjectWorkforceService(HrData d, DeliveryProjectService projects, HrMemberService members,com.seal.oa.system.ProjectEmployeeRoleService projectRoles,ProjectFormEmployeeService formEmployees,ProjectPayrollCostService projectCosts,com.seal.oa.oa.DocumentLifecycleService lifecycle,com.seal.oa.delivery.ProjectServiceConfiguration projectConfiguration) {
         this.d=d; this.projects=projects; this.members=members;this.projectRoles=projectRoles;this.formEmployees=formEmployees;
         this.projectCosts=projectCosts;
+        this.projectConfiguration=projectConfiguration;
         this.lifecycle=lifecycle;
     }
     private long tenant() { return d.system.requireCurrentUser().tenantId(); }
@@ -136,7 +138,7 @@ public class ProjectWorkforceService {
         snapshot.put("version",p.get("effectiveVersion"));
         snapshot.putIfAbsent("startDate",p.get("startDate"));snapshot.putIfAbsent("endDate",p.get("endDate"));
         snapshot.put("serviceConfig",ContractServiceFeeRule.settlementConfig(snapshot.get("serviceFeeRule"),d.object(snapshot.getOrDefault("serviceConfig",Map.of()))));
-        return snapshot;
+        return projectConfiguration.snapshot(project,snapshot);
     }
     public Map<String,Object> forms(long project) {
         var p=project(project,false);
@@ -164,6 +166,11 @@ public class ProjectWorkforceService {
         var old=form>0?rawForm(project,form,true):Map.<String,Object>of();
         if(form>0) {d.revision(old,body);editable(old);}
         var contract=signed(project);String month=period(body.get("serviceMonth"));
+        if(form>0) {
+            var frozen=d.object(old.get("detailsJson"));
+            for(String field:List.of("serviceConfig","serviceFeeRule","projectServiceVersion"))if(frozen.containsKey(field))contract.put(field,frozen.get(field));
+            if(old.get("settlementTemplate")!=null)contract.put("settlementTemplate",old.get("settlementTemplate"));
+        }
         if(form>0&&!month.equals(old.get("serviceMonth"))) throw new ApiException(400,"原表单月份不能修改");
         var first=YearMonth.parse(month).atDay(1);
         if(first.isBefore(date(contract.get("startDate")).withDayOfMonth(1))||first.isAfter(date(contract.get("endDate")).withDayOfMonth(1))) throw new ApiException(400,"服务月份超出合同期限");
@@ -221,7 +228,7 @@ public class ProjectWorkforceService {
         for(var field:Map.of("socialInsurance","socialInsuranceService","housingFund","housingFundService","commercialInsurance","commercialInsuranceService").entrySet())if(Boolean.TRUE.equals(config.get(field.getValue())))clean.put(field.getKey(),limited(details.get(field.getKey()),4000));
         clean.put("remark",limited(details.get("remark"),4000));
         // Freeze signed rules for invoice/payroll traceability; no auto-recalculation of historic amounts.
-        clean.put("serviceConfig",config);clean.put("serviceFeeRule",contract.get("serviceFeeRule"));clean.put("contractVersion",contract.get("version"));
+        clean.put("serviceConfig",config);clean.put("serviceFeeRule",contract.get("serviceFeeRule"));clean.put("contractVersion",contract.get("version"));clean.put("projectServiceVersion",contract.getOrDefault("projectServiceVersion",0));
         clean=new LinkedHashMap<>(EmployeeCostCalculator.normalize(clean,config));
         MonthlySettlementCalculator.calculateBill(template,clean,config);
         // Keep bill inputs; finance and HR derive their own cost and payroll results later.

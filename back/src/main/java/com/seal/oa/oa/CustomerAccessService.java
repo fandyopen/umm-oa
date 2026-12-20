@@ -1,6 +1,6 @@
 package com.seal.oa.oa;
 
-import com.seal.oa.system.SystemService;
+import com.seal.oa.system.DataScopeService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -10,54 +10,70 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** 客户按负责人授权；下级来自部门主管及其下属部门，不按角色名称或创建人放行。 */
+/** 页面权限由模块授权控制；客户和合同按角色的数据范围及客户负责人过滤。 */
 @Service
 public class CustomerAccessService {
     private final JdbcTemplate jdbc;
-    private final SystemService systemService;
+    private final DataScopeService dataScopes;
 
-    public CustomerAccessService(JdbcTemplate jdbc, SystemService systemService) {
+    public CustomerAccessService(JdbcTemplate jdbc, DataScopeService dataScopes) {
         this.jdbc = jdbc;
-        this.systemService = systemService;
+        this.dataScopes = dataScopes;
     }
 
     public boolean canAccessOwner(long userId, Object ownerId) {
-        return systemService.isUnrestricted(userId) || visibleOwners(userId).contains(number(ownerId));
+        DataScopeService.Scope scope = dataScopes.resolve(userId);
+        if (scope.all()) {
+            if (number(ownerId) == 0) return true;
+            return jdbc.queryForObject("SELECT COUNT(*) FROM sys_user owner JOIN sys_user viewer ON viewer.tenant_id=owner.tenant_id WHERE owner.user_id=? AND viewer.user_id=?",Long.class,number(ownerId),userId)>0;
+        }
+        return visibleOwners(userId, scope).contains(number(ownerId));
+    }
+
+    public boolean canAccessRow(long userId, Map<String, Object> row, String ownerKey) {
+        DataScopeService.Scope scope = dataScopes.resolve(userId);
+        if (scope.all() && row.get("tenantId") != null) return number(row.get("tenantId")) == tenant(userId);
+        return allowed(row, ownerKey, scope, tenant(userId), visibleOwners(userId, scope));
     }
 
     public List<Map<String, Object>> filterRows(long userId, List<Map<String, Object>> rows, String ownerKey) {
-        if (systemService.isUnrestricted(userId)) return rows;
-        Set<Long> owners = visibleOwners(userId);
-        return rows.stream().filter(row -> owners.contains(number(row.get(ownerKey)))).toList();
+        DataScopeService.Scope scope = dataScopes.resolve(userId);
+        long tenant = tenant(userId);
+        Set<Long> owners = visibleOwners(userId, scope);
+        return rows.stream().filter(row -> allowed(row, ownerKey, scope, tenant, owners)).toList();
     }
 
-    private Set<Long> visibleOwners(long userId) {
-        Set<Long> departments = new HashSet<>(jdbc.queryForList("""
-                SELECT p.dept_id FROM sys_dept_principal p JOIN sys_dept d ON d.dept_id = p.dept_id
-                WHERE p.user_id = ? AND d.del_flag = '0' AND d.status = '0'
-                """, Long.class, userId));
-        List<Map<String, Object>> tree = jdbc.queryForList(
-                "SELECT dept_id, parent_id FROM sys_dept WHERE del_flag = '0' AND status = '0'");
-        boolean added;
-        do {
-            added = false;
-            for (Map<String, Object> dept : tree) {
-                if (departments.contains(number(dept.get("parent_id")))) {
-                    added |= departments.add(number(dept.get("dept_id")));
-                }
-            }
-        } while (added);
+    private boolean allowed(Map<String,Object> row, String ownerKey, DataScopeService.Scope scope, long tenant, Set<Long> owners) {
+        // Row tenant also covers historical records whose owner has since been deleted.
+        if (row.get("tenantId") != null) {
+            if (number(row.get("tenantId")) != tenant) return false;
+            if (scope.all()) return true;
+        }
+        return owners.contains(number(row.get(ownerKey)));
+    }
+
+    private long tenant(long userId) {
+        return jdbc.queryForList("SELECT tenant_id FROM sys_user WHERE user_id=?", Long.class, userId).stream().findFirst().orElse(-1L);
+    }
+
+    private Set<Long> visibleOwners(long userId, DataScopeService.Scope scope) {
         Set<Long> owners = new HashSet<>();
         owners.add(userId);
-        if (!departments.isEmpty()) {
-            List<Object> args = new ArrayList<>(departments);
-            owners.addAll(jdbc.queryForList("SELECT user_id FROM sys_user WHERE del_flag = '0' AND dept_id IN ("
-                    + String.join(",", java.util.Collections.nCopies(args.size(), "?")) + ")", Long.class, args.toArray()));
+        if (scope.selfOnly()) return owners;
+        List<Object> args = new ArrayList<>();
+        args.add(tenant(userId));
+        String filter = "";
+        if (!scope.all()) {
+            if (scope.deptIds().isEmpty()) return owners;
+            args.addAll(scope.deptIds());
+            filter = " AND dept_id IN (" + String.join(",", java.util.Collections.nCopies(scope.deptIds().size(), "?")) + ")";
         }
+        owners.addAll(jdbc.queryForList("SELECT user_id FROM sys_user WHERE tenant_id=?" + filter, Long.class, args.toArray()));
         return owners;
     }
 
     private long number(Object value) {
-        return value instanceof Number n ? n.longValue() : 0L;
+        try { return value == null ? 0L : Long.parseLong(String.valueOf(value)); }
+        catch (NumberFormatException ignored) { return 0L; }
     }
 }

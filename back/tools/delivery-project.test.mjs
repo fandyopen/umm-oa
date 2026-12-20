@@ -14,7 +14,7 @@ test('project list and project creation show the service dates of the selected s
 })
 function component(parsed, overrides = {}) {
   const dependencies = {
-    withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), DeliveryPeople: {}, RecruitmentForm: {}, ProjectWorkforce: {},
+    withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), ProjectServiceSettings: {}, DeliveryPeople: {}, RecruitmentForm: {}, ProjectWorkforce: {},
     jobAssignmentInfo, field: (key, label, type, extra) => ({ key, label, type, ...extra }), saveServiceJob: async () => ({ data: {} }), completeServiceJob: async () => ({}), jobFields: () => [], recruitmentRequest: async () => ({ data: {} }),
     deliveryModules: {}, projectStatuses, projectLifecycleStatus, statusInfo, formatTime: String,
     finished: row => ['completed', 'cancelled'].includes(row.status), eventLabels: {}, ...overrides
@@ -217,7 +217,7 @@ test('unlinking a job confirms first and propagates rejection so the dialog rema
 })
 test('automatic project loads in overview and remains editable through configured actions', async () => {
   const contract = { id: 12, name: '客户招聘合同', customerName: '客户甲', projectCount: 1 }
-  const project = { id: 8, revision: 0, name: contract.name, contractId: 12, managerUserId: 7, targetDate: '2027-01-01', status: 'unassigned' }
+  const project = { id: 8, revision: 0, name: contract.name, serviceType: 'recruitment', contractId: 12, managerUserId: 7, targetDate: '2027-01-01', status: 'unassigned' }
   const { vm } = component(workspace, { deliveryRequest: async path => path === '/projects'
     ? { summary: { unassigned: 1 }, rows: [project],total:1 }
     : { data: { contracts: [contract], managers: [{ id: 7, name: '项目经理' }], currentUserId: 7 } } })
@@ -246,7 +246,7 @@ test('automatic project loads in overview and remains editable through configure
 
 test('opening an unassigned project keeps its manager empty even when current user is selectable', async () => {
   const { vm } = component(workspace, { deliveryRequest: async () => ({ data: { contracts: [{ id: 12 }], managers: [{ id: 7, name: '客户销售' }], currentUserId: 7 } }) })
-  const project = { id: 8, revision: 0, name: '签约后待安排', contractId: 12, targetDate: '2027-01-01', managerUserId: null }
+  const project = { id: 8, revision: 0, name: '签约后待安排', serviceType: 'recruitment', contractId: 12, targetDate: '2027-01-01', managerUserId: null }
   await vm.openForm('edit', project)
   assert.equal(vm.form.managerUserId, undefined)
   let submitted
@@ -456,4 +456,20 @@ test('restoring a job follows the existing assignment button and waits for confi
   assert.equal(submitted[1].jobRevision, 3)
   assert.equal(submitted[1].ownerUserId, undefined)
   vm.$destroy()
+})
+
+
+test('project service selector can load existing dictionaries when the project API omits dictionary fields',async()=>{
+  const {serviceFeeRuleDefinition}=await import('../../src/views/eos/crm/contract/serviceFeeRules.js')
+  const parsed=read('ProjectServiceSettings');assert.deepEqual(compiler.compile(parsed.template.content).errors,[])
+  const source=parsed.script.content.replace(/^import .*$/gm,'').replace('export default','return')
+  const calls=[]
+  const options=new Function('serviceFeeRuleDefinition','getDicts',source)(serviceFeeRuleDefinition,async type=>{calls.push(type);return {data:type==='ServiceFeeRules'?[{dictValue:'Fee1',dictLabel:'自定义管理费名称'}]:[{dictValue:'h',dictLabel:'元/人/小时'}]}})
+  const vm=new Vue({...options,propsData:{value:{serviceConfig:{}},options:{}}})
+  vm.$message={error:()=>assert.fail('dictionary request should succeed')}
+  await options.mounted.call(vm)
+  assert.deepEqual(calls,['ServiceFeeRules','FeeJldw'])
+  assert.equal(vm.rules[0].value,'Fee1');assert.equal(vm.rules[0].label,'自定义管理费名称');assert.equal(vm.feeUnits[0].value,'h')
+  let emitted;vm.$on('input',v=>{emitted=v});vm.setRule('Fee1');assert.equal(emitted.serviceFeeRule,'Fee1')
+  assert.equal(vm.value.serviceFeeRule,undefined);vm.$destroy()
 })

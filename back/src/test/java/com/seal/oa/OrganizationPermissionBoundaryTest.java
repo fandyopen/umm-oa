@@ -40,6 +40,46 @@ class OrganizationPermissionBoundaryTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired private com.seal.oa.system.DataScopeService scopes;
+    @Autowired private com.seal.oa.system.SystemService system;
+
+    @Test
+    void roleCreationDefaultsToSelfAndExplicitAllCanBeSavedWithModulePermissions() throws Exception {
+        String auth=login("13610316814");
+        var created=mockMvc.perform(post("/system/role/insert").header("Authorization",auth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"roleName\":\"数据范围默认值回归\"}"))
+                .andExpect(jsonPath("$.code").value(200)).andReturn();
+        long role=objectMapper.readTree(created.getResponse().getContentAsString()).path("data").asLong();
+        org.junit.jupiter.api.Assertions.assertEquals("5",jdbc.queryForObject("SELECT data_scope FROM sys_role WHERE role_id=?",String.class,role));
+        String body=objectMapper.writeValueAsString(java.util.Map.of("roleId",role,"dataScope","1","tenantModuleIds",java.util.List.of(340352,341201)));
+        mockMvc.perform(post("/app/user/addModule").header("Authorization",auth).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(jsonPath("$.code").value(200));
+        mockMvc.perform(get("/app/user/roleMenuTree").param("roleId",String.valueOf(role)).header("Authorization",auth))
+                .andExpect(jsonPath("$.dataScope").value("1")).andExpect(jsonPath("$.superAdmin").value(false));
+        // Updating only the name must not reset an explicitly saved scope.
+        mockMvc.perform(post("/system/role/update").header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(java.util.Map.of("roleId",role,"roleName","范围修改后保留")))).andExpect(jsonPath("$.code").value(200));
+        org.junit.jupiter.api.Assertions.assertEquals("1",jdbc.queryForObject("SELECT data_scope FROM sys_role WHERE role_id=?",String.class,role));
+        body=objectMapper.writeValueAsString(java.util.Map.of("roleId",role,"dataScope","5","tenantModuleIds",java.util.List.of(340352)));
+        mockMvc.perform(post("/app/user/addModule").header("Authorization",auth).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(jsonPath("$.code").value(200));
+        org.junit.jupiter.api.Assertions.assertEquals("5",jdbc.queryForObject("SELECT data_scope FROM sys_role WHERE role_id=?",String.class,role));
+        body=objectMapper.writeValueAsString(java.util.Map.of("roleId",role,"dataScope","invalid","tenantModuleIds",java.util.List.of()));
+        mockMvc.perform(post("/app/user/addModule").header("Authorization",auth).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(jsonPath("$.code").value(400));
+        org.junit.jupiter.api.Assertions.assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module WHERE role_id=?",Integer.class,role));
+    }
+
+    @Test
+    void superAdministratorRemainsUnrestrictedWithoutAnyScopeOrModuleConfiguration() throws Exception {
+        String auth=login("13610316814");
+        jdbc.update("UPDATE sys_role SET data_scope='5' WHERE role_id=1");
+        jdbc.update("DELETE FROM sys_role_module WHERE role_id=1");
+        jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=1");
+        org.junit.jupiter.api.Assertions.assertTrue(scopes.resolve(1L).all());
+        org.junit.jupiter.api.Assertions.assertEquals("all",scopes.scopeName(1L));
+        org.junit.jupiter.api.Assertions.assertTrue(system.hasModuleAccess(1L,340352L));
+        org.junit.jupiter.api.Assertions.assertTrue(system.hasModuleAction(1L,340352L,"edit"));
+        mockMvc.perform(get("/app/user/roleMenuTree").param("roleId","1").header("Authorization",auth))
+                .andExpect(jsonPath("$.superAdmin").value(true)).andExpect(jsonPath("$.dataScope").value("1"));
+    }
 
     /**
      * sys_user.is_owner / is_admin 是参考站的展示标记，不能单独作为越权依据。

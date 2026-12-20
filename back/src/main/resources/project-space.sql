@@ -2,7 +2,7 @@ CREATE TABLE IF NOT EXISTS oa_project_handover (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     project_id BIGINT NOT NULL,
     version_no INT NOT NULL,
-    data_json TEXT NOT NULL,
+    data_json LONGTEXT NOT NULL,
     status VARCHAR(24) NOT NULL DEFAULT 'draft',
     revision INT NOT NULL DEFAULT 0,
     workflow_request_id BIGINT,

@@ -71,15 +71,9 @@
     </div>
     <a-tabs v-model="activeTab" class="tw-mt-4">
       <a-tab-pane key="overview" tab="基本信息">
+        <a-alert type="info" show-icon class="tw-mb-4" message="服务内容、招聘要求和服务费规则已由各项目独立维护；历史合同版本及审批快照保留。"><template slot="description"><router-link :to="{path:'/delivery/projects',query:{contractId:String(contractId)}}">查看此合同关联项目</router-link></template></a-alert>
         <a-descriptions bordered size="small" :column="2">
-          <a-descriptions-item v-if="serviceSummary.recruitmentRequired" label="招聘服务类型">{{ serviceSummary.typeLabel }}</a-descriptions-item>
-          <a-descriptions-item label="是否招聘"><a-tag v-if="serviceSummary.recruitmentRequired != null" :color="serviceSummary.recruitmentRequired ? 'blue' : undefined">{{ serviceSummary.recruitmentRequired ? '是' : '否' }}</a-tag><span v-else>—</span></a-descriptions-item>
-          <a-descriptions-item label="服务内容" :span="2"><div class="service-content-tags"><a-tag v-for="service in serviceSummary.services" :key="service" color="cyan">{{ service }}</a-tag><span v-if="!serviceSummary.services.length">未勾选</span></div><small v-if="contract.effectiveVersion && contract.versionNo !== contract.effectiveVersion" class="service-version-note">按生效版本 V{{ contract.effectiveVersion }} 展示，当前修改内容签署后生效。</small></a-descriptions-item>
-          <a-descriptions-item label="有无责任">{{ serviceSummary.responsibilityLabel }}</a-descriptions-item>
           <a-descriptions-item label="结算方式">{{ contract.billingMode === 'monthly' ? '按月结算' : '固定金额' }}</a-descriptions-item>
-          <a-descriptions-item v-if="contract.billingMode === 'monthly' && (contract.effectiveVersion ? contract.effectiveServiceFeeRule : contract.serviceFeeRule)" label="服务费规则">{{ contract.effectiveVersion ? contract.effectiveServiceFeeRuleLabel || contract.effectiveServiceFeeRule : contract.serviceFeeRuleLabel || contract.serviceFeeRule }}</a-descriptions-item>
-          <a-descriptions-item v-if="contract.billingMode === 'monthly' && contract.managementFeeUnitLabel" label="管理费计量单位">{{ contract.managementFeeUnitLabel }}</a-descriptions-item>
-          <a-descriptions-item v-if="contract.billingMode === 'monthly'" label="客户计价口径">{{ (contract.effectiveServiceConfig || contract.serviceConfig || {}).pricingMode==='bundled'?'综合含税报价，人工保险已包含':'管理费另收，工资及代缴另加' }}</a-descriptions-item>
           <a-descriptions-item label="服务期限">{{ contract.startDate }} 至 {{ contract.endDate }}</a-descriptions-item
           ><a-descriptions-item label="当前 / 生效版本">V{{ contract.versionNo }} / {{ contract.effectiveVersion ? `V${contract.effectiveVersion}` : '尚未生效' }}</a-descriptions-item>
           <a-descriptions-item label="生效合同额 / 已收">{{ money(contract.effectiveAmount) }} / {{ money(contract.receivedAmount) }}</a-descriptions-item

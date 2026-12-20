@@ -2,7 +2,7 @@ import moment from 'moment'
 
 const fields = {
   amount: '金额', businessDate: '业务日期', customerName: '客户', contractName: '合同', contractCode: '合同编号',
-  projectName: '项目', jobTitle: '职位', title: '应收项目', sourceEvent: '来源事件',
+  projectName: '项目', serviceMonth: '服务月份', statementId: '客户账单编号', invoiceType: '发票类型', taxMethod: '计税方式', taxRate: '税率（%）', jobTitle: '职位', title: '应收项目', sourceEvent: '来源事件',
   invoiceTitle: '发票抬头', taxNo: '税号', invoiceNo: '发票号码', channel: '付款渠道', referenceNo: '业务流水号',
   category: '成本类别', payee: '收款对象', originalRecordId: '原到账记录编号', originalReceiptId: '原合同到账编号',
   reason: '办理原因', remark: '备注', nextDate: '下次催收日期', content: '跟进内容', previousContent: '原跟进内容'
@@ -40,7 +40,8 @@ export function financeHistoryEntry(entry) {
     const value = data[key]
     if (!['string', 'number'].includes(typeof value) || !String(value).trim()) return []
     if (key === 'amount' && !Number.isFinite(Number(value))) return []
-    return [{ key, label, value: key === 'amount' ? '￥' + financeMoney(value) : String(value) }]
+    const shown = key === 'invoiceType' ? ({special:'增值税专用发票',ordinary:'增值税普通发票'}[value] || value) : key === 'taxMethod' ? ({general:'全额计税',difference:'差额计税',exempt:'免税'}[value] || value) : value
+    return [{ key, label, value: key === 'amount' ? '￥' + financeMoney(value) : String(shown) }]
   })
   const raw = typeof entry.content === 'string' ? entry.content.trim() : ''
   // Old plain-text notes remain readable; malformed snapshots never expose raw JSON.

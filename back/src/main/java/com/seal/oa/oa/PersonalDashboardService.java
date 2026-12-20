@@ -134,8 +134,15 @@ public class PersonalDashboardService {
             var list=contractProjects.getOrDefault(id(c.get("id")),List.of());long project=id(s.get("projectId"));if(project==0&&list.size()==1)project=list.get(0);
             if(project>0&&(!allProjects.containsKey(project)||id(allProjects.get(project).get("contractId"))!=id(c.get("id"))))project=0;
             var charge=charge("contract:"+c.get("id")+":"+key,id(c.get("customerId")),id(c.get("id")),project,"月结账单",text(s.get("serviceMonth"))+" 月客户账单",text(s.get("serviceMonth")),s.get("amount"),s.get("dueDate"));
-            var details=object(s.get("settlementDetailsJson"));boolean manual=Boolean.TRUE.equals(details.get("manualEntry")),verified=manual?Boolean.TRUE.equals(details.get("accountingConfirmed")):StatementPayrollReview.reviewed(details);
+            var details=object(s.get("settlementDetailsJson"));boolean manual=Boolean.TRUE.equals(details.get("manualEntry"));
+            boolean automatic=manual&&StatementAccounting.automatic(details);
+            boolean verified=manual?StatementAccounting.confirmed(details,automatic?StatementAccounting.invoiced(jdbc,c.get("id"),key):ZERO):StatementPayrollReview.reviewed(details);
             charge.put("costVerified",verified);charge.put("costAmount",verified?money(s.get("directCostAmount")):ZERO);charge.put("grossMargin",verified?(manual?money(s.get("grossMargin")):money(s.get("amount")).subtract(money(s.get("directCostAmount")))):null);charge.put("serviceFeeAmount",money(s.get("serviceFeeAmount")));charge.put("costHint",verified?(manual?"财务手工核定的成本和毛利":"按已确认账单的核定成本估算，尚非最终净利润"):"财务尚未核定成本和毛利");
+            if(automatic) {
+                charge.put("profitBasisAmount",money(details.get("accountingBasisAmount")));
+                if(verified)charge.put("costAmount",money(s.get("directCostAmount")).add(money(details.get("accountingTaxAmount"))));
+                charge.put("costHint",verified?"按实际开票基数减去财务核定成本和未计入成本的项目税费计算":"尚未按实际开票核定，或开票金额变化待财务复核");
+            }
             charges.add(charge);sources.put(text(charge.get("sourceKey")),charge);
         }
         for(var r:rows("SELECT r.* FROM oa_finance_receivable r JOIN oa_merchant m ON m.id=r.customer_id WHERE m.tenant_id=? AND r.status='confirmed' ORDER BY r.create_time DESC,r.id DESC",tenant)) {if(!customerView||!customers.containsKey(id(r.get("customerId"))))continue;var charge=charge("manual:"+r.get("id"),id(r.get("customerId")),0,0,"手工应收",text(r.get("title")),month(r.get("dueDate")),r.get("amount"),r.get("dueDate"));charges.add(charge);sources.put(text(charge.get("sourceKey")),charge);}
@@ -167,7 +174,7 @@ public class PersonalDashboardService {
     }
     private Map<String,Object> totals(List<Map<String,Object>> facts,Period period) {
         var total=emptyTotals();int unknown=0;
-        for(var c:facts) {BigDecimal amount=money(c.get("amount"));boolean selected=period.selected(text(c.get("serviceMonth")));if(selected){add(total,"settlementAmount",amount);add(total,"serviceFeeAmount",money(c.get("serviceFeeAmount")));if(Boolean.TRUE.equals(c.get("costVerified"))){add(total,"costAmount",money(c.get("costAmount")));add(total,"grossMargin",money(c.get("grossMargin")));add(total,"profitBaseAmount",amount);}else if(amount.signum()>0)unknown++;}
+        for(var c:facts) {BigDecimal amount=money(c.get("amount"));boolean selected=period.selected(text(c.get("serviceMonth")));if(selected){add(total,"settlementAmount",amount);add(total,"serviceFeeAmount",money(c.get("serviceFeeAmount")));if(Boolean.TRUE.equals(c.get("costVerified"))){add(total,"costAmount",money(c.get("costAmount")));add(total,"grossMargin",money(c.get("grossMargin")));add(total,"profitBaseAmount",c.containsKey("profitBasisAmount")?money(c.get("profitBasisAmount")):amount);}else if(amount.signum()>0)unknown++;}
             BigDecimal cash=ZERO;for(var e:events(c))if(period.beforeCutoff(e.get("date"))){cash=cash.add(money(e.get("amount")));if(period.selected(month(e.get("date")))){add(total,"netReceivedAmount",money(e.get("amount")));if(money(e.get("amount")).signum()<0)add(total,"refundedAmount",money(e.get("amount")).negate());}}
             BigDecimal written=ZERO;for(var e:writeoffs(c))if(period.beforeCutoff(e.get("date")))written=written.add(money(e.get("amount")));
             if(period.through(text(c.get("serviceMonth")))) {BigDecimal balance=amount.subtract(cash).subtract(written);add(total,"outstandingAmount",balance.max(ZERO));add(total,"creditAmount",balance.negate().max(ZERO));add(total,"writeoffAmount",written);if(c.get("dueDate")!=null&&text(c.get("dueDate")).compareTo(period.cutoff.toString())<0)add(total,"overdueAmount",balance.max(ZERO));}

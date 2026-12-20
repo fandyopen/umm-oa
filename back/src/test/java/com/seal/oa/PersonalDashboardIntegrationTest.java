@@ -109,6 +109,15 @@ class PersonalDashboardIntegrationTest {
         jdbc.update("INSERT INTO oa_finance_record(record_type,customer_id,contract_id,job_id,amount,business_date,status,create_token,category) VALUES('cost',?,?,?,100,'2026-10-10','confirmed','BOARD-COST','公司费用')",customer,contract,job);
         var board=service.dashboard(true,Map.of());amount(summary(board),"grossMargin","500");var detail=service.detail(true,p1,Map.of());assertNull(detail.get("grossMargin"));assertEquals(1,list(detail,"costRecords").size());assertEquals("另有成本登记待核对",detail.get("costStatus"));
     }
+    @Test void invoiceBasedAccountingUsesItsOwnMarginDenominatorAndBecomesPendingAfterInvoiceChange() throws Exception {
+        var details=Map.of("manualEntry",true,"accountingVersion",2,"accountingConfirmed",true,"accountingBasisSource","invoice","accountingBasisAmount",2500,"accountingTaxAmount",100);
+        jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET settlement_details_json=?,direct_cost_amount=2200,gross_margin=200 WHERE project_id=?",json.writeValueAsString(details),p1);
+        jdbc.update("INSERT INTO oa_finance_record(record_type,customer_id,contract_id,term_key,amount,status,create_token) VALUES('invoice',?,?,'month-p1',2500,'confirmed','BOARD-INVOICE-V2')",customer,contract);
+        var detail=service.detail(true,p1,Map.of());amount(detail,"grossMargin","200");amount(detail,"costAmount","2300");amount(detail,"grossMarginRate","8");
+        jdbc.update("UPDATE oa_finance_record SET amount=2600 WHERE create_token='BOARD-INVOICE-V2'");
+        var stale=service.detail(true,p1,Map.of());assertNull(stale.get("grossMargin"));assertEquals("成本待核对",stale.get("costStatus"));
+    }
+
     @Test void anotherTenantCannotEnterEitherPerspectiveEvenWithTheSameResponsibleId() throws Exception {
         jdbc.update("INSERT INTO oa_merchant(tenant_id,name,owner_user_id,status,public_pool) VALUES(2,'其他租户',?,'0','0')",sales);long otherCustomer=max("oa_merchant");
         long otherContract=contract(otherCustomer,"BOARD-TENANT2","monthly",Map.of("billingMode","monthly","amount",900000,"feeTerms",List.of()));jdbc.update("UPDATE oa_crm_contract SET tenant_id=2 WHERE id=?",otherContract);

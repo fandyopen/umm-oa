@@ -225,7 +225,7 @@ public class MerchantController {
         List<Object> args = new ArrayList<>();
         appendContains(where, args, query, "name", "m.name LIKE ?");
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT m.id, m.name, m.serial, m.industry, m.cooperation_status,
+                SELECT m.id, m.tenant_id, m.name, m.serial, m.industry, m.cooperation_status,
                        m.owner_user_id, m.owner_user_name, m.create_by,
                        u.dept_id AS owner_dept_id
                 FROM oa_merchant m
@@ -790,11 +790,17 @@ public class MerchantController {
 
     private Map<String, Object> requireAccessibleMerchant(Long id) {
         Map<String, Object> merchant = requireMerchant(id);
-        if (!"1".equals(String.valueOf(merchant.get("publicPool")))
-                && !customerAccess.canAccessOwner(AuthContext.userId(), merchant.get("ownerUserId"))) {
+        if (!("1".equals(String.valueOf(merchant.get("publicPool")))
+                ? sameTenantPublicMerchant(merchant)
+                : customerAccess.canAccessRow(AuthContext.userId(), merchant, "ownerUserId"))) {
             throw new ApiException(403, "无权访问该客户");
         }
         return merchant;
+    }
+
+    private boolean sameTenantPublicMerchant(Map<String,Object> merchant) {
+        Long tenant=jdbc.queryForObject("SELECT tenant_id FROM sys_user WHERE user_id=?",Long.class,AuthContext.userId());
+        return java.util.Objects.equals(String.valueOf(tenant),String.valueOf(merchant.get("tenantId")));
     }
 
     private void requireOwnerAccess(Long userId) {

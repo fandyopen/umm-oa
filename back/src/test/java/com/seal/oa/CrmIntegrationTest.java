@@ -87,6 +87,8 @@ class CrmIntegrationTest {
     @Test
     @Transactional
     void customerImportUpsertsByTaxNumberAndIgnoresImportedSerial() throws Exception {
+        // The import regression uses explicit dictionary codes, as the form validator now requires.
+        for(String industry:List.of("Education","Finance","Technology")) jdbc.update("INSERT INTO sys_dict_data(dict_label,dict_value,dict_type) VALUES(?,?,'crm_customer_industry')",industry,industry);
         String admin = login("13610316814");
         mockMvc.perform(post("/project/merchant")
                         .header("Authorization", admin)

@@ -9,6 +9,7 @@
 
 <script>
 import { getDicts } from '/src/api/system/dict/data.js'
+import { dictionaryOptions } from '/src/utils/dictionaryOptions.js'
 
 export default {
   name: 'IndustrySelect',
@@ -24,7 +25,7 @@ export default {
   async mounted() {
     try {
       const response = await getDicts('crm_customer_industry')
-      this.industries = response.data || []
+      this.industries = dictionaryOptions(response.data)
     } catch (_) {
       this.$message.error('行业选项加载失败，请刷新后重试')
     }

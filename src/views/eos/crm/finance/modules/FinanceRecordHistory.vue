@@ -8,6 +8,12 @@
       <a-descriptions-item label="客户">{{ record.customerName || '—' }}</a-descriptions-item>
       <a-descriptions-item label="业务日期">{{ record.businessDate || '—' }}</a-descriptions-item>
       <a-descriptions-item v-if="record.contractName || record.contractCode" label="关联合同" :span="2">{{ [record.contractCode, record.contractName].filter(Boolean).join(' · ') }}</a-descriptions-item>
+      <a-descriptions-item label="项目">{{ record.projectName || (record.contractId ? '固定合同／历史合同级来源' : '—') }}</a-descriptions-item>
+      <a-descriptions-item label="服务月份">{{ record.serviceMonth || '—' }}{{ record.statementId ? ' · 账单 #' + record.statementId : '' }}</a-descriptions-item>
+      <template v-if="record.recordType === 'invoice'">
+        <a-descriptions-item label="发票类型">{{ { special: '增值税专用发票', ordinary: '增值税普通发票' }[record.invoiceType] || '历史记录未填写' }}</a-descriptions-item>
+        <a-descriptions-item label="计税方式／税率">{{ { general: '全额计税', difference: '差额计税', exempt: '免税' }[record.taxMethod] || '历史记录未填写' }}{{ record.taxRate !== undefined && record.taxRate !== null ? ' · ' + record.taxRate + '%' : '' }}</a-descriptions-item>
+      </template>
       <a-descriptions-item label="备注 / 原因" :span="2"><span class="record-note">{{ record.remark || record.reason || '—' }}</span></a-descriptions-item>
       <a-descriptions-item v-if="files.length" label="当前凭证" :span="2"><div class="record-files"><a v-for="(file, index) in files" :key="index" :href="file.url" target="_blank" rel="noopener noreferrer"><a-icon type="paper-clip" />{{ file.name }}</a></div></a-descriptions-item>
     </a-descriptions>

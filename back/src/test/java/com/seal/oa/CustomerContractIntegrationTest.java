@@ -38,6 +38,7 @@ class CustomerContractIntegrationTest {
     @Autowired ObjectMapper mapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired CrmContractService contracts;
+    @Autowired com.seal.oa.oa.CustomerAccessService customerAccess;
     @Autowired com.seal.oa.oa.ContractServiceTypeMigration contractServiceTypeMigration;
     @Autowired ModuleActionService moduleActions;
     @Autowired com.seal.oa.oa.CustomerFinanceService finance;
@@ -1318,6 +1319,49 @@ class CustomerContractIntegrationTest {
         assertEquals("position_outsourcing",detail.path("serviceType").asText());assertEquals("full_risk_transfer",detail.path("effectiveServiceType").asText());assertEquals("自定义风险服务名称",detail.path("effectiveServiceTypeLabel").asText());
         assertTrue(detail.path("serviceConfig").path("recruitmentRequired").asBoolean());assertFalse(detail.path("effectiveServiceConfig").path("recruitmentRequired").asBoolean());assertTrue(detail.path("effectiveServiceConfig").path("payrollService").asBoolean());assertTrue(detail.path("effectiveServiceConfig").path("housingFundService").asBoolean());assertTrue(detail.path("effectiveServiceConfig").path("commercialInsuranceService").asBoolean());assertFalse(detail.path("effectiveServiceConfig").path("socialInsuranceService").asBoolean());
         JsonNode row=call(admin,get(base).param("customerId",String.valueOf(customer)),null,200).path("rows").get(0);assertEquals(detail.path("effectiveServiceTypeLabel"),row.path("effectiveServiceTypeLabel"));assertEquals(detail.path("effectiveServiceConfig"),row.path("effectiveServiceConfig"));
+    }
+
+    @Test
+    void grantedCustomerAndContractPagesRespectAllDataScopeForNonAdministrators() throws Exception {
+        long customer=createCustomer("跨部门范围回归客户");
+        JsonNode draft=createDraft(customer);
+        long contract=draft.path("id").asLong();
+        jdbc.update("UPDATE sys_role SET data_scope='1' WHERE role_id=991");
+        // All-data scope alone must not grant the page or any write button.
+        call(outsider,get("/project/merchant/list"),null,403);
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(991,340352),(991,341201)");
+        JsonNode customers=call(outsider,get("/project/merchant/list").param("customerId",String.valueOf(customer)),null,200);
+        assertEquals(1,customers.path("total").asInt());
+        assertEquals(customer,customers.path("rows").get(0).path("id").asLong());
+        call(outsider,get("/project/merchant/"+customer),null,200);
+        JsonNode contractRows=call(outsider,get(base).param("customerId",String.valueOf(customer)),null,200);
+        assertEquals(1,contractRows.path("total").asInt());
+        call(outsider,get(base+"/"+contract),null,200);
+        assertTrue(call(outsider,get(base+"/customers").param("name","跨部门范围回归客户"),null,200).path("data").size()>0);
+        call(outsider,put(base+"/"+contract),payload(customer),403);
+        jdbc.update("UPDATE sys_role SET data_scope='5' WHERE role_id=991");
+        assertEquals(0,call(outsider,get("/project/merchant/list").param("customerId",String.valueOf(customer)),null,200).path("total").asInt());
+        assertEquals(0,call(outsider,get(base).param("customerId",String.valueOf(customer)),null,200).path("total").asInt());
+        call(outsider,get("/project/merchant/"+customer),null,403);
+        call(outsider,get(base+"/"+contract),null,403);
+    }
+
+    @Test
+    void customerOwnerScopeFollowsDepartmentChildrenAndTenantInsteadOfRoleNames() {
+        jdbc.update("INSERT INTO sys_dept(dept_id,parent_id,ancestors,dept_name) VALUES(99891,325,'0,325','范围测试子部门')");
+        jdbc.update("UPDATE sys_user SET dept_id=99891 WHERE user_id=902");
+        jdbc.update("UPDATE sys_role SET data_scope='5' WHERE role_id=991");
+        assertTrue(customerAccess.canAccessOwner(901L,"901"));
+        assertFalse(customerAccess.canAccessOwner(901L,902L));
+        jdbc.update("UPDATE sys_role SET data_scope='3' WHERE role_id=991");
+        assertFalse(customerAccess.canAccessOwner(901L,902L));
+        jdbc.update("UPDATE sys_role SET data_scope='4' WHERE role_id=991");
+        assertTrue(customerAccess.canAccessOwner(901L,902L));
+        jdbc.update("UPDATE sys_user SET tenant_id=2 WHERE user_id=902");
+        jdbc.update("UPDATE sys_role SET data_scope='1' WHERE role_id=991");
+        assertFalse(customerAccess.canAccessOwner(901L,902L));
+        var rows=List.<Map<String,Object>>of(Map.of("tenantId",1L,"ownerUserId",999999L),Map.of("tenantId",2L,"ownerUserId",901L));
+        assertEquals(List.of(rows.get(0)),customerAccess.filterRows(901L,rows,"ownerUserId"));
     }
 
     private void cancelDeliveryProjects(long contract) throws Exception {

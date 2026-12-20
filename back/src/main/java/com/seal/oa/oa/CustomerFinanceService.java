@@ -37,12 +37,14 @@ public class CustomerFinanceService {
     private final CrmContractService contracts;
     private final DocumentLifecycleService lifecycle;
     private final com.seal.oa.hr.ProjectPayrollCostService projectPayroll;
+    private final com.seal.oa.delivery.ProjectServiceConfiguration projectConfiguration;
 
     public CustomerFinanceService(JdbcTemplate jdbc, ObjectMapper mapper, CustomerAccessService access,
-                                  SystemService system, CrmContractService contracts,DocumentLifecycleService lifecycle,com.seal.oa.hr.ProjectPayrollCostService projectPayroll) {
+                                  SystemService system, CrmContractService contracts,DocumentLifecycleService lifecycle,com.seal.oa.hr.ProjectPayrollCostService projectPayroll,com.seal.oa.delivery.ProjectServiceConfiguration projectConfiguration) {
         this.jdbc = jdbc; this.mapper = mapper; this.access = access; this.system = system; this.contracts = contracts;
         this.lifecycle=lifecycle;
         this.projectPayroll=projectPayroll;
+        this.projectConfiguration=projectConfiguration;
     }
 
     public void syncAfterDocumentVoid(long contractId){contracts.syncCustomer(id(one("SELECT customer_id FROM oa_crm_contract WHERE id=?",contractId).get("customerId")));}
@@ -50,7 +52,7 @@ public class CustomerFinanceService {
 
     public Map<String, Object> options() {
         List<Map<String, Object>> customers = JdbcMaps.camelCase(jdbc.queryForList(
-                "SELECT id,name,owner_user_id FROM oa_merchant WHERE status='0' AND public_pool='0' AND owner_user_id IS NOT NULL"))
+                "SELECT id,tenant_id,name,owner_user_id FROM oa_merchant WHERE status='0' AND public_pool='0' AND owner_user_id IS NOT NULL"))
                 .stream().filter(this::visible).toList();
         Set<Long> ids = new HashSet<>(); customers.forEach(c -> ids.add(id(c.get("id"))));
         List<Map<String, Object>> jobs = JdbcMaps.camelCase(jdbc.queryForList(
@@ -69,12 +71,15 @@ public class CustomerFinanceService {
         List<Map<String,Object>> monthlyContracts = linkedContracts.stream().filter(c ->
                 "monthly".equals(text(c.get("billingMode")))).toList();
         List<Map<String,Object>> projects=JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT p.id,p.contract_id,p.customer_id,p.name,p.status,c.name AS contract_name,c.code AS contract_code,m.name AS customer_name,m.owner_user_id
+                SELECT p.id,p.tenant_id,p.contract_id,p.customer_id,p.name,p.status,c.name AS contract_name,c.code AS contract_code,m.name AS customer_name,m.owner_user_id
                 FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id AND c.tenant_id=p.tenant_id
                 JOIN oa_merchant m ON m.id=p.customer_id
                 WHERE p.tenant_id=? AND p.status<>'cancelled' AND c.effective_version>0 AND c.status='active' AND c.deleted=0
                 ORDER BY p.create_time DESC,p.id DESC
-                """,system.requireCurrentUser().tenantId())).stream().filter(this::visible).toList();
+                """,system.requireCurrentUser().tenantId())).stream().filter(this::visible).peek(p -> {
+                    var live=projectConfiguration.snapshot(id(p.get("id")),Map.of());
+                    p.putAll(live);
+                }).toList();
         List<Map<String,Object>> templates=JdbcMaps.camelCase(jdbc.queryForList("SELECT dict_value AS code,dict_label AS name FROM sys_dict_data WHERE dict_type='crm_monthly_settlement_template' AND status='0' ORDER BY dict_sort,dict_code"));
         List<Map<String,Object>> feeUnits=JdbcMaps.camelCase(jdbc.queryForList("SELECT dict_value,dict_label FROM sys_dict_data WHERE dict_type='FeeJldw' AND status='0' ORDER BY dict_sort,dict_code"));
         List<Map<String,Object>> feeRules=JdbcMaps.camelCase(jdbc.queryForList("SELECT dict_value,dict_label FROM sys_dict_data WHERE dict_type='ServiceFeeRules' AND status='0' ORDER BY dict_sort,dict_code"));
@@ -93,7 +98,7 @@ public class CustomerFinanceService {
         JdbcMaps.camelCase(jdbc.queryForList("SELECT dict_value,dict_label FROM sys_dict_data WHERE dict_type=?",
                 ContractServiceType.DICT_TYPE)).forEach(row -> serviceTypeLabels.put(text(row.get("dictValue")), text(row.get("dictLabel"))));
         List<Map<String, Object>> terms = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT c.id,c.customer_id,c.code,c.name,c.status,c.effective_version,c.deleted,c.service_type,c.create_time,v.snapshot_json,
+                SELECT c.id,c.tenant_id,c.customer_id,c.code,c.name,c.status,c.effective_version,c.deleted,c.service_type,c.create_time,v.snapshot_json,
                        m.name AS customer_name,m.owner_user_id,m.owner_user_name,m.create_time AS customer_create_time
                 FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id
                 JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version
@@ -123,7 +128,7 @@ public class CustomerFinanceService {
             }
         }
         for (Map<String,Object> c : JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT c.id,c.customer_id,c.code,c.name,c.status,c.effective_version,c.deleted,c.service_type,v.snapshot_json,s.project_id,s.term_key,s.settlement_template,s.settlement_details_json,s.service_fee_amount,s.direct_cost_amount,s.gross_margin,s.invoice_type,s.tax_method,
+                SELECT c.id,c.tenant_id,c.customer_id,c.code,c.name,c.status,c.effective_version,c.deleted,c.service_type,v.snapshot_json,s.project_id,s.term_key,s.settlement_template,s.settlement_details_json,s.service_fee_amount,s.direct_cost_amount,s.gross_margin,s.invoice_type,s.tax_method,
                        m.name AS customer_name,m.owner_user_id,m.owner_user_name,s.service_month,s.amount,s.commissionable_amount,s.due_date,p.name AS project_name,
                        s.statement_attachment,s.statement_summary,s.reconciled_amount,s.reconciled_at,s.reconciled_by,s.reconciliation_note,s.create_time,s.id AS statement_id,m.create_time AS customer_create_time
                 FROM oa_crm_contract_monthly_settlement s
@@ -136,7 +141,7 @@ public class CustomerFinanceService {
             if (!visible(c) || !"monthly".equals(text(readSnapshot(c.get("snapshotJson")).get("billingMode")))) continue;
             String month = text(c.get("serviceMonth")); String key = "month-" + month.replace("-", "");
             Map<String,Object> row = new LinkedHashMap<>();
-            row.put("createTime",c.get("createTime"));row.put("sourceId",c.get("statementId"));row.put("customerCreateTime",c.get("customerCreateTime"));
+            row.put("statementId",c.get("statementId"));row.put("createTime",c.get("createTime"));row.put("sourceId",c.get("statementId"));row.put("customerCreateTime",c.get("customerCreateTime"));
                 key=text(c.get("termKey")).isBlank()?key:text(c.get("termKey"));
                 row.put("sourceKey", "contract:" + c.get("id") + ":" + key); row.put("contractId", c.get("id")); row.put("termKey", key);row.put("projectId",c.get("projectId"));row.put("projectName",c.get("projectName"));
             Map<String, Object> snapshot = readSnapshot(c.get("snapshotJson"));
@@ -153,10 +158,16 @@ public class CustomerFinanceService {
             row.put("monthlyReconciled", c.get("reconciledAt") != null);
             row.put("sourceEvent", "月结合同实际结算"); row.put("status", "confirmed"); row.put("manual", false); row.put("monthlySettlement", true);
             BigDecimal cash = sum("SELECT COALESCE(SUM(amount),0) FROM oa_crm_contract_receipt WHERE contract_id=? AND term_key=?", c.get("id"), key);
-            decorateBalance(row, records, cash); result.add(row);
+            decorateBalance(row, records, cash);
+            var accounting=statementDetails(c.get("settlementDetailsJson"));
+            if(StatementAccounting.automatic(accounting)) {
+                row.put("serviceFeeAmount",c.get("serviceFeeAmount"));row.put("directCostAmount",c.get("directCostAmount"));row.put("grossMargin",c.get("grossMargin"));
+                StatementAccounting.decorate(row,accounting);
+            }
+            result.add(row);
         }
         for (Map<String, Object> r : JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT r.*,m.name AS customer_name,m.owner_user_id,m.owner_user_name,m.create_time AS customer_create_time
+                SELECT r.*,m.tenant_id,m.name AS customer_name,m.owner_user_id,m.owner_user_name,m.create_time AS customer_create_time
                 FROM oa_finance_receivable r JOIN oa_merchant m ON m.id=r.customer_id ORDER BY r.create_time DESC,r.id DESC
                 """))) {
             if (!visible(r)) continue;
@@ -187,6 +198,7 @@ public class CustomerFinanceService {
         row.put("serviceTypeLabel", serviceTypeLabels.getOrDefault(serviceType, serviceType));
         row.put("billingMode", billingMode);
         row.put("billingModeLabel", "monthly".equals(billingMode) ? "按月结算" : "固定金额");
+        row.put("requiresInvoiceBeforeReceipt","project".equals(castMap(snapshot.get("serviceConfig")).get("configurationScope")));
     }
 
     @Transactional
@@ -254,7 +266,7 @@ public class CustomerFinanceService {
         }
         if (id(c.get("deleted"))!=0 || id(c.get("effectiveVersion"))==0 || !"active".equals(text(c.get("status")))) throw new ApiException(409,"只能为已生效且履约中的合同登记月度结算");
         Map<String,Object> snapshot=contracts.serviceSnapshot(contractId,id(c.get("effectiveVersion")),readSnapshot(c.get("snapshotJson")));
-        if(!sourceForm.isEmpty()){var baseline=readSnapshot(sourceSnapshot);if(baseline.containsKey("serviceConfig"))snapshot.put("serviceConfig",baseline.get("serviceConfig"));if(baseline.containsKey("serviceFeeRule"))snapshot.put("serviceFeeRule",baseline.get("serviceFeeRule"));}
+        if(!sourceForm.isEmpty()){var baseline=readSnapshot(sourceSnapshot);for(String field:List.of("serviceConfig","serviceFeeRule","projectServiceVersion"))if(baseline.containsKey(field))snapshot.put(field,baseline.get(field));}
         if (!"monthly".equals(text(snapshot.get("billingMode")))) throw new ApiException(409,"只有按月结算合同可以登记月度账单");
         long projectId=body.containsKey("projectId")?id(body.get("projectId")):statementId>0?id(old.get("projectId")):0;
         if(body.containsKey("settlementDetails") && projectId<=0) throw new ApiException(400,"请为本次项目结算选择服务项目");
@@ -262,6 +274,12 @@ public class CustomerFinanceService {
             Map<String,Object> project=one("SELECT id,contract_id,customer_id,tenant_id FROM oa_delivery_project WHERE id=?",projectId);
             if(id(project.get("contractId"))!=contractId || id(project.get("customerId"))!=id(c.get("customerId")) || id(project.get("tenantId"))!=system.requireCurrentUser().tenantId()) throw new ApiException(400,"所选项目不属于当前客户和合同");
             if(statementId>0 && id(old.get("projectId"))!=projectId) throw new ApiException(400,"账单所属项目不能修改");
+            if(sourceForm.isEmpty()) {
+                var frozen=statementId>0?statementDetails(initial.get("settlementDetailsJson")):Map.<String,Object>of();
+                if(statementId>0&&frozen.containsKey("serviceConfig")) {
+                    for(String field:List.of("serviceConfig","serviceFeeRule","settlementTemplate","projectServiceVersion"))if(frozen.containsKey(field))snapshot.put(field,frozen.get(field));
+                } else snapshot=projectConfiguration.snapshot(projectId,snapshot);
+            }
         }
         String template=text(body.getOrDefault("settlementTemplate",snapshot.getOrDefault("settlementTemplate","payroll_service_fee_percentage")));
         if(!Set.of("payroll_service_fee_percentage","unit_price_quantity","person_acceptance_amount").contains(template)) throw new ApiException(400,"请选择有效的月度结算模板");
@@ -289,6 +307,7 @@ public class CustomerFinanceService {
         }
         frozenDetails.put("contractVersion",c.get("effectiveVersion"));frozenDetails.put("serviceConfig",snapshot.getOrDefault("serviceConfig",Map.of()));
         frozenDetails.put("serviceFeeRule",snapshot.get("serviceFeeRule"));
+        frozenDetails.put("projectServiceVersion",snapshot.getOrDefault("projectServiceVersion",0));frozenDetails.put("settlementTemplate",template);
         String detailsJson=sJson(frozenDetails);
         Map<String,Object> serviceConfig=castMap(snapshot.get("serviceConfig"));
         String invoiceType=text(body.getOrDefault("invoiceType",serviceConfig.getOrDefault("invoiceType","special")));
@@ -452,12 +471,18 @@ public class CustomerFinanceService {
         if(!system.hasModuleAction(AuthContext.userId(),MODULE,"statement_accounting"))throw new ApiException(403,"没有财务核算权限");
         var row=statementForChange(statement);revision(row,body);expect(row,"draft","rejected","active");var details=statementDetails(row.get("settlementDetailsJson"));
         if(!Boolean.TRUE.equals(details.get("manualEntry")))throw new ApiException(409,"历史明细账单继续使用原核算方式");
-        for(String field:List.of("serviceFeeAmount","directCostAmount","grossMargin","commissionableAmount"))if(body.get(field)==null||text(body.get(field)).isBlank())throw new ApiException(400,"请填写完整的财务核定金额");
-        BigDecimal revenue=MonthlySettlementCalculator.nonnegative(body.get("serviceFeeAmount"),"核定服务收入"),cost=MonthlySettlementCalculator.nonnegative(body.get("directCostAmount"),"核定成本"),commission=MonthlySettlementCalculator.nonnegative(body.get("commissionableAmount"),"可提成金额"),profit=money(body.get("grossMargin"));
-        if(revenue.compareTo(money(row.get("amount")))>0||commission.compareTo(revenue)>0)throw new ApiException(400,"服务收入不能超过客户结算总额，可提成金额不能超过服务收入");
+        String term=blank(text(row.get("termKey")))?monthlyTermKey(text(row.get("serviceMonth")),id(row.get("projectId"))):text(row.get("termKey"));
+        BigDecimal invoice=StatementAccounting.invoiced(jdbc,row.get("contractId"),term);
+        BigDecimal basis=invoice.signum()>0?invoice:money(row.get("amount"));
+        if(body.get("invoicedAmount")==null||body.get("accountingBasisAmount")==null
+                || MonthlySettlementCalculator.nonnegative(body.get("invoicedAmount"),"已开票金额").compareTo(invoice)!=0
+                || MonthlySettlementCalculator.nonnegative(body.get("accountingBasisAmount"),"核算基数").compareTo(basis)!=0)
+            throw new ApiException(409,"账单或实际开票金额已变化，请重新打开核算窗口");
+        var calculated=StatementAccounting.calculate(money(row.get("amount")),invoice,body);
+        details.putAll(calculated);
         details.put("accountingConfirmed",true);details.put("accountingBy",AuthContext.userId());details.put("accountingNote",limited(body.get("remark"),2000));details.put("accountingTime",java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai")).toString());
-        jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET service_fee_amount=?,direct_cost_amount=?,gross_margin=?,commissionable_amount=?,settlement_details_json=?,revision=revision+1 WHERE id=?",revenue,cost,profit,commission,sJson(details),statement);
-        history("monthlyStatement",statement,"财务核定毛利与提成",Map.of("before",row,"after",body));return monthlyStatementDetail(statement);
+        jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET service_fee_amount=?,direct_cost_amount=?,gross_margin=?,commissionable_amount=?,settlement_details_json=?,revision=revision+1 WHERE id=?",calculated.get("serviceFeeAmount"),calculated.get("directCostAmount"),calculated.get("grossMargin"),calculated.get("commissionableAmount"),sJson(details),statement);
+        history("monthlyStatement",statement,invoice.signum()>0?"按实际开票核定毛利与提成":"保存账单预计核算（未开票）",Map.of("before",row,"after",calculated,"remark",text(body.get("remark"))));return monthlyStatementDetail(statement);
     }
     public Map<String,Object> monthlyStatementDetail(long statementId) {
         monthlyStatementRow(statementId);
@@ -477,7 +502,7 @@ public class CustomerFinanceService {
         for(Map<String,Object> collection:JdbcMaps.camelCase(jdbc.queryForList("SELECT DISTINCT contract_id,term_key FROM oa_finance_collection WHERE status='open' AND contract_id IS NOT NULL")))
             openCollections.add("contract:"+collection.get("contractId")+":"+text(collection.get("termKey")));
         for(Map<String,Object> row:JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT s.*,c.customer_id,c.name AS contract_name,c.code AS contract_code,c.status AS contract_status,c.deleted AS contract_deleted,
+                SELECT s.*,c.tenant_id,c.customer_id,c.name AS contract_name,c.code AS contract_code,c.status AS contract_status,c.deleted AS contract_deleted,
                        m.name AS customer_name,m.owner_user_id,v.snapshot_json,p.name AS project_name
                 FROM oa_crm_contract_monthly_settlement s JOIN oa_crm_contract c ON c.id=s.contract_id
                 JOIN oa_merchant m ON m.id=c.customer_id
@@ -494,7 +519,7 @@ public class CustomerFinanceService {
             boolean active="active".equals(row.get("status"));
             boolean pendingInvoice=records.stream().anyMatch(r -> sameSource(row,r) && "invoice".equals(r.get("recordType")) && Set.of("draft","rejected","approving","approved").contains(text(r.get("status"))));
             boolean pendingReceipt=records.stream().anyMatch(r -> sameSource(row,r) && "receipt".equals(r.get("recordType")) && Set.of("draft","rejected","approving","approved").contains(text(r.get("status"))));
-            decorateBalance(row,records,cashBySource.getOrDefault(sourceKey,BigDecimal.ZERO));
+            row.put("monthlySettlement",true);decorateBalance(row,records,cashBySource.getOrDefault(sourceKey,BigDecimal.ZERO));
             row.put("paymentStatus","void".equals(row.get("status"))?"void":!active?"unpaid":money(row.get("outstandingAmount")).signum()<=0?"paid":id(row.get("overdueDays"))>0?"overdue":money(row.get("netReceivedAmount")).signum()>0?"partial":"unpaid");
             String invoiceStatus="void".equals(row.get("status"))?"void":!active?"unbilled":pendingInvoice?"pending":money(row.get("invoicedAmount")).signum()==0?"unbilled":money(row.get("invoicedAmount")).compareTo(money(row.get("amount")))>=0?"billed":"partial";
             row.put("invoiceStatus",invoiceStatus);
@@ -508,15 +533,15 @@ public class CustomerFinanceService {
             row.put("canVoid",Set.of("active","draft","rejected").contains(text(row.get("status"))));row.putAll(lifecycle.withdrawalInfo(row.get("workflowRequestId")));
             var original=statementDetails(row.remove("sourceSnapshotJson"));
             var accounting=statementDetails(row.get("settlementDetailsJson"));boolean manual=Boolean.TRUE.equals(accounting.get("manualEntry"));
-            row.put("manualEntry",manual);row.put("accountingConfirmed",Boolean.TRUE.equals(accounting.get("accountingConfirmed")));row.put("accountingStatus",manual?(Boolean.TRUE.equals(accounting.get("accountingConfirmed"))?"已核算":"待核算"):"历史明细核算");
-            if(manual&&!Boolean.TRUE.equals(accounting.get("accountingConfirmed"))){row.put("grossMargin",null);row.put("directCostAmount",null);row.put("serviceFeeAmount",null);}
+            row.put("manualEntry",manual);row.put("accountingConfirmed",Boolean.TRUE.equals(accounting.get("accountingConfirmed")));row.put("accountingStatus","历史明细核算");
+            if(manual)StatementAccounting.decorate(row,accounting);
             if(!original.isEmpty())row.put("sourceBillingSummary",statementLinesText(original));
             row.put("sourceCostHint",StatementPayrollReview.sourceCostHint(original));
             var details=statementDetails(row.get("settlementDetailsJson"));
             if(StatementPayrollReview.reviewed(details))row.put("payrollSummary",MonthlySettlementCalculator.calculate(text(row.get("settlementTemplate")),details,ContractServiceFeeRule.settlementConfig(details.get("serviceFeeRule"),castMap(details.get("serviceConfig")))));
             if(id(row.get("sourceFormId"))>0)row.putAll(projectPayroll.reviewInfo(id(row.get("sourceFormId"))));
             row.put("billingSummary",statementLinesText(statementDetails(row.get("settlementDetailsJson"))));
-            row.put("canInvoice",usable && !pendingInvoice && money(row.get("invoiceAvailable")).signum()>0);
+            row.put("canInvoice",usable && money(row.get("invoiceAvailable")).signum()>0);
             row.put("canReceipt",usable && !pendingReceipt && money(row.get("invoicedAmount")).signum()>0 && money(row.get("receiptAvailable")).signum()>0);
             row.put("hasInvoice",pendingInvoice || money(row.get("invoicedAmount")).signum()>0);
             row.put("hasReceipt",pendingReceipt || money(row.get("netReceivedAmount")).signum()!=0);
@@ -560,6 +585,9 @@ public class CustomerFinanceService {
         BigDecimal invoiceReserved = BigDecimal.ZERO, receiptReserved = BigDecimal.ZERO;
         for (Map<String, Object> d : records) if (sameSource(r, d)) {
             String type = text(d.get("recordType")); BigDecimal amount = money(d.get("amount"));
+            if("receipt".equals(type)&&id(r.get("contractId"))>0&&Set.of("draft","rejected","approving","approved").contains(text(d.get("status")))) {
+                r.put("pendingReceiptId",d.get("id"));r.put("pendingReceiptStatus",d.get("status"));
+            }
             if ("invoice".equals(type) && RESERVED.contains(text(d.get("status")))) invoiceReserved = invoiceReserved.add(amount);
             if (Set.of("receipt", "writeoff").contains(type) && "approving".equals(d.get("status"))) receiptReserved = receiptReserved.add(amount);
             if (!"confirmed".equals(d.get("status"))) continue;
@@ -572,6 +600,10 @@ public class CustomerFinanceService {
         r.put("receivableAmount", due); r.put("netReceivedAmount", cash); r.put("refundedAmount", refund);
         r.put("invoicedAmount", billed); r.put("writeoffAmount", writeoff); r.put("outstandingAmount", outstanding);
         r.put("invoiceAvailable", due.subtract(invoiceReserved)); r.put("receiptAvailable", outstanding.subtract(receiptReserved));
+        BigDecimal invoicedAvailable=outstanding.min(billed.subtract(cash).max(BigDecimal.ZERO)).subtract(receiptReserved).max(BigDecimal.ZERO);
+        r.put("invoicedReceiptAvailable",invoicedAvailable);
+        r.put("receiptReservedAmount",receiptReserved);
+        if(Boolean.TRUE.equals(r.get("monthlySettlement"))||Boolean.TRUE.equals(r.get("requiresInvoiceBeforeReceipt")))r.put("receiptAvailable",invoicedAvailable);
         r.put("overdueDays", outstanding.signum() > 0 ? days : 0);
         r.put("paymentStatus", !"confirmed".equals(r.get("status")) ? "draft" : outstanding.signum() <= 0 ? "paid" : days > 0 ? "overdue" : "unpaid");
     }
@@ -589,7 +621,7 @@ public class CustomerFinanceService {
 
     private List<Map<String, Object>> manualRows(Map<String, String> query) {
         List<Map<String,Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT r.*,m.name AS customer_name,m.owner_user_id,m.owner_user_name,m.create_time AS customer_create_time
+                SELECT r.*,m.tenant_id,m.name AS customer_name,m.owner_user_id,m.owner_user_name,m.create_time AS customer_create_time
                 FROM oa_finance_receivable r JOIN oa_merchant m ON m.id=r.customer_id ORDER BY r.create_time DESC,r.id DESC
                 """));
         return rows.stream().filter(this::visible).filter(r -> matches(r, query, "dueDate")).toList();
@@ -604,13 +636,19 @@ public class CustomerFinanceService {
 
     private List<Map<String, Object>> rawRecords() {
         return JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT r.*,m.name AS customer_name,m.owner_user_id,m.create_time AS customer_create_time,c.name AS contract_name,c.code AS contract_code,
+                SELECT r.*,m.tenant_id,m.name AS customer_name,m.owner_user_id,m.create_time AS customer_create_time,c.name AS contract_name,c.code AS contract_code,
                        CASE WHEN j.status='deleted' THEN CONCAT(j.title,'（职位已删除）') ELSE j.title END AS job_title,w.status AS workflow_status,w.process_instance_id AS instance_id,
-                       w.process_task_name AS task_name
+                       w.process_task_name AS task_name,ms.id AS statement_id,ms.project_id,ms.service_month,p.name AS source_project_name
                 FROM oa_finance_record r JOIN oa_merchant m ON m.id=r.customer_id
                 LEFT JOIN oa_crm_contract c ON c.id=r.contract_id LEFT JOIN oa_recruit_job j ON j.id=r.job_id
+                LEFT JOIN oa_crm_contract_monthly_settlement ms ON ms.contract_id=r.contract_id AND ms.term_key=r.term_key
+                LEFT JOIN oa_delivery_project p ON p.id=ms.project_id
                 LEFT JOIN oa_workflow_request w ON w.id=r.workflow_request_id ORDER BY r.create_time DESC,r.id DESC
-                """));
+                """)).stream().peek(row -> {
+                    if(blank(text(row.get("projectName"))))row.put("projectName",row.get("sourceProjectName"));
+                    var context=statementDetails(row.get("contextJson"));
+                    for(String key:List.of("projectId","projectName","serviceMonth","statementId","invoiceType","taxMethod","taxRate"))if(context.containsKey(key))row.put(key,context.get(key));
+                }).toList();
     }
 
     public Map<String, Object> detail(long id) {
@@ -634,11 +672,11 @@ public class CustomerFinanceService {
                 continue;
             }
             BigDecimal outstanding = money(source.get("outstandingAmount"));
-            BigDecimal available = money(source.get("receiptAvailable"));
+            BigDecimal available = money("2".equals(String.valueOf(statementDetails(row.get("contextJson")).get("bindingVersion")))?source.get("invoicedReceiptAvailable"):source.get("receiptAvailable"));
             row.put("outstandingAmount", outstanding);
             row.put("receiptAvailable", available);
-            row.put("receiptReservedAmount", outstanding.subtract(available));
-            row.put("submissionBlockedReason", receiptSubmissionReason(row, source, outstanding.subtract(available)));
+            row.put("receiptReservedAmount", source.get("receiptReservedAmount"));
+            row.put("submissionBlockedReason", receiptSubmissionReason(row, source, money(source.get("receiptReservedAmount"))));
             row.put("confirmedReceipts", records.stream().filter(this::visible)
                     .filter(r -> sameSource(row, r) && "receipt".equals(r.get("recordType")) && "confirmed".equals(r.get("status")))
                     .map(r -> { Map<String, Object> summary = new LinkedHashMap<>();
@@ -658,6 +696,11 @@ public class CustomerFinanceService {
         if (amount.compareTo(outstanding) > 0) return "本次金额超过未收余额 " + outstanding.toPlainString() + " 元，请修改金额后提交";
         if (amount.add(reserved).compareTo(outstanding) > 0)
             return "待审申请已占用 " + reserved.toPlainString() + " 元，当前可提交金额为 " + outstanding.subtract(reserved).toPlainString() + " 元；请调整金额或等待审批结束";
+        if("receipt".equals(row.get("recordType"))&&(Boolean.TRUE.equals(source.get("monthlySettlement"))||Boolean.TRUE.equals(source.get("requiresInvoiceBeforeReceipt"))||"2".equals(String.valueOf(statementDetails(row.get("contextJson")).get("bindingVersion"))))) {
+            BigDecimal invoiceBalance=money(source.get("invoicedAmount")).subtract(money(source.get("netReceivedAmount"))).max(BigDecimal.ZERO).min(outstanding);
+            if(invoiceBalance.signum()<=0)return "该项目账单尚未实际开票，或已开票部分已收齐，请先办理实际开票";
+            if(amount.add(reserved).compareTo(invoiceBalance)>0)return "本次回款及待审占用超过已实际开票未收余额 "+invoiceBalance.toPlainString()+" 元，请核对项目和服务月份";
+        }
         return "";
     }
 
@@ -712,11 +755,17 @@ public class CustomerFinanceService {
         if (job > 0 && contractId > 0 && count("SELECT COUNT(*) FROM oa_recruit_job WHERE id=? AND contract_id IS NOT NULL AND contract_id<>?", job, contractId) > 0)
             throw new ApiException(400, "职位与所选合同不匹配");
         BigDecimal amount = positiveMoney(body.get("amount"));
+        var context=financeContext(body,statementDetails(existing.get("contextJson")),source,type);
+        if("receipt".equals(type)&&"2".equals(String.valueOf(context.get("bindingVersion")))) {
+            var validation=new LinkedHashMap<String,Object>();validation.put("recordType","receipt");validation.put("amount",amount);validation.put("contextJson",sJson(context));
+            String blocked=receiptSubmissionReason(validation,source,money(source.get("receiptReservedAmount")));
+            if(!blocked.isEmpty())throw new ApiException(409,blocked);
+        }
         String title = "invoice".equals(type) ? required(body.get("invoiceTitle"), 200, "发票抬头") : null;
         String category = "cost".equals(type) ? required(body.get("category"), 100, "成本类别") : null;
         String reason = Set.of("refund", "reversal", "writeoff").contains(type) ? required(body.get("reason"), 1000, "办理原因") : limited(body.get("reason"), 1000);
         Object[] fields = { customer, nullable(contractId), source.get("termKey"), source.get("receivableId"), nullable(job),
-                limited(body.get("projectName"), 200), nullable(id(body.get("originalReceiptId"))), nullable(id(body.get("originalRecordId"))),
+                limited(source.isEmpty()?body.get("projectName"):source.get("projectName"), 200), nullable(id(body.get("originalReceiptId"))), nullable(id(body.get("originalRecordId"))),
                 amount, body.get("businessDate") == null || blank(text(body.get("businessDate"))) ? null : Date.valueOf(actualDay(body.get("businessDate"))),
                 category, limited(body.get("payee"), 200), limited(body.get("channel"), 100), limited(body.get("referenceNo"), 100),
                 title, limited(body.get("taxNo"), 100), reason, limited(body.get("remark"), 1000), attachments(body.get("attachment")) };
@@ -746,7 +795,28 @@ public class CustomerFinanceService {
                     revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?
                     """, args.toArray());
         }
-        history("record", id, "保存草稿", body); return detail(id);
+        jdbc.update("UPDATE oa_finance_record SET context_json=? WHERE id=?",sJson(context),id);
+        var audit=new LinkedHashMap<String,Object>(body);audit.putAll(context);history("record", id, "保存草稿", audit); return detail(id);
+    }
+
+    private Map<String,Object> financeContext(Map<String,Object> input,Map<String,Object> previous,Map<String,Object> source,String type) {
+        var result=new LinkedHashMap<>(previous);
+        if(Boolean.TRUE.equals(input.get("projectBillBinding")))result.put("bindingVersion",2);
+        if(!source.isEmpty()) {
+            result.put("projectId",id(source.get("projectId")));result.put("projectName",text(source.get("projectName")));
+            result.put("serviceMonth",text(source.get("serviceMonth")));result.put("sourceKey",text(source.get("sourceKey")));
+            result.put("statementId",Boolean.TRUE.equals(source.get("monthlySettlement"))?id(source.get("sourceId")):0);
+        }
+        if("invoice".equals(type)&&(input.containsKey("invoiceType")||result.containsKey("invoiceType")||"2".equals(String.valueOf(result.get("bindingVersion"))))) {
+            String invoice=text(input.getOrDefault("invoiceType",result.get("invoiceType"))),tax=text(input.getOrDefault("taxMethod",result.get("taxMethod")));
+            if(!Set.of("special","ordinary").contains(invoice)||!Set.of("general","difference","exempt").contains(tax))throw new ApiException(400,"请在开票申请选择实际发票类型和计税方式");
+            Object rateValue=input.getOrDefault("taxRate",result.get("taxRate"));
+            if(rateValue==null||blank(text(rateValue)))throw new ApiException(400,"请填写实际开票税率，免税填0");
+            var rate=MonthlySettlementCalculator.nonnegative(rateValue,"实际开票税率");
+            if(rate.compareTo(BigDecimal.valueOf(100))>0)throw new ApiException(400,"开票税率不能超过100%");
+            result.put("invoiceType",invoice);result.put("taxMethod",tax);result.put("taxRate",rate);
+        }
+        return result;
     }
 
     /** Called exclusively through the generic button action service; freezes record and source, never trusts payload amounts. */
@@ -861,6 +931,10 @@ public class CustomerFinanceService {
                 UPDATE oa_finance_record SET status='confirmed',business_date=?,attachment=?,invoice_no=?,
                 reference_no=?,receipt_id=?,confirm_by=?,confirm_time=CURRENT_TIMESTAMP,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?
                 """, Date.valueOf(day), attachment, invoiceNo, limited(body.get("referenceNo"), 100), receiptId, AuthContext.username(), id);
+        if("invoice".equals(type)) {
+            var context=financeContext(body,statementDetails(row.get("contextJson")),Map.of(),type);
+            jdbc.update("UPDATE oa_finance_record SET context_json=? WHERE id=?",sJson(context),id);
+        }
         history("record", id, action, body); sync(row);
     }
 
@@ -1098,12 +1172,12 @@ public class CustomerFinanceService {
     }
 
     private Map<String, Object> checkCustomer(long id) {
-        Map<String, Object> c = one("SELECT id,owner_user_id,status,public_pool FROM oa_merchant WHERE id=?", id);
+        Map<String, Object> c = one("SELECT id,tenant_id,owner_user_id,status,public_pool FROM oa_merchant WHERE id=?", id);
         if (!visible(c)) throw new ApiException(403, "无权访问该客户的财务数据");
         return c;
     }
     private boolean visible(Map<String, Object> row) {
-        return WorkflowApprovalContext.active(AuthContext.userId()) || access.canAccessOwner(AuthContext.userId(), row.get("ownerUserId"));
+        return WorkflowApprovalContext.active(AuthContext.userId()) || access.canAccessRow(AuthContext.userId(), row, "ownerUserId");
     }
     private Map<String, Object> manual(long id, boolean lock) { return one("SELECT * FROM oa_finance_receivable WHERE id=?" + (lock ? " FOR UPDATE" : ""), id); }
     private Map<String, Object> record(long id, boolean lock) { return one("SELECT * FROM oa_finance_record WHERE id=?" + (lock ? " FOR UPDATE" : ""), id); }

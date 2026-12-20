@@ -5,6 +5,7 @@
       <b>{{ formTitle }}</b>
     </a-divider>
     <a-form-model ref="form" :model="form">
+      <a-form-model-item label="数据范围"><role-data-scope v-model="form.dataScope" :super-admin="superAdmin" /></a-form-model-item>
       <a-form-model-item label="模块权限">
         <a-alert class="tw-mb-3" type="info" show-icon message="页面权限与按钮权限分别授权，以各项勾选为准。父子联动仅在点击时批量选择，不会自动授权新增按钮。" />
         <a-checkbox @change="handleCheckedTreeExpand($event)"> 展开/折叠 </a-checkbox>
@@ -36,12 +37,15 @@
 import { addMenuPerm } from '/src/api/enterprise/index.js'
 import { roleMenuTree } from '/src/api/system/menu.js'
 import { allPermissionKeys, changePermissionSelection, permissionTreeState } from '/src/utils/modulePermissionTree.js'
+import RoleDataScope from '/src/components/RoleDataScope/index.vue'
 
 export default {
   name: 'MenuTree',
+  components: { RoleDataScope },
   data() {
     return {
       loading: false,
+      superAdmin: false,
       menuExpandedKeys: [],
       autoExpandParent: false,
       menuCheckedKeys: [],
@@ -51,7 +55,8 @@ export default {
       form: {
         roleId: undefined,
         tenantModuleIds: [],
-        menuCheckStrictly: true
+        menuCheckStrictly: true,
+        dataScope: '5'
       },
       open: false,
       menuExpand: false,
@@ -133,7 +138,8 @@ export default {
       this.form = {
         roleId: undefined,
         tenantModuleIds: [],
-        menuCheckStrictly: true
+        menuCheckStrictly: true,
+        dataScope: '5'
       }
     },
     /** 修改按钮操作 */
@@ -142,6 +148,8 @@ export default {
       this.form.roleId = row.roleId
       this.formTitle = '角色模块'
       return this.getRoleMenuTreeselect(row.roleId).then(res => {
+        this.superAdmin = Boolean(res.superAdmin)
+        this.form.dataScope = res.dataScope || '5'
         this.menuCheckedKeys = permissionTreeState(this.menuOptions, res.checkedKeys).checked
         this.open = true
       })

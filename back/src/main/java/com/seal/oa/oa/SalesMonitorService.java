@@ -48,7 +48,7 @@ public class SalesMonitorService {
         result.put("summary", summary); result.put("people", data.people); result.put("options", data.options);
         result.put("rules", data.rules); result.put("stagnantDays", 3); result.put("asOf", data.now.toString());
         result.put("startDate", data.period.start); result.put("endDate", data.period.end);
-        result.put("scope", scopes.resolve(AuthContext.userId()).selfOnly() ? "self" : "department");
+        result.put("scope", scopes.scopeName(AuthContext.userId()));
         result.put("canManageRules", system.hasModuleAction(AuthContext.userId(), 341112L, "rule_manage"));
         result.put("canViewCommission", system.hasModuleAction(AuthContext.userId(), 341410L, "access"));
         return result;

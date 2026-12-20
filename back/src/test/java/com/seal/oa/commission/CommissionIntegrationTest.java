@@ -69,6 +69,23 @@ class CommissionIntegrationTest {
         assertThrows(ApiException.class,()->allocate(attribution,"10000"));
     }
 
+    @Test void invoiceAccountingUsesItsOwnCashDenominatorAndBlocksStaleOrForecastBases() throws Exception {
+        jdbc.update("UPDATE oa_crm_contract SET billing_mode='monthly' WHERE id=?",contract);
+        var details=new LinkedHashMap<String,Object>(Map.of("manualEntry",true,"accountingVersion",2,"accountingConfirmed",true,"accountingBasisSource","invoice","accountingBasisAmount",5000));
+        long statement=service.insert("INSERT INTO oa_crm_contract_monthly_settlement(contract_id,term_key,service_month,amount,due_date,commissionable_amount,settlement_details_json,status) VALUES(?,'fee-main',?,10000,?,500,?,'active')",contract,date.toString().substring(0,7),date,json.writeValueAsString(details));
+        jdbc.update("UPDATE oa_crm_contract_receipt SET amount=2500 WHERE id=?",receipt);
+        long invoice=service.insert("INSERT INTO oa_finance_record(record_type,customer_id,contract_id,term_key,amount,status,create_token) VALUES('invoice',?,?,'fee-main',5000,'confirmed',?)",customer,contract,UUID.randomUUID().toString());
+        assertEquals(0,new BigDecimal("250").compareTo(service.contractCash(contract,date,new ArrayList<>())));
+        assertEquals(0,new BigDecimal("250").compareTo(service.netAllocated(Map.of("receiptId",receipt,"amount",2500,"allocationDate",date),date,new ArrayList<>())));
+        jdbc.update("UPDATE oa_crm_contract_receipt SET amount=10000 WHERE id=?",receipt);
+        assertEquals(0,new BigDecimal("500").compareTo(service.contractCash(contract,date,new ArrayList<>())),"cash above the invoice basis cannot inflate the total commission budget");
+        jdbc.update("UPDATE oa_finance_record SET amount=6000 WHERE id=?",invoice);
+        assertThrows(ApiException.class,()->service.contractCash(contract,date,new ArrayList<>()));
+        details.put("accountingBasisSource","estimate");details.put("accountingBasisAmount",10000);
+        jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET settlement_details_json=? WHERE id=?",json.writeValueAsString(details),statement);
+        assertThrows(ApiException.class,()->service.contractCash(contract,date,new ArrayList<>()));
+    }
+
     @AfterEach void clear(){AuthContext.clear();}
     Map<String,Object> ruleBody(){return Map.of("name","测试比例，仅供测试","businessKind","first","effectiveDate",date.toString(),"poolRate",10,"developmentShare",30,"initialRelease",50);}
     Map<String,Object> saveAttribution(){return service.saveAttribution(application,Map.of("businessKind","first","ruleId",rule,"reason","核对开发维护及交付贡献","participants",List.of(Map.of("userId",user,"side","development","share",100),Map.of("userId",user,"side","delivery","share",100))));}

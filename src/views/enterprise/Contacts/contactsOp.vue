@@ -76,14 +76,18 @@
             <a-modal width="450px" :visible="cr_Visible" @ok="cr_handleOk" @cancel="cr_handleCancel">
               <p>角色名称</p>
               <a-input placeholder="输入角色名称" allowClear v-model="roleName" />
+              <p class="tw-mt-4">数据范围</p>
+              <role-data-scope v-model="roleDataScope" />
               <p>目标分组</p>
               <a-select placeholder="选择角色组" allowClear class="tw-w-full" @change="handleChange">
                 <a-select-option v-for="item in RoleGroupMenu" :value="item.id" :key="item.id"> {{ item.value }} </a-select-option>
               </a-select>
             </a-modal>
             <!-- 修改角色名称弹窗 -->
-            <a-modal title="修改角色名称" width="450px" :visible="editRoleVisible" @ok="editRoleHandleOk" @cancel="editRoleHandleCancel">
+            <a-modal title="修改角色" width="450px" :visible="editRoleVisible" @ok="editRoleHandleOk" @cancel="editRoleHandleCancel">
               <a-input placeholder="输入新的角色名称" allowClear v-model="editRoleName" @pressEnter="editRoleHandleOk" />
+              <p class="tw-mt-4">数据范围</p>
+              <role-data-scope v-model="editRoleDataScope" />
             </a-modal>
             <!-- 修改角色组名称弹窗 -->
             <a-modal title="修改角色组名称" width="450px" :visible="editRoleGroupVisible" @ok="editRoleGroupHandleOk" @cancel="editRoleGroupHandleCancel">
@@ -160,6 +164,7 @@ import { hasModuleAction } from '/src/utils/modulePermission.js'
 import MemberElement from '../components/memberElement/index.vue'
 import DepartmentTree from '/src/components/DepartmentTree/index.vue'
 import RoleElement from '../components/roleElement/index.vue'
+import RoleDataScope from '/src/components/RoleDataScope/index.vue'
 import AdminElement from '../components/adminElement/index.vue'
 import { getTreeMenu, editDeptName, insertRole, updateRole, updateRoleGroup, getRoleByAdmin, addSystemDepchild } from '/src/api/enterprise/index.js'
 import { delDept } from '/src/api/system/dept.js'
@@ -168,7 +173,7 @@ import { delSaasRole, delRoleGroup } from '/src/api/system/role.js'
 export default {
   mixins: [withModuleContexts({ members: { component: 'enterprise/Contacts/contactsOp', label: '组织机构' }, employees: { component: 'enterprise/hr/employees', label: '员工档案' } })],
   name: 'ContactsOp',
-  components: { MemberElement, DepartmentTree, RoleElement, AdminElement },
+  components: { MemberElement, DepartmentTree, RoleElement, RoleDataScope, AdminElement },
   data() {
     return {
       // 岗位
@@ -212,6 +217,8 @@ export default {
       editRoleVisible: false,
       editRoleId: null,
       editRoleName: '',
+      editRoleDataScope: '5',
+      roleDataScope: '5',
       /* 修改角色组名称弹窗 */
       editRoleGroupVisible: false,
       editRoleGroupId: null,
@@ -467,6 +474,7 @@ export default {
     },
     /* 新增角色 */
     createRole() {
+      this.roleDataScope = '5'
       this.cr_Visible = true
       this.popoverVisible = false
       this.roleName = null
@@ -486,6 +494,7 @@ export default {
     },
     /* 打开角色名称修改 */
     openEditRole(role) {
+      this.editRoleDataScope = role.dataScope || '5'
       this.editRoleId = role.roleId
       this.editRoleName = role.roleName
       this.editRoleVisible = true
@@ -496,7 +505,7 @@ export default {
       if (!roleName) {
         return this.$message.warning('角色名称不能为空')
       }
-      updateRole({ roleId: this.editRoleId, roleName }).then(res => {
+      updateRole({ roleId: this.editRoleId, roleName, dataScope: this.editRoleDataScope }).then(res => {
         if (res.code === 200) {
           if (this.roleMenuId === this.editRoleId) {
             this.rtitle = roleName
@@ -504,7 +513,7 @@ export default {
           this.editRoleVisible = false
           this.initRoleList(this.editRoleId)
           this.editRoleName = ''
-          return this.$message.success('角色名称修改成功')
+          return this.$message.success('角色修改成功')
         }
       })
     },
@@ -607,7 +616,7 @@ export default {
     /* 创建角色提交 */
     cr_handleOk() {
       if (!this.isEmpty(this.roleName) && !this.isEmpty(this.selectRoleGroup)) {
-        insertRole({ roleName: this.roleName, groupId: this.selectRoleGroup }).then(res => {
+        insertRole({ roleName: this.roleName, groupId: this.selectRoleGroup, dataScope: this.roleDataScope }).then(res => {
           if (res.code === 200) {
             this.initRoleList(res.data)
             this.cr_Visible = false

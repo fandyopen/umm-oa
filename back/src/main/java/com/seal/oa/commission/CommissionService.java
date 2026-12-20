@@ -9,6 +9,7 @@ import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.delivery.DeliveryProjectService;
 import com.seal.oa.hr.HrPayrollService;
 import com.seal.oa.system.DataScopeService;
+import com.seal.oa.oa.StatementAccounting;
 import com.seal.oa.system.SystemService;
 import com.seal.oa.workflow.WorkflowActionContext;
 import com.seal.oa.workflow.WorkflowApprovalContext;
@@ -402,11 +403,22 @@ public class CommissionService {
         if(net.signum()<0) throw new ApiException(409,"原到账的累计退款冲销超过到账金额");
         evidence.add(List.of(allocation,r.get("amount"),r.get("receiptDate"),refunded));
         BigDecimal allocated=money(allocation.get("amount")).multiply(net).divide(original,8,RoundingMode.HALF_UP);
+        if(allocated.signum()==0)return BigDecimal.ZERO;
         if("monthly".equals(text(contract(number(r.get("contractId")),false).get("billingMode")))) {
             String key=text(r.get("termKey"));
-            var basis=rows("SELECT amount,commissionable_amount FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND COALESCE(term_key,CONCAT('month-',REPLACE(service_month,'-','')))=? AND status='active'",r.get("contractId"),key);
+            var basis=rows("SELECT amount,commissionable_amount,settlement_details_json FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND COALESCE(term_key,CONCAT('month-',REPLACE(service_month,'-','')))=? AND status='active'",r.get("contractId"),key);
             if(basis.isEmpty())return BigDecimal.ZERO;
             BigDecimal billed=money(basis.get(0).get("amount")),commissionable=money(basis.get(0).get("commissionableAmount"));
+            Map<String,Object> accounting=text(basis.get(0).get("settlementDetailsJson")).isBlank()?Map.of():object(basis.get(0).get("settlementDetailsJson"));
+            if(StatementAccounting.automatic(accounting)) {
+                BigDecimal invoice=StatementAccounting.invoiced(jdbc,r.get("contractId"),key);
+                if(!StatementAccounting.confirmed(accounting,invoice))throw new ApiException(409,"月结账单尚未按实际开票核定，或开票金额已变化，请财务重新核定毛利／提成后再核算");
+                billed=money(accounting.get("accountingBasisAmount"));
+                // If cash exceeds the currently invoiced basis, total commission still cannot exceed its budget.
+                BigDecimal netCash=money(jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM oa_crm_contract_receipt WHERE contract_id=? AND term_key=? AND receipt_date<=?",BigDecimal.class,r.get("contractId"),key,cutoff));
+                billed=billed.max(netCash);
+                evidence.add(List.of("invoice-accounting-v2",accounting,invoice,netCash));
+            }
             if(billed.signum()<=0||commissionable.signum()<=0)return BigDecimal.ZERO;
             allocated=allocated.multiply(commissionable).divide(billed,8,RoundingMode.HALF_UP);
             evidence.add(List.of("monthly-commission-basis",key,billed,commissionable,allocated));
