@@ -134,7 +134,7 @@ request.interceptors.response.use(res => {
   } else {
     return res.data
   }
-  return Promise.reject(msg)
+  return Promise.reject(Object.assign(new Error(msg), { code, notified: code !== 401 && !(code === 500 && requestUrl === '/login') }))
 }, errorHandler)
 
 const installer = {

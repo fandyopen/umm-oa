@@ -1,4 +1,5 @@
 import request from '/src/utils/axios/request.js'
+export const accountMonthlyStatement = (id,data) => request({url:'/project/crm/finance/monthly-settlements/'+id+'/accounting',method:'put',data})
 
 const base = '/project/crm/finance'
 const call = (url, method = 'get', data) => request({ url: base + url, method, ...(method === 'get' ? { params: data } : { data }) })
@@ -16,6 +17,7 @@ export const createMonthlySettlement = data => call('/monthly-settlements', 'pos
 export const listMonthlyStatements = params => call('/monthly-settlements', 'get', params)
 export const getMonthlyStatement = id => call('/monthly-settlements/' + id)
 export const updateMonthlyStatement = (id, data) => call('/monthly-settlements/' + id, 'put', data)
+export const reopenMonthlyStatement = (id, data) => call('/monthly-settlements/' + id + '/reopen', 'post', data)
 export const voidMonthlyStatement = (id, data) => call('/monthly-settlements/' + id + '/void', 'post', data)
 export const reconcileMonthlySettlement = (contractId, serviceMonth, data) => call('/monthly-settlements/' + contractId + '/' + serviceMonth + '/reconcile', 'post', data)
 export const updateReceivable = (id, data) => call('/receivables/' + id, 'put', data)

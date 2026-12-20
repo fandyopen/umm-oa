@@ -683,7 +683,7 @@ test('request interceptors suppress only opted-in errors and preserve session ex
   await assert.rejects(responseHandler({ data: { code: 404, msg: 'missing' }, config: { url: '/system/module-context', silentError: true } }), error => error.code === 404)
   await assert.rejects(rejectionHandler({ message: 'Network Error', config: { silentError: true } }))
   assert.equal(notices.length, 0)
-  await assert.rejects(Promise.resolve().then(() => responseHandler({ data: { code: 404, msg: 'normal error' }, config: { url: '/normal' } })))
+  await assert.rejects(Promise.resolve().then(() => responseHandler({ data: { code: 404, msg: 'normal error' }, config: { url: '/normal' } })), error => error instanceof Error && error.message === 'normal error' && error.notified === true)
   assert.equal(notices.length, 1)
   await assert.rejects(responseHandler({ data: { code: 401 }, config: { url: '/system/module-context', silentError: true } }))
   await Promise.resolve()

@@ -28,14 +28,15 @@ public class DataTableService {
     private final SystemService system;
     private final ObjectMapper json;
     private final PasswordEncoder passwords;
+    private final ContractServiceDictionaryService contractDictionary;
     private volatile Catalog cached;
     private record Column(String name, String label, int type, String typeName, int size, int scale,
                           boolean nullable, boolean auto, boolean generated, String defaultValue) {}
     private record Table(String name, String remarks, LinkedHashMap<String, Column> columns, List<String> keys) {}
     private record Catalog(Map<String, Table> tables, List<DataTableRegistry.Relation> relations, long time) {}
 
-    public DataTableService(JdbcTemplate jdbc, SystemService system, ObjectMapper json, PasswordEncoder passwords) {
-        this.jdbc = jdbc; this.system = system; this.json = json; this.passwords = passwords;
+    public DataTableService(JdbcTemplate jdbc, SystemService system, ObjectMapper json, PasswordEncoder passwords, ContractServiceDictionaryService contractDictionary) {
+        this.jdbc = jdbc; this.system = system; this.json = json; this.passwords = passwords; this.contractDictionary = contractDictionary;
     }
     private SystemService.UserAccount admin() {
         if (AuthContext.get() == null) throw new ApiException(401, "请先登录");
@@ -740,7 +741,7 @@ public class DataTableService {
         String reason=optionalReason(body);
         for(CascadeRow item:plan.deleteOrder) {
             Table table=item.table(); Map<String,Object> row=item.row(); Map<String,Object> key=primaryKey(table,row);
-            if (stableContractServiceType(row)) throw new ApiException(409,"合同服务类型编码为系统固定数据，不能清理");
+            if (stableContractServiceType(row)) throw new ApiException(409,"已有合同或历史版本使用此分类，请先在字典中替换归类");
             List<Object> args=new ArrayList<>();
             String where=table.keys.stream().map(field -> {
                 args.add(convert(table.columns.get(field),key.get(field)));
@@ -813,7 +814,14 @@ public class DataTableService {
             throw new ApiException(400,"业务字典编码固定，只能修改字典名称或备注");
         if (t.name.equals("sys_dict_data")) {
             String type = Objects.toString(create ? input.get("dict_type") : before.get("dict_type"), "");
-            if (create && BusinessDictionary.fixedOptions(type)) throw new ApiException(409,"合同服务类型为固定选项，不能新增");
+            if (create && BusinessDictionary.CONTRACT_SERVICE.equals(type)) {
+                var option = new LinkedHashMap<String,Object>();
+                option.put("dictType",type); option.put("dictValue",input.get("dict_value")); option.put("dictLabel",input.get("dict_label"));
+                contractDictionary.validateNew(option);
+                input.put("dict_value",option.get("dictValue")); input.put("dict_label",option.get("dictLabel"));
+            }
+            if (!create && BusinessDictionary.CONTRACT_SERVICE.equals(input.get("dict_type")) && !Objects.equals(type,input.get("dict_type")))
+                throw new ApiException(400,"请在合同服务类型字典中新建分类，不能移动其他字典选项");
             if (!create && BusinessDictionary.managed(type)
                     && (input.containsKey("dict_type") && !Objects.equals(scalar(before.get("dict_type")),scalar(input.get("dict_type")))
                     || input.containsKey("dict_value") && !Objects.equals(scalar(before.get("dict_value")),scalar(input.get("dict_value")))))
@@ -915,7 +923,7 @@ public class DataTableService {
             throw new ApiException(409,"业务字典为系统维护类型，不能删除");
         if ("sys_dict_data".equals(name) && BusinessDictionary.managed(Objects.toString(before.get("dict_type"),"")))
             BusinessDictionary.requireDeletable(jdbc,Objects.toString(before.get("dict_type"),""),before.get("dict_value"));
-        if (stableContractServiceType(before)) throw new ApiException(409,"合同服务类型编码为系统固定数据，不能删除");
+        if (stableContractServiceType(before)) throw new ApiException(409,"已有合同或历史版本使用此分类，请先在字典中替换归类");
         String block = maintenanceBlock(t,before); if (!block.isEmpty()) throw new ApiException(409,block);
         if (!references(t,before).isEmpty()) throw new ApiException(409,"存在关联数据，不能直接删除，请先在业务页面处理关联");
         if (name.equals("oa_finance_record")) {
@@ -940,7 +948,7 @@ public class DataTableService {
     }
     private boolean stableContractServiceType(Map<String,Object> row) {
         return row != null && ContractServiceType.DICT_TYPE.equals(row.get("dict_type"))
-                && ContractServiceType.CODES.contains(Objects.toString(row.get("dict_value"),""));
+                && BusinessDictionary.contractReferences(jdbc,row.get("dict_value"))>0;
     }
     public Map<String,Object> history(String name,int page,int size) {
         table(name); var tenant = admin().tenantId(); page = integer(""+page,1,1000000); size = integer(""+size,1,100);

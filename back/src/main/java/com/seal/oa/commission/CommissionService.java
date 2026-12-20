@@ -44,7 +44,7 @@ public class CommissionService {
         if (!system.hasModuleAction(actor(), MODULE, action)) throw new ApiException(403,"没有提成核算操作权限");
     }
     void mutex() { jdbc.queryForObject("SELECT tenant_id FROM sys_tenant WHERE tenant_id=? FOR UPDATE",Long.class,tenant()); }
-    public List<Map<String,Object>> rules() { require("access"); return rows("SELECT * FROM oa_commission_rule WHERE tenant_id=? ORDER BY effective_date DESC,id DESC",tenant()); }
+    public List<Map<String,Object>> rules() { require("access"); return rows("SELECT * FROM oa_commission_rule WHERE tenant_id=? ORDER BY create_time DESC,id DESC",tenant()); }
 
     @Transactional public Map<String,Object> saveRule(Map<String,Object> b) {
         require("rule"); mutex();
@@ -133,17 +133,17 @@ public class CommissionService {
             result.put("netReceived",money(cash));result.put("estimatedPool",estimated);result.put("estimatedDevelopment",development);result.put("estimatedDelivery",estimated.subtract(development));
             result.put("developmentEarned","confirmed".equals(plan.get("status"))?money(money(cash.multiply(decimal(rule.get("poolRate"))).divide(HUNDRED,8,RoundingMode.HALF_UP)).multiply(decimal(rule.get("developmentShare"))).divide(HUNDRED,8,RoundingMode.HALF_UP)):BigDecimal.ZERO);
             result.put("deliveryEarned",deliveryBudgets(id,today()).values().stream().reduce(BigDecimal.ZERO,BigDecimal::add));
-            result.put("acceptances",rows("SELECT id,basis_date,acceptance_reference,status,revision,participants_json FROM oa_commission_attribution WHERE parent_id=? AND source_type='acceptance' ORDER BY id DESC",plan.get("id")).stream().map(a->{a.put("participants",list(a.remove("participantsJson")));return a;}).toList());
+            result.put("acceptances",rows("SELECT a.id,a.basis_date,a.acceptance_reference,a.status,a.revision,a.participants_json,(SELECT MIN(h.create_time) FROM oa_commission_history h WHERE h.entity_type='attribution' AND h.entity_id=a.id AND h.tenant_id=a.tenant_id) AS create_time FROM oa_commission_attribution a WHERE a.parent_id=? AND a.source_type='acceptance' ORDER BY create_time DESC,a.id DESC",plan.get("id")).stream().map(a->{a.put("participants",list(a.remove("participantsJson")));return a;}).toList());
         }
-        result.put("rules",system.hasModuleAction(actor(),MODULE,"attribute")?rows("SELECT * FROM oa_commission_rule WHERE tenant_id=? ORDER BY effective_date DESC,id DESC",tenant()):List.of());
+        result.put("rules",system.hasModuleAction(actor(),MODULE,"attribute")?rows("SELECT * FROM oa_commission_rule WHERE tenant_id=? ORDER BY create_time DESC,id DESC",tenant()):List.of());
         result.put("people",system.hasModuleAction(actor(),MODULE,"attribute")?people():List.of());
         return result;
     }
     public List<Map<String,Object>> contracts() {
-        require("access");return rows("SELECT c.id,c.name,c.code,c.customer_id,m.name AS customer_name,m.owner_user_id,a.id AS attribution_id,a.status AS attribution_status FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN oa_commission_attribution a ON a.contract_source_id=c.id AND a.tenant_id=c.tenant_id WHERE c.tenant_id=? AND c.effective_version>0 AND c.deleted=0 ORDER BY c.id DESC",tenant()).stream().filter(c->canAccessOwner(c.get("ownerUserId"))).toList();
+        require("access");return rows("SELECT c.id,c.name,c.code,c.customer_id,c.create_time,m.name AS customer_name,m.owner_user_id,a.id AS attribution_id,a.status AS attribution_status FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN oa_commission_attribution a ON a.contract_source_id=c.id AND a.tenant_id=c.tenant_id WHERE c.tenant_id=? AND c.effective_version>0 AND c.deleted=0 ORDER BY c.create_time DESC,c.id DESC",tenant()).stream().filter(c->canAccessOwner(c.get("ownerUserId"))).toList();
     }
     List<Map<String,Object>> people() {
-        return rows("SELECT u.user_id AS id,u.nick_name AS name,d.dept_name FROM sys_user u JOIN oa_hr_employee e ON e.user_id=u.user_id LEFT JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND %s ORDER BY u.user_id".formatted(com.seal.oa.system.MemberIdentity.condition("u")),tenant());
+        return rows("SELECT u.user_id AS id,u.nick_name AS name,d.dept_name FROM sys_user u JOIN oa_hr_employee e ON e.user_id=u.user_id LEFT JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND %s ORDER BY u.user_id".formatted(com.seal.oa.system.MemberIdentity.internalCondition("u")),tenant());
     }
     @Transactional public Map<String,Object> saveContractCommission(long id,Map<String,Object>b) {
         require("attribute");mutex();var c=contract(id);
@@ -214,7 +214,7 @@ public class CommissionService {
     public Map<String,Object> options() {
         require("access");
         var applications=rows("""
-                SELECT a.id,a.stage,a.actual_entry_date,a.guarantee_status,CASE WHEN j.status='deleted' THEN CONCAT(j.title,'（职位已删除）') ELSE j.title END AS job_title,
+                SELECT a.id,a.create_time,a.stage,a.actual_entry_date,a.guarantee_status,CASE WHEN j.status='deleted' THEN CONCAT(j.title,'（职位已删除）') ELSE j.title END AS job_title,
                 j.customer_id,j.contract_id,pj.project_id,m.name AS customer_name,m.owner_user_id,
                 t.name AS talent_name,a.consultant_id,a.guarantee_term_key,c.id AS attribution_id,c.status AS attribution_status
                 FROM oa_recruit_application a JOIN oa_recruit_job j ON j.id=a.job_id
@@ -227,7 +227,7 @@ public class CommissionService {
                 SELECT u.user_id AS id,u.nick_name AS name,d.dept_name FROM sys_user u
                 JOIN oa_hr_employee e ON e.user_id=u.user_id LEFT JOIN sys_dept d ON d.dept_id=u.dept_id
                 WHERE u.tenant_id=? AND u.del_flag='0' AND u.status='0' AND %s ORDER BY u.user_id
-                """.formatted(com.seal.oa.system.MemberIdentity.condition("u")),tenant());
+                """.formatted(com.seal.oa.system.MemberIdentity.internalCondition("u")),tenant());
         var acceptances=rows("SELECT a.id AS attribution_id,a.contract_id,a.term_key AS guarantee_term_key,a.status AS attribution_status,a.acceptance_reference AS talent_name,c.name AS job_title,m.name AS customer_name,a.customer_id FROM oa_commission_attribution a JOIN oa_crm_contract c ON c.id=a.contract_id JOIN oa_merchant m ON m.id=a.customer_id WHERE a.tenant_id=? AND a.source_type='acceptance' ORDER BY a.id",tenant()).stream().filter(a->{try{checkCustomer(number(a.get("customerId")));return true;}catch(ApiException e){if(e.code()==403)return false;throw e;}}).toList();
         return Map.of("applications",applications,"people",people,"rules",rules(),"receipts",receipts(),"contracts",contracts(),"acceptances",acceptances);
     }
@@ -297,7 +297,7 @@ public class CommissionService {
             var u=one("""
                     SELECT u.user_id,u.nick_name,d.dept_name FROM sys_user u JOIN oa_hr_employee e ON e.user_id=u.user_id
                     LEFT JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.user_id=? AND u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND %s
-                    """.formatted(com.seal.oa.system.MemberIdentity.condition("u")),user,tenant());
+                    """.formatted(com.seal.oa.system.MemberIdentity.internalCondition("u")),user,tenant());
             result.add(Map.of("userId",user,"name",text(u.get("nickName")),"deptName",text(u.get("deptName")),"side",side,"share",share));
             sums.merge(side,share,BigDecimal::add);
         }
@@ -337,7 +337,7 @@ public class CommissionService {
                 (SELECT MAX(s.project_id) FROM oa_crm_contract_monthly_settlement s WHERE s.contract_id=r.contract_id AND s.term_key=r.term_key AND s.status='active') AS project_id,
                 COALESCE((SELECT SUM(x.amount) FROM oa_commission_allocation x WHERE x.receipt_id=r.id),0) AS allocated_amount
                 FROM oa_crm_contract_receipt r JOIN oa_crm_contract c ON c.id=r.contract_id
-                JOIN oa_merchant m ON m.id=c.customer_id WHERE r.amount>0 AND c.tenant_id=? AND m.tenant_id=? ORDER BY r.receipt_date DESC,r.id DESC
+                JOIN oa_merchant m ON m.id=c.customer_id WHERE r.amount>0 AND c.tenant_id=? AND m.tenant_id=? ORDER BY r.create_time DESC,r.id DESC
                 """,tenant(),tenant()).stream().filter(r->canAccessOwner(r.get("ownerUserId"))).toList();
     }
     Map<String,Object> receipt(long id) {
@@ -505,7 +505,15 @@ public class CommissionService {
         }
         return new Calculation(lines,overview,hash(evidence));
     }
-    public List<Map<String,Object>> overview(String cutoff) { require("access"); return calculate(cutoff==null||cutoff.isBlank()?today():day(cutoff),0).overview(); }
+    public List<Map<String,Object>> overview(String cutoff) {
+        require("access");
+        var created=new HashMap<Long,Object>();
+        for(var h:rows("SELECT entity_id,MIN(create_time) AS create_time FROM oa_commission_history WHERE tenant_id=? AND entity_type='attribution' GROUP BY entity_id",tenant()))
+            created.put(number(h.get("entityId")),h.get("createTime"));
+        return calculate(cutoff==null||cutoff.isBlank()?today():day(cutoff),0).overview().stream()
+                .peek(view->view.put("createTime",created.get(number(view.get("id")))))
+                .sorted(com.seal.oa.common.ListOrder.newestFirst("createTime")).toList();
+    }
     public Map<String,Object> board(String side, Map<String,String> query) {
         require("access");
         if (!Set.of("development", "delivery").contains(side)) throw new ApiException(400,"提成部门无效");
@@ -533,7 +541,7 @@ public class CommissionService {
                 FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id
                 WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND %s %s
                 ORDER BY u.user_id
-                """.formatted(com.seal.oa.system.MemberIdentity.condition("u"),memberCondition),memberArgs.toArray());
+                """.formatted(com.seal.oa.system.MemberIdentity.internalCondition("u"),memberCondition),memberArgs.toArray());
         Map<Long,Map<String,Object>> visibleMembers=new LinkedHashMap<>();
         for(var member:members) if(scope.canAccess(actor(),member.get("deptId"),member.get("id"))) visibleMembers.put(number(member.get("id")),member);
         if(!text(query.get("deptId")).isBlank()) visibleMembers.values().removeIf(m->number(m.get("deptId"))!=number(query.get("deptId")));
@@ -620,7 +628,7 @@ public class CommissionService {
         require("access");
         return rows("""
                 SELECT b.*,COALESCE(SUM(l.amount),0) AS amount,COUNT(l.id) AS line_count FROM oa_commission_batch b
-                LEFT JOIN oa_commission_line l ON l.batch_id=b.id WHERE b.tenant_id=? GROUP BY b.id ORDER BY b.period DESC,b.create_time DESC,b.id DESC
+                LEFT JOIN oa_commission_line l ON l.batch_id=b.id WHERE b.tenant_id=? GROUP BY b.id ORDER BY b.create_time DESC,b.id DESC
                 """,tenant()).stream().filter(b->{try {batchAccess(number(b.get("id")));return true;}catch(ApiException e){if(e.code()==403)return false;throw e;}}).toList();
     }
     Map<String,Object> batch(long id) { return one("SELECT * FROM oa_commission_batch WHERE id=? AND tenant_id=?",id,tenant()); }

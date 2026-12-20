@@ -27,6 +27,7 @@ public class RecruitmentService {
     final ObjectMapper mapper;
     final DataScopeService scopes;
     final SystemService system;
+    final com.seal.oa.oa.ContractServiceConfiguration serviceConfiguration;
     final org.springframework.beans.factory.ObjectProvider<com.seal.oa.workflow.WorkflowActionService> projectActions;
     static final String JOB_SELECT = """
             SELECT j.*, m.name AS customer_name, u.nick_name AS owner_name, u.dept_id AS owner_dept_id,
@@ -51,12 +52,13 @@ public class RecruitmentService {
             """ + TalentAvailabilityRules.SUMMARY_JOIN;
 
     public RecruitmentService(JdbcTemplate jdbc, ObjectMapper mapper, DataScopeService scopes, SystemService system,
-                              org.springframework.beans.factory.ObjectProvider<com.seal.oa.workflow.WorkflowActionService> projectActions) {
-        this.jdbc=jdbc; this.mapper=mapper; this.scopes=scopes; this.system=system; this.projectActions=projectActions;
+                              org.springframework.beans.factory.ObjectProvider<com.seal.oa.workflow.WorkflowActionService> projectActions,com.seal.oa.oa.ContractServiceConfiguration serviceConfiguration) {
+        this.jdbc=jdbc; this.mapper=mapper; this.scopes=scopes; this.system=system; this.projectActions=projectActions;this.serviceConfiguration=serviceConfiguration;
     }
 
     public JdbcTemplate jdbc(){return jdbc;}
     public SystemService system(){return system;}
+    public Map<String,Object> serviceSnapshot(long contract,long version,Map<String,Object> snapshot){return serviceConfiguration.snapshot(contract,version,snapshot);}
 
     public List<Map<String,Object>> rows(String sql, Object... args) { return JdbcMaps.camelCase(jdbc.queryForList(sql,args)); }
     public Map<String,Object> one(String sql, Object... args) {
@@ -160,11 +162,10 @@ public class RecruitmentService {
         r.put("collaborators",collaborators(b.get("collaborators")));r.put("targetDate",text(b.get("targetDate")).isBlank()?null:date(b.get("targetDate"),"目标日期").toString());
         r.put("cycleDays",integer(b.getOrDefault("cycleDays",30),1,3650,"招聘周期"));r.put("minRecommendations",integer(b.getOrDefault("minRecommendations",3),0,10000,"推荐阈值"));r.put("feedbackDays",integer(b.getOrDefault("feedbackDays",3),1,365,"反馈期限"));return r;}
     void requireDeliverableContract(long id,Map<String,Object> contract) {
-        var versions=rows("SELECT v.snapshot_json FROM oa_crm_contract c JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version WHERE c.id=?",id);
-        Map<String,Object> snapshot=versions.isEmpty()?Map.of():object(versions.get(0).get("snapshotJson"));
-        String serviceType=versions.isEmpty()?text(contract.get("serviceType")):text(snapshot.get("serviceType"));
+        var versions=rows("SELECT c.effective_version,v.snapshot_json FROM oa_crm_contract c LEFT JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version WHERE c.id=?",id);
+        Map<String,Object> snapshot=versions.isEmpty()?Map.of():serviceConfiguration.snapshot(id,num(versions.get(0).get("effectiveVersion")),object(versions.get(0).get("snapshotJson")));
         Map<String,Object> config=object(snapshot.get("serviceConfig"));
-        if(!com.seal.oa.oa.ContractServiceType.requiresRecruitment(com.seal.oa.oa.ContractServiceType.code(serviceType),config))
+        if(!com.seal.oa.oa.ContractServiceType.requiresRecruitment(config))
             throw new ApiException(409,"该合同约定不需要招聘；如需招聘请修改合同服务范围后再建立招聘职位");
         if(num(contract.get("deleted"))!=0||Set.of("completed","void","terminated").contains(text(contract.get("status"))))
             throw new ApiException(409,"该合同已结案、终止、作废或删除，不能新增履约");
@@ -282,7 +283,7 @@ public class RecruitmentService {
         boolean canJobs=pipeline||system.hasModuleAccess(AuthContext.userId(),JOB);
         boolean canTalents=pipeline||system.hasModuleAccess(AuthContext.userId(),TALENT);
         r.put("currentUserId",AuthContext.userId());
-        r.put("users",rows("SELECT user_id AS id,nick_name AS name FROM sys_user u WHERE tenant_id=1 AND del_flag='0' AND status='0' AND "+com.seal.oa.system.MemberIdentity.condition("u")+" ORDER BY user_id"));
+        r.put("users",rows("SELECT user_id AS id,nick_name AS name FROM sys_user u WHERE tenant_id=1 AND del_flag='0' AND status='0' AND "+com.seal.oa.system.MemberIdentity.internalCondition("u")+" ORDER BY user_id"));
         r.put("customers",canJobs?rows("SELECT m.id,m.name,m.owner_user_id,u.dept_id AS owner_dept_id FROM oa_merchant m LEFT JOIN sys_user u ON u.user_id=m.owner_user_id WHERE m.tenant_id=1 AND m.status='0' AND m.public_pool='0'").stream().filter(c->scopes.canAccess(AuthContext.userId(),c.get("ownerDeptId"),c.get("ownerUserId"))||managedCustomer(num(c.get("id")),0)).map(c->Map.of("id",c.get("id"),"name",c.get("name"))).toList():List.of());
         r.put("jobs",canJobs?jobs(Map.of()).stream().map(j->Map.of("id",j.get("id"),"name",j.get("title")+" · "+j.get("customerName"),"status",j.get("status"))).toList():List.of());
         r.put("talents",canTalents?talents(Map.of()).stream().map(t->Map.of("id",t.get("id"),"name",t.get("name"),"status",t.get("status"),"canRecommend",t.get("canRecommend"),"recruitmentLocked",t.get("recruitmentLocked"),"recruitmentAvailabilityLabel",t.get("recruitmentAvailabilityLabel"),"recommendationBlockReason",t.get("recommendationBlockReason"))).toList():List.of());

@@ -163,7 +163,7 @@ public class HrAttendanceService {
                 JOIN oa_hr_employee e ON e.user_id=u.user_id AND e.employment_status='active'
                 WHERE u.del_flag='0' AND u.status='0' AND %s
                 ORDER BY u.user_id
-                """.formatted(d.memberCondition("u")))) {
+                """.formatted(com.seal.oa.system.MemberIdentity.internalCondition("u")))) {
             long uid = id(user.get("userId"));
             if (!d.scope.canAccess(AuthContext.userId(), user.get("deptId"), uid)) continue;
             var employee = d.employee(uid);

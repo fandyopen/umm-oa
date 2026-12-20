@@ -50,6 +50,8 @@ export function delData(dictCode) {
     method: 'delete'
   })
 }
+export const getDataUsage = dictCode => request({url:'/system/dict/data/'+dictCode+'/usage',method:'get'})
+export const replaceData = (dictCode,replacementValue) => request({url:'/system/dict/data/'+dictCode+'/replace',method:'post',data:{replacementValue}})
 
 // 导出字典数据
 export function exportData(query) {

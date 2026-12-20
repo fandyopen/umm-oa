@@ -10,13 +10,14 @@
       <div class="setup">
         <div class="field">
           <label>服务费规则 <span class="optional">非必选</span></label>
-          <a-select v-model="ruleValue" allow-clear placeholder="请选择服务费规则">
+          <a-select v-model="ruleValue" allow-clear placeholder="请选择服务费规则" @change="ruleChanged">
             <a-select-option v-for="option in ruleOptions" :key="option.dictValue" :value="option.dictValue">{{ option.dictLabel }}</a-select-option>
           </a-select>
         </div>
-        <div v-if="selectedRule && selectedRule.unit === 'percentage'" class="field">
+        <div v-if="selectedRule && selectedRule.management" class="field"><label>管理费计量单位</label><a-select v-model="managementUnitValue" allow-clear placeholder="请选择管理费计量单位"><a-select-option v-for="unit in unitOptions" :key="unit.dictValue" :value="unit.dictValue">{{ unit.dictLabel }}</a-select-option></a-select></div>
+        <div v-if="selectedRule && !selectedRule.management" class="field">
           <label>工资计量单位</label>
-          <a-select v-model="wageUnit" allow-clear placeholder="百分比规则不含工资单位，请单独选择">
+          <a-select v-model="wageUnit" allow-clear placeholder="请选择工资计量单位">
             <a-select-option v-for="unit in wageUnits" :key="unit.value" :value="unit.value">{{ unit.label }}</a-select-option>
           </a-select>
         </div>
@@ -24,7 +25,8 @@
       </div>
       <a-alert v-if="selectedRule" type="info" show-icon class="tw-mb-4" :message="selectedRule.description" />
       <a-alert v-else type="warning" show-icon class="tw-mb-4" message="请选择服务费规则以测算服务费；未选规则时仍可先计算工资和其他保险费。" />
-      <a-alert v-if="selectedRule && selectedRule.unit === 'percentage' && !wageUnit" type="warning" show-icon class="tw-mb-4" message="固定百分比规则不包含工资计量单位，请先选择工资计量单位后再核对工资金额。" />
+      <a-alert v-if="selectedRule && selectedRule.management && !selectedRule.unit" type="warning" show-icon class="tw-mb-4" message="请选择管理费计量单位后再核对管理费金额。" />
+      <a-alert v-if="selectedRule && !selectedRule.management && selectedRule.percentage && !wageUnit" type="warning" show-icon class="tw-mb-4" message="百分比规则不包含工资单位，请先选择工资计量单位后再核对工资金额。" />
 
       <a-table :data-source="rows" :columns="columns" row-key="key" :pagination="false" bordered size="small" :scroll="{ x: 1450 }">
         <template slot="job" slot-scope="_, row"><a-input v-model="row.jobName" placeholder="例如：客服专员" /></template>
@@ -33,6 +35,7 @@
         <template slot="quantity" slot-scope="_, row"><a-input-number v-model="row.quantity" :min="0" :precision="2" class="tw-w-full" /></template>
         <template slot="serviceBase" slot-scope="_, row"><a-input-number v-model="row.serviceBase" :min="0" :precision="2" class="tw-w-full" /></template>
         <template slot="servicePercent" slot-scope="_, row"><a-input-number v-model="row.servicePercent" :min="0" :max="100" :precision="2" class="tw-w-full" /></template>
+        <template slot="fixedFeeAmount" slot-scope="_, row"><a-input-number v-model="row.fixedFeeAmount" :min="0" :precision="2" class="tw-w-full" /></template>
         <template slot="wageUnitPrice" slot-scope="_, row"><a-input-number v-model="row.wageUnitPrice" :min="0" :precision="2" class="tw-w-full" /></template>
         <template slot="insurance" slot-scope="_, row"><a-input-number v-model="row.insurancePerPerson" :min="0" :precision="2" class="tw-w-full" /></template>
         <template slot="serviceFee" slot-scope="_, row">{{ money(serviceFee(row)) }}</template>
@@ -57,6 +60,7 @@
 <script>
 import { getDicts } from '/src/api/system/dict/data.js'
 import SettlementEstimate from './SettlementEstimate.vue'
+import { serviceFeeRuleDefinition, managementFeeUnit, feeUnitKey } from '../serviceFeeRules.js'
 
 const descriptions = {
   month: '元/人/月：服务费按单人月单价 × 当期有效在岗人数 × 结算月数计算；单月账单通常填 1 个月。适用于长期稳定人员外包、转移外包、劳务派遣等按月收取管理费的场景。',
@@ -77,44 +81,53 @@ function unitKey(option) {
   return ''
 }
 
-const blankRow = () => ({ key: Date.now() + '-' + Math.random(), jobName: '', serviceUnitPrice: 0, serviceBase: 0, servicePercent: 0, headcount: 0, quantity: 0, wageUnitPrice: 0, insurancePerPerson: 0 })
+const blankRow = () => ({ key: Date.now() + '-' + Math.random(), jobName: '', serviceUnitPrice: 0, serviceBase: 0, servicePercent: 0, fixedFeeAmount: 0, headcount: 0, quantity: 0, wageUnitPrice: 0, insurancePerPerson: 0 })
 
 export default {
   name: 'ContractFeeCalculator',
   components: { SettlementEstimate },
-  data: () => ({ loading: false, ruleOptions: [], ruleValue: undefined, wageUnit: undefined, serviceMonth: undefined, rows: [blankRow()], wageUnits: [{ value: 'month', label: '元/人/月' }, { value: 'day', label: '元/人/天' }, { value: 'hour', label: '元/人/小时' }, { value: 'occasion', label: '元/人/次' }] }),
+  data: () => ({ loading: false, ruleOptions: [], unitOptions: [], ruleValue: undefined, managementUnitValue: undefined, wageUnit: undefined, serviceMonth: undefined, rows: [blankRow()] }),
   computed: {
+    wageUnits() { return this.unitOptions.map(item=>({value:item.dictValue,label:item.dictLabel})) },
     selectedRule() {
       const option = this.ruleOptions.find(item => item.dictValue === this.ruleValue)
       if (!option) return null
-      const key = unitKey(option)
+      const definition = serviceFeeRuleDefinition(option.dictValue)
+      const key = definition ? definition.management ? feeUnitKey(managementFeeUnit(option.dictValue,{managementFeeUnit:this.managementUnitValue})) : 'percentage' : unitKey(option)
+      const management = definition ? definition.management : !!key && key !== 'percentage'
+      const percentage = definition ? definition.percentage : key === 'percentage'
       return {
         ...option,
+        management, percentage, fixed: !!definition?.fixed,
         unit: key,
-        unitLabel: { month: '元/人/月', day: '元/人/天', hour: '元/人/小时', occasion: '元/人/次' }[key] || option.dictLabel,
+        unitLabel: this.unitOptions.find(item=>feeUnitKey(item.dictValue)===key)?.dictLabel || { month: '元/人/月', day: '元/人/天', hour: '元/人/小时', occasion: '元/人/次' }[key] || '单位未选',
         quantityLabel: { month: '结算月数', day: '实际出勤天数', hour: '人均核定工时', occasion: '实际服务人次' }[key] || '计量数量',
-        description: descriptions[key] || option.dictLabel
+        description: definition?.fixed ? '逐人或逐项填写双方确认的固定服务费，工资及保险等代付费用单独计算。' : (descriptions[key] || option.dictLabel) + (management && percentage ? ' 同时加上代发计费基数×约定百分比，管理费不计入代发基数。' : '')
       }
     },
     columns() {
       const quantityTitle = this.selectedRule?.quantityLabel || '计量数量'
-      const wageQuantityTitle = this.selectedRule?.unit === 'percentage' ? ({ month: '工资月数', day: '工资出勤天数', hour: '工资核定工时', occasion: '工资计次' }[this.wageUnit] || '工资计量数量') : quantityTitle
-      const wageUnitLabel = this.selectedRule?.unit === 'percentage'
+      const purePercentage = !!this.selectedRule && !this.selectedRule.management
+      const wageQuantityTitle = purePercentage ? ({ month: '工资月数', day: '工资出勤天数', hour: '工资核定工时', occasion: '工资计次' }[feeUnitKey(this.wageUnit)] || '工资计量数量') : quantityTitle
+      const wageUnitLabel = purePercentage
         ? this.wageUnits.find(unit => unit.value === this.wageUnit)?.label || '工资单位未选'
         : this.selectedRule?.unitLabel || '工资单位未选'
-      const percentage = this.selectedRule?.unit === 'percentage'
+      const percentage = this.selectedRule?.percentage
+      const management = !this.selectedRule || this.selectedRule.management
       return [
         { title: '岗位名称', key: 'job', fixed: 'left', width: 160, scopedSlots: { customRender: 'job' } },
+        ...(this.selectedRule?.fixed ? [{ title: '固定服务费／验收服务费（元）', key: 'fixedFeeAmount', width: 190, scopedSlots: { customRender: 'fixedFeeAmount' } }] : []),
         ...(percentage ? [
           { title: '约定计提基数（元）', key: 'serviceBase', width: 170, scopedSlots: { customRender: 'serviceBase' } },
           { title: '约定百分比（%）', key: 'servicePercent', width: 150, scopedSlots: { customRender: 'servicePercent' } }
-        ] : [
+        ] : []),
+        ...(management ? [
           { title: '服务单价（' + (this.selectedRule?.unitLabel || '单位未选') + '）', key: 'serviceUnitPrice', width: 175, scopedSlots: { customRender: 'serviceUnitPrice' } },
           { title: '服务人数', key: 'headcount', width: 110, scopedSlots: { customRender: 'headcount' } },
           { title: quantityTitle, key: 'quantity', width: 150, scopedSlots: { customRender: 'quantity' } }
-        ]),
+        ] : []),
         { title: '工资单价（' + wageUnitLabel + '）', key: 'wageUnitPrice', width: 190, scopedSlots: { customRender: 'wageUnitPrice' } },
-        ...(percentage ? [
+        ...(purePercentage ? [
           { title: '工资人数', key: 'headcount', width: 110, scopedSlots: { customRender: 'headcount' } },
           { title: wageQuantityTitle, key: 'quantity', width: 150, scopedSlots: { customRender: 'quantity' } }
         ] : []),
@@ -131,38 +144,43 @@ export default {
     totalInsurance() { return this.sum(this.rows.map(row => this.insuranceTotal(row))) },
     totalInvoice() { return this.totalServiceFee + this.totalWages + this.totalInsurance },
     formulaText() {
-      const serviceFormula = this.selectedRule?.unit === 'percentage' ? '服务费 = 约定计提基数 × 约定百分比' : '服务费 = 服务单价 × 人数 × 对应计量数量'
-      return serviceFormula + '；工资 = 工资单价 × 工资人数 × 工资计量数量；其他保险费 = 每人每月保险费 × 人数；预计开票金额 = 服务费 + 工资 + 其他保险费。'
+      const management = this.selectedRule?.unit === 'occasion' ? '管理费单价 × 实际服务人次' : '管理费单价 × 人数 × 对应计量数量'
+      const serviceFormula = this.selectedRule ? '服务费 = ' + [this.selectedRule.management ? management : '', this.selectedRule.percentage ? '代发计费基数 × 约定百分比' : '', this.selectedRule.fixed ? '双方确认的固定服务费' : ''].filter(Boolean).join(' + ') : '服务费待选择规则后计算'
+      const wageFormula = (this.selectedRule?.management ? this.selectedRule.unit : feeUnitKey(this.wageUnit)) === 'occasion' ? '工资单价 × 实际服务人次' : '工资单价 × 工资人数 × 工资计量数量'
+      return serviceFormula + '；工资 = '+wageFormula+'；其他保险费 = 每人每月保险费 × 人数；预计开票金额 = 服务费 + 工资 + 其他保险费。'
     }
   },
   async created() {
     this.loading = true
     try {
-      const dicts = await getDicts('ServiceFeeRules')
-      this.ruleOptions = dicts.data || []
+      const [dicts, units] = await Promise.all([getDicts('ServiceFeeRules'),getDicts('FeeJldw')])
+      this.ruleOptions = dicts.data || [];this.unitOptions=units.data||[]
     } catch (error) {
       this.$message.error(error.message || '测算选项加载失败')
     } finally { this.loading = false }
   },
   methods: {
+    ruleChanged() { if(!this.selectedRule?.management)this.managementUnitValue=undefined;this.wageUnit=undefined },
     money(value) { return Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) },
     sum(values) { return Math.round(values.reduce((total, value) => total + Number(value || 0), 0) * 100) / 100 },
     serviceFee(row) {
-      if (!this.selectedRule || !this.selectedRule.unit) return 0
-      if (this.selectedRule.unit === 'percentage') return Math.round(Number(row.serviceBase || 0) * Number(row.servicePercent || 0)) / 100
+      if (!this.selectedRule) return 0
       const quantity = Number(row.quantity || 0)
       const people = this.selectedRule.unit === 'occasion' ? 1 : Number(row.headcount || 0)
-      return Math.round(Number(row.serviceUnitPrice || 0) * people * quantity * 100) / 100
+      const management = this.selectedRule.management && this.selectedRule.unit ? Math.round(Number(row.serviceUnitPrice || 0) * people * quantity * 100) / 100 : 0
+      const percentage = this.selectedRule.percentage ? Math.round(Number(row.serviceBase || 0) * Number(row.servicePercent || 0)) / 100 : 0
+      return this.sum([management,percentage,this.selectedRule.fixed?Number(row.fixedFeeAmount||0):0])
     },
     wageTotal(row) {
-      if (this.selectedRule?.unit === 'percentage' && !this.wageUnit) return 0
-      return Math.round(Number(row.wageUnitPrice || 0) * Number(row.headcount || 0) * Number(row.quantity || 0) * 100) / 100
+      if (this.selectedRule && (this.selectedRule.management ? !this.selectedRule.unit : !this.wageUnit)) return 0
+      const unit = this.selectedRule?.management ? this.selectedRule.unit : feeUnitKey(this.wageUnit)
+      return Math.round(Number(row.wageUnitPrice || 0) * (unit === 'occasion' ? 1 : Number(row.headcount || 0)) * Number(row.quantity || 0) * 100) / 100
     },
     insuranceTotal(row) { return Math.round(Number(row.insurancePerPerson || 0) * Number(row.headcount || 0) * 100) / 100 },
     invoiceAmount(row) { return this.serviceFee(row) + this.wageTotal(row) + this.insuranceTotal(row) },
     addRow() { this.rows.push(blankRow()) },
     removeRow(key) { this.rows = this.rows.filter(row => row.key !== key); if (!this.rows.length) this.addRow() },
-    reset() { this.ruleValue = undefined; this.wageUnit = undefined; this.serviceMonth = undefined; this.rows = [blankRow()] }
+    reset() { this.ruleValue = undefined; this.managementUnitValue=undefined;this.wageUnit = undefined; this.serviceMonth = undefined; this.rows = [blankRow()] }
   }
 }
 </script>

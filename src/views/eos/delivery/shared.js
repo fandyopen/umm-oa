@@ -1,6 +1,6 @@
 export const deliveryModules = {
   statements: { component: 'eos/crm/finance/statements', label: '客户账单' },
-  projects: { component: 'eos/delivery/projects/index', label: '项目台账' },
+  projects: { component: 'eos/delivery/projects/index', label: '项目总览' },
   my: { component: 'eos/recruitment/myProjects/index', label: '我的项目' },
   people: { component: 'eos/delivery/people/index', label: '交付人员' },
   overview: { component: 'eos/delivery/overview/index', label: '项目总览' },
@@ -8,15 +8,22 @@ export const deliveryModules = {
   pipeline: { component: 'eos/recruitment/pipeline/index', label: '招聘流程' }
 }
 export const projectStatuses = [
+  { value: 'manager_unassigned', label: '待指定项目负责人', color: 'orange' },
   { value: 'unassigned', label: '待分配交付人员', color: 'orange' },
   { value: 'pending', label: '待接单', color: 'cyan' },
-  { value: 'active', label: '交付中', color: 'blue' },
+  { value: 'active', label: '履约中', color: 'blue' },
   { value: 'paused', label: '已暂停', color: undefined },
   { value: 'guarantee', label: '保证期中', color: 'purple' },
   { value: 'completed', label: '已结案', color: 'green' },
   { value: 'cancelled', label: '已取消', color: undefined }
 ]
 export const statusInfo = value => projectStatuses.find(item => item.value === value) || { label: value, color: undefined }
+export const projectLifecycleStatus = row => {
+  if (row.lifecycleStatus) return row.lifecycleStatus
+  if (['completed', 'cancelled', 'paused'].includes(row.status)) return row.status
+  if (!Number(row.managerUserId)) return 'manager_unassigned'
+  return row.recruitmentRequired === false || row.recruitmentRequired === 0 ? 'active' : row.status
+}
 export const formatTime = value => value ? String(value).replace('T', ' ').slice(0, 19) : '—'
 export const finished = row => ['completed', 'cancelled'].includes(row.status)
 export const jobAssignmentInfo = (job, project) => {

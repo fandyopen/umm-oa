@@ -16,12 +16,13 @@
   </app-shell>
 </template>
 <script>
+import AppShell from '../../components/app-shell/app-shell.vue'
 import BusinessFields from '../../components/Fields.vue'
 import { catalog, positiveId } from '../../services/catalog'
 import { requireModule, request, can } from '../../services/runtime'
 import { formDefinition, loadOptions, saveBusiness, availableActions } from '../../services/business'
 export default {
-  components: { BusinessFields },
+  components: { AppShell, BusinessFields },
   data: () => ({ key: '', action: '', id: null, row: {}, definition: null, values: {}, options: {}, error: '', busy: false, source: '' }),
   computed: {
     title() {

@@ -32,7 +32,7 @@ public final class BusinessDictionary {
     }
 
     public static boolean fixedOptions(String type) {
-        return CONTRACT_SERVICE.equals(type);
+        return false;
     }
 
     public static boolean stableValue(String type) {
@@ -56,8 +56,18 @@ public final class BusinessDictionary {
     }
 
     public static void requireDeletable(JdbcTemplate jdbc, String type, Object value) {
-        if (CONTRACT_SERVICE.equals(type)) throw new ApiException(409, "合同服务类型为系统固定选项，不能删除，可停用选项");
+        if (CONTRACT_SERVICE.equals(type) && contractReferences(jdbc,value)>0) throw new ApiException(409, "已有合同或历史版本使用此分类，请停用或选择替代分类后删除");
         if (customerReferences(jdbc, type, value) > 0) throw new ApiException(409, "已有客户档案使用此选项，不能删除；可停用或修改显示名称");
         if (HR_EMPLOYMENT.equals(type) && employmentReferences(jdbc, value) > 0) throw new ApiException(409, "已有员工档案使用此选项，不能删除；可停用或修改显示名称");
+    }
+    public static long contractReferences(JdbcTemplate jdbc,Object value) {
+        long count=jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract WHERE service_type=?",Long.class,value);
+        count+=jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE service_type=?",Long.class,value);
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        for(String source:jdbc.queryForList("SELECT snapshot_json FROM oa_crm_contract_version",String.class)){
+            try {String type=mapper.readTree(source).path("serviceType").asText();if(String.valueOf(value).equals(type)||String.valueOf(value).equals(com.seal.oa.oa.ContractServiceType.code(type)))count++;}
+            catch(Exception e){throw new ApiException(409,"历史合同快照格式异常，暂不能确认分类未被使用");}
+        }
+        return count;
     }
 }

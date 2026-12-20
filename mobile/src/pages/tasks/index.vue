@@ -38,9 +38,11 @@
   </app-shell>
 </template>
 <script>
+import AppShell from '../../components/app-shell/app-shell.vue'
 import { bootstrap, request } from '../../services/runtime'
 import { pageRows, taskPaths } from '../../services/catalog'
 export default {
+  components: { AppShell },
   data: () => ({
     kind: 'todo',
     tabs: [

@@ -81,6 +81,7 @@ public class SystemService {
         result.put("isOwner", isOwner(user.userId()) ? "1" : "0");
         result.put("deptId", user.deptId());
         result.put("dept", dept(user.deptId()));
+        result.put("workforceType", isOutsourced(user.userId()) ? "outsourced" : "internal");
         result.put("roles", roles);
         return result;
     }
@@ -154,6 +155,10 @@ public class SystemService {
         // 页面访问由勾选模块授权，不能按按钮权限或 manage 的兜底规则判断。
         if ("access".equals(actionCode)) return hasModuleAccess(userId, moduleId);
         if (moduleActionService.isActionDisabled(moduleId, actionCode)) return false;
+        if ((moduleId==341802 && "service_void".equals(actionCode))
+                || (moduleId==341400 && java.util.Set.of("void","statement_void").contains(actionCode))
+                || (moduleId==341409 && "void_project".equals(actionCode)))
+            return isSuperAdminIdentity(userId) || moduleActionService.hasAction(userId,moduleId,actionCode);
         return isUnrestricted(userId)
                 || moduleActionService.hasAction(userId, moduleId, actionCode)
                 || (!"manage".equals(actionCode)
@@ -163,6 +168,10 @@ public class SystemService {
     public boolean hasModuleAccess(Long userId, long moduleId) {
         return isUnrestricted(userId)
                 || moduleActionService.hasModule(userId, moduleId);
+    }
+
+    public boolean isOutsourced(Long userId) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM sys_user u JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id WHERE u.user_id=? AND d.dept_type='outsourced'", Long.class, userId) > 0;
     }
 
     public List<Map<String, Object>> buttonConfigurations(UserAccount user) {

@@ -56,6 +56,8 @@ final class DataTableRegistry {
             oa_business_opportunity|商机|客户与合同|商机管理
             oa_crm_contract|客户合同|客户与合同|合同列表
             oa_crm_contract_version|客户合同版本|客户与合同
+            oa_contract_service_compat|历史合同独立服务设置|客户与合同
+            oa_contract_service_type_archive|已删除合同分类存档|客户与合同
             oa_crm_contract_history|合同操作记录|客户与合同
             oa_crm_contract_receipt|合同到账记录|财务
             oa_crm_contract_monthly_settlement|客户月度账单|财务|客户账单
@@ -79,6 +81,12 @@ final class DataTableRegistry {
             oa_hr_history|人事变更历史|人事
             oa_hr_handover|离职交接事项|人事
             oa_recruit_job|招聘职位|招聘|职位管理
+            oa_project_employee|项目员工关联|项目管理|项目台账
+            oa_project_service_form|项目服务表单|项目管理|项目台账
+            oa_project_handover|项目交接及变更版本|项目管理|项目总览
+            oa_project_payroll_source|项目月度工资资料|项目管理|项目总览
+            oa_project_space_file|项目空间文件|项目管理|项目总览
+            oa_project_form_employee|服务表单员工补充资料|项目管理|项目台账
             oa_delivery_project|客户交付项目|项目管理
             oa_delivery_project_member|项目交付成员|项目管理
             oa_delivery_project_job|项目关联职位|项目管理

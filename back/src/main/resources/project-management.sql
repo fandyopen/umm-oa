@@ -52,10 +52,10 @@ INSERT INTO sys_module(module_id,tenant_id,parent_id,module_name,route_name,path
 SELECT 341800,1,0,'项目管理','DeliveryProjects','/delivery','Layout','iconfont-zixiangmukanban',4,0,'',0,1,'0'
 WHERE NOT EXISTS(SELECT 1 FROM sys_module WHERE module_id=341800);
 INSERT INTO sys_module(module_id,tenant_id,parent_id,module_name,route_name,path,component,icon,module_sort,hidden,perms,has_flow,no_cache,status)
-SELECT 341801,1,341800,'项目总览','DeliveryOverview','overview','eos/delivery/overview/index','iconfont-chengbenfenxi-',1,0,'delivery:overview:list',0,1,'0'
+SELECT 341801,1,341800,'项目总览（旧入口）','DeliveryOverview','overview','eos/delivery/overview/index','iconfont-chengbenfenxi-',1,1,'delivery:overview:list',0,1,'1'
 WHERE NOT EXISTS(SELECT 1 FROM sys_module WHERE module_id=341801);
 INSERT INTO sys_module(module_id,tenant_id,parent_id,module_name,route_name,path,component,icon,module_sort,hidden,perms,has_flow,no_cache,status)
-SELECT 341802,1,341800,'项目台账','DeliveryLedger','projects','eos/delivery/projects/index','iconfont-zixiangmukanban',2,0,'delivery:project:list',0,1,'0'
+SELECT 341802,1,341800,'项目总览','DeliveryLedger','projects','eos/delivery/projects/index','iconfont-zixiangmukanban',1,0,'delivery:project:list',0,1,'0'
 WHERE NOT EXISTS(SELECT 1 FROM sys_module WHERE module_id=341802);
 INSERT INTO sys_module(module_id,tenant_id,parent_id,module_name,route_name,path,component,icon,module_sort,hidden,perms,has_flow,no_cache,status)
 SELECT 341803,1,341800,'交付人员','DeliveryPeople','people','eos/delivery/people/index','iconfont-tuandui',3,0,'delivery:people:list',0,1,'0'

@@ -77,7 +77,7 @@ public class SalesMonitorService {
                 SELECT u.user_id,u.nick_name AS user_name,u.dept_id,d.dept_name
                 FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id
                 WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND %s ORDER BY u.user_id
-                """.formatted(MemberIdentity.condition("u")), tenant)) {
+                """.formatted(MemberIdentity.internalCondition("u")), tenant)) {
             if (!salesDepartments.contains(num(u.get("deptId")))) continue;
             if (scope.all() || num(u.get("userId")) == AuthContext.userId() || (!scope.selfOnly() && scope.deptIds().contains(num(u.get("deptId"))))) users.put(num(u.get("userId")), u);
         }

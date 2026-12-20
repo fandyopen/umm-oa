@@ -128,6 +128,15 @@ class CustomerCleanupIntegrationTest {
         assertEquals(400,assertThrows(ApiException.class,() -> cleanup.execute(customer,wrong)).code());
         assertEquals(409,assertThrows(ApiException.class,() -> cleanup.execute(customer,body(customer,"delete"))).code());
     }
+    @Test void serviceFormEmployeeSupplementsAreCleanedBeforeTheirParentForm() {
+        long contract=contract(customer);
+        long project=insert("oa_delivery_project",Map.of("tenant_id",1,"customer_id",customer,"contract_id",contract,"code",UUID.randomUUID().toString(),"name","服务项目","target_date","2026-12-31","create_by",1));
+        long form=insert("oa_project_service_form",Map.of("project_id",project,"service_month","2026-11","settlement_template","unit_price_quantity","contract_version",1,"details_json","{}","create_by",1));
+        long extra=insert("oa_project_form_employee",Map.of("form_id",form,"phone","13800000001","profile_json","{}","create_by",1));
+        cleanup.execute(customer,body(customer,"cleanup"));
+        assertEquals(0,count("oa_project_form_employee",extra));assertEquals(0,count("oa_project_service_form",form));
+        assertEquals(0,count("oa_delivery_project",project));assertEquals(1,count("oa_merchant",customer));
+    }
 
     @Test void failedDeletionRollsBackEveryModuleAndCreatesNoSuccessAudit() {
         long contract=contract(customer),contact=insert("oa_merchant_contact",Map.of("merchant_id",customer,"name","不能丢失"));

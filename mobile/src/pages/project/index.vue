@@ -34,11 +34,13 @@
   </app-shell>
 </template>
 <script>
+import AppShell from '../../components/app-shell/app-shell.vue'
 import { requireModule, request, visible, state } from '../../services/runtime'
 import { positiveId } from '../../services/catalog'
 import { jobAssignmentInfo } from '../../../../src/views/eos/delivery/shared'
 import { projectRoles, formatTime, eventLabels, canProjectAction, saveProjectAction } from '../../services/projects'
 export default {
+  components: { AppShell },
   data: () => ({ state, id: null, project: null, error: '', busy: false, roles: projectRoles, eventLabels, loadVersion: 0 }),
   computed: {
     visibleEvents() { return (this.project && this.project.events || []).filter(event => event.eventType !== 'followup') },

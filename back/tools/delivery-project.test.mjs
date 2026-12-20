@@ -3,16 +3,20 @@ import fs from 'node:fs'
 import test from 'node:test'
 import Vue from 'vue'
 import compiler from 'vue-template-compiler'
-import { jobAssignmentInfo } from '../../src/views/eos/delivery/shared.js'
+import { jobAssignmentInfo, projectLifecycleStatus, projectStatuses, statusInfo } from '../../src/views/eos/delivery/shared.js'
 
 const read = name => compiler.parseComponent(fs.readFileSync(new URL('../../src/views/eos/delivery/components/' + name + '.vue', import.meta.url), 'utf8'))
 const workspace = read('DeliveryWorkspace')
 const people = read('DeliveryPeople')
+test('project list and project creation show the service dates of the selected signed contract',()=>{
+  const {vm}=component(workspace);vm.options={contracts:[{id:7,projectStartDate:'2026-01-01',projectEndDate:'2026-12-31'},{id:8,projectStartDate:'2027-01-01',projectEndDate:'2027-12-31'}]};vm.form={contractId:7}
+  assert.deepEqual(vm.projectFormPeriod,{start:'2026-01-01',end:'2026-12-31'});vm.form.contractId=8;assert.equal(vm.projectFormPeriod.start,'2027-01-01');assert(vm.projectColumns.some(c=>c.key==='projectPeriod'));vm.$destroy()
+})
 function component(parsed, overrides = {}) {
   const dependencies = {
-    withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), DeliveryPeople: {}, RecruitmentForm: {},
+    withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), DeliveryPeople: {}, RecruitmentForm: {}, ProjectWorkforce: {},
     jobAssignmentInfo, field: (key, label, type, extra) => ({ key, label, type, ...extra }), saveServiceJob: async () => ({ data: {} }), completeServiceJob: async () => ({}), jobFields: () => [], recruitmentRequest: async () => ({ data: {} }),
-    deliveryModules: {}, projectStatuses: [], statusInfo: value => ({ label: value }), formatTime: String,
+    deliveryModules: {}, projectStatuses, projectLifecycleStatus, statusInfo, formatTime: String,
     finished: row => ['completed', 'cancelled'].includes(row.status), eventLabels: {}, ...overrides
   }
   const options = new Function(...Object.keys(dependencies), parsed.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(...Object.values(dependencies))
@@ -25,6 +29,35 @@ function component(parsed, overrides = {}) {
   return { vm, messages }
 }
 
+test('lifecycle labels are independent from monthly form progress and preserve terminal or paused states',()=>{
+ const {vm}=component(workspace)
+ const service={status:'unassigned',managerUserId:7,recruitmentRequired:false,serviceFormActiveCount:2,serviceFormPendingCount:1}
+ assert.equal(vm.projectState(service).label,'履约中')
+ assert.equal(vm.projectState({...service,managerUserId:null}).label,'待指定项目负责人')
+ assert.equal(vm.projectState({...service,status:'paused',managerUserId:null}).label,'已暂停')
+ assert.equal(vm.projectState({...service,status:'completed',managerUserId:null}).label,'已结案')
+ assert.equal(vm.projectState({...service,recruitmentRequired:true}).label,'待分配交付人员');vm.$destroy()
+})
+test('summary cards filter the current paginated workspace without discarding the other business filters',async()=>{
+ const calls=[]
+ const {vm}=component(workspace,{deliveryRequest:async(path,query)=>{calls.push({path,query});return {rows:[],total:31,summary:{active:12},serviceTypes:[{value:'a',label:'自定义服务'}]}}})
+ vm.query.keyword='客户';vm.query.serviceType='a';vm.query.recruitmentRequired='1';vm.page=3
+ vm.selectMetric(vm.overviewMetrics.find(metric=>metric.key==='active'))
+ await Vue.nextTick();assert.equal(vm.page,1);assert.equal(calls.at(-1).path,'/projects')
+ assert.equal(calls.at(-1).query.status,'active');assert.equal(calls.at(-1).query.serviceType,'a');assert.equal(calls.at(-1).query.recruitmentRequired,'1')
+ assert.equal(vm.total,31);assert.equal(vm.summary.active,12);assert.equal(vm.serviceTypes[0].label,'自定义服务')
+ vm.selectMetric(vm.overviewMetrics.find(metric=>metric.key==='overdue'));assert.equal(vm.query.status,'active');assert.equal(vm.overdue,true)
+ vm.selectMetric(vm.overviewMetrics.find(metric=>metric.key==='active'));assert.equal(vm.query.status,undefined)
+ vm.reset();assert.equal(vm.query.serviceType,undefined);assert.equal(vm.query.recruitmentRequired,undefined);assert.equal(vm.overdue,false);vm.$destroy()
+})
+test('non-recruitment filtering clears inapplicable statuses and keeps manager and lifecycle filters',()=>{
+ const {vm}=component(workspace);vm.load=()=>{}
+ vm.query.status='pending';vm.query.recruitmentRequired='0';vm.recruitmentFilterChanged();assert.equal(vm.query.status,undefined)
+ assert(!vm.availableStatuses.some(item=>['unassigned','pending','guarantee'].includes(item.value)))
+ vm.query.status='manager_unassigned';vm.recruitmentFilterChanged();assert.equal(vm.query.status,'manager_unassigned')
+ assert(vm.availableStatuses.some(item=>item.value==='active'));vm.$destroy()
+})
+
 test('service JD uses only basic fields and insurance notes, saves a draft without recruitment requests', async () => {
   let saved
   const { vm } = component(workspace, {
@@ -33,7 +66,7 @@ test('service JD uses only basic fields and insurance notes, saves a draft witho
     recruitmentRequest: () => assert.fail('service JD must not create a recruitment job'),
     saveServiceJob: async (...args) => { saved = args; return { data: { id: 90 } } }
   })
-  vm.detail = { id: 8, revision: 3, customerId: 4, contractId: 12, serviceType: 'full_risk_transfer', managerUserId: 7 }
+  vm.detail = { id: 8, revision: 3, customerId: 4, contractId: 12, serviceType: 'full_risk_transfer', recruitmentRequired:false, managerUserId: 7 }
   await vm.createJob()
   assert.equal(vm.jobEditor.service, true)
   assert.deepEqual(vm.jobEditor.fields.map(item => item.key), ['title','customerId','contractId','ownerUserId','socialInsurance','housingFund','commercialInsurance'])
@@ -135,8 +168,8 @@ test('project ledger exposes job linking beside edit and moves JD preparation in
   const row = { id: 8, revision: 3, name: '签约交付项目', status: 'unassigned' }
   const { vm } = component(workspace, { deliveryRequest: async path => ({ data: path === '/projects/8' ? { ...row, customerId: 4, contractId: 12 } : [] }) })
   const template = workspace.template.content
-  assert.match(template, /canAct\('jobs', row\).*openProjectJob\(row\).*新增 JD/)
-  assert.match(template, /新增 JD<\/a><a v-if="canAct\('edit', row\)" @click="openForm\('edit', row\)">修改/)
+  assert(vm.tableMoreActions({...row,managerUserId:7,status:'active',recruitmentRequired:true}).some(action=>action.key==='createJob'))
+  assert.match(template, /openForm\('edit', row\).*修改.*openForm\('jobs', row\).*关联招聘职位/)
   assert.doesNotMatch(template, />准备 JD<\/a>/)
   assert.match(template, /association-empty/)
   assert.match(template, /@click="prepareJobFromAssociation"[^>]*>新建 JD 并关联/)
@@ -185,8 +218,8 @@ test('unlinking a job confirms first and propagates rejection so the dialog rema
 test('automatic project loads in overview and remains editable through configured actions', async () => {
   const contract = { id: 12, name: '客户招聘合同', customerName: '客户甲', projectCount: 1 }
   const project = { id: 8, revision: 0, name: contract.name, contractId: 12, managerUserId: 7, targetDate: '2027-01-01', status: 'unassigned' }
-  const { vm } = component(workspace, { deliveryRequest: async path => path === '/overview'
-    ? { data: { summary: { unassigned: 1 }, recent: [project] } }
+  const { vm } = component(workspace, { deliveryRequest: async path => path === '/projects'
+    ? { summary: { unassigned: 1 }, rows: [project],total:1 }
     : { data: { contracts: [contract], managers: [{ id: 7, name: '项目经理' }], currentUserId: 7 } } })
   vm.mode = 'overview'
   await vm.load()
@@ -232,7 +265,7 @@ test('shared project lists show all three responsibilities inside one column', (
   assert.match(responsibilities, /销售负责人：.*row.salesName/)
   assert.match(responsibilities, /项目负责人：.*row.managerName/)
   assert.match(responsibilities, /交付负责人：.*row.ownerName/)
-  assert(vm.projectColumns.some(column => column.key === 'associatedJobs' && column.title === '关联职位'))
+  assert(vm.projectColumns.some(column => column.key === 'associatedJobs' && column.title === '关联职位 / 服务内容'))
   assert.match(template, /v-for="job in row.jobs"/)
   assert.match(template, /class="unlinked-job">未关联职位/)
   assert.match(template, /已关联职位（无查看权限）/)
@@ -274,7 +307,7 @@ test('personal project page uses its own list, detail and action module without 
   assert(!vm.canAct('assign', row))
   assert(!vm.canAct('status', row))
   assert(!vm.canAct('jobs', { ...row, canManageJobs: false }))
-  assert.deepEqual(vm.projectColumns.map(column => column.key), ['project', 'owners', 'progress', 'associatedJobs', 'deadline', 'actions'])
+  assert.deepEqual(vm.projectColumns.map(column => column.key), ['project', 'owners', 'progress', 'recruitmentService', 'associatedJobs', 'projectPeriod', 'createTime', 'actions'])
   assert.match(vm.pageDescription, /招聘进度/)
   assert.doesNotMatch(vm.pageDescription, /登记跟进/)
   assert.equal(vm.query.bucket, undefined)
@@ -386,6 +419,20 @@ test('project assignment is the prerequisite for per-job overrides, with a singl
   assert.equal(vm.canAssignJob({ ...job, status: 'closed' }), false)
   vm.detail.status = 'paused'
   assert.equal(vm.canAssignJob(job), false)
+  vm.$destroy()
+})
+
+test('non-recruitment projects guide to service forms without requiring JD or delivery allocation', async () => {
+  const { vm } = component(workspace)
+  const row = { id: 8, status: 'active', managerUserId: 7, recruitmentRequired: false, serviceType: 'a_custom_type', jobCount: 0 }
+  assert.equal(vm.nextStep(row).action, 'serviceForms')
+  assert.match(vm.nextStep(row).hint, /工资条/)
+  let opened
+  vm.openWorkforce = async (...args) => { opened = args }
+  await vm.runNextStep(row)
+  assert.deepEqual(opened, [row, 'forms'])
+  assert(!vm.moreActions(row).some(a => a.key === 'assign'))
+  assert.equal(vm.nextStep({ ...row, managerUserId: undefined }).action, 'assignManager')
   vm.$destroy()
 })
 

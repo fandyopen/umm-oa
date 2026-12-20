@@ -1,4 +1,9 @@
 export const routeMapEntries = [
+  ...[['客户与合同管理','crm','crm:mydashboard:list'],['项目管理','delivery','delivery:mydashboard:list']].map(([group, area, permission]) => ({
+    group, menu:'我的看板', route:'/'+area+'/my-dashboard', component:'eos/'+area+'/myDashboard/index', file:'src/views/eos/'+area+'/myDashboard/index.vue',
+    related:['src/views/eos/components/PersonalDashboard.vue'], api:['src/api/personalDashboard.js'], backend:['PersonalDashboardController','PersonalDashboardService'], permission,
+    note:'按本人关联项目汇总结算、净回款和已核对部分预计毛利；合同去重，成本毛利单独授权。'
+  })),
   ...[['overview', '项目总览', 'overview'], ['projects', '项目台账', 'project'], ['people', '交付人员', 'people']].map(([page, menu, permission]) => ({
     group: '项目管理', menu, route: '/delivery/' + page, component: 'eos/delivery/' + page + '/index', file: 'src/views/eos/delivery/' + page + '/index.vue',
     related: ['src/views/eos/delivery/components/DeliveryWorkspace.vue', 'src/views/eos/delivery/components/DeliveryPeople.vue'],

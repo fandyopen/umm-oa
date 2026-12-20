@@ -17,10 +17,12 @@
   </app-shell>
 </template>
 <script>
+import AppShell from '../../components/app-shell/app-shell.vue'
 import { requireModule, request, state } from '../../services/runtime'
 import { pageRows } from '../../services/catalog'
 import { projectRoles, canProjectAction } from '../../services/projects'
 export default {
+  components: { AppShell },
   data: () => ({ state, rows: [], page: 1, total: 0, keyword: '', loading: false, error: '', version: 0, roles: projectRoles }),
   computed: { pages() { return Math.max(1, Math.ceil(this.total / 20)) } },
   onShow() { this.load() },

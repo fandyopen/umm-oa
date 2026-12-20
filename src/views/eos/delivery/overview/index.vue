@@ -1,5 +1,7 @@
-<template><delivery-workspace mode="overview" /></template>
+<template><span /></template>
 <script>
-import DeliveryWorkspace from '../components/DeliveryWorkspace.vue'
-export default { name: 'DeliveryOverview', components: { DeliveryWorkspace } }
+export default {
+  name: 'DeliveryOverview',
+  created() { this.$router.replace({ path: '/delivery/projects', query: this.$route.query, hash: this.$route.hash }) }
+}
 </script>

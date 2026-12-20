@@ -62,7 +62,11 @@ public class CustomerFinanceController {
     public Map<String,Object> monthlyStatement(@PathVariable long id) { return ApiResult.ok(finance.monthlyStatementDetail(id)); }
     @PutMapping("/monthly-settlements/{id}") @RequiresModuleAction(moduleId=341400,action="edit")
     public Map<String,Object> updateMonthlyStatement(@PathVariable long id,@RequestBody Map<String,Object> body) { return ApiResult.ok(finance.saveMonthlyStatement(id,body)); }
-    @PostMapping("/monthly-settlements/{id}/void") @RequiresModuleAction(moduleId=341400,action="void")
+    @PutMapping("/monthly-settlements/{id}/accounting") @RequiresModuleAction(moduleId=341400,action="statement_accounting")
+    public Map<String,Object> accountMonthlyStatement(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(finance.accountMonthlyStatement(id,body));}
+    @PostMapping("/monthly-settlements/{id}/reopen") @RequiresModuleAction(moduleId=341400,action="statement_reopen")
+    public Map<String,Object> reopenMonthlyStatement(@PathVariable long id,@RequestBody Map<String,Object> body) { return ApiResult.ok(finance.reopenMonthlyStatement(id,body)); }
+    @PostMapping("/monthly-settlements/{id}/void") @RequiresModuleAction(moduleId=341400,action="statement_void")
     public Map<String,Object> voidMonthlyStatement(@PathVariable long id,@RequestBody Map<String,Object> body) { finance.voidMonthlyStatement(id,body);return ApiResult.ok(); }
 
     @PostMapping("/monthly-settlements/{contractId}/{serviceMonth}/reconcile")

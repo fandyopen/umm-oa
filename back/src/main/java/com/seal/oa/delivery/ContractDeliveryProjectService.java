@@ -20,10 +20,12 @@ import java.util.UUID;
 public class ContractDeliveryProjectService {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
+    private final com.seal.oa.oa.ContractServiceConfiguration configurations;
 
-    public ContractDeliveryProjectService(JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
+    public ContractDeliveryProjectService(JdbcTemplate jdbc, PlatformTransactionManager transactionManager,com.seal.oa.oa.ContractServiceConfiguration configurations) {
         this.jdbc = jdbc;
         this.transactions = new TransactionTemplate(transactionManager);
+        this.configurations=configurations;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -50,6 +52,13 @@ public class ContractDeliveryProjectService {
                     || List.of("completed", "cancelled", "void", "terminated").contains(String.valueOf(contract.get("status")))) return 0L;
             if (jdbc.queryForObject("SELECT COUNT(*) FROM oa_workflow_request WHERE id=? AND status='running'", Long.class, contract.get("lifecycleRequestId")) > 0) return 0L;
             long tenant = number(contract.get("tenantId"));
+            var versions=jdbc.queryForList("SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id=? AND version_no=?",contractId,contract.get("effectiveVersion"));
+            var basis=configurations.snapshot(contractId,number(contract.get("effectiveVersion")),versions.isEmpty()?Map.of():configurations.object(versions.get(0).get("snapshot_json")));
+            if(!com.seal.oa.oa.ContractServiceType.requiresRecruitment(configurations.object(basis.get("serviceConfig")))){
+                Long owner=jdbc.queryForObject("SELECT owner_user_id FROM oa_merchant WHERE id=?",Long.class,contract.get("customerId"));
+                if(owner!=null&&owner>0)jdbc.update("INSERT INTO oa_todo(tenant_id,user_id,title,business_type,business_id,task_id,status) SELECT ?,?,?,'deliveryProjectSetup',?,?,'todo' WHERE NOT EXISTS(SELECT 1 FROM oa_todo WHERE tenant_id=? AND task_id=?)",tenant,owner,"合同已生效，请建立项目并交接："+contract.get("name"),contractId,"project-setup-"+contractId,tenant,"project-setup-"+contractId);
+                return 0L;
+            }
             // Signing hands the contract over; it does not appoint a project manager.
             long actor = operatorId > 0 ? operatorId : number(contract.get("submitUserId"));
             if (actor == 0) actor = number(jdbc.queryForObject("SELECT owner_user_id FROM oa_merchant WHERE id=?",Long.class,contract.get("customerId")));

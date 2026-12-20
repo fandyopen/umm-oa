@@ -66,6 +66,8 @@ public class ModuleActionService {
     );
 
     private static final Map<Long, List<ActionDefinition>> MODULE_ACTIONS = Map.ofEntries(
+            Map.entry(341207L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"))),
+            Map.entry(341804L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"))),
             Map.entry(341722L, List.of(new ActionDefinition("access", "访问共享资料"), new ActionDefinition("upload", "上传资料"), new ActionDefinition("download", "下载资料"), new ActionDefinition("remove", "删除资料"))),
             Map.entry(341802L, List.of(
                     new ActionDefinition("add", "新建项目", "delivery.project.add"),
@@ -76,6 +78,7 @@ public class ModuleActionService {
                     new ActionDefinition("unlink_job", "解除职位关联", "delivery.project.unlink_job"),
                     new ActionDefinition("assign_job", "分配职位负责人", "delivery.project.assign_job"),
                     new ActionDefinition("service_followup", "提交项目跟进", "delivery.project.service_followup"),
+                    new ActionDefinition("service_void", "作废服务表单"),
                     new ActionDefinition("status", "暂停恢复与结案", "delivery.project.status"))),
             Map.entry(341305L, List.of(
                     new ActionDefinition("accept", "确认接单", "delivery.project.accept"),
@@ -89,7 +92,7 @@ public class ModuleActionService {
             Map.entry(341004L, List.of(EDIT, EXPORT, new ActionDefinition("generate", "生成正常考勤"), new ActionDefinition("import", "导入考勤"), new ActionDefinition("confirm", "确认考勤"))),
             Map.entry(341005L, List.of(EDIT, EXPORT, new ActionDefinition("generate", "生成或重算工资"), new ActionDefinition("rule_manage", "维护公司计薪规则"), new ActionDefinition("submit", "提交工资审批", "hr.payroll.submit"), new ActionDefinition("approve", "工资审批权限"), new ActionDefinition("publish", "发布工资条"), new ActionDefinition("pay", "登记工资发放"))),
             Map.entry(341006L, List.of()),
-            Map.entry(341409L, List.of(EXPORT, new ActionDefinition("pay", "登记工资发放"))),
+            Map.entry(341409L, List.of(EXPORT, new ActionDefinition("pay", "登记工资发放"),new ActionDefinition("void_project","作废未发放项目工资"))),
             Map.entry(341410L, List.of(
                     new ActionDefinition("rule", "维护提成规则"), new ActionDefinition("attribute", "确认业绩归属"),
                     new ActionDefinition("allocate", "分摊实际回款"), new ActionDefinition("generate", "生成或重算提成"),
@@ -120,6 +123,8 @@ public class ModuleActionService {
             Map.entry(341204L, List.of(EDIT)),
             Map.entry(341205L, List.of(new ActionDefinition("handle", "处理提醒"))),
             Map.entry(341400L, List.of(ADD, EDIT, EXPORT,
+                    new ActionDefinition("statement_confirm", "确认客户账单", "crm.finance.statement_confirm"),
+                    new ActionDefinition("statement_reopen", "撤回账单核对"),
                     new ActionDefinition("confirm", "确认或撤销应收"),
                     new ActionDefinition("invoice_submit", "提交开票审批", "crm.finance.invoice_submit"),
                     new ActionDefinition("receipt_confirm", "提交回款确认", "crm.finance.receipt_confirm"),
@@ -128,7 +133,7 @@ public class ModuleActionService {
                     new ActionDefinition("cost_confirm", "确认成本", "crm.finance.cost_confirm"),
                     new ActionDefinition("approve", "财务审批权限"),
                     new ActionDefinition("invoice_issue", "登记实际开票"), new ActionDefinition("refund_pay", "登记实际退款"),
-                    new ActionDefinition("void", "作废财务记录"), new ActionDefinition("collect", "登记催收计划"),
+                    new ActionDefinition("void", "作废财务记录"),new ActionDefinition("statement_void","作废客户账单"), new ActionDefinition("collect", "登记催收计划"),
                     new ActionDefinition("reconcile", "查看对账报表"))),
             Map.entry(340590L, List.of(ADD, EDIT, REMOVE, TRACK)),
             Map.entry(340644L, ADD_EDIT_REMOVE),

@@ -12,7 +12,7 @@ public class DeliveryProjectController {
     private final DeliveryProjectService service;
     private final RecruitmentService recruitment;
     public DeliveryProjectController(DeliveryProjectService service, RecruitmentService recruitment) { this.service=service; this.recruitment=recruitment; }
-    @GetMapping("/overview") @RequiresModuleAction(moduleId=341801,action="access")
+    @GetMapping("/overview") @RequiresAnyModuleAction({@ModuleActionRequirement(moduleId=341801,action="access"),@ModuleActionRequirement(moduleId=341802,action="access")})
     public Map<String,Object> overview() { return ApiResult.ok(service.overview()); }
     @GetMapping("/my-projects") @RequiresModuleAction(moduleId=341305,action="access")
     public Map<String,Object> myProjects(@RequestParam Map<String,String> q) { return recruitment.page(service.myProjects(q),q); }
@@ -21,7 +21,7 @@ public class DeliveryProjectController {
     @GetMapping("/my-projects/{id}/available-jobs") @RequiresModuleAction(moduleId=341305,action="jobs")
     public Map<String,Object> myJobs(@PathVariable long id) { return ApiResult.ok(service.myAvailableJobs(id)); }
     @GetMapping("/projects") @RequiresModuleAction(moduleId=341802,action="access")
-    public Map<String,Object> projects(@RequestParam Map<String,String> q) { return recruitment.page(service.projects(q),q); }
+    public Map<String,Object> projects(@RequestParam Map<String,String> q) { return service.workspace(q); }
     @GetMapping("/projects/{id}") @RequiresModuleAction(moduleId=341802,action="access")
     public Map<String,Object> detail(@PathVariable long id) { return ApiResult.ok(service.detail(id)); }
     @GetMapping("/projects/{id}/available-jobs") @RequiresModuleAction(moduleId=341802,action="jobs")

@@ -11,7 +11,7 @@
         <a-table :data-source="contractRows" row-key="id" :pagination="{ pageSize: 10 }" class="tw-mt-4">
           <a-table-column title="客户" data-index="customerName" /><a-table-column title="合同" data-index="name" /><a-table-column title="合同编号" data-index="code" />
           <a-table-column title="归属状态"><template slot-scope="_, r">{{ r.attributionStatus === 'confirmed' ? '已确认' : r.attributionId ? '待确认' : '待配置规则与归属' }}</template></a-table-column>
-          <a-table-column title="操作"><template slot-scope="_, r"><a @click="contractId = r.id">提成与业绩</a></template></a-table-column>
+          <a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作"><template slot-scope="_, r"><a @click="contractId = r.id">提成与业绩</a></template></a-table-column>
         </a-table>
       </a-tab-pane>
       <a-tab-pane key="rules" tab="提成规则">
@@ -24,7 +24,7 @@
           <a-table-column title="拓展 / 交付"><template slot-scope="_, r">{{ r.developmentShare }}% / {{ 100 - Number(r.developmentShare) }}%</template></a-table-column>
           <a-table-column title="交付入职首期 / 保证期后"><template slot-scope="_, r">{{ r.initialRelease }}% / {{ 100 - Number(r.initialRelease) }}%</template></a-table-column>
           <a-table-column title="状态"><template slot-scope="_, r">{{ r.enabled ? '可选用' : '已停用' }}</template></a-table-column>
-          <a-table-column title="操作"><template slot-scope="_, r"><a-button v-if="allowed('rule')" type="link" @click="toggleRule(r)">{{ r.enabled ? '停用' : '启用' }}</a-button></template></a-table-column>
+          <a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作"><template slot-scope="_, r"><a-button v-if="allowed('rule')" type="link" @click="toggleRule(r)">{{ r.enabled ? '停用' : '启用' }}</a-button></template></a-table-column>
         </a-table>
         <p class="commission-note">规则每次新增为独立版本；停用只阻止新的选用，不改写已冻结业绩。第一版按实际到账金额计提，不自动扣税或成本。</p>
       </a-tab-pane>
@@ -38,7 +38,7 @@
           <a-table-column title="客户" data-index="customerName" /><a-table-column title="职位" data-index="jobTitle" /><a-table-column title="候选人" data-index="talentName" />
           <a-table-column title="实际入职" data-index="actualEntryDate" /><a-table-column title="保证期"><template slot-scope="_, r">{{ guaranteeName(r.guaranteeStatus) }}</template></a-table-column>
           <a-table-column title="归属"><template slot-scope="_, r">{{ r.attributionId ? '已建档，点击核对' : '待维护' }}</template></a-table-column>
-          <a-table-column title="操作"><template slot-scope="_, r"><a-button type="link" @click="editAttribution(r.id)">业绩归属</a-button></template></a-table-column>
+          <a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作"><template slot-scope="_, r"><a-button type="link" @click="editAttribution(r.id)">业绩归属</a-button></template></a-table-column>
         </a-table>
         <h3 class="tw-mt-6">实际回款分摊</h3>
         <a-alert type="info" show-icon message="合同销售按净回款自动核算，无需分摊。这里将交付回款分摊到同一合同、收费条款下已确认的入职或验收成果；月结招聘按同一项目匹配，提成按账单可提成服务收入折算；原方式归属仍按原规则计算。" />
@@ -47,7 +47,7 @@
           <a-table-column title="到账金额"><template slot-scope="_, r">{{ money(r.amount) }}</template></a-table-column>
           <a-table-column title="已分摊"><template slot-scope="_, r">{{ money(r.allocatedAmount) }}</template></a-table-column>
           <a-table-column title="待分摊"><template slot-scope="_, r">{{ money(Number(r.amount) - Number(r.allocatedAmount)) }}</template></a-table-column>
-          <a-table-column title="操作"><template slot-scope="_, r"><a-button type="link" @click="editAllocation(r)">查看 / 分摊</a-button></template></a-table-column>
+          <a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作"><template slot-scope="_, r"><a-button type="link" @click="editAllocation(r)">查看 / 分摊</a-button></template></a-table-column>
         </a-table>
         <h3 class="tw-mt-6">累计提成与本次可核算差额</h3><a-alert v-if="calculationError" type="error" show-icon :message="calculationError" class="tw-mb-4" />
         <a-table :data-source="performanceRows" :row-key="r => r.attributionId + ':' + r.userId + ':' + r.side" :pagination="{ pageSize: 10 }" size="small">
@@ -58,7 +58,7 @@
           <a-table-column title="条件已满足"><template slot-scope="_, r">{{ money(r.eligible) }}</template></a-table-column>
           <a-table-column title="已核算 / 占用"><template slot-scope="_, r">{{ money(r.reserved) }}</template></a-table-column>
           <a-table-column title="本次差额"><template slot-scope="_, r">{{ money(Number(r.eligible) - Number(r.reserved)) }}</template></a-table-column>
-          <a-table-column title="暂缓"><template slot-scope="_, r">{{ money(r.held) }}<small>{{ r.holdReason }}</small></template></a-table-column>
+          <a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="暂缓"><template slot-scope="_, r">{{ money(r.held) }}<small>{{ r.holdReason }}</small></template></a-table-column>
         </a-table>
       </a-tab-pane>
       <a-tab-pane key="batches" tab="核算批次">
@@ -67,7 +67,7 @@
           <a-table-column title="编号" data-index="id" /><a-table-column title="月份" data-index="period" /><a-table-column title="截止日" data-index="cutoffDate" />
           <a-table-column title="本期差额"><template slot-scope="_, r">{{ money(r.amount) }}</template></a-table-column>
           <a-table-column title="状态"><template slot-scope="_, r"><a-tag>{{ statusName(r.status) }}</a-tag></template></a-table-column>
-          <a-table-column title="工资批次" data-index="payrollId" /><a-table-column title="操作"><template slot-scope="_, r"><a-button type="link" @click="openBatch(r.id)">详情</a-button></template></a-table-column>
+          <a-table-column title="工资批次" data-index="payrollId" /><a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作"><template slot-scope="_, r"><a-button type="link" @click="openBatch(r.id)">详情</a-button></template></a-table-column>
         </a-table>
       </a-tab-pane>
     </a-tabs>
@@ -181,7 +181,7 @@ export default {
       return (this.options.receipts || []).filter(a => (!this.$route.query.customerId || String(a.customerId) === String(this.$route.query.customerId)) && (!this.$route.query.contractId || String(a.contractId) === String(this.$route.query.contractId)) && this.matches(a))
     },
     performanceRows() {
-      return this.overview.filter(a => (!this.$route.query.customerId || String(a.customerId) === String(this.$route.query.customerId)) && (!this.$route.query.contractId || String(a.contractId) === String(this.$route.query.contractId)) && (!this.$route.query.applicationId || String(a.applicationId) === String(this.$route.query.applicationId)) && this.matches(a)).flatMap(a => a.participants.map(p => ({ ...p, attributionId: a.id })))
+      return this.overview.filter(a => (!this.$route.query.customerId || String(a.customerId) === String(this.$route.query.customerId)) && (!this.$route.query.contractId || String(a.contractId) === String(this.$route.query.contractId)) && (!this.$route.query.applicationId || String(a.applicationId) === String(this.$route.query.applicationId)) && this.matches(a)).flatMap(a => a.participants.map(p => ({ ...p, attributionId: a.id, createTime: a.createTime })))
     },
     attributionLocked() { return this.attributionForm.status === 'confirmed' || !this.allowed('attribute') },
     attributionRules() {

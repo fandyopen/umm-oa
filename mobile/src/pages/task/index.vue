@@ -49,12 +49,13 @@
   </app-shell>
 </template>
 <script>
+import AppShell from '../../components/app-shell/app-shell.vue'
 import { bootstrap, request } from '../../services/runtime'
 import { displayRows } from '../../services/business'
 import { pageRows, positiveId, taskPaths } from '../../services/catalog'
 import ReadOnly from '../../components/ReadOnly.vue'
 export default {
-  components: { ReadOnly },
+  components: { AppShell, ReadOnly },
   data: () => ({ kind: 'todo', key: '', task: null, error: '', historyError: '', history: [], comment: '', busy: false }),
   computed: {
     instance() {

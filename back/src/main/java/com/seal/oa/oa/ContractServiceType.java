@@ -57,12 +57,13 @@ public final class ContractServiceType {
         return result;
     }
 
-    public static boolean requiresRecruitment(String code,Map<String,Object> config) {
-        if(config.containsKey("recruitmentRequired")) return Boolean.TRUE.equals(config.get("recruitmentRequired"));
-        return !Set.of(FULL_RISK_TRANSFER,PARTIAL_RISK_TRANSFER,FULL_RISK_DISPATCH,PARTIAL_RISK_DISPATCH,PAYROLL_ONLY,SOCIAL_INSURANCE_ONLY,PAYROLL_AND_SOCIAL).contains(code(code));
+    public static boolean requiresRecruitment(Map<String,Object> config) {
+        return Boolean.TRUE.equals(config.get("recruitmentRequired"));
     }
-    public static boolean requiresServiceJd(String code,Map<String,Object> config) {
-        if(config.containsKey("serviceJdRequired")) return Boolean.TRUE.equals(config.get("serviceJdRequired"));
-        return Set.of(FULL_RISK_TRANSFER,PARTIAL_RISK_TRANSFER,FULL_RISK_DISPATCH,PARTIAL_RISK_DISPATCH).contains(code(code));
+    public static boolean requiresServiceJd(Map<String,Object> config) {
+        return requiresServiceForm(config);
+    }
+    public static boolean requiresServiceForm(Map<String,Object> config) {
+        return !requiresRecruitment(config);
     }
 }

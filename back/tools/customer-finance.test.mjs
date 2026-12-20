@@ -4,21 +4,37 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 import compiler from 'vue-template-compiler'
 import { financeRecordTypes, financeStatuses, financeStatusColors, financeMoney, financeFiles, financeHistoryEntry, financeTime } from '../../src/views/eos/crm/finance/history.js'
+import { normalizeStatementPayroll, statementSourceCostHint } from '../../src/views/eos/crm/finance/statementPayroll.js'
+import { serviceFeeRuleDefinition } from '../../src/views/eos/crm/contract/serviceFeeRules.js'
+import { serviceFormSnapshot } from '../../src/views/eos/delivery/serviceFormPresentation.js'
 
 const { invoiceDraftHandoff, previousServiceMonth } = await import('../../src/views/eos/crm/finance/statement.js')
-const { calculateSettlement, settlementTemplateSchemas, newSettlementLine, readSettlementRows } = await import('../../src/views/eos/crm/finance/settlementTemplates.js')
+const { calculateSettlement, customerLineAmount, settlementTemplateSchemas, settlementSchema, newSettlementLine, normalizeSettlementLine, readSettlementRows } = await import('../../src/views/eos/crm/finance/settlementTemplates.js')
 const Vue = createRequire(import.meta.url)('vue')
 const read = file => fs.readFileSync(new URL('../../' + file, import.meta.url), 'utf8')
 const { followupDisplayFields, formatApprovalValue } = await import('data:text/javascript;base64,' + Buffer.from(read('src/utils/workflowApproval.js')).toString('base64'))
 const base = 'src/views/eos/crm/finance/'
 
+test('customer settlement exports contain quotation lines without personal tax, bank accounts or internal profit',async()=>{
+  const sheets={}
+  const details={employeeCostVersion:2,serviceFeeRule:'Fee1',serviceConfig:{serviceFeeRule:'Fee1',managementFeeUnit:'h',pricingMode:'bundled',payrollService:true},lines:[{lineId:'A',name:'跟车员',quantity:1583,unitPrice:35}],payrollRows:[{name:'员工甲',phone:'13800000001',billingLineId:'A',grossPay:6000,incomeTax:100,bankAccount:'private-bank'}]}
+  const {vm}=component(base+'statements.vue',{}, {getMonthlyStatement:async()=>({data:{id:1,settlementTemplate:'unit_price_quantity',settlementDetailsJson:JSON.stringify(details),customerName:'客户甲',projectName:'跟车服务',serviceMonth:'2026-11',amount:55405,grossMargin:12345,directCostAmount:6000,commissionableAmount:12345}}),XLSX:{utils:{book_new:()=>({}),aoa_to_sheet:r=>r,json_to_sheet:r=>r,book_append_sheet:(book,sheet,name)=>{sheets[name]=sheet}},write:()=>[]}})
+  vm.checkModuleAction=async()=>true;await vm.exportStatement({id:1})
+  const output=JSON.stringify(sheets)
+  assert(output.includes('跟车员'));assert(output.includes('35'))
+  for(const secret of ['private-bank','13800000001','员工甲','个税','内部成本','毛利','提成基数','12345'])assert(!output.includes(secret),secret)
+  vm.$destroy()
+})
+
 function component(file, props = {}, overrides = {}) {
   const parsed = compiler.parseComponent(read(file))
   const requests = [], messages = []
   const dependencies = {
+    StatementPayrollTable:{},normalizeStatementPayroll,statementSourceCostHint,DocumentVoidDialog:{},withdrawDocument:async()=>{},
     crmModules: { commission: { component: 'eos/crm/finance/commission', label: '提成核算' } },
     withModuleContexts: () => ({}), storage: { get: () => '' }, ACCESS_TOKEN: 'token',
     today: () => '2026-11-04', window: { crypto: { randomUUID: () => 'finance-test-token' } },
+    deliveryRequest: async () => ({ data: [] }),
     handleProcessHistory: () => {},
     listFinanceRecords: async () => ({ data: { rows: [], total: 0 } }),
     listFinanceLedger: async () => ({ data: { rows: [], total: 0 } }),
@@ -31,7 +47,7 @@ function component(file, props = {}, overrides = {}) {
     updateFinanceRecord: async (...args) => { requests.push(args) },
     financeRecordAction: async (...args) => { requests.push(args) },
     createCollection: async data => { requests.push(data) },
-    SDescriptions: {}, HrApprovalDetail: {}, ContractDetail: {}, ProjectServiceFollowupForm: {}, normalizeContractId: value => Number(value) || null,
+    SDescriptions: {}, HrApprovalDetail: {}, ContractDetail: {}, ProjectServiceFollowupForm: {}, ProjectServiceFormDetails: {}, serviceFormSnapshot, normalizeContractId: value => Number(value) || null,
     followupDisplayFields, formatApprovalValue,
     getFinanceReport: async () => ({ data: {} }), exportFinanceRows: async () => ({ data: [] }),
     XLSX: { utils: { book_new: () => ({}), json_to_sheet: rows => rows, book_append_sheet: () => {} }, write: () => [] },
@@ -39,7 +55,7 @@ function component(file, props = {}, overrides = {}) {
     FinanceRecordHistory: {}, FinanceHistoryTimeline: {}, Timeline: { Item: {} },
     financeRecordTypes, financeStatuses, financeStatusColors, financeMoney, financeFiles, financeHistoryEntry, financeTime,
     invoiceDraftHandoff, previousServiceMonth,
-    calculateSettlement, settlementTemplateSchemas, newSettlementLine, readSettlementRows, downloadFixedTemplate: async()=>{},
+    calculateSettlement, customerLineAmount,settlementTemplateSchemas, settlementSchema, newSettlementLine, normalizeSettlementLine, readSettlementRows, serviceFeeRuleDefinition, downloadFixedTemplate: async()=>{}, downloadSettlementTemplate: ()=>{},
     listMonthlyStatements: async () => ({ data: { rows: [], total: 0 } }),
     getMonthlyStatement: async () => ({ data: {} }), updateMonthlyStatement: async (...args) => { requests.push(args) }, voidMonthlyStatement: async (...args) => { requests.push(args) },
     ...overrides
@@ -53,7 +69,7 @@ function component(file, props = {}, overrides = {}) {
     options.staticRenderFns = template.staticRenderFns.map(fn => new Function(fn))
   }
   const vm = new Vue({ ...options, propsData: props })
-  vm.$message = Object.fromEntries(['success', 'error', 'warning'].map(type => [type, text => messages.push({ type, text })]))
+  vm.$message = Object.fromEntries(['success', 'error', 'warning', 'info'].map(type => [type, text => messages.push({ type, text })]))
   vm.showModuleAction = () => true
   vm.moduleActionBinding = () => ({})
   vm.$store = { getters: { userInfo: { userId: 1 } } }
@@ -342,11 +358,12 @@ test('adjustment list offers both writeoff and reversal and keeps their record t
   vm.$destroy()
 })
 
-test('statement page registers a monthly bill and continues to its invoice', async () => {
-  const { vm, requests } = component(base + 'statements.vue', {}, { createMonthlySettlement: async data => { requests.push(data); return { data: { sourceKey: 'contract:5:month-202611' } } } })
+test('statement page saves a draft and only continues to its invoice after confirmation', async () => {
+  const { vm, requests } = component(base + 'statements.vue', {}, { createMonthlySettlement: async data => { requests.push(data); return { data: { id:41,revision:0,status:'draft',sourceKey: 'contract:5:month-202611' } } } })
   const routes = []
   vm.$router = { push: route => routes.push(route) }
-  vm.form = { contractId: 5, serviceMonth: '2026-11', amount: 1200, dueDate: '2026-12-20', statementSummary: '上月员工账单' }
+  vm.contracts = [{ id: 5, settlementTemplate: 'unit_price_quantity', serviceConfig: { payrollService: false, socialInsuranceService: false, housingFundService: false, commercialInsuranceService: false } }]
+  vm.form = { contractId: 5, projectId: 6, serviceMonth: '2026-11', settlementDetails: { lines: [{ name: '服务员', quantity: 120, unitPrice: 10 }] }, dueDate: '2026-12-20', statementSummary: '上月员工账单' }
   vm.files = [proof()]
   vm.continueInvoice = true
   vm.$refs.form = { validate: callback => callback(true) }
@@ -354,9 +371,60 @@ test('statement page registers a monthly bill and continues to its invoice', asy
   assert.equal(requests.length, 1)
   assert.equal(requests[0].contractId, 5)
   assert.equal(requests[0].serviceMonth, '2026-11')
+  assert.equal(requests[0].amount, 1200)
+  assert.equal('commissionableAmount' in requests[0], false)
   assert.equal(JSON.parse(requests[0].statementAttachment)[0].fileName, '/profile/receipt.pdf')
   assert.equal(vm.visible, false)
+  assert.deepEqual(routes,[])
+  let confirmed
+  vm.submitConfiguredAction=async(...args)=>{confirmed=args;return {data:{status:'completed'}}}
+  await vm.confirmBill(vm.form,true)
+  assert.equal(confirmed[0],'statement_confirm');assert.equal(confirmed[1].statementId,41)
   assert.deepEqual(routes, [{ path: '/finance/invoice', query: { create: '1', sourceKey: 'contract:5:month-202611', resume: '1' } }])
+  vm.$destroy()
+})
+
+test('a statement pending approval never resumes invoicing',async()=>{
+  const {vm,messages}=component(base+'statements.vue')
+  const routes=[];vm.$router={push:route=>routes.push(route)};vm.submitConfiguredAction=async()=>({data:{status:'pendingApproval'}})
+  vm.invoiceContinuationId=41
+  await vm.confirmBill({id:41,revision:1,serviceMonth:'2026-11'},true)
+  assert.deepEqual(routes,[]);assert(messages.some(message=>message.text.includes('提交审批')))
+  vm.$destroy()
+})
+
+test('a statement draft can be saved without an attachment',async()=>{
+  const saved=[]
+  const {vm}=component(base+'statements.vue',{}, {createMonthlySettlement:async data=>{saved.push(data);return {data:{id:42,status:'draft'}}}})
+  vm.contracts=[{id:5,settlementTemplate:'unit_price_quantity',serviceFeeRule:'Fee1',serviceConfig:{managementFeeUnit:'m'}}]
+  vm.form={contractId:5,projectId:6,serviceMonth:'2026-11',dueDate:'2026-12-20',settlementDetails:{lines:[{name:'服务',quantity:2,unitPrice:100}]}}
+  vm.$refs.form={validate:callback=>callback(true)};vm.files=[]
+  await vm.save();assert.equal(saved.length,1);assert.equal(saved[0].statementAttachment,'[]')
+  await vm.save(true);assert.equal(saved.length,1)
+  vm.$destroy()
+})
+
+test('financial billing rows can be regrouped without changing frozen employee wages or fee rules',()=>{
+  const {vm}=component(base+'statements.vue')
+  const source={id:7,contractId:5,projectId:6,serviceMonth:'2026-11',settlementTemplate:'unit_price_quantity',details:{employeeCostVersion:2,billQuoteVersion:2,serviceFeeRule:'Fee1',serviceConfig:{managementFeeUnit:'m',payrollService:true},lines:[{lineId:'A',name:'原岗位',quantity:2,unitPrice:100,otherFees:3000}],payrollRows:[{name:'原员工',phone:'13800000001',billingLineId:'A',grossPay:2500}]}}
+  const original=JSON.stringify(source)
+  vm.contracts=[{id:5,serviceFeeRule:'Fee5',serviceConfig:{serviceFeePercent:99}}]
+  vm.applyServiceSource(source)
+  vm.form.settlementDetails.lines=[{lineId:'B',name:'财务归并',quantity:3,unitPrice:110,otherFees:3000}]
+  assert.equal(vm.serviceConfig.serviceFeeRule,'Fee1');assert.equal(vm.calculation.amount,5830)
+  assert(!vm.calculation.error);assert.equal(vm.form.settlementDetails.payrollRows[0].billingLineId,'')
+  assert.equal(JSON.stringify(source),original)
+  vm.$destroy()
+})
+
+test('invoice handoff reuses an existing monthly draft instead of creating a duplicate',async()=>{
+  const existing={id:43,status:'draft',canEdit:true,contractId:5,projectId:6,serviceMonth:'2026-11'}
+  const {vm}=component(base+'statements.vue',{}, {listMonthlyStatements:async()=>({data:{rows:[existing]}}),getMonthlyStatement:async()=>({data:existing})})
+  vm.$route={path:'/finance/statements',query:{create:'1',contractId:'5',projectId:'6',serviceMonth:'2026-11',from:'invoice'}}
+  vm.$router={replace:async route=>{vm.$route=route},push:async()=>{}}
+  vm.loadOptions=async()=>{};vm.contracts=[{id:5}];vm.projects=[{id:6,contractId:5}]
+  await vm.readRoute()
+  assert.equal(vm.form.id,43);assert.equal(vm.visible,true);assert.equal(vm.continueInvoice,true);assert.equal(vm.$route.query.create,undefined)
   vm.$destroy()
 })
 
@@ -595,4 +663,81 @@ test('monthly invoice selection separates projects within the same contract and 
   vm.invoiceMonthChanged();assert.equal(vm.form.sourceKey,'contract:2:month-202611-p8');assert.equal(vm.form.amount,100)
   vm.invoiceProjectId=9;vm.invoiceMonthChanged();assert.equal(vm.form.sourceKey,'contract:2:month-202611-p9');assert.equal(vm.form.amount,200)
   vm.$destroy()
+})
+
+test('signed service scope controls form and Excel fields and rejects disabled payroll on import', () => {
+  const config = { payrollService: false, socialInsuranceService: true, housingFundService: false, commercialInsuranceService: false }
+  const fields = settlementSchema('unit_price_quantity', config).fields.map(([key]) => key)
+  assert.equal(fields.includes('payrollAmount'), false)
+  assert.equal(fields.includes('passThroughAmount'), false)
+  assert.equal(fields.includes('socialInsuranceAmount'), true)
+  const { vm } = component(base + 'statements.vue')
+  vm.contracts = [{ id: 5, settlementTemplate: 'unit_price_quantity', serviceConfig: config }]
+  vm.form = { contractId: 5, settlementDetails: { lines: [newSettlementLine()] } }
+  assert.equal(vm.lineColumns.some(column => column.key === 'payrollAmount'), false)
+  assert.throws(() => readSettlementRows([{ '岗位／服务地点': '服务员', '实际工作量': 45, '客户结算单价': 10, '代发工资': 1000 }], 'unit_price_quantity', config), /未包含代发工资/)
+  const [allowed] = readSettlementRows([{ '岗位／服务地点': '服务员', '实际工作量': 45, '客户结算单价': 10, '代缴社保': 100 }], 'unit_price_quantity', config)
+  assert.equal(calculateSettlement('unit_price_quantity', { lines: [allowed] }, config).commissionableAmount, 350)
+  vm.$destroy()
+})
+
+test('an invalid pass-through amount stops saving while a real loss preserves the service-fee basis', async () => {
+  const { vm, requests, messages } = component(base + 'statements.vue', {}, { createMonthlySettlement: async data => { requests.push(data); return { data: {} } } })
+  vm.contracts = [{ id: 5, settlementTemplate: 'unit_price_quantity', serviceConfig: { payrollService: true } }]
+  vm.form = { contractId: 5, projectId: 6, serviceMonth: '2026-11', dueDate: '2026-12-20', settlementDetails: { lines: [{ ...newSettlementLine(), name: '服务员', quantity: 45, unitPrice: 10, payrollAmount: 1000 }] } }
+  vm.files = [proof()]
+  vm.$refs.form = { validate: callback => callback(true) }
+  assert.match(vm.calculation.error, /代付合计不能超过/)
+  assert.equal(vm.calculation.commissionableAmount, 0)
+  await vm.save()
+  assert.equal(requests.length, 0)
+  assert.match(messages[0].text, /代付合计不能超过/)
+  vm.form.settlementDetails.lines[0].payrollAmount = 0
+  vm.form.settlementDetails.lines[0].directCostAmount = 1000
+  assert.equal(vm.calculation.error, '')
+  assert.equal(vm.calculation.grossMargin, -550)
+  assert.equal(vm.calculation.commissionableAmount, 450)
+  await vm.save()
+  assert.equal(requests.length, 1)
+  assert.equal('commissionableAmount' in requests[0], false)
+  vm.$destroy()
+})
+
+test('editing old payroll details preserves their original implicit pass-through amount', () => {
+  const original = { name: '历史工资', baseAmount: 10000 }
+  const line = normalizeSettlementLine(original, 'payroll_service_fee_percentage')
+  assert.equal(line.payableAmount, 10000)
+  assert.equal(calculateSettlement('payroll_service_fee_percentage', { lines: [line] }, { serviceFeePercent: 1 }).amount, 10100)
+  assert.equal(original.payableAmount, undefined)
+})
+
+test('monthly rule inputs switch between management, percentage and combined fees without double charging wages', () => {
+  const common = { managementFeeUnit: 'h', managementFeeUnitLabel: '（元/人/时）', serviceFeePercent: 2, payrollService: true }
+  const managementFields = settlementSchema('payroll_service_fee_percentage', { ...common, serviceFeeRule: 'Fee1' }).fields.map(([key]) => key)
+  assert.ok(managementFields.includes('quantity'))
+  assert.ok(!managementFields.includes('baseAmount'))
+  const percentageFields = settlementSchema('unit_price_quantity', { ...common, serviceFeeRule: 'Fee5' }).fields.map(([key]) => key)
+  assert.ok(percentageFields.includes('baseAmount'))
+  assert.ok(!percentageFields.includes('quantity'))
+  const combinedConfig = { ...common, serviceFeeRule: 'Fee6' }
+  const [line] = readSettlementRows([{ '姓名／费用项目': '服务员', '汇总工时': 45, '管理费单价（元/人/时）': 10, '代发计费基数': 1000, '代发工资': 1000 }], 'payroll_service_fee_percentage', combinedConfig)
+  const result = calculateSettlement('payroll_service_fee_percentage', { lines: [line], additionalAmount: 20 }, combinedConfig)
+  assert.equal(result.error, '')
+  assert.equal(result.serviceFeeAmount, 470)
+  assert.equal(result.amount, 1490)
+  assert.equal(result.commissionableAmount, 470)
+  const [renamed] = readSettlementRows([{ '姓名／费用项目': '服务员', '汇总工时': 45, '管理费单价旧的显示名称': 10, '代发计费基数': 1000, '代发工资': 1000 }], 'payroll_service_fee_percentage', combinedConfig)
+  assert.equal(renamed.unitPrice, 10)
+  assert.throws(() => readSettlementRows([{ '岗位／服务地点': '服务员', '计量单位': 'day', '实际工作量': 45, '客户结算单价': 10 }], 'unit_price_quantity', { ...common, serviceFeeRule: 'Fee1' }), /计量单位与合同不一致/)
+})
+
+test('fixed service fees preserve acceptance pricing and add payroll exactly once', () => {
+  const config = { serviceFeeRule: 'Fee7', payrollService: true }
+  const [line] = readSettlementRows([{ '姓名／费用项目': '服务项目', '固定服务费／验收服务费': 125, '代发工资': 600 }], 'person_acceptance_amount', config)
+  const current = calculateSettlement('person_acceptance_amount', { lines: [line] }, config)
+  assert.equal(current.amount, 725)
+  assert.equal(current.commissionableAmount, 125)
+  const previous = normalizeSettlementLine({ name: '历史验收', amount: 725, payrollAmount: 600 }, 'person_acceptance_amount', config)
+  assert.equal(previous.fixedFeeAmount, 125)
+  assert.equal(previous.amount, 0)
 })

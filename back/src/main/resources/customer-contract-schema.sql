@@ -122,5 +122,5 @@ ALTER TABLE oa_crm_contract_monthly_settlement ADD COLUMN IF NOT EXISTS gross_ma
 ALTER TABLE oa_crm_contract_monthly_settlement ADD COLUMN IF NOT EXISTS invoice_type VARCHAR(32);
 ALTER TABLE oa_crm_contract_monthly_settlement ADD COLUMN IF NOT EXISTS tax_method VARCHAR(32);
 ALTER TABLE oa_crm_contract_monthly_settlement DROP CONSTRAINT IF EXISTS uk_contract_service_month;
-CREATE UNIQUE INDEX IF NOT EXISTS uk_project_service_month ON oa_crm_contract_monthly_settlement(project_id,service_month);
+-- DocumentLifecycleMigration enforces the current version; voided monthly versions remain queryable.
 UPDATE oa_crm_contract_monthly_settlement SET term_key=CONCAT('month-',REPLACE(service_month,'-','')) WHERE term_key IS NULL;

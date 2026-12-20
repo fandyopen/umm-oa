@@ -206,7 +206,7 @@ public class CustomerCleanupService {
                 || businessMatches(r,customerId,contractIds,bizIds)
                 || ("hrPayslip".equals(r.get("business_type"))&&has(eraseItems,r,"business_id"))
                 || ("financeCollection".equals(r.get("business_type"))&&has(collectionIds,r,"business_id"))
-                || ("deliveryProject".equals(r.get("business_type"))&&has(projectIds,r,"business_id")));
+                || (Set.of("deliveryProject","deliveryProjectFollowup").contains(str(r.get("business_type")))&&has(projectIds,r,"business_id")));
         p.delete("oa_process_task",r -> has(instanceIds,r,"instance_id"));
         p.deleted.put("oa_process_instance",instances);
         p.delete("oa_workflow_action_submission",r -> {
@@ -240,7 +240,9 @@ public class CustomerCleanupService {
         p.delete("oa_recruit_event",r -> ("job".equals(r.get("entity_type"))&&has(jobIds,r,"entity_id"))
                 || ("application".equals(r.get("entity_type"))&&has(appIds,r,"entity_id")));
         p.delete("oa_recruit_version",r -> has(jobIds,r,"job_id"));
-        for(String table:List.of("oa_delivery_project_event","oa_delivery_project_member","oa_delivery_project_job")) p.delete(table,r -> has(projectIds,r,"project_id"));
+        var serviceFormIds=ids(p.all("oa_project_service_form").stream().filter(r -> has(projectIds,r,"project_id")).toList());
+        p.delete("oa_project_form_employee",r -> has(serviceFormIds,r,"form_id"));
+        for(String table:List.of("oa_project_service_form","oa_project_employee","oa_delivery_project_event","oa_delivery_project_member","oa_delivery_project_job")) p.delete(table,r -> has(projectIds,r,"project_id"));
         p.deleted.put("oa_delivery_project",projects);
         p.deleted.put("oa_recruit_application",applications);
         p.delete("oa_finance_history",r -> ("record".equals(r.get("entity_type"))&&has(financeIds,r,"entity_id"))
@@ -254,6 +256,7 @@ public class CustomerCleanupService {
         p.delete("oa_crm_contract_reminder_log",r -> has(contractIds,r,"contract_id"));
         p.delete("oa_crm_contract_history",r -> matches(r,"customer_id",customerId) || has(contractIds,r,"contract_id"));
         p.delete("oa_crm_contract_version",r -> has(contractIds,r,"contract_id"));
+        p.delete("oa_crm_contract_monthly_settlement",r -> has(contractIds,r,"contract_id"));
         p.deleted.put("oa_crm_contract",contracts);
         p.deleted.put("oa_customer_followup",followups);
         for(String table:List.of("oa_merchant_contact","oa_merchant_account","oa_merchant_collaborator"))p.delete(table,r -> matches(r,"merchant_id",customerId));

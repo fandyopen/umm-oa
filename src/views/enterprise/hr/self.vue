@@ -2,20 +2,20 @@
   <page-header-wrapper :breadcrumb="$store.getters.breadcrumb"
     ><a-card :bordered="false"
       ><a-tabs v-model="tab"
-        ><a-tab-pane key="attendance" tab="我的考勤"><attendance-workspace self-mode /></a-tab-pane
+        ><a-tab-pane v-if="!outsourced" key="attendance" tab="我的考勤"><attendance-workspace self-mode /></a-tab-pane
         ><a-tab-pane key="salary" tab="我的工资条"
           ><a-alert type="info" show-icon message="工资条发布与实际付款分别记录；已查看工资条不代表已到账。" class="tw-mb-4" /><a-button icon="download" @click="download">下载我的工资条</a-button
           ><a-button icon="reload" :loading="loading" @click="load">刷新</a-button
-          ><a-table :data-source="rows" :loading="loading" :scroll="{ x: 1745 }" row-key="id" class="tw-mt-4"
-            ><a-table-column title="所属月份" data-index="period" :width="110" /><a-table-column v-for="field in fields" :key="field.key" :title="field.label" :data-index="field.key" :width="110"
-              ><template slot-scope="v">{{ money(v) }}</template></a-table-column
+          ><a-table :data-source="rows" :loading="loading" :scroll="outsourced ? undefined : { x: 1745 }" row-key="id" class="tw-mt-4"
+            ><a-table-column title="客户 / 项目"><template slot-scope="_, r">{{ r.customerName || '内部工资' }}<div>{{ r.projectName || '—' }}</div><small v-if="r.taxBearer">{{ r.taxBearer }}</small><small v-if="r.netOnly">已核定实发金额</small></template></a-table-column><a-table-column title="所属月份" data-index="period" :width="110" /><a-table-column v-for="field in visibleFields" :key="field.key" :title="field.label" :data-index="field.key" :width="110"
+              ><template slot-scope="v">{{ v == null ? '—' : money(v) }}</template></a-table-column
             ><a-table-column title="查看状态" :width="185">
               <template slot-scope="_, r"><a-tag :color="Number(r.viewed) === 1 ? 'green' : 'orange'">{{ Number(r.viewed) === 1 ? '已查看' : '未查看' }}</a-tag><div v-if="Number(r.viewed) === 1" class="payslip-viewed-time">{{ r.viewedAt ? formatTime(r.viewedAt) : '历史记录未保留查看时间' }}</div></template>
             </a-table-column><a-table-column title="操作" :width="130" fixed="right"
               ><template slot-scope="_, r"><span v-if="Number(r.viewed) === 1" class="payslip-viewed-label"><a-icon type="check-circle" /> 已查看</span><a-button v-else type="link" :loading="readingIds.includes(r.id)" @click="read(r)">标记已查看</a-button></template></a-table-column
             ></a-table
           ></a-tab-pane
-        ><a-tab-pane key="commission" tab="我的提成">
+        ><a-tab-pane v-if="!outsourced" key="commission" tab="我的提成">
           <a-alert type="info" show-icon message="销售签约后查看预计业绩，实际回款后可结算；交付按入职或验收条件释放。预计、可核算与实际发放分别记录。" class="tw-mb-4" />
           <a-button icon="reload" @click="loadCommissions">刷新提成</a-button>
           <h3 class="tw-mt-4">我的业绩进度</h3>
@@ -73,10 +73,14 @@ export default {
       { key: 'paidAmount', label: '实际已付' }
     ]
   }),
+  computed: {
+    outsourced() { return this.$store.getters.userInfo?.workforceType === 'outsourced' },
+    visibleFields() { return this.outsourced ? this.rows.some(r=>Number(r.employeeCostVersion)===2)?[{key:'grossAmount',label:'应发合计'},{key:'employeeSocial',label:'个人社保（含医保）'},{key:'employeeFund',label:'个人公积金'},{key:'tax',label:'个税总额'},{key:'employeeIncomeTax',label:'员工扣税'},{key:'companyIncomeTax',label:'公司承担个税'},{key:'deduction',label:'其他扣款'},{key:'netAmount',label:'实发'},{key:'paidAmount',label:'实际已付'}]:this.fields.filter(f => ['netAmount','tax','paidAmount'].includes(f.key)) : this.fields }
+  },
   mounted() {
-    this.tab = ['salary', 'commission'].includes(this.$route.query.tab) ? this.$route.query.tab : 'attendance'
+    this.tab = this.outsourced ? 'salary' : ['salary', 'commission'].includes(this.$route.query.tab) ? this.$route.query.tab : 'attendance'
     this.load()
-    this.loadCommissions()
+    if (!this.outsourced) this.loadCommissions()
   },
   methods: {
     money,

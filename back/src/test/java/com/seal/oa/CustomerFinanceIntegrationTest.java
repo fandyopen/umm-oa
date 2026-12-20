@@ -551,6 +551,7 @@ class CustomerFinanceIntegrationTest {
     private Map<String,Object> bill(long contract,String month,int amount) {
         return new LinkedHashMap<>(Map.of("contractId",contract,"serviceMonth",month,"amount",amount,"commissionableAmount",20,"dueDate","2027-01-20","statementAttachment",proof(),"statementSummary","已核对客户账单"));
     }
+    private void confirmBill(long statement){var row=finance.monthlyStatementDetail(statement);finance.confirmStatement(new WorkflowActionContext(0,341400,"statement_confirm","crm.finance.statement_confirm",Map.of(),new LinkedHashMap<>(Map.of("statementId",statement,"revision",row.get("revision"))),1L,"13610316814"));}
     @Test void statementCrudPreservesHistoryAndRemovesVoidedBillsFromAllReceivableSources() {
         long contract=monthlyContract();
         var body=bill(contract,"2026-11",100);
@@ -566,18 +567,24 @@ class CustomerFinanceIntegrationTest {
         assertEquals(new BigDecimal("200.00"),row.get("amount"));
         assertEquals(2,((List<?>)row.get("history")).size());
         assertEquals(1,((List<?>)finance.exportRows("statements",Map.of("serviceMonth","2026-11","contractId",String.valueOf(contract)))).size());
+        assertTrue(((List<?>)finance.ledger(Map.of("contractId",String.valueOf(contract))).get("rows")).isEmpty());
+        confirmBill(statement);row=finance.monthlyStatementDetail(statement);
+        assertEquals(1,((List<?>)finance.ledger(Map.of("contractId",String.valueOf(contract))).get("rows")).size());
         finance.voidMonthlyStatement(statement,Map.of("revision",row.get("revision")));
         assertEquals("void",finance.monthlyStatementDetail(statement).get("status"));
         assertTrue(((List<?>)finance.ledger(Map.of("contractId",String.valueOf(contract))).get("rows")).isEmpty());
         assertTrue(((List<?>)contracts.detail(contract).get("effectiveFeeTerms")).isEmpty());
         finance.saveMonthlySettlement(bill(contract,"2026-11",300));
-        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract_monthly_settlement WHERE contract_id=?",Integer.class,contract));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract_monthly_settlement WHERE contract_id=?",Integer.class,contract));
         assertEquals(4,((List<?>)finance.monthlyStatementDetail(statement).get("history")).size());
-        assertEquals(new BigDecimal("300.00"),finance.monthlyStatementDetail(statement).get("amount"));
+        assertEquals(new BigDecimal("200.00"),finance.monthlyStatementDetail(statement).get("amount"));
+        var replacement=jdbc.queryForMap("SELECT * FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND status='draft'",contract);
+        assertNotEquals(statement,number(replacement.get("id")));assertEquals(new BigDecimal("300.00"),replacement.get("amount"));assertEquals(2,((Number)replacement.get("document_version")).intValue());assertTrue(String.valueOf(replacement.get("term_key")).endsWith("-v2"));
     }
     @Test void statementMutationIsBlockedByDraftFinanceDocumentsAndActualReceiptsAndRemainsScoped() {
         long contract=monthlyContract(); var body=bill(contract,"2026-11",100); finance.saveMonthlySettlement(body);
         long statement=jdbc.queryForObject("SELECT id FROM oa_crm_contract_monthly_settlement WHERE contract_id=?",Long.class,contract);
+        confirmBill(statement);
         var invoice=finance.save("invoice",0,Map.of("contractId",contract,"termKey","month-202611","amount",100,"invoiceTitle","客户","createToken",UUID.randomUUID().toString()));
         assertEquals("pending",finance.monthlyStatementDetail(statement).get("invoiceStatus"));
         assertEquals(false,finance.monthlyStatementDetail(statement).get("canInvoice"));
@@ -587,7 +594,7 @@ class CustomerFinanceIntegrationTest {
         assertThrows(ApiException.class,()->finance.voidMonthlyStatement(statement,Map.of("revision",0)));
         assertEquals(false,finance.monthlyStatementDetail(statement).get("canEdit"));
         finance.operate(number(invoice.get("id")),"void",Map.of("revision",invoice.get("revision"),"reason","取消开票草稿"));
-        assertEquals(true,finance.monthlyStatementDetail(statement).get("canEdit"));
+        assertEquals(true,finance.monthlyStatementDetail(statement).get("canReopen"));
         jdbc.update("INSERT INTO oa_crm_contract_receipt(contract_id,term_key,amount,receipt_date) VALUES(?,'month-202611',30,'2026-11-01')",contract);
         assertEquals("partial",finance.monthlyStatementDetail(statement).get("paymentStatus"));
         assertEquals(1,((List<?>)finance.monthlyStatements(Map.of("contractId",String.valueOf(contract),"serviceMonth","2026-11","paymentStatus","partial")).get("rows")).size());
@@ -622,7 +629,8 @@ class CustomerFinanceIntegrationTest {
         var saved=finance.saveMonthlySettlement(firstBill);
         assertEquals(new BigDecimal("1000.00"),saved.get("amount"));
         assertEquals("month-202611-p"+first,saved.get("termKey"));
-        var secondBill=new LinkedHashMap<>(firstBill);secondBill.put("projectId",second);finance.saveMonthlySettlement(secondBill);
+        var secondBill=new LinkedHashMap<>(firstBill);secondBill.put("projectId",second);var secondSaved=finance.saveMonthlySettlement(secondBill);
+        confirmBill(number(saved.get("id")));confirmBill(number(secondSaved.get("id")));
         assertEquals(2,((List<?>)finance.ledger(Map.of("contractId",String.valueOf(contract))).get("rows")).size());
         assertEquals(2,((List<?>)contracts.detail(contract).get("effectiveFeeTerms")).size());
         assertThrows(ApiException.class,()->finance.saveMonthlySettlement(firstBill));
@@ -632,7 +640,7 @@ class CustomerFinanceIntegrationTest {
         assertEquals("pending",finance.monthlyStatementDetail(number(rows.get(0).get("id"))).get("invoiceStatus"));
         @SuppressWarnings("unchecked") var other=(List<Map<String,Object>>)finance.monthlyStatements(Map.of("projectId",String.valueOf(second))).get("rows");
         assertEquals("unbilled",other.get(0).get("invoiceStatus"));
-        assertEquals(true,other.get(0).get("canEdit"));
+        assertEquals(true,other.get(0).get("canReopen"));
     }
     @Test void signedTemplateAndFeePercentageCannotBeOverriddenByTheMonthlyForm() {
         long contract=monthlyContract(), project=monthlyProject(contract,"代发项目");
@@ -642,6 +650,58 @@ class CustomerFinanceIntegrationTest {
         assertEquals(new BigDecimal("10100.00"),finance.saveMonthlySettlement(body).get("amount"));
         body.put("serviceMonth","2026-12");body.put("settlementTemplate","unit_price_quantity");
         assertThrows(ApiException.class,()->finance.saveMonthlySettlement(body));
+    }
+
+    @Test void projectStatementAutomaticallyCalculatesCommissionAndUsesSignedServiceScope() throws Exception {
+        long contract=monthlyContract(),project=monthlyProject(contract,"仅服务费项目");
+        Map<String,Object> config=Map.of("payrollService",false,"socialInsuranceService",true,"housingFundService",false,"commercialInsuranceService",false);
+        Map<String,Object> snapshot=new LinkedHashMap<>(Map.of("billingMode","monthly","serviceType","position_outsourcing","settlementTemplate","unit_price_quantity","serviceConfig",config,"amount",100,"startDate","2026-01-01","endDate","2027-12-31","feeTerms",List.of()));
+        jdbc.update("UPDATE oa_crm_contract_version SET snapshot_json=? WHERE contract_id=? AND version_no=1",mapper.writeValueAsString(snapshot),contract);
+        var body=bill(contract,"2026-11",1);body.put("projectId",project);body.put("settlementTemplate","unit_price_quantity");body.put("commissionableAmount",999999);
+        body.put("settlementDetails",Map.of("lines",List.of(Map.of("name","服务员","quantity",45,"unitPrice",10,"directCostAmount",1000))));
+        finance.saveMonthlySettlement(body);
+        var stored=jdbc.queryForMap("SELECT * FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND project_id=?",contract,project);
+        assertEquals(new BigDecimal("450.00"),stored.get("amount"));
+        assertEquals(new BigDecimal("450.00"),stored.get("commissionable_amount"));
+        assertEquals(new BigDecimal("-550.00"),stored.get("gross_margin"));
+
+        body.put("serviceMonth","2026-12");
+        body.put("serviceConfig",Map.of("payrollService",true));
+        body.put("settlementDetails",Map.of("serviceConfig",Map.of("payrollService",true),"lines",List.of(Map.of("name","服务员","quantity",45,"unitPrice",10,"payrollAmount",100))));
+        assertTrue(assertThrows(ApiException.class,()->finance.saveMonthlySettlement(body)).getMessage().contains("未包含代发工资"));
+        body.put("settlementDetails",Map.of("lines",List.of(Map.of("name","服务员","quantity",45,"unitPrice",10,"socialInsuranceAmount",100))));
+        body.put("commissionableAmount",-999);
+        finance.saveMonthlySettlement(body);
+        assertEquals(new BigDecimal("350.00"),jdbc.queryForObject("SELECT commissionable_amount FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND service_month='2026-12'",BigDecimal.class,contract));
+    }
+
+    @Test void existingHistoricalStatementKeepsItsCommissionBasisWhileModernStatementsRequireDetails() {
+        long contract=monthlyContract();var body=bill(contract,"2026-11",100);finance.saveMonthlySettlement(body);
+        long statement=jdbc.queryForObject("SELECT id FROM oa_crm_contract_monthly_settlement WHERE contract_id=?",Long.class,contract);
+        jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET service_fee_amount=0 WHERE id=?",statement);
+        var current=finance.monthlyStatementDetail(statement);
+        body.put("commissionableAmount",99999);body.put("revision",current.get("revision"));body.put("amount",200);
+        finance.saveMonthlyStatement(statement,body);
+        assertEquals(new BigDecimal("20.00"),finance.monthlyStatementDetail(statement).get("commissionableAmount"));
+        body.remove("revision");body.put("serviceMonth","2026-12");body.put("projectId",monthlyProject(contract,"需明细项目"));
+        assertThrows(ApiException.class,()->finance.saveMonthlySettlement(body));
+    }
+
+    @Test void combinedMonthlyFeesUseTheSignedRuleUnitAndPercentageAndFreezeTheirSource() throws Exception {
+        long contract=monthlyContract(),project=monthlyProject(contract,"管理费组合项目");
+        Map<String,Object> config=Map.of("payrollService",true,"managementFeeUnit","h","serviceFeePercent",2);
+        var snapshot=Map.of("billingMode","monthly","serviceType","payroll_only","settlementTemplate","payroll_service_fee_percentage","serviceFeeRule","Fee6","serviceConfig",config,"amount",100,"startDate","2026-01-01","endDate","2027-12-31","feeTerms",List.of());
+        jdbc.update("UPDATE oa_crm_contract_version SET snapshot_json=? WHERE contract_id=? AND version_no=1",mapper.writeValueAsString(snapshot),contract);
+        var body=bill(contract,"2026-11",1);body.put("projectId",project);body.put("settlementTemplate","payroll_service_fee_percentage");body.put("serviceFeeRule","Fee5");
+        body.put("settlementDetails",Map.of("serviceFeePercent",99,"lines",List.of(Map.of("name","服务员","quantity",45,"unitPrice",10,"baseAmount",1000,"payrollAmount",1000))));
+        var saved=finance.saveMonthlySettlement(body);
+        assertEquals(new BigDecimal("1470.00"),saved.get("amount"));
+        assertEquals(new BigDecimal("470.00"),saved.get("commissionableAmount"));
+        String frozen=jdbc.queryForObject("SELECT settlement_details_json FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND project_id=?",String.class,contract,project);
+        var details=mapper.readTree(frozen);
+        assertEquals("Fee6",details.path("serviceFeeRule").asText());
+        assertEquals("h",details.path("serviceConfig").path("managementFeeUnit").asText());
+        assertEquals(2,details.path("serviceConfig").path("serviceFeePercent").asInt());
     }
 
     private long confirmedReceivable(String amount) {

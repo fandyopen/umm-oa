@@ -86,6 +86,10 @@ public class CrmContractController {
     @RequiresModuleAction(moduleId = 341201, action = "edit")
     public Map<String, Object> update(@PathVariable long id, @RequestBody Map<String, Object> body) { return ApiResult.ok(contracts.update(id, body)); }
 
+    @PutMapping("/{id}/name")
+    @RequiresModuleAction(moduleId = 341201, action = "edit")
+    public Map<String, Object> rename(@PathVariable long id, @RequestBody Map<String, Object> body) { return ApiResult.ok(contracts.rename(id, body)); }
+
     @DeleteMapping("/{id}")
     @RequiresModuleAction(moduleId = 341201, action = "remove")
     public Map<String, Object> delete(@PathVariable long id, @RequestBody(required=false) Map<String,Object> body) {

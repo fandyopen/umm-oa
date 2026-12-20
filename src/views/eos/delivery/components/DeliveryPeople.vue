@@ -27,7 +27,7 @@ export default {
   props: { selectable: Boolean, value: { type: Number, default: undefined }, canAssign: Boolean },
   data: () => ({ rows: [], total: 0, page: 1, pageSize: 10, keyword: '', idle: '', loading: false, requestVersion: 0 }),
   computed: {
-    columns() { return [{ title: '交付人员', key: 'person', scopedSlots: { customRender: 'person' } }, { title: '进行中项目', key: 'projects', scopedSlots: { customRender: 'projects' } }, { title: '职位负荷', key: 'jobs', scopedSlots: { customRender: 'jobs' } }, { title: '当前情况', key: 'availability', scopedSlots: { customRender: 'availability' } }, ...(!this.selectable && this.canAssign ? [{ title: '操作', key: 'action', width: 100, scopedSlots: { customRender: 'action' } }] : [])] },
+    columns() { return [{ title: '交付人员', key: 'person', scopedSlots: { customRender: 'person' } }, { title: '进行中项目', key: 'projects', scopedSlots: { customRender: 'projects' } }, { title: '职位负荷', key: 'jobs', scopedSlots: { customRender: 'jobs' } }, { title: '创建时间', dataIndex: 'createTime', key: 'createTime', width: 170, customRender: value => value ? String(value).replace('T',' ').slice(0,19) : '—' }, { title: '当前情况', key: 'availability', scopedSlots: { customRender: 'availability' } }, ...(!this.selectable && this.canAssign ? [{ title: '操作', key: 'action', width: 100, scopedSlots: { customRender: 'action' } }] : [])] },
     pagination() { return { current: this.page, pageSize: this.pageSize, total: this.total, showSizeChanger: true, showTotal: total => `共 ${total} 人` } },
     selection() { return { type: 'radio', selectedRowKeys: this.value ? [this.value] : [], onChange: keys => this.$emit('input', keys[0]) } }
   },

@@ -6,6 +6,7 @@
 - `hr/*.xlsx` 保存人事模板；`hr/all.xlsx` 是模板合集。
 - `business/catalog.json` 定义客户及招聘模板字段。
 - `business/*.xlsx` 保存客户、职位和人才模板。
+- `finance/catalog.json` 和 `finance/*.xlsx` 保存三类通用结算模板。客户账单及合同测算页面下载时，按所选合同服务范围生成对应模板。运行 `node back/tools/build-settlement-templates.mjs` 可同步更新资料库中的通用模板和目录。
 
 模板通过 `/templates/...` 静态地址提供。修改模板文件或字段目录并发布前端即可生效；后端只负责导入校验、权限和审批，不保存模板副本。
 

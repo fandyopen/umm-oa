@@ -15,7 +15,8 @@
         <a-table-column title="备注" data-index="remark" />
       </a-table>
     </template>
-    <a-descriptions v-if="displayFields.length" title="审批申请内容" bordered :column="1" class="tw-mb-4">
+    <project-service-form-details v-if="serviceForm" :value="serviceForm" />
+    <a-descriptions v-else-if="displayFields.length" title="审批申请内容" bordered :column="1" class="tw-mb-4">
       <a-descriptions-item v-for="(field, index) in displayFields" :key="index" :label="field.label">
         <span style="white-space: pre-wrap; overflow-wrap: anywhere">{{ formatApprovalValue(field.value) }}</span>
       </a-descriptions-item>
@@ -24,6 +25,8 @@
     <project-service-followup-form
       v-if="isProjectServiceFollowup"
       :value="row"
+      :show-notes="!serviceForm && !row.projectHandover"
+      :assignee-path="row.projectHandover?'/space/handover-assignees':'/followup-assignees'"
       :mode="canEditHandler ? 'approval' : 'readonly'"
       :can-edit-handler="canEditHandler"
       :instance-id="todoItem.instanceId"
@@ -49,9 +52,9 @@
       </a-table>
     </template>
     <hr-approval-detail v-if="row.payrollId || row.salaryId || row.eventId" :row="row" />
-    <s-descriptions v-if="formItems.length && !row.deliveryProject" :title="row.financeRecord ? '财务审批申请' : row.entityType ? '招聘业务审批申请' : row.contractId ? '合同审批申请' : '业务变更申请'" :formItems="formItems" :formData="normalizedRow" />
-    <template v-if="row.financeRecord">
-      <a-alert type="info" show-icon message="此处展示提交时冻结的财务单据。审批通过后，开票和退款仍需登记实际办理结果；回款、核销、冲销和成本按单据确认入账。" class="tw-my-4 tw-mx-0" />
+    <s-descriptions v-if="!serviceForm && formItems.length && !row.deliveryProject" :title="row.financeRecord ? '财务审批申请' : row.entityType ? '招聘业务审批申请' : row.contractId ? '合同审批申请' : '业务变更申请'" :formItems="formItems" :formData="normalizedRow" />
+    <template v-if="row.financeRecord || row.monthlyStatementReview">
+      <a-alert type="info" show-icon :message="row.monthlyStatementReview ? '请核对本次提交的账单明细与附件。全部审批通过后账单生效，才可开票、回款；退回后由财务修改。' : '此处展示提交时冻结的财务单据。审批通过后，开票和退款仍需登记实际办理结果；回款、核销、冲销和成本按单据确认入账。'" class="tw-my-4 tw-mx-0" />
       <div v-for="(file, index) in financeFiles" :key="index">
         <a :href="file.fileName" target="_blank" rel="noopener noreferrer">{{ file.name || '查看财务凭证' }}</a>
       </div>
@@ -61,7 +64,7 @@
       <a-alert type="info" show-icon message="此处展示提交时冻结的招聘资料和变更内容。全部审批节点通过后执行，退回不改变正式数据。" class="tw-my-4 tw-mx-0" />
       <a-table :columns="recruitColumns" :data-source="recruitSnapshot" row-key="key" :pagination="false" size="small" />
     </template>
-    <template v-if="row.contractId && !row.financeRecord && !row.deliveryProject">
+    <template v-if="row.contractId && !row.financeRecord && !row.deliveryProject && !serviceForm">
       <a-alert type="info" show-icon message="审批内容为本次提交时冻结的合同版本；完成当前节点后，按已发布流程流转。" class="tw-my-4 tw-mx-0" />
       <a-table :columns="feeColumns" :data-source="row.feeTerms || []" row-key="key" :pagination="false" size="small" />
       <a-button type="link" icon="file-text" @click="openContract">查看关联合同与流程记录</a-button>
@@ -77,6 +80,8 @@ import ContractDetail from '/src/views/eos/crm/contract/modules/ContractDetail.v
 import { normalizeContractId } from '/src/api/eos/crm/contracts.js'
 import { getRecruitmentFile } from '/src/api/eos/recruitment/index.js'
 import ProjectServiceFollowupForm from '/src/views/eos/delivery/components/ProjectServiceFollowupForm.vue'
+import ProjectServiceFormDetails from '/src/views/eos/delivery/components/ProjectServiceFormDetails.vue'
+import { serviceFormSnapshot } from '/src/views/eos/delivery/serviceFormPresentation.js'
 
 const labels = {
   ...Object.fromEntries(followupDisplayFields.map(field => [field.field, field.label])),
@@ -131,7 +136,7 @@ const financeTypes = { invoice: '开票申请', receipt: '回款确认', refund:
 
 export default {
   name: 'WorkflowActionTodoDetail',
-  components: { SDescriptions, HrApprovalDetail, ProjectServiceFollowupForm },
+  components: { SDescriptions, HrApprovalDetail, ProjectServiceFollowupForm, ProjectServiceFormDetails },
   data() {
     return {
       feeColumns: [
@@ -180,8 +185,9 @@ export default {
     }
   },
   computed: {
+    serviceForm() { return serviceFormSnapshot(this.row) },
     isProjectServiceFollowup() {
-      return this.row.deliveryProjectFollowup === true
+      return this.row.projectHandover === true || this.row.deliveryProjectFollowup === true
         || this.row.actionCode === 'service_followup'
         || this.todoItem.actionCode === 'service_followup'
     },
@@ -239,6 +245,7 @@ export default {
       return result
     },
     formItems() {
+      if (this.serviceForm) return []
       if (this.displayFields.length) return []
       if (this.row._workflowApi)
         return Object.keys(this.row)

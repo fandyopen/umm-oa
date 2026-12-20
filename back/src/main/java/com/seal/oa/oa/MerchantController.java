@@ -238,7 +238,7 @@ public class MerchantController {
     @GetMapping("/project/merchant/owner/options")
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "access")
     public Map<String, Object> ownerOptions(@RequestParam Map<String, String> query) {
-        StringBuilder where = new StringBuilder("WHERE u.del_flag = '0' AND u.status = '0' AND " + com.seal.oa.system.MemberIdentity.condition("u"));
+        StringBuilder where = new StringBuilder("WHERE u.del_flag = '0' AND u.status = '0' AND " + com.seal.oa.system.MemberIdentity.internalCondition("u"));
         List<Object> args = new ArrayList<>();
         if (text(query.get("keyword"))) {
             where.append(" AND (u.nick_name LIKE ? OR u.user_name LIKE ?)");
@@ -802,7 +802,7 @@ public class MerchantController {
                 SELECT user_id, user_name, nick_name, dept_id
                 FROM sys_user u
                 WHERE user_id = ? AND del_flag = '0' AND status = '0' AND %s
-                """.formatted(com.seal.oa.system.MemberIdentity.condition("u")), userId));
+                """.formatted(com.seal.oa.system.MemberIdentity.internalCondition("u")), userId));
         if (rows.isEmpty()) {
             throw new ApiException(400, "客户负责人不存在或已停用");
         }

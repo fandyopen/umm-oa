@@ -25,8 +25,11 @@ export function hasModuleAction(permissions, meta, action) {
   }
   const granted = permissions || []
   const moduleManage = `module:${meta.moduleId}:manage`
+  const explicit = Number(meta.moduleId) === 341802 && action === 'service_void'
+    || Number(meta.moduleId) === 341400 && ['void', 'statement_void'].includes(action)
+    || Number(meta.moduleId) === 341409 && action === 'void_project'
   return granted.includes('*:*:*')
     || granted.includes(permission)
     || granted.includes(`module:${meta.moduleId}:${action}`)
-    || granted.includes(moduleManage)
+    || (!explicit && granted.includes(moduleManage))
 }

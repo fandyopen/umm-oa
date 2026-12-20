@@ -51,7 +51,7 @@
       <template v-if="locked && form.settlementMode === 'acceptance'">
         <h3 class="tw-mt-6">服务验收记录</h3>
         <a-table :data-source="data.acceptances || []" row-key="id" :pagination="false" size="small">
-          <a-table-column title="归属编号" data-index="id" /><a-table-column title="验收日期" data-index="basisDate" /><a-table-column title="验收凭据 / 记录" data-index="acceptanceReference" />
+          <a-table-column title="归属编号" data-index="id" /><a-table-column title="验收日期" data-index="basisDate" /><a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="验收凭据 / 记录" data-index="acceptanceReference" />
           <a-table-column title="交付人员"><template slot-scope="_, row">{{ row.participants.map(p => p.name + ' ' + p.share + '%').join('、') }}</template></a-table-column>
         </a-table>
         <a-button v-if="data.canManage" class="tw-mt-3" @click="openAcceptance">登记服务验收</a-button>

@@ -123,8 +123,6 @@ public class WorkflowActionService {
         boolean designEnabled = ModuleActionService.enabled(action.get("flowDesignEnabled"));
         Map<String, Object> design = flowBindingService.activeDesign(1L, moduleId, actionCode);
         boolean approvalEnabled = designEnabled && !design.isEmpty();
-        if (moduleId == 341802L && "service_followup".equals(actionCode) && !approvalEnabled)
-            throw new com.seal.oa.common.ApiException(409, "项目跟进必须通过已发布的审批流程提交");
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("moduleId", moduleId);
         result.put("actionCode", actionCode);

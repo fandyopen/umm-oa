@@ -30,10 +30,12 @@ async function fixture(page) {
     form: { title: '跟进审批', customerName: '测试客户', content: '提交时的跟进内容' },
     fields: []
   }
-  await page.route('**/api/**', async (route) => {
+  await page.route(/\/(?:api|back)\//, async (route) => {
     const req = route.request(),
       url = new URL(req.url()),
-      path = url.pathname.replace(/^\/api/, '')
+      path = url.pathname.replace(/^\/(?:api|back)/, '')
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS', 'access-control-allow-headers': 'authorization,content-type' }
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
     let body = { code: 200, data: [] }
     if (req.method() !== 'GET' && path !== '/login') mutations.push({ path, data: req.postDataJSON() })
     if (path === '/captchaImage') body = { code: 200, captchaEnabled: false }
@@ -56,7 +58,7 @@ async function fixture(page) {
         rows: [{ activityName: '发起申请', assigneeName: '申请人', comment: '提交申请', endTime: '2026-11-13 09:00:00' }],
         total: 1
       }
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    await route.fulfill({ status: 200, headers, contentType: 'application/json', body: JSON.stringify(body) })
   })
   await page.goto('./')
   await page.waitForURL('**/pages/login/index')
@@ -69,6 +71,21 @@ async function fixture(page) {
   await expect(page.getByText('让每一次沟通，都有下一步。', { exact: true })).toBeVisible()
   return mutations
 }
+
+test('the shared return button remains tappable below a notched safe area and after scrolling', async ({ page }) => {
+  await fixture(page)
+  await page.goto('./#/pages/detail/index?module=customers&id=1')
+  await expect(page.locator('.back')).toBeVisible()
+  // Desktop browsers do not expose a physical notch; simulate its CSS inset while using the real built page.
+  await page.addStyleTag({ content: '.top { padding-top: 47px; }' })
+  await page.evaluate(() => { const spacer=document.createElement('div');spacer.style.height='1800px';document.querySelector('.content').appendChild(spacer) })
+  const button=page.locator('.back'),bounds=await button.boundingBox()
+  expect(bounds.y).toBeGreaterThanOrEqual(47);expect(bounds.width).toBeGreaterThanOrEqual(44);expect(bounds.height).toBeGreaterThanOrEqual(44)
+  await page.evaluate(() => window.scrollTo(0,400))
+  await expect(button).toBeInViewport()
+  await button.click({ position:{x:4,y:4} })
+  await expect(page.getByText('让每一次沟通，都有下一步。', { exact:true })).toBeVisible()
+})
 test('phone layout and platform permissions restrict app visibility and deep links', async ({ page }) => {
   await fixture(page)
   await expect(page.getByText('上午好，移动测试').or(page.getByText('下午好，移动测试'))).toBeVisible()

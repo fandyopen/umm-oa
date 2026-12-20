@@ -46,7 +46,7 @@ class RecruitmentIntegrationTest {
         customer=call(admin,post("/project/merchant"),Map.of("name","招聘闭环测试客户","ownerUserId",4),200).path("data").asLong();
         jdbc.update("INSERT INTO oa_crm_contract (customer_id,code,name,service_type,amount,start_date,end_date,status,effective_version,terms_json) VALUES (?,'RECRUIT-TEST','招聘合同','猎头',1000,?,?,'active',1,'[]')",customer,today.minusDays(1),today.plusDays(365));
         contract=jdbc.queryForObject("SELECT id FROM oa_crm_contract WHERE code='RECRUIT-TEST'",Long.class);
-        jdbc.update("INSERT INTO oa_crm_contract_version (contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES (?,1,?,'active',1,901)",contract,mapper.writeValueAsString(Map.of("amount",1000,"endDate",today.plusDays(365).toString(),"feeTerms",List.of(Map.of("key","entry","title","入职服务费","guaranteeDays",0)))));
+        jdbc.update("INSERT INTO oa_crm_contract_version (contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES (?,1,?,'active',1,901)",contract,mapper.writeValueAsString(Map.of("serviceConfig",Map.of("recruitmentRequired",true),"amount",1000,"endDate",today.plusDays(365).toString(),"feeTerms",List.of(Map.of("key","entry","title","入职服务费","guaranteeDays",0)))));
     }
 
     @Test void monthlyRecruitmentUsesIndependentGuaranteeWithoutCreatingReceivables()throws Exception{
@@ -298,7 +298,7 @@ class RecruitmentIntegrationTest {
 
     @Test void guaranteeCompletionOnlyAppearsAtMaturityAndTerminalRecordsCannotBeCorrected()throws Exception{
         JsonNode a=progressToEntry(recommend(job(),talent("保证期入口人才","13800002705")));long id=a.path("id").asLong();
-        jdbc.update("UPDATE oa_crm_contract_version SET snapshot_json=? WHERE contract_id=? AND version_no=1",mapper.writeValueAsString(Map.of("feeTerms",List.of(Map.of("key","entry","title","入职服务费","guaranteeDays",30)))),contract);
+        jdbc.update("UPDATE oa_crm_contract_version SET snapshot_json=? WHERE contract_id=? AND version_no=1",mapper.writeValueAsString(Map.of("serviceConfig",Map.of("recruitmentRequired",true),"feeTerms",List.of(Map.of("key","entry","title","入职服务费","guaranteeDays",30)))),contract);
         a=act(a,"entry",Map.of("actualEntryDate",today.toString(),"termKey","entry","attachmentId",uploadEvidence(id)));
         assertTrue(operations(a).containsAll(Set.of("guarantee","correctEntry")));assertFalse(operations(a).contains("completeGuarantee"));
         call(admin,post(base+"/applications/"+id+"/actions/guarantee"),Map.of("revision",a.path("revision").asInt(),"operation","complete","reason","保证期未到"),409);

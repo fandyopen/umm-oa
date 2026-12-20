@@ -55,6 +55,35 @@ public class DataScopeService {
         return " AND u.dept_id IN (" + placeholders(scope.deptIds().size()) + ")";
     }
 
+    /** Personnel directories: external department membership never expands a project manager's scope. */
+    public String memberFilter(Long userId,List<Object> arguments) {
+        arguments.add(systemService.requireCurrentUser().tenantId());
+        String tenant=" AND u.tenant_id=?";
+        if(resolve(userId).all()) return tenant;
+        String internal=userFilter(userId,arguments);
+        arguments.add(userId);arguments.add(userId);
+        String external="EXISTS(SELECT 1 FROM sys_dept workforce_scope_dept WHERE workforce_scope_dept.dept_id=u.dept_id AND workforce_scope_dept.tenant_id=u.tenant_id AND workforce_scope_dept.dept_type='outsourced')";
+        return tenant+" AND ((NOT "+external+internal+") OR ("+external+" AND (u.user_id=? OR EXISTS(SELECT 1 FROM oa_project_employee workforce_assignment JOIN oa_delivery_project workforce_project ON workforce_project.id=workforce_assignment.project_id WHERE workforce_assignment.user_id=u.user_id AND workforce_project.manager_user_id=? AND workforce_project.tenant_id=u.tenant_id))))";
+    }
+
+    public String memberQueryFilter(Map<String,String> query,List<Object> arguments) {
+        String filter="";
+        if(java.util.Set.of("internal","outsourced").contains(query.getOrDefault("workforceType",""))) {
+            filter+=" AND COALESCE((SELECT workforce_kind.dept_type FROM sys_dept workforce_kind WHERE workforce_kind.dept_id=u.dept_id),'internal')=?";
+            arguments.add(query.get("workforceType"));
+        }
+        if(query.get("assignmentKeyword")!=null&&!query.get("assignmentKeyword").isBlank()) {
+            filter+=" AND EXISTS(SELECT 1 FROM oa_project_employee workforce_filter JOIN oa_delivery_project workforce_project ON workforce_project.id=workforce_filter.project_id JOIN oa_merchant workforce_customer ON workforce_customer.id=workforce_project.customer_id WHERE workforce_filter.user_id=u.user_id AND workforce_project.tenant_id=u.tenant_id AND (workforce_project.name LIKE ? OR workforce_customer.name LIKE ?)";
+            String q="%"+query.get("assignmentKeyword").trim()+"%";arguments.add(q);arguments.add(q);
+            if(!resolve(AuthContext.userId()).all()) {
+                filter+=" AND (workforce_project.manager_user_id=? OR workforce_filter.user_id=?)";
+                arguments.add(AuthContext.userId());arguments.add(AuthContext.userId());
+            }
+            filter+=")";
+        }
+        return filter;
+    }
+
     public String rowFilter(
             Long userId,
             List<Object> arguments,

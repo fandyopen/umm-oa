@@ -19,9 +19,11 @@
   </app-shell>
 </template>
 <script>
+import AppShell from '../../components/app-shell/app-shell.vue'
 import { catalog } from '../../services/catalog'
 import { bootstrap, visible, state } from '../../services/runtime'
 export default {
+  components: { AppShell },
   data: () => ({ state, error: '' }),
   computed: {
     groups() {

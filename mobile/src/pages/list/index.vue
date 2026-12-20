@@ -62,10 +62,12 @@
   </app-shell>
 </template>
 <script>
+import AppShell from '../../components/app-shell/app-shell.vue'
 import { catalog, pageRows } from '../../services/catalog'
 import { requireModule, request, can, state } from '../../services/runtime'
 import { label, applicationSubstate } from '../../services/business'
 export default {
+  components: { AppShell },
   data: () => ({
     key: '',
     info: {},

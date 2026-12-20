@@ -10,8 +10,11 @@ final class DataPageRegistry {
                 List<Filter> filters, List<Source> sources, String note) {}
     static final Map<String, Page> PAGES = new LinkedHashMap<>();
     static {
+        for(String area:List.of("crm","delivery"))page("personal-dashboard-"+area,(area.equals("crm")?"客户与合同管理":"项目管理")+" / 我的看板","eos/"+area+"/myDashboard/index","/"+area+"/my-dashboard","oa_delivery_project",List.of(),"只读汇总，不单独存储看板数据；业务归属按登录人 ID，毛利沿用已确认账单成本。",source("oa_crm_contract_monthly_settlement","计算来源","已确认客户账单、直接成本与毛利"),source("oa_crm_contract_receipt","计算来源","实际回款、退款与冲销"),source("oa_crm_contract_version","计算来源","生效签约金额与收费节点"),source("oa_finance_record","计算来源","核销及待核对成本"));
         page("delivery-projects", "项目管理 / 项目台账", "eos/delivery/projects/index", "/delivery/projects", "oa_delivery_project", List.of(),
-            "签约合同下的交付项目，招聘进展来自关联职位与候选人流程。", source("oa_delivery_project_member", "明细", "主负责人和协作人员"), source("oa_delivery_project_job", "关联", "项目关联职位"), source("oa_delivery_project_event", "明细", "项目跟进与分配历史"));
+            "签约合同下按是否需要招聘推进职位交付或服务表单。", source("oa_delivery_project_member", "明细", "主负责人和协作人员"), source("oa_delivery_project_job", "关联", "项目关联职位"), source("oa_delivery_project_event", "明细", "项目跟进与分配历史"),source("oa_project_employee","明细","项目员工及岗位关联历史"),source("oa_project_service_form","明细","服务结算资料与工资来源"));
+        page("project-employees","项目管理 / 项目员工","eos/delivery/projects/index","/delivery/projects","oa_project_employee",List.of(),"外包部门员工按项目独立关联；结束项目关联保留劳动关系。",source("sys_user","关联","员工账号"),source("oa_hr_employee","关联","劳动合同和档案"));
+        page("project-service-forms","项目管理 / 服务表单","eos/delivery/projects/index","/delivery/projects","oa_project_service_form",List.of(),"非招聘项目的按月服务资料、审批、客户账单和项目工资来源。",source("oa_project_form_employee","补充资料","旧表单补齐的员工资料，保留审批和金额快照"),source("oa_hr_payroll","关联","项目工资批次"),source("oa_crm_contract_monthly_settlement","关联","客户月度账单"));
         page("delivery-people", "项目管理 / 交付人员", "eos/delivery/people/index", "/delivery/people", "oa_delivery_project_member", List.of(),
             "负荷页汇总项目成员、职位负责人、协作人和保证期，含尚未纳入项目的职位任务。", source("sys_user", "关联", "在职且有职位管理角色权限的业务成员"), source("oa_recruit_job", "计算来源", "职位负荷"));
         page("customers", "客户与合同管理 / 客户档案", "eos/crm/customer/index", "", "oa_merchant", List.of(),

@@ -37,18 +37,19 @@ test('cleanup page template compiles and requires explicit customer selection', 
   assert.equal(calls.length, 0)
   vm.$destroy()
 })
-test('exact customer confirmation and reason are required before destructive requests', async () => {
+test('exact customer confirmation is required and cleanup reason is optional', async () => {
   const { vm, calls } = page()
   vm.preview = preview(3)
   confirm(vm)
+  vm.confirm('delete')
+  assert.equal(vm.confirmation, 'cleanup')
   vm.form.confirmName = '另一客户'
   await vm.execute()
+  assert.equal(calls.length, 0)
   vm.form.confirmName = '清理测试客户'
   vm.form.reason = ' '
   await vm.execute()
-  assert.equal(calls.length, 0)
-  vm.confirm('delete')
-  assert.equal(vm.confirmation, 'cleanup')
+  assert.equal(calls.length, 1)
   vm.$destroy()
 })
 test('cleanup keeps customer and refreshes preview before a separately confirmed final deletion', async () => {

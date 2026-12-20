@@ -45,7 +45,7 @@
           ><a v-else-if="r.instanceId" @click="processHistory(r.instanceId)">查看审批记录</a><span v-else>—</span></template
         ></a-table-column
       >
-      <a-table-column title="操作" fixed="right"
+      <a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作" fixed="right"
         ><template slot-scope="r">
           <a-button
             key="edit"
@@ -85,9 +85,7 @@
             v-hasModuleAction="moduleActionBinding('finance', 'refund_pay')"
             >登记实际退款</a-button
           >
-          <a-button key="void" v-if="['draft', 'rejected', 'approved'].includes(r.status) && showModuleAction('finance', 'void')" type="link" size="small" @click="voidRow(r)" v-hasModuleAction="moduleActionBinding('finance', 'void')"
-            >作废</a-button
-          >
+          <a-button v-if="r.canWithdraw" type="link" size="small" @click="withdrawRow(r)">撤回审批</a-button><a-dropdown v-if="['draft', 'rejected', 'approved'].includes(r.status) && showModuleAction('finance', 'void')" :trigger="['click']"><a>更多<a-icon type="down" /></a><a-menu slot="overlay"><a-menu-item @click="voidRow(r)">作废 / 重新新建</a-menu-item></a-menu></a-dropdown>
           <a-button key="history" type="link" size="small" @click="showDetail(r)">历史</a-button>
           <a-button key="commission" v-if="recordType === 'receipt' && r.contractId && r.status === 'confirmed' && showModuleAction('commission')" type="link" size="small" @click="openCommission(r)">提成分摊</a-button>
           <div v-if="r.submissionBlockedReason" class="submission-guidance">
@@ -214,6 +212,7 @@
         <a :href="file.fileName" target="_blank" rel="noopener noreferrer">{{ file.name || '打开凭证 ' + (index + 1) }}</a>
       </div></a-modal
     >
+    <document-void-dialog :target="voiding" @close="voiding=null" @done="documentVoided" />
   </div>
 </template>
 <script>
@@ -223,6 +222,8 @@ import { crmModules } from '/src/views/eos/crm/moduleContexts.js'
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { handleProcessHistory } from '/src/views/eos/config/busUtil.js'
 import { today } from '../../contract/shared.js'
+import DocumentVoidDialog from '/src/components/DocumentVoidDialog/index.vue'
+import { withdrawDocument } from '/src/api/documentLifecycle.js'
 import FinanceRecordHistory from './FinanceRecordHistory.vue'
 import { invoiceDraftHandoff, previousServiceMonth } from '../statement.js'
 import { listFinanceRecords, getFinanceRecord, listFinanceOptions, listFinanceReceipts, createFinanceRecord, updateFinanceRecord, financeRecordAction } from '/src/api/eos/crm/finance.js'
@@ -231,7 +232,7 @@ const labels = { invoice: '开票申请', receipt: '回款申请', refund: '退�
 const actions = { invoice: 'invoice_submit', receipt: 'receipt_confirm', refund: 'refund_submit', reversal: 'adjust_confirm', writeoff: 'adjust_confirm', cost: 'cost_confirm' }
 export default {
   name: 'FinanceRecords',
-  components: { FinanceRecordHistory },
+  components: { FinanceRecordHistory, DocumentVoidDialog },
   mixins: [
     withModuleContexts(
       { finance: ctx, commission: crmModules.commission, statements: { component: 'eos/crm/finance/statements', label: '客户账单' } },
@@ -258,6 +259,7 @@ export default {
   ],
   props: { recordType: { type: String, required: true } },
   data: () => ({
+    voiding:null,
     loading: false,
     saving: false,
     rows: [],
@@ -358,6 +360,7 @@ export default {
   },
   mounted() {
     this.load()
+    if(this.$route?.query.recordId){this.showRecordFromRoute();return}
     if ((this.$route?.query.create === '1' || this.$route?.query.review === '1') && ['receipt', 'invoice'].includes(this.recordType)) this.openReceiptFromRoute()
     else this.loadOptions()
   },
@@ -436,7 +439,9 @@ export default {
     originalLabel(r) {
       return r.customerName + ' · ' + (r.contractName || r.projectName || '手工应收') + ' · ' + r.businessDate + ' · ' + this.money(r.amount)
     },
+    async showRecordFromRoute(){const {data}=await getFinanceRecord(Number(this.$route.query.recordId));this.detail=data},
     async openReceiptFromRoute() {
+      if(this.$route?.query.recordId){await this.showRecordFromRoute();return}
       if (this.$route?.query.review === '1' && ['invoice', 'receipt'].includes(this.recordType)) {
         this.query = { ...this.query, contractId: this.$route.query.contractId, termKey: this.$route.query.termKey }
         this.pageNum = 1
@@ -675,16 +680,9 @@ export default {
         this.saving = false
       }
     },
-    async voidRow(r) {
-      let answer
-      try {
-        answer = await this.$prompt('作废原因', '作废财务记录', { inputValidator: v => !!v?.trim() && v.trim().length <= 1000, message: '原因必填，最多1000字' })
-      } catch (e) {
-        return
-      }
-      await financeRecordAction(r.recordType, r.id, 'void', { reason: answer.value, revision: r.revision })
-      await this.changed()
-    },
+    async voidRow(r) {this.voiding={type:'record',id:r.id,rebuild:!['draft','rejected'].includes(r.status)}},
+    async documentVoided(result) {await this.changed();if(result.replacementId){const {data}=await getFinanceRecord(result.replacementId);await this.openForm(data)}},
+    withdrawRow(r) {this.$antdconfirm({title:'确认撤回尚未办理的审批？',content:'当前审批待办将取消，修改后需要重新提交。',onOk:async()=>{await withdrawDocument('record',r.id,{revision:r.revision});await this.changed()}})},
     getFiles(r) {
       return this.parseFiles(r.attachment)
     },

@@ -1,4 +1,5 @@
 {
+  "easycom": { "autoscan": true },
   "pages": [
     { "path": "pages/home/index", "style": { "navigationBarTitleText": "工作台" } },
     { "path": "pages/login/index", "style": { "navigationBarTitleText": "账号登录" } },

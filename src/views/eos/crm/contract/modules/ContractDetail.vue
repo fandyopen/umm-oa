@@ -2,7 +2,7 @@
   <a-spin :spinning="loading">
     <div class="detail-head">
       <div>
-        <h2>{{ contract.name || '合同详情' }}</h2>
+        <h2>{{ contract.name || '合同详情' }}<a-tooltip v-if="contract.canEditCustomer && showModuleAction('contract','edit')" title="修改合同名称"><a-button type="link" size="small" icon="edit" aria-label="修改合同名称" @click="renameVisible=true" /></a-tooltip></h2>
         <div class="detail-meta">
           <a-tag :color="displayContractStatus(contract).color">{{ displayContractStatus(contract).label }}</a-tag
           ><span>{{ contract.code }}</span
@@ -72,11 +72,14 @@
     <a-tabs v-model="activeTab" class="tw-mt-4">
       <a-tab-pane key="overview" tab="基本信息">
         <a-descriptions bordered size="small" :column="2">
-          <a-descriptions-item label="服务类型">{{ contract.serviceTypeLabel || contract.serviceType }}</a-descriptions-item>
+          <a-descriptions-item v-if="serviceSummary.recruitmentRequired" label="招聘服务类型">{{ serviceSummary.typeLabel }}</a-descriptions-item>
+          <a-descriptions-item label="是否招聘"><a-tag v-if="serviceSummary.recruitmentRequired != null" :color="serviceSummary.recruitmentRequired ? 'blue' : undefined">{{ serviceSummary.recruitmentRequired ? '是' : '否' }}</a-tag><span v-else>—</span></a-descriptions-item>
+          <a-descriptions-item label="服务内容" :span="2"><div class="service-content-tags"><a-tag v-for="service in serviceSummary.services" :key="service" color="cyan">{{ service }}</a-tag><span v-if="!serviceSummary.services.length">未勾选</span></div><small v-if="contract.effectiveVersion && contract.versionNo !== contract.effectiveVersion" class="service-version-note">按生效版本 V{{ contract.effectiveVersion }} 展示，当前修改内容签署后生效。</small></a-descriptions-item>
+          <a-descriptions-item label="有无责任">{{ serviceSummary.responsibilityLabel }}</a-descriptions-item>
           <a-descriptions-item label="结算方式">{{ contract.billingMode === 'monthly' ? '按月结算' : '固定金额' }}</a-descriptions-item>
-          <a-descriptions-item label="招聘交付约定">{{ requiresRecruitment() ? '需要招聘交付' : '不需要招聘／客户提供人员' }}</a-descriptions-item>
-          <a-descriptions-item v-if="contract.billingMode === 'monthly'" label="月结模板">{{ ({payroll_service_fee_percentage:'代付费用＋服务费比例',unit_price_quantity:'单价×实际工作量',person_acceptance_amount:'人员／验收固定金额'})[contract.effectiveSettlementTemplate || contract.settlementTemplate] || '历史手工账单' }}</a-descriptions-item>
           <a-descriptions-item v-if="contract.billingMode === 'monthly' && (contract.effectiveVersion ? contract.effectiveServiceFeeRule : contract.serviceFeeRule)" label="服务费规则">{{ contract.effectiveVersion ? contract.effectiveServiceFeeRuleLabel || contract.effectiveServiceFeeRule : contract.serviceFeeRuleLabel || contract.serviceFeeRule }}</a-descriptions-item>
+          <a-descriptions-item v-if="contract.billingMode === 'monthly' && contract.managementFeeUnitLabel" label="管理费计量单位">{{ contract.managementFeeUnitLabel }}</a-descriptions-item>
+          <a-descriptions-item v-if="contract.billingMode === 'monthly'" label="客户计价口径">{{ (contract.effectiveServiceConfig || contract.serviceConfig || {}).pricingMode==='bundled'?'综合含税报价，人工保险已包含':'管理费另收，工资及代缴另加' }}</a-descriptions-item>
           <a-descriptions-item label="服务期限">{{ contract.startDate }} 至 {{ contract.endDate }}</a-descriptions-item
           ><a-descriptions-item label="当前 / 生效版本">V{{ contract.versionNo }} / {{ contract.effectiveVersion ? `V${contract.effectiveVersion}` : '尚未生效' }}</a-descriptions-item>
           <a-descriptions-item label="生效合同额 / 已收">{{ money(contract.effectiveAmount) }} / {{ money(contract.receivedAmount) }}</a-descriptions-item
@@ -184,6 +187,7 @@
       </a-tab-pane>
     </a-tabs>
     <contract-lifecycle-dialog :record="contract" :action="lifecycleAction" @close="lifecycleAction = ''" @success="lifecycleChanged" />
+    <contract-name-dialog v-if="renameVisible" :record="contract" :module-meta="moduleContexts.contract" @close="renameVisible=false" @success="renameChanged" />
     <a-modal :visible="!!operation" :title="operationTitle" :confirm-loading="saving || !!moduleActionBusy.runAction" @cancel="operation = ''" @ok="runAction">
       <template v-if="operation === 'submit'"
         ><a-alert type="info" show-icon message="按已发布的审批流程发起" description="审批人及节点由流程设计决定。提交后冻结合同、收费条款和本次流程配置，全部节点通过后才能登记签署。" />
@@ -218,10 +222,11 @@ import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { crmModules } from '/src/views/eos/crm/moduleContexts.js'
 import moment from 'moment'
 import { getContract, contractAction, normalizeContractId } from '/src/api/eos/crm/contracts.js'
-import { statuses, statusColors, displayContractStatus, workflowStatus, money, today } from '../shared.js'
+import { statuses, statusColors, displayContractStatus, workflowStatus, contractServiceSummary, money, today } from '../shared.js'
 import ContractForm from './ContractForm.vue'
 import ContractLifecycleDialog from './ContractLifecycleDialog.vue'
 import ContractApprovalButton from './ContractApprovalButton.vue'
+import ContractNameDialog from './ContractNameDialog.vue'
 import ContractCommission from '../../finance/ContractCommission.vue'
 
 export default {
@@ -249,7 +254,7 @@ export default {
     )
   ],
   name: 'CrmContractDetail',
-  components: { ContractLifecycleDialog, ContractApprovalButton, ContractCommission },
+  components: { ContractLifecycleDialog, ContractApprovalButton, ContractCommission, ContractNameDialog },
   props: { contractId: { type: Number, required: true }, initialTab: { type: String, default: 'overview' }, initialTermKey: { type: String, default: '' } },
   data() {
     return {
@@ -261,7 +266,8 @@ export default {
       actionForm: {},
       workflowPreview: null,
       lifecycleAction: '',
-      operationLabels: { void: '作废合同', terminate: '终止合同', withdraw: '撤回审批', archive: '删除合同（保留历史）', delete: '彻底删除草稿', void_submit: '提交作废审批', terminate_submit: '提交终止审批', void_rejected: '作废审批退回', terminate_rejected: '终止审批退回' },
+      renameVisible: false,
+      operationLabels: { rename: '修改合同名称', void: '作废合同', terminate: '终止合同', withdraw: '撤回审批', archive: '删除合同（保留历史）', delete: '彻底删除草稿', void_submit: '提交作废审批', terminate_submit: '提交终止审批', void_rejected: '作废审批退回', terminate_rejected: '终止审批退回' },
       compareBefore: undefined,
       compareAfter: undefined,
       statuses,
@@ -334,6 +340,7 @@ export default {
     }
   },
   computed: {
+    serviceSummary() { return contractServiceSummary(this.contract) },
     approvalStages() {
       const version = (this.contract.versions || []).find(item => item.versionNo === this.contract.versionNo) || {}
       return [
@@ -384,6 +391,8 @@ export default {
       return Object.keys(fields)
         .filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
         .map(key => ({ field: fields[key], before: format(key, before[key]), after: format(key, after[key]) }))
+        .concat(JSON.stringify(before.serviceConfig?.responsibility)!==JSON.stringify(after.serviceConfig?.responsibility)
+          ? [{field:'有无责任',before:contractServiceSummary({serviceConfig:before.serviceConfig}).responsibilityLabel,after:contractServiceSummary({serviceConfig:after.serviceConfig}).responsibilityLabel}]:[])
     }
   },
   async mounted() {
@@ -395,9 +404,7 @@ export default {
   },
   methods: {
     requiresRecruitment() {
-      const config = this.contract.effectiveServiceConfig || this.contract.serviceConfig || {}
-      if (config.recruitmentRequired != null) return !!config.recruitmentRequired
-      return !['full_risk_transfer', 'partial_risk_transfer', 'full_risk_dispatch_existing', 'partial_risk_dispatch_existing', 'payroll_only', 'social_insurance_only', 'payroll_and_social'].includes(this.contract.serviceType)
+      return this.serviceSummary.recruitmentRequired === true
     },
     money,
     async approvalChanged() {
@@ -420,6 +427,7 @@ export default {
       }
     },
     openLifecycle(action) { this.lifecycleAction = action },
+    renameChanged(record) { this.contract=record;this.$emit('changed') },
     async lifecycleChanged({ deleted }) {
       this.$emit('changed')
       if (deleted) this.$emit('close')
@@ -519,6 +527,8 @@ export default {
 </script>
 
 <style lang="less" scoped>
+.service-content-tags { display: flex; flex-wrap: wrap; gap: 6px; .ant-tag { margin: 0; white-space: normal; } }
+.service-version-note { display: block; color: #86909c; margin-top: 6px; }
 .detail-head {
   display: flex;
   justify-content: space-between;

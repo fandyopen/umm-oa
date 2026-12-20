@@ -371,6 +371,8 @@ public class HrController {
         payroll.reopen(id, b);
         return ApiResult.ok();
     }
+    @PostMapping("/payroll/{id}/return-source")
+    public Map<String,Object> returnPayrollSource(@PathVariable long id,@RequestBody Map<String,Object> body){payroll.returnProjectSource(id,body);return ApiResult.ok();}
 
     @PostMapping("/payroll/{id}/publish")
     public Map<String, Object> publish(@PathVariable long id, @RequestBody Map<String, Object> b) {

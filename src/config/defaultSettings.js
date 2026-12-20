@@ -43,7 +43,7 @@ export default {
   menu: {
     locale: true
   },
-  title: '啓思',
+  title: '加木企服',
   pwa: false,
   // iconfontUrl: '//at.alicdn.com/t/font_2449767_8ld7v8xvxl8.js',
   production: import.meta.env.MODE === 'production' && import.meta.env.VITE_APP_PREVIEW !== 'true',

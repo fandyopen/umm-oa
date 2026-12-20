@@ -10,9 +10,11 @@
       <a-input v-else :value="mode === 'submit' ? '由审批人指定' : form.handlerUserName || '尚未指定'" disabled />
     </a-form-model-item>
     <a-alert v-if="mode === 'submit'" type="info" show-icon message="办事负责人由审批人指定；审批通过后，该成员会收到项目待办提醒。" class="tw-mb-4" />
+    <template v-if="showNotes">
     <a-form-model-item label="社保购买说明"><a-textarea v-model="form.socialInsurance" :rows="3" :max-length="4000" :readonly="mode !== 'submit'" @input="emitInput" /></a-form-model-item>
     <a-form-model-item label="公积金购买说明"><a-textarea v-model="form.housingFund" :rows="3" :max-length="4000" :readonly="mode !== 'submit'" @input="emitInput" /></a-form-model-item>
     <a-form-model-item label="商保购买说明"><a-textarea v-model="form.commercialInsurance" :rows="3" :max-length="4000" :readonly="mode !== 'submit'" @input="emitInput" /></a-form-model-item>
+    </template>
   </div>
 </template>
 
@@ -25,6 +27,8 @@ export default {
     value: { type: Object, default: () => ({}) },
     mode: { type: String, default: 'readonly' },
     canEditHandler: { type: Boolean, default: false },
+    assigneePath: {type:String,default:'/followup-assignees'},
+    showNotes: { type: Boolean, default: true },
     instanceId: { type: String, default: '' },
     taskId: { type: String, default: '' }
   },
@@ -55,7 +59,7 @@ export default {
     async loadAssignees() {
       this.loading = true
       try {
-        this.assignees = (await deliveryRequest('/followup-assignees', { instanceId: this.instanceId, taskId: this.taskId })).data.rows || []
+        this.assignees = (await deliveryRequest(this.assigneePath, { instanceId: this.instanceId, taskId: this.taskId })).data.rows || []
       } catch (error) {
         this.$message.error(error.message || '办事负责人列表加载失败')
       } finally {

@@ -103,7 +103,8 @@ public class SystemController {
             where += " AND u.create_time < ?";
             arguments.add(parseDateBoundary(query.get("endTime"), true));
         }
-        where += dataScopeService.userFilter(AuthContext.userId(), arguments);
+        where += dataScopeService.memberFilter(AuthContext.userId(), arguments);
+        where += dataScopeService.memberQueryFilter(query, arguments);
 
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM sys_user u " + where, Long.class, arguments.toArray());
         int pageNum = Math.max(parseInt(query.get("pageNum"), 1), 1);
@@ -117,7 +118,7 @@ public class SystemController {
                        u.email, u.phonenumber, u.sex, u.avatar, u.status, u.del_flag,
                        u.is_admin, u.is_owner, u.login_ip, u.login_date,
                        u.create_by, u.create_time, u.remark,
-                       d.dept_name, e.employee_no,
+                       d.dept_name, d.dept_type AS workforce_type, e.employee_no,
                        CASE WHEN EXISTS (
                            SELECT 1 FROM sys_dept_principal dp
                            WHERE dp.dept_id = u.dept_id AND dp.user_id = u.user_id
@@ -149,10 +150,12 @@ public class SystemController {
             @ModuleActionRequirement(moduleId = 341001L, action = "access")
     })
     public Map<String, Object> usersAll() {
+        List<Object> args=new ArrayList<>();
+        String filter=dataScopeService.memberFilter(AuthContext.userId(),args);
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT user_id, tenant_id, dept_id, user_name, nick_name, phonenumber, status
-                FROM sys_user u WHERE del_flag = '0' AND %s ORDER BY user_id
-                """.formatted(MemberIdentity.condition("u")));
+                FROM sys_user u WHERE del_flag = '0' AND %s %s ORDER BY user_id
+                """.formatted(MemberIdentity.condition("u"),filter),args.toArray());
         List<Map<String, Object>> result = JdbcMaps.camelCase(rows);
         return ApiResult.page(result, result.size());
     }
@@ -194,7 +197,8 @@ public class SystemController {
             where += " AND u.create_time < ?";
             arguments.add(parseDateBoundary(query.get("endTime"), true));
         }
-        where += dataScopeService.userFilter(AuthContext.userId(), arguments);
+        where += dataScopeService.memberFilter(AuthContext.userId(), arguments);
+        where += dataScopeService.memberQueryFilter(query, arguments);
         Long total = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM sys_user u " + where,
                 Long.class,
@@ -207,7 +211,7 @@ public class SystemController {
         pageArguments.add((pageNum - 1) * pageSize);
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT u.user_id, u.tenant_id, u.dept_id, u.user_name, u.nick_name,
-                        u.email, u.phonenumber, u.status, u.create_time, d.dept_name, e.employee_no,
+                        u.email, u.phonenumber, u.status, u.create_time, d.dept_name, d.dept_type AS workforce_type, e.employee_no,
                         CASE WHEN EXISTS (
                             SELECT 1 FROM sys_dept_principal dp
                             WHERE dp.dept_id = u.dept_id AND dp.user_id = u.user_id
@@ -259,6 +263,7 @@ public class SystemController {
             @ModuleActionRequirement(moduleId = 341001L, action = "access")
     })
     public Map<String, Object> user(@PathVariable Long userId) {
+        requireMemberScope(userId);
         UserAccount user = systemService.findById(userId)
                 .orElseThrow(() -> new ApiException(404, "用户不存在"));
         Map<String, Object> details = systemService.userDetails(user);
@@ -291,6 +296,7 @@ public class SystemController {
         if (userId == SUPER_ADMIN_USER_ID) {
             throw new ApiException(403, "固定超级管理员不能在成员管理中修改");
         }
+        requireMemberScope(userId);
         if (ids(body, "roleIds").contains(SUPER_ADMIN_ROLE_ID)) {
             throw new ApiException(403, "超级管理员角色不能分配给其他账号");
         }
@@ -1121,6 +1127,13 @@ public class SystemController {
                 .forEach(id -> jdbc.update(
                         "INSERT INTO " + table + " (" + ownerColumn + ", " + valueColumn + ") VALUES (?, ?)",
                         ownerId, id));
+    }
+
+    private void requireMemberScope(long user) {
+        List<Object> args=new ArrayList<>();args.add(user);
+        String filter=dataScopeService.memberFilter(AuthContext.userId(),args);
+        if(jdbc.queryForObject("SELECT COUNT(*) FROM sys_user u WHERE u.user_id=?"+filter,Long.class,args.toArray())==0)
+            throw new ApiException(403,"该员工不在数据范围内");
     }
 
     private int parseInt(String value, int defaultValue) {

@@ -19,6 +19,7 @@ export const getContract = id => requestContract(id, { method: 'get' })
 export const getContractApprovalTask = id => requestContract(id, { method: 'get', silentError: true }, '/approval-task')
 export const createContract = data => request({ url: base, method: 'post', data })
 export const updateContract = (id, data) => requestContract(id, { method: 'put', data })
+export const renameContract = (id, data) => requestContract(id, { method: 'put', data }, '/name')
 export const deleteContract = (id, data) => requestContract(id, { method: 'delete', data })
 export const contractAction = (id, action, data) => requestContract(id, { method: 'post', data }, `/${action}`)
 // Only pre-workflow pending tasks use this compatibility endpoint.

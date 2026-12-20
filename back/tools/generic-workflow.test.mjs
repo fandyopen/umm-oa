@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import compiler from 'vue-template-compiler'
+import { serviceFormSnapshot } from '../../src/views/eos/delivery/serviceFormPresentation.js'
 
 const Vue = createRequire(import.meta.url)('vue')
 const moment = createRequire(import.meta.url)('moment')
@@ -218,11 +219,13 @@ test('followup uses the configured track action and distinguishes approval from 
   direct.vm.$destroy()
 })
 
-test('form errors and permission denials retain contents and never close or report success', async () => {
+test('in-flight submissions, business errors and permission denials retain contents without false success', async () => {
   let calls = 0
   const { vm, messages, events } = followup(async () => { calls++; throw new Error('业务失败') })
+  vm.saving = true
   await vm.submit()
   assert.equal(calls, 0)
+  vm.saving = false
   vm.form.content = '保留内容'
   vm.checkModuleAction = async () => false
   await vm.submit()
@@ -313,7 +316,7 @@ test('shared business details use the frozen request title and show the task pus
 })
 
 test('configured approval fields keep their frozen values and legacy followups retain readable labels', () => {
-  const component = options('src/views/workflow/todoDetail.vue', { SDescriptions: {}, followupDisplayFields, formatApprovalValue, HrApprovalDetail: {}, ContractDetail: {}, ProjectServiceFollowupForm: {}, normalizeContractId() {} })
+  const component = options('src/views/workflow/todoDetail.vue', { SDescriptions: {}, followupDisplayFields, formatApprovalValue, HrApprovalDetail: {}, ContractDetail: {}, ProjectServiceFollowupForm: {}, ProjectServiceFormDetails: {}, serviceFormSnapshot, normalizeContractId() {} })
   const frozen = [{ label: '沟通内容', value: '旧申请的内容' }, { label: '下一步计划', value: '' }]
   const vm = new Vue({ ...component, propsData: { row: { _workflowApi: true, content: '业务字段', _workflowDisplay: frozen } }, render: h => h('div') })
   assert.deepEqual(vm.displayFields, frozen)
@@ -329,7 +332,7 @@ test('configured approval fields keep their frozen values and legacy followups r
 })
 
 test('project followup detail receives todo metadata and exposes the approver-selected handler field', () => {
-  const component = options('src/views/workflow/todoDetail.vue', { SDescriptions: {}, followupDisplayFields, formatApprovalValue, HrApprovalDetail: {}, ContractDetail: {}, ProjectServiceFollowupForm: {}, normalizeContractId() {} })
+  const component = options('src/views/workflow/todoDetail.vue', { SDescriptions: {}, followupDisplayFields, formatApprovalValue, HrApprovalDetail: {}, ContractDetail: {}, ProjectServiceFollowupForm: {}, ProjectServiceFormDetails: {}, serviceFormSnapshot, normalizeContractId() {} })
   const vm = new Vue({ ...component, propsData: {
     row: { deliveryProjectFollowup: true, actionCode: 'service_followup' },
     todoItem: { canApprove: true, approvalEditableFields: ['handlerUserId'], actionCode: 'service_followup' }

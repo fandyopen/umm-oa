@@ -3,7 +3,7 @@
   "pages": [
     {
       "route": "/",
-      "title": "啓思"
+      "title": "加木企服"
     },
     {
       "route": "/pages/login/login",

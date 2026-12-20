@@ -55,6 +55,20 @@ test('frozen nested approval content is flattened for H5 and native mini-program
   assert.equal(groups[0].configured[0].text, '待二次沟通')
 })
 
+test('already submitted service forms show readable fees and notes without JSON or internal configuration', () => {
+  const business=environment().load(path.resolve(__dirname,'../src/services/business.js'))
+  const groups=business.approvalGroups({formId:11,deliveryProjectFollowup:true,_workflowDisplay:[
+    {label:'项目',value:'服务项目'},{label:'服务月份',value:'2026-12'},
+    {label:'服务资料',value:{serviceFeeRule:'Fee1',contractVersion:1,serviceConfig:{managementFeeUnit:'h',payrollService:true},lines:[{name:'服务岗位',quantity:1,unitPrice:100,payrollAmount:3000}],socialInsurance:'按约定参保'}}
+  ]})
+  const fields=groups.flatMap(group=>group.rows)
+  assert.ok(!fields.some(field=>/毛利|直接成本|提成基数/.test(field.title)))
+  assert.ok(fields.some(field=>field.title==='本期客户结算金额（元）'&&field.value==='3,100.00'))
+  assert.ok(fields.some(field=>field.title==='社保购买说明'&&field.value==='按约定参保'))
+  assert.ok(!groups.flatMap(group=>group.configured).length)
+  assert.ok(!fields.some(field=>/serviceConfig|payrollAmount|"lines"|Fee1/.test(field.title+' '+field.value)))
+})
+
 // Load the actual ES modules in an isolated uni runtime, including PC pure recruitment predicates.
 function environment() {
   const cache = new Map(),
@@ -111,6 +125,24 @@ function environment() {
     catalog: load(path.resolve(__dirname, '../src/services/catalog.js'))
   }
 }
+
+test('mobile rejects HTML fallback responses instead of treating them as a successful login', async () => {
+  const env = environment()
+  env.setExecute(options => options.success({ statusCode: 200, data: '<!doctype html><html>web application</html>' }))
+  const runtime = env.load(path.resolve(__dirname, '../src/services/runtime.js'))
+  await assert.rejects(runtime.request('/captchaImage'), /JSON/)
+  assert.equal(env.storage.get('umm:mobile:token'), 'test-token')
+})
+
+test('mobile management grants do not imply document void permissions', () => {
+  const { catalog: c } = environment()
+  for (const [moduleId, action] of [[341802,'service_void'],[341400,'statement_void'],[341400,'void'],[341409,'void_project']]) {
+    const session = { permissions: [`module:${moduleId}:manage`], moduleActions: [{moduleId,actionCode:action,status:'0'}] }
+    assert.equal(c.actionAllowed(session, {moduleId}, action), false)
+    session.permissions.push(`module:${moduleId}:${action}`)
+    assert.equal(c.actionAllowed(session, {moduleId}, action), true)
+  }
+})
 
 test('module access, configured permission codes, deleted and disabled buttons are enforced', () => {
   const { catalog: c } = environment(),

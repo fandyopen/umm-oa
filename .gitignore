@@ -40,3 +40,4 @@ mobile/playwright-report/
 
 # MySQL build fragments under back/db/mysql/source are kept in Git.
 # The deployment script excludes that directory and uploads only umm_oa.sql.
+mobile/.build-src-*/

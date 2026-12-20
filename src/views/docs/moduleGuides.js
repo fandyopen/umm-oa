@@ -1,6 +1,7 @@
 import { hrGuide } from './hrGuide.js'
 import { recruitmentGuide } from './recruitmentGuide.js'
 import { deliveryGuide } from './deliveryGuide.js'
+import { personalDashboardWorkflow } from './personalDashboardGuide.js'
 
 export const moduleGroups = [
   deliveryGuide,
@@ -115,15 +116,18 @@ export const moduleGroups = [
     id: 'crm',
     name: '客户与合同管理',
     icon: 'solution',
-    purpose: '以客户主档串联商机、合同、收费回款、履约风险和续约，形成完整客户经营闭环。',
+    purpose: '以客户主档串联商机、合同、收费回款、履约风险和续约，形成完整客户经营闭环。合同名称旁的修改图标可更新展示名称，关联按合同 ID 保持，历史审批及签署名称保留；沿用合同修改权限。',
     audience: '销售、客户负责人、合同审批人、财务、业务主管',
     prerequisites: ['先建立有效客户并分配负责人；公海客户先领取或分配。', '合同经办、审批和财务分别需要对应页面及按钮权限；审批人须为其他具有审批权限的在职成员。'],
     flow: ['客户建档', '商机跟进', '合同起草', '审批签署', '收费回款', '风险跟进', '续约 / 结案'],
-    pages: ['客户档案', '商机管理', '合同列表', '部门看板', '客户分析', '风险提醒'],
+    pages: ['我的看板', '客户档案', '商机管理', '合同列表', '部门看板', '客户分析', '风险提醒'],
     permissions: ['project:merchant:list', 'project:business:list', 'crm:contract:list', 'crm:approval:list', 'crm:fee:list', 'crm:version:list', 'crm:reminder:list', 'project:analysis:list', 'project:risk:list'],
     backend: ['MerchantController', 'BusinessQueryController', 'CrmContractController', 'CrmContractService', 'CrmController'],
     data: ['oa_merchant', 'oa_merchant_contact', 'oa_customer_followup', 'biz_record', 'oa_crm_contract', 'oa_crm_contract_version', 'oa_crm_contract_receipt', 'oa_crm_contract_reminder_log'],
     workflows: [
+      {
+        ...personalDashboardWorkflow
+      },
       {
         name: '拓展经营部门看板',
         entry: '客户与合同管理 → 部门看板',
@@ -531,11 +535,27 @@ export const moduleGroups = [
     audience: '财务、出纳、客户负责人、业务主管',
     prerequisites: ['客户已建立并分配负责人；合同已签署生效并维护收费节点。', '财务角色需具备财务与回款管理模块及对应动作权限。'],
     flow: ['核对应收', '开票与回款', '退款或核销', '逾期催收', '对账结清'],
-    pages: ['应收台账（含手工应收）', '开票管理', '回款登记', '退款管理', '核销与冲销', '成本记录', '逾期催收', '对账报表', '提成核算'],
+    pages: ['应收台账（含手工应收）', '客户账单', '开票管理', '回款登记', '退款管理', '核销与冲销', '成本记录', '逾期催收', '对账报表', '提成核算'],
     permissions: ['finance:ledger:list', '341400/access', '341400/add', '341400/approve', '341400/reconcile'],
     backend: ['CustomerFinanceController', 'CustomerFinanceService', 'CrmContractService'],
-    data: ['oa_crm_contract', 'oa_crm_contract_version', 'oa_crm_contract_receipt', 'oa_finance_receivable', 'oa_finance_record', 'oa_finance_collection', 'oa_finance_history'],
+    data: ['oa_crm_contract', 'oa_crm_contract_version', 'oa_crm_contract_monthly_settlement', 'oa_crm_contract_receipt', 'oa_finance_receivable', 'oa_finance_record', 'oa_finance_collection', 'oa_finance_history'],
     workflows: [
+      {
+        name: '月结客户账单核对',
+        entry: '财务与回款管理 → 客户账单；也可从项目服务表单或开票页面进入',
+        roles: '项目经办、财务核对人、账单审批人',
+        steps: [
+          {title:'引用生效服务表单',description:'选择项目和服务月份，引用已经生效的服务表单，自动带入计费资料；同一项目同月已有草稿时继续打开原单。原始资料单独保留。'},
+          {title:'核对员工个税承担方',description:'本公司承担员工个税默认为否，引用服务表单时沿用本期已保存设置，财务确认前可核对修改。员工承担时，从工资中扣个税；本公司承担时不扣员工工资，个税单列计入公司成本，客户账单和约定服务费不自动加收。账单及工资审批、发放、本人已发布工资条分别展示员工承担个税和公司承担个税。账单确认后冻结承担方式，正在审批、已批准或已发放的工资不能直接切换；需先撤回、退回或差额更正。'},
+          {title:'财务核对并保存草稿',description:'允许修改数量、单价、客户其他费用、服务费总额、预计付款日、附件及说明，也可增删或导入计费明细。勾选代发工资时，人员姓名和手机号沿用项目来源，财务可以修改税前工资和个人所得税，实发工资自动计算。个税默认0，已包含在税前工资中，不重复计费。修改暂存客户账单副本，保留项目原始资料。旧岗位社保、公积金、商保只提示来源，由财务核定后明确计入公司其他成本，不再隐藏计算。'},
+          {title:'核对服务费、客户金额和公司成本',description:'约定服务费及客户其他费用形成客户收费；代发工资按税前工资并入客户结算。公司其他成本录入公司自行承担的税费、社保、公积金、商保等，不能自动加收客户。预计直接成本拆分为实发工资、代扣个税、其他个人代扣及公司其他成本，个税不在税前工资之外再次叠加；毛利为客户结算减直接成本。公司承担100元成本时，客户收费和约定服务费不变，毛利减少100元。历史手工项目税负在编辑草稿时并入公司其他成本并清零原项。'},
+          {title:'确认账单或提交审批',description:'核对完毕点击确认账单。模块管理中为财务按钮“确认客户账单”开启流程设计，并绑定、发布审批流程后，确认进入审批，全部节点通过后生效；没有有效已发布流程则直接确认。审批人查看冻结的财务计费、员工工资及个税、成本拆分、项目原始明细和附件。账单确认后将核定工资同步到尚可修改的项目工资草稿，并重置变动人员的核对标识；尚未生成工资时，后续从已确认账单取核定值。工资审批中、已批准、已发布或已发放时禁止覆盖工资，先撤回、退回或差额更正；公司其他成本可独立核对。退回账单后由财务修改重提。'},
+          {title:'进入开票和回款',description:'只有已确认账单才计入正式应收并提供开票、回款入口；保存草稿或审批中不会跳转开票。后续实际开票、收款继续按各自流程办理。'},
+          {title:'需要修正时撤回核对',description:'已确认且没有关联财务申请、实际回款、对账或进行中催收的账单，授权人员可撤回核对回到草稿，修改后重新确认。已有后续业务时先处理关联记录，必要时走原作废与重建流程。撤回核对和作废分别配置权限，操作记录保留。'}
+        ],
+        outcome:'项目服务表单生效 → 客户账单草稿 → 财务核对 → 确认或审批通过 → 正式应收 → 开票回款。',
+        tips:['历史已确认账单保留原状态，需要修改时先撤回核对。','财务账单和员工工资分别核对，可并行办理。']
+      },
       {
         name: '提成核算与发放',
         entry: '顶部模块 → 财务与回款管理 → 提成核算；详细计算制度见使用文档 → 提成核算规则',

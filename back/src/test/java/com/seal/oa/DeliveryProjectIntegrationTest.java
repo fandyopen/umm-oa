@@ -37,10 +37,13 @@ class DeliveryProjectIntegrationTest {
     @Autowired com.seal.oa.recruitment.RecruitmentService recruitment;
     @Autowired com.seal.oa.lowcode.LowCodeWorkflowService workflow;
     @Autowired com.seal.oa.lowcode.ModuleFlowBindingService flowBindings;
+    @Autowired com.seal.oa.delivery.DeliveryWorkspaceMigration workspaceMigration;
+    @Autowired com.seal.oa.system.SystemService system;
     final long manager=99770, recruiter=99771, free=99772, outsider=99773, outsideDepartment=99774, role=99770, deliveryRole=99771;
     long customer, contract, job;
     @BeforeEach void setup() {
-        jdbc.update("INSERT INTO sys_dept(dept_id,dept_name) VALUES (99770,'项目测试部'),(99771,'其他测试部'),(335,'招聘交付部')");
+        jdbc.update("INSERT INTO sys_dept(dept_id,dept_name) VALUES (99770,'项目测试部'),(99771,'其他测试部')");
+        jdbc.update("MERGE INTO sys_dept(dept_id,dept_name,dept_type) KEY(dept_id) VALUES (335,'招聘交付部','internal')");
         jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES (?,'项目测试','project_test','1'),(?,'交付测试','delivery_test','5')",role,deliveryRole);
         for (long id : List.of(manager,recruiter,free,outsider,outsideDepartment)) {
             long department=id==manager?99770:id==outsideDepartment?99771:DeliveryProjectService.DELIVERY_DEPARTMENT_ID;
@@ -59,6 +62,7 @@ class DeliveryProjectIntegrationTest {
         customer=jdbc.queryForObject("SELECT MAX(id) FROM oa_merchant",Long.class);
         jdbc.update("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,start_date,end_date,status,effective_version,terms_json) VALUES (?,'DELIVERY-CONTRACT','交付合同','recruitment',CURRENT_DATE,DATEADD('DAY',365,CURRENT_DATE),'active',1,'[]')",customer);
         contract=jdbc.queryForObject("SELECT MAX(id) FROM oa_crm_contract",Long.class);
+        jdbc.update("INSERT INTO oa_contract_service_compat(contract_id,version_no,config_json,settlement_template) VALUES(?,1,'{\"recruitmentRequired\":true}','unit_price_quantity')",contract);
         jdbc.update("INSERT INTO oa_recruit_job(customer_id,contract_id,owner_user_id,title,code,headcount,status,demand_status,create_by) VALUES (?,?,?,'工程师','DELIVERY-JOB',2,'recruiting','approved',?)",customer,contract,recruiter,manager);
         job=jdbc.queryForObject("SELECT MAX(id) FROM oa_recruit_job",Long.class);
         login(manager);
@@ -74,8 +78,122 @@ class DeliveryProjectIntegrationTest {
     void assign(long project,long owner) { if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_job WHERE project_id=?",Integer.class,project)==0)link(project); Map<String,Object> b=body(project); b.putAll(Map.of("ownerUserId",owner,"collaborators",List.of(free),"reason","查看现有负荷后分配")); command("assign",b); }
     Map<String,Object> person(long id) { return projects.people(Map.of()).stream().filter(p -> ((Number)p.get("id")).longValue()==id).findFirst().orElseThrow(); }
 
+    @Test void unifiedWorkspacePaginatesAllProjectsAndUsesTheSameScopedPopulationForStatistics() {
+        for(int n=0;n<11;n++)create();
+        var sorted=projects.projects(Map.of());
+        var page=projects.workspace(Map.of("pageNum","2","pageSize","3"));
+        assertEquals(11,((Number)page.get("total")).intValue());
+        var rows=(List<Map<String,Object>>)page.get("rows");
+        assertEquals(sorted.subList(3,6).stream().map(p->p.get("id")).toList(),rows.stream().map(p->p.get("id")).toList());
+        var summary=(Map<?,?>)page.get("summary");
+        assertEquals(11,((Number)summary.get("total")).intValue());
+        assertEquals(11,((Number)summary.get("unassigned")).intValue());
+        assertEquals("unassigned",rows.get(0).get("lifecycleStatus"));
+        jdbc.update("UPDATE oa_delivery_project SET name='唯一筛选客户项目' WHERE id=?",rows.get(0).get("id"));
+        var filtered=projects.workspace(Map.of("keyword","唯一筛选","status","unassigned"));
+        assertEquals(1,((Number)filtered.get("total")).intValue());
+        assertEquals(1,((Number)((Map<?,?>)filtered.get("summary")).get("total")).intValue());
+        login(outsider);
+        var hidden=projects.workspace(Map.of());
+        assertEquals(0,((Number)hidden.get("total")).intValue());
+        assertEquals(0,((Number)((Map<?,?>)hidden.get("summary")).get("total")).intValue());
+    }
+
+    @Test void workspaceSeparatesLifecycleFromMonthlyProgressAndFiltersTheSignedServiceSelection() throws Exception {
+        long recruitmentProject=create();
+        jdbc.update("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,status,effective_version,start_date,end_date,terms_json) VALUES(?,'SERVICE-WORKSPACE','服务项目合同','position_outsourcing','active',1,CURRENT_DATE,DATEADD('YEAR',1,CURRENT_DATE),'[]')",customer);
+        contract=jdbc.queryForObject("SELECT MAX(id) FROM oa_crm_contract",Long.class);
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'active',?,?)",contract,
+                json.writeValueAsString(Map.of("serviceType","position_outsourcing","serviceConfig",Map.of("recruitmentRequired",false))),manager,manager);
+        long service=create(),unmanaged=create(),paused=create(),closed=create();
+        jdbc.update("UPDATE oa_delivery_project SET status='unassigned' WHERE id=?",service);
+        jdbc.update("UPDATE oa_delivery_project SET manager_user_id=NULL WHERE id=?",unmanaged);
+        jdbc.update("UPDATE oa_delivery_project SET status='paused',manager_user_id=NULL WHERE id=?",paused);
+        jdbc.update("UPDATE oa_delivery_project SET status='completed',manager_user_id=NULL WHERE id=?",closed);
+        for(var form:List.of(Map.of("month","2026-11","state","completed"),Map.of("month","2026-12","state","draft"),Map.of("month","2027-01","state","void")))
+            jdbc.update("INSERT INTO oa_project_service_form(project_id,service_month,settlement_template,contract_version,details_json,status,create_by) VALUES(?,?,'unit_price_quantity',1,'{}',?,?)",service,form.get("month"),form.get("state"),manager);
+        var page=projects.workspace(Map.of("serviceType","position_outsourcing","recruitmentRequired","0","status","active"));
+        var rows=(List<Map<String,Object>>)page.get("rows");
+        assertEquals(List.of(service),rows.stream().map(p->((Number)p.get("id")).longValue()).toList());
+        var row=rows.get(0);assertEquals("unassigned",row.get("status"));assertEquals("active",row.get("lifecycleStatus"));
+        assertEquals(2,((Number)row.get("serviceFormCount")).intValue());
+        var progress=(Map<?,?>)row.get("serviceProgress");assertEquals("2026-12",progress.get("month"));assertEquals("待提交",progress.get("label"));
+        var summary=(Map<?,?>)page.get("summary");
+        assertEquals(4,((Number)summary.get("total")).intValue());
+        for(String key:List.of("active","managerUnassigned","paused","completed"))assertEquals(1,((Number)summary.get(key)).intValue());
+        assertEquals(0,((Number)summary.get("unassigned")).intValue());
+        assertEquals(0,((Number)projects.workspace(Map.of("serviceType","position_outsourcing","recruitmentRequired","1")).get("total")).intValue());
+        assertEquals(1,((Number)projects.workspace(Map.of("status","manager_unassigned")).get("total")).intValue());
+        assertEquals("unassigned",projects.detail(recruitmentProject).get("lifecycleStatus"));
+        var state=body(service);state.put("status","paused");command("status",state);
+        assertEquals("paused",projects.detail(service).get("lifecycleStatus"));
+    }
+
+    @Test void mergingOverviewAccessDoesNotGrantButtonsOrChangePublishedWorkflowBindings() {
+        long readRole=99885;
+        jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES(?,'总览只读','overview_readonly','1')",readRole);
+        jdbc.update("DELETE FROM sys_user_role WHERE user_id=?",outsider);
+        jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,?)",outsider,readRole);
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341801)",readRole);
+        jdbc.update("DELETE FROM sys_permission_migration WHERE migration_key='delivery_unified_workspace_v1'");
+        jdbc.update("UPDATE sys_module SET status='0',hidden=0 WHERE module_id=341801");
+        jdbc.update("INSERT INTO oa_process_design(id,tenant_id,tenant_app_id,menu_id,menu_name,process_data,status) VALUES('workspace-keep-flow',1,1,341802,'项目台账','{}','published')");
+        jdbc.update("DELETE FROM oa_module_action_flow WHERE module_id=341802 AND action_code='jobs'");
+        jdbc.update("INSERT INTO oa_module_action_flow(module_id,action_code,process_design_id,approval_enabled) VALUES(341802,'jobs','workspace-keep-flow',1)");
+        var count=jdbc.queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id=341802",Long.class);
+        workspaceMigration.run(null);workspaceMigration.run(null);
+        assertTrue(system.hasModuleAccess(outsider,341802));
+        assertFalse(system.hasModuleAction(outsider,341802,"edit"));assertFalse(system.hasModuleAction(outsider,341802,"assign"));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module WHERE role_id=? AND module_id=341802",Integer.class,readRole));
+        assertEquals("项目总览",jdbc.queryForObject("SELECT module_name FROM sys_module WHERE module_id=341802",String.class));
+        assertEquals("1",jdbc.queryForObject("SELECT status FROM sys_module WHERE module_id=341801",String.class));
+        assertEquals(count,jdbc.queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id=341802",Long.class));
+        assertEquals("workspace-keep-flow",jdbc.queryForObject("SELECT process_design_id FROM oa_module_action_flow WHERE module_id=341802 AND action_code='jobs'",String.class));
+    }
+
+    @Test void projectAndContractOptionsUseTheEffectiveServiceDatesInsteadOfUnpublishedEdits() throws Exception {
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'active',?,?)",contract,json.writeValueAsString(Map.of("serviceType","recruitment","startDate","2026-01-15","endDate","2027-12-20")),manager,manager);
+        jdbc.update("UPDATE oa_crm_contract SET start_date='2027-02-01',end_date='2028-01-01' WHERE id=?",contract);
+        long project=create();
+        var detail=projects.detail(project);assertEquals("2026-01-15",String.valueOf(detail.get("projectStartDate")));assertEquals("2027-12-20",String.valueOf(detail.get("projectEndDate")));
+        assertEquals(LocalDate.now().plusDays(30).toString(),String.valueOf(detail.get("targetDate")));
+        var listed=projects.projects(Map.of()).stream().filter(row->((Number)row.get("id")).longValue()==project).findFirst().orElseThrow();assertEquals(detail.get("projectStartDate"),listed.get("projectStartDate"));
+        var option=((List<Map<String,Object>>)projects.options().get("contracts")).stream().filter(row->((Number)row.get("id")).longValue()==contract).findFirst().orElseThrow();
+        assertEquals(detail.get("projectStartDate"),option.get("projectStartDate"));assertEquals(detail.get("projectEndDate"),option.get("projectEndDate"));assertFalse(option.containsKey("effectiveContractJson"));
+    }
+
+    @Test void projectServiceSummaryUsesSignedRulesAndCurrentDictionaryLabels() throws Exception {
+        var config=Map.of("recruitmentRequired",false,"payrollService",true,"socialInsuranceService",true,
+                "housingFundService",false,"commercialInsuranceService",false,"managementFeeUnit","m");
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'active',?,?)",
+                contract,json.writeValueAsString(Map.of("serviceType","full_risk_transfer","serviceFeeRule","Fee1","serviceConfig",config)),manager,manager);
+        // Unpublished edits must not change the services or charging rules shown for an existing project.
+        jdbc.update("UPDATE oa_crm_contract SET service_type='recruitment_outsourcing',service_fee_rule='Fee5',service_config_json=? WHERE id=?",
+                json.writeValueAsString(Map.of("recruitmentRequired",true,"payrollService",false,"managementFeeUnit","h")),contract);
+        jdbc.update("UPDATE sys_dict_data SET dict_label='自定义外包服务' WHERE dict_type='crm_contract_service_type' AND dict_value='full_risk_transfer'");
+        jdbc.update("INSERT INTO sys_dict_data(dict_type,dict_value,dict_label,dict_sort,status) VALUES('ServiceFeeRules','Fee1','自定义管理费',0,'0'),('FeeJldw','m','按人按月',0,'0')");
+        long project=create();
+        var detail=projects.detail(project);
+        assertEquals("招聘外包",detail.get("serviceTypeLabel"));
+        assertEquals(false,detail.get("recruitmentRequired"));
+        assertEquals(true,((Map<?,?>)detail.get("serviceConfig")).get("payrollService"));
+        assertEquals(true,((Map<?,?>)detail.get("serviceConfig")).get("socialInsuranceService"));
+        assertEquals(false,((Map<?,?>)detail.get("serviceConfig")).get("housingFundService"));
+        assertEquals("Fee1",detail.get("serviceFeeRule"));
+        assertEquals("自定义管理费",detail.get("serviceFeeRuleLabel"));
+        assertEquals("m",detail.get("managementFeeUnit"));
+        assertEquals("按人按月",detail.get("managementFeeUnitLabel"));
+        var listed=projects.projects(Map.of()).stream().filter(row->((Number)row.get("id")).longValue()==project).findFirst().orElseThrow();
+        var recent=((List<Map<String,Object>>)projects.overview().get("recent")).stream().filter(row->((Number)row.get("id")).longValue()==project).findFirst().orElseThrow();
+        for(var row:List.of(listed,recent))for(var field:List.of("recruitmentRequired","serviceConfig","serviceTypeLabel","serviceFeeRuleLabel","managementFeeUnitLabel"))
+            assertEquals(detail.get(field),row.get(field));
+        jdbc.update("UPDATE sys_dict_data SET dict_label='新管理费名称' WHERE dict_type='ServiceFeeRules' AND dict_value='Fee1'");
+        assertEquals("新管理费名称",projects.detail(project).get("serviceFeeRuleLabel"));
+    }
+
     @Test void riskServiceFollowupLetsOnlyConfiguredApproverSetHandlerAndNotProjectManager() throws Exception {
         jdbc.update("UPDATE oa_crm_contract SET service_type='full_risk_transfer' WHERE id=?",contract);
+        jdbc.update("UPDATE oa_contract_service_compat SET config_json='{\"recruitmentRequired\":false}' WHERE contract_id=? AND version_no=1",contract);
         long project=create();
         assertThrows(ApiException.class,()->recruitment.createJob(jd(project)));
         var process=Map.of("nodes",List.of(
@@ -138,8 +256,24 @@ class DeliveryProjectIntegrationTest {
 
     }
 
+    @Test void unpublishedServiceFlowExecutesDirectlyAndAnOldContractToggleCannotHideServiceWork() throws Exception {
+        jdbc.update("UPDATE oa_crm_contract SET service_type='full_risk_transfer' WHERE id=?",contract);
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,status,snapshot_json,submit_user_id,approval_user_id) VALUES(?,1,'active',?,?,?)",contract,json.writeValueAsString(Map.of("serviceType","full_risk_transfer","serviceConfig",Map.of("recruitmentRequired",false,"serviceJdRequired",false))),manager,free);
+        long project=create();
+        assertEquals(true,projects.detail(project).get("serviceJdRequired"));
+        var serviceJob=projects.saveServiceJob(project,0,Map.of("title","社保服务事项","ownerUserId",manager));
+        long serviceJobId=((Number)serviceJob.get("id")).longValue();
+        jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1 WHERE module_id=341802 AND action_code='service_followup'");
+        var response=command("service_followup",Map.of("projectId",project,"jobId",serviceJobId,"jobRevision",0,"handlerUserId",outsider));
+        assertEquals("completed",response.get("status"));
+        assertEquals("active",jdbc.queryForObject("SELECT status FROM oa_recruit_job WHERE id=?",String.class,serviceJobId));
+        assertNull(jdbc.queryForObject("SELECT handler_user_id FROM oa_recruit_job WHERE id=?",Long.class,serviceJobId));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='deliveryProjectFollowup' AND business_id=?",Integer.class,project));
+    }
+
     @Test void serviceJdApprovalsAreIndependentAndRejectedDraftCanBeEditedAndResubmitted() throws Exception {
         jdbc.update("UPDATE oa_crm_contract SET service_type='partial_risk_transfer' WHERE id=?",contract);
+        jdbc.update("UPDATE oa_contract_service_compat SET config_json='{\"recruitmentRequired\":false}' WHERE contract_id=? AND version_no=1",contract);
         long project=create();
         var nodes=List.of(Map.of("id","start","type","start","name","开始"),Map.of("id","approve","type","approval","name","指定办事负责人","approver","delivery"+free,"editableFields",List.of("handlerUserId")),Map.of("id","end","type","end","name","结束"));
         var process=Map.of("nodes",nodes,"edges",List.of(Map.of("source","start","target","approve"),Map.of("source","approve","target","end")));
@@ -163,12 +297,12 @@ class DeliveryProjectIntegrationTest {
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='deliveryProjectFollowup' AND business_id=? AND status='todo'",Integer.class,project));
     }
 
-    @Test void projectBranchUsesSignedServiceTypeAndLegacyFollowupRequestsStillExecute() throws Exception {
-        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'signed',?,?)",contract,"{\"serviceType\":\"full_risk_transfer\"}",manager,free);
-        // A new contract draft must not change the running project's signed service type.
+    @Test void projectBranchUsesSignedRecruitmentSettingAndLegacyFollowupRequestsStillExecute() throws Exception {
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'signed',?,?)",contract,"{\"serviceType\":\"full_risk_transfer\",\"serviceConfig\":{\"recruitmentRequired\":false}}",manager,free);
+        // Changing the classification must not change the running project's signed recruitment setting.
         jdbc.update("UPDATE oa_crm_contract SET service_type='recruitment_outsourcing' WHERE id=?",contract);
         long project=create();
-        assertEquals("full_risk_transfer",projects.detail(project).get("serviceType"));
+        assertEquals("recruitment_outsourcing",projects.detail(project).get("serviceType"));
         assertThrows(ApiException.class,()->recruitment.createJob(jd(project)));
         var legacy=body(project);
         legacy.putAll(Map.of("submitterId",manager,"handlerUserId",outsider,"socialInsurance","旧审批内容"));

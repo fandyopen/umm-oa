@@ -183,7 +183,7 @@ public class HrEmployeeService {
     public List<Map<String, Object>> list(Map<String, String> q) {
         d.require(EMPLOYEES, "access");
         List<Object> args = new ArrayList<>();
-        String filter = d.scope.userFilter(AuthContext.userId(), args);
+        String filter = d.scope.memberFilter(AuthContext.userId(), args)+d.scope.memberQueryFilter(q,args);
         // Directory exports use account membership, exactly as the member menus do.
         if (!text(q.get("memberScope")).isEmpty()) {
             if (!Set.of("active", "departed").contains(q.get("memberScope")))
@@ -216,7 +216,7 @@ public class HrEmployeeService {
         return d
                 .rows(
                         "SELECT"
-                            + " u.user_id,u.user_name,u.nick_name,u.phonenumber,u.dept_id,d.dept_name,e.employee_no,e.entry_date,e.exit_date,e.regular_date,e.employment_status,e.work_province,e.work_city,e.revision"
+                            + " u.user_id,u.user_name,u.nick_name,u.phonenumber,u.dept_id,d.dept_name,d.dept_type AS workforce_type,e.employee_no,e.entry_date,e.exit_date,e.regular_date,e.employment_status,e.work_province,e.work_city,e.revision"
                             + salaryColumns
                             + " FROM sys_user u JOIN oa_hr_employee e ON e.user_id=u.user_id LEFT"
                             + " JOIN sys_dept d ON d.dept_id=u.dept_id" + salaryJoin + " WHERE u.del_flag IN"
@@ -251,6 +251,8 @@ public class HrEmployeeService {
             row.remove("bankAccount");
         }
         row.put("salaryVisible", sensitive);
+        row.put("projectAssignments", d.rows("SELECT a.*,p.name AS project_name,m.name AS customer_name FROM oa_project_employee a JOIN oa_delivery_project p ON p.id=a.project_id JOIN oa_merchant m ON m.id=p.customer_id WHERE a.user_id=? AND p.tenant_id=? ORDER BY a.create_time DESC,a.id DESC",user,d.system.requireCurrentUser().tenantId()).stream()
+                .filter(a -> d.scope.resolve(AuthContext.userId()).all() || optionalId(d.one("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",a.get("projectId")).get("managerUserId"))==AuthContext.userId() || user==AuthContext.userId()).toList());
         row.put(
                 "salaries",
                 sensitive

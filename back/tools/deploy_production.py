@@ -203,13 +203,99 @@ def remote_run(client: paramiko.SSHClient, command: str, timeout: int = 300) -> 
         raise RuntimeError("Remote deployment failed: " + "".join(err).strip())
 
 
+def build_mobile(platform: str) -> None:
+    subprocess.run([shutil.which("node") or "node", str(PROJECT_DIR / "tools/build-mobile.cjs"), platform], cwd=PROJECT_DIR, check=True)
+
+
+def deploy_h5() -> None:
+    """Publish /mobile/ with an independent backup and rollback."""
+    release = time.strftime("%Y%m%d%H%M%S")
+    remote_archive = f"/tmp/umm-oa-h5-{release}.tgz"
+    client = connect()
+    try:
+        with tempfile.TemporaryDirectory(prefix="umm-oa-h5-") as temp:
+            bundle = pathlib.Path(temp) / "h5.tgz"
+            with tarfile.open(bundle, "w:gz") as archive:
+                archive.add(PROJECT_DIR / "mobile/dist/build/h5", arcname="h5")
+            with client.open_sftp() as sftp:
+                sftp.put(str(bundle), remote_archive)
+                sftp.put(str(BACK_DIR / "tools/configure_mobile_routes.py"), remote_archive + ".routes.py")
+        q = shlex.quote
+        script = f"""set -Eeuo pipefail
+base={q(REMOTE_BASE)}
+release={q(release)}
+archive={q(remote_archive)}
+exec 9>"$base/.umm-oa-deploy.lock"
+flock -w 180 9
+live="$base/src/dist/mobile"
+next="$base/src/.mobile-new-$release"
+old="$base/src/.mobile-previous-$release"
+switched=0
+rollback_h5() {{
+  if [ "$switched" = 1 ]; then
+    if [ -d "$live" ]; then mv "$live" "$base/src/.mobile-failed-$release"; fi
+    if [ -d "$old" ]; then mv "$old" "$live"; fi
+  fi
+}}
+trap 'code=$?; if [ "$code" != 0 ]; then rollback_h5; fi; exit "$code"' EXIT
+mkdir -p "$next" "$base/src/dist" "$base/backups/mobile-h5"
+chmod 0750 "$base/backups/mobile-h5"
+python3 "$archive.routes.py" --backup-dir "$base/backups/mobile-h5/nginx"
+tar -xzf "$archive" -C "$next" --strip-components=1
+test -s "$next/index.html"
+if [ -d "$live" ]; then
+  tar -czf "$base/backups/mobile-h5/h5-$release.tgz" -C "$live" .
+  mv "$live" "$old"
+fi
+switched=1
+mv "$next" "$live"
+chown -R www:www "$live"
+curl -fsS --max-time 30 https://oa.ummtec.com/mobile/ -o /dev/null
+switched=0
+rm -rf -- "$old"
+rm -f -- "$archive"
+rm -f -- "$archive.routes.py"
+trap - EXIT
+echo "H5 $release published: https://oa.ummtec.com/mobile/"
+"""
+        remote_run(client, "bash -lc " + q(script), timeout=240)
+    finally:
+        client.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build and deploy UMM OA to production")
     components = parser.add_mutually_exclusive_group()
     components.add_argument("--frontend-only", action="store_true", help="deploy only the frontend")
     components.add_argument("--backend-only", action="store_true", help="deploy only the backend")
+    components.add_argument("--h5-only", action="store_true", help="build and deploy only mobile H5")
+    components.add_argument("--mp-weixin-only", action="store_true", help="build WeChat locally without server upload")
+    parser.add_argument("--with-h5", action="store_true", help="also build and deploy H5")
+    parser.add_argument("--with-mp-weixin", action="store_true", help="also build WeChat locally")
     parser.add_argument("--database-target", choices=("dev", "prod"), help="switch the server database before deployment; defaults to the current server database")
     args = parser.parse_args()
+    if args.mp_weixin_only:
+        if args.database_target or args.with_h5:
+            parser.error("--mp-weixin-only does not deploy H5 or change databases")
+        build_mobile("mp-weixin")
+        return
+    if args.h5_only:
+        if args.database_target:
+            parser.error("--h5-only cannot change databases")
+        build_mobile("h5")
+        if args.with_mp_weixin:
+            build_mobile("mp-weixin")
+        deploy_h5()
+        return
+    full_deployment = not args.frontend_only and not args.backend_only
+    include_h5 = full_deployment or args.with_h5
+    include_wechat = full_deployment or args.with_mp_weixin
+    if full_deployment:
+        print("Full release: build and publish Web + backend + H5; build WeChat locally (no WeChat upload).", flush=True)
+    if include_wechat:
+        build_mobile("mp-weixin")
+    if include_h5:
+        build_mobile("h5")
     include_frontend = not args.backend_only
     include_backend = not args.frontend_only
     database_target = (args.database_target or "current") if include_backend else None
@@ -250,6 +336,8 @@ def main() -> None:
             q = shlex.quote
             script = f"""set -Eeuo pipefail
 base={q(REMOTE_BASE)}
+exec 9>"$base/.umm-oa-deploy.lock"
+flock -w 180 9
 release={q(release)}
 archive={q(remote_archive)}
 stage="/tmp/umm-oa-stage-$release"
@@ -348,6 +436,7 @@ fi
 if [ "$deploy_frontend" = 1 ]; then
   rm -rf -- "$base/src/.dist-new"
   cp -a "$stage/dist" "$base/src/.dist-new"
+  if [ -d "$live_dist/mobile" ] && [ ! -e "$base/src/.dist-new/mobile" ]; then cp -a "$live_dist/mobile" "$base/src/.dist-new/mobile"; fi
   rm -rf -- "$live_dist"
   mv "$base/src/.dist-new" "$live_dist"
   chown -R www:www "$live_dist"
@@ -378,6 +467,8 @@ echo "Release $release is healthy. Temporary rollback files were removed."
                 remote_run(client, "curl -fk -sS --max-time 20 -o /dev/null -w 'frontend_http=%{http_code}\\n' https://oa.ummtec.com/", timeout=45)
         finally:
             client.close()
+    if include_h5:
+        deploy_h5()
 
 
 if __name__ == "__main__":

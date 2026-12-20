@@ -84,7 +84,7 @@ public class SalesPerformanceController {
                 WHERE u.tenant_id=? AND u.dept_id=? AND u.del_flag='0' AND u.status='0' AND %s
                   AND NOT EXISTS (SELECT 1 FROM sys_dept_principal dp WHERE dp.dept_id=u.dept_id AND dp.user_id=u.user_id)
                 ORDER BY u.user_id
-                """.formatted(MemberIdentity.condition("u")),tenant,SALES_DEPARTMENT_ID).stream()
+                """.formatted(MemberIdentity.internalCondition("u")),tenant,SALES_DEPARTMENT_ID).stream()
                 .filter(u->scopes.canAccess(actor,u.get("dept_id"),u.get("user_id"))).toList();
         if(members.isEmpty()) throw new ApiException(403,"No sales members in current data scope");
         String manager=jdbc.queryForList("""
@@ -92,7 +92,7 @@ public class SalesPerformanceController {
                 JOIN sys_user u ON u.user_id=dp.user_id AND u.tenant_id=? AND u.del_flag='0' AND u.status='0'
                 JOIN sys_dept d ON d.dept_id=dp.dept_id AND d.tenant_id=u.tenant_id
                 WHERE dp.dept_id=? AND %s
-                """.formatted(MemberIdentity.condition("u")),tenant,SALES_DEPARTMENT_ID).stream()
+                """.formatted(MemberIdentity.internalCondition("u")),tenant,SALES_DEPARTMENT_ID).stream()
                 .map(row->Objects.toString(row.get("nick_name"),"")).findFirst().orElse("");
         Map<Long,Map<String,Object>> people=new LinkedHashMap<>();
         for(var m:members){

@@ -1,11 +1,11 @@
 <template>
   <view class="app" :style="themeStyle">
-    <view class="top">
-      <view class="topline">
-        <text v-if="back" class="back" @click="backPage">‹</text>
+    <view class="top" :style="topStyle">
+      <view class="topline" :style="toplineStyle">
+        <button v-if="back" class="back" aria-label="返回" @click="backPage">‹</button>
         <view class="brand">
           <text class="brandmark">U</text>
-          <text>{{ title }}</text>
+          <text class="brandtitle">{{ title }}</text>
         </view>
         <text class="toplabel">移动办公</text>
       </view>
@@ -20,11 +20,13 @@
   </view>
 </template>
 <script>
-import { state } from '../services/runtime'
+import { state } from '../../services/runtime'
+import { readNavigationLayout } from '../../services/navigationLayout'
 export default {
   props: { title: String, tab: String, back: Boolean },
   data: () => ({
     state,
+    navigation: readNavigationLayout(uni),
     tabs: [
       { key: 'home', label: '工作台', icon: '▦' },
       { key: 'apps', label: '应用', icon: '▤' },
@@ -33,11 +35,24 @@ export default {
     ]
   }),
   computed: {
+    topStyle() { return this.navigation ? { paddingTop: this.navigation.statusBarHeight + 'px' } : {} },
+    toplineStyle() { return this.navigation ? { height: this.navigation.barHeight + 'px', paddingRight: this.navigation.rightInset + 'px' } : {} },
     themeStyle() {
       return { '--primary': this.state.theme }
     }
   },
+  mounted() {
+    // #ifdef MP-WEIXIN
+    if (typeof uni.onWindowResize === 'function') uni.onWindowResize(this.updateNavigationLayout)
+    // #endif
+  },
+  beforeDestroy() {
+    // #ifdef MP-WEIXIN
+    if (typeof uni.offWindowResize === 'function') uni.offWindowResize(this.updateNavigationLayout)
+    // #endif
+  },
   methods: {
+    updateNavigationLayout() { this.navigation = readNavigationLayout(uni) },
     openTab(key) {
       if (this.tab !== key) uni.reLaunch({ url: '/pages/' + key + '/index' })
     },

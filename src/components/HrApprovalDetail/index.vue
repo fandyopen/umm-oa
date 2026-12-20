@@ -50,9 +50,10 @@ export default {
           ]
     },
     rows() {
-      return (this.detail?.rows || []).map(r => ({ ...r, employeeName: r.snapshot.nickName, deptName: r.snapshot.deptName }))
+      return (this.detail?.rows || []).map(r => ({ ...(r.snapshot.projectWage||{}),...r, employeeName: r.snapshot.nickName, deptName: r.snapshot.deptName }))
     },
     columns() {
+      if(this.detail?.batchType==='project')return [{title:'员工',dataIndex:'employeeName',width:120},{title:'个税承担方',dataIndex:'taxBearer',width:160},...(Number(this.detail.rules?.employeeCostVersion)===2?[['grossAmount','应发合计'],['employeeSocial','个人社保（含医保）'],['employeeFund','个人公积金'],['tax','个税总额'],['employeeIncomeTax','员工扣税'],['companyIncomeTax','公司承担个税'],['employerSocial','公司社保'],['employerFund','公司公积金'],['commercialInsurance','公司商保'],['laborCost','用工成本'],['netAmount','实发']]:[['tax','已扣个税（登记）'],['netAmount','核定实发']]).map(([dataIndex,title])=>({title,dataIndex,width:120,customRender:money})),{title:'核对说明',dataIndex:'reason',width:180}]
       return [
         { title: '员工', dataIndex: 'employeeName', width: 120 },
         { title: '部门', dataIndex: 'deptName', width: 130 },
@@ -72,7 +73,7 @@ export default {
       ]
     },
     payrollTableWidth() {
-      return this.columns.reduce((width, column) => width + column.width, 0) + this.columns.length * 32
+      return this.columns.reduce((width, column) => width + column.width, 0)
     },
     before() {
       return parseObject(this.detail?.beforeJson || '{}')

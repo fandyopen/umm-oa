@@ -21,9 +21,11 @@ import java.util.Map;
 public class MetadataController {
 
     private final JdbcTemplate jdbc;
+    private final ContractServiceDictionaryService contractDictionary;
 
-    public MetadataController(JdbcTemplate jdbc) {
+    public MetadataController(JdbcTemplate jdbc,ContractServiceDictionaryService contractDictionary) {
         this.jdbc = jdbc;
+        this.contractDictionary=contractDictionary;
     }
 
     @GetMapping("/system/dict/data/type/{dictType}")
@@ -83,9 +85,10 @@ public class MetadataController {
 
     @PostMapping("/system/dict/data")
     @RequiresModuleAction(moduleId = 340314L)
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> addDictionaryData(@RequestBody Map<String, Object> body) {
         String type = string(body.get("dictType"));
-        if (BusinessDictionary.fixedOptions(type)) throw new com.seal.oa.common.ApiException(409, "合同服务类型为固定选项，不能新增；可修改现有选项名称");
+        contractDictionary.validateNew(body);
         jdbc.update("""
                 INSERT INTO sys_dict_data (
                     dict_sort, dict_label, dict_value, dict_type, css_class,
@@ -106,9 +109,13 @@ public class MetadataController {
 
     @PutMapping("/system/dict/data")
     @RequiresModuleAction(moduleId = 340314L)
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> updateDictionaryData(@RequestBody Map<String, Object> body) {
         long code = number(body.get("dictCode"), 0L);
         var current = jdbc.queryForList("SELECT dict_type,dict_value FROM sys_dict_data WHERE dict_code=?", code);
+        if (current.isEmpty()) throw new com.seal.oa.common.ApiException(404,"字典选项不存在，请刷新");
+        if (BusinessDictionary.CONTRACT_SERVICE.equals(string(body.get("dictType"))) && !BusinessDictionary.CONTRACT_SERVICE.equals(string(current.get(0).get("dict_type"))))
+            throw new com.seal.oa.common.ApiException(400,"请在合同服务类型字典中新建分类，不能移动其他字典选项");
         if (!current.isEmpty() && BusinessDictionary.managed(string(current.get(0).get("dict_type")))
                 && (!string(body.get("dictValue")).equals(string(current.get(0).get("dict_value")))
                 || !string(current.get(0).get("dict_type")).equals(string(body.get("dictType"))))) {
@@ -132,14 +139,17 @@ public class MetadataController {
         return ApiResult.ok();
     }
 
-    @DeleteMapping("/system/dict/data/{dictCode}")
+    @DeleteMapping("/system/dict/data/{dictCodes}")
     @RequiresModuleAction(moduleId = 340314L)
-    public Map<String, Object> deleteDictionaryData(@PathVariable Long dictCode) {
-        var rows = jdbc.queryForList("SELECT dict_type,dict_value FROM sys_dict_data WHERE dict_code=?", dictCode);
-        if (!rows.isEmpty()) BusinessDictionary.requireDeletable(jdbc, string(rows.get(0).get("dict_type")), rows.get(0).get("dict_value"));
-        jdbc.update("DELETE FROM sys_dict_data WHERE dict_code = ?", dictCode);
+    public Map<String, Object> deleteDictionaryData(@PathVariable String dictCodes) {
+        contractDictionary.delete(dictCodes);
         return ApiResult.ok();
     }
+
+    @GetMapping("/system/dict/data/{dictCode}/usage") @RequiresModuleAction(moduleId=340314,action="access")
+    public Map<String,Object> dictionaryUsage(@PathVariable long dictCode){return ApiResult.ok(contractDictionary.usage(dictCode));}
+    @PostMapping("/system/dict/data/{dictCode}/replace") @RequiresModuleAction(moduleId=340314,action="remove")
+    public Map<String,Object> replaceDictionary(@PathVariable long dictCode,@RequestBody Map<String,Object> body){return ApiResult.ok(contractDictionary.replaceAndDelete(dictCode,string(body.get("replacementValue"))));}
 
     @GetMapping("/system/dict/type/list")
     @RequiresModuleAction(moduleId = 340314L)

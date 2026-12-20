@@ -77,13 +77,22 @@ public class HrData {
         var row =
                 one(
                         "SELECT"
-                            + " u.user_id,u.nick_name,u.phonenumber,u.email,u.sex,u.remark,u.dept_id,u.del_flag,u.status,d.dept_name,e.*"
+                            + " u.user_id,u.nick_name,u.phonenumber,u.email,u.sex,u.remark,u.dept_id,u.del_flag,u.status,d.dept_name,d.dept_type AS workforce_type,e.*"
                             + " FROM sys_user u JOIN oa_hr_employee e ON e.user_id=u.user_id LEFT"
-                            + " JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.user_id=?",
-                        user);
-        if (!WorkflowApprovalContext.active(AuthContext.userId()) && !scope.canAccess(AuthContext.userId(), row.get("deptId"), user))
+                            + " JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.user_id=? AND u.tenant_id=?",
+                        user,system.requireCurrentUser().tenantId());
+        if (!WorkflowApprovalContext.active(AuthContext.userId()) &&
+                ("outsourced".equals(row.get("workforceType"))
+                    ? !externalEmployeeAccess(user) : !scope.canAccess(AuthContext.userId(), row.get("deptId"), user)))
             throw new ApiException(403, "员工不在数据范围内");
         return row;
+    }
+
+    boolean externalEmployeeAccess(long user) {
+        if (user == AuthContext.userId() || scope.resolve(AuthContext.userId()).all()) return true;
+        // A shared external department must never grant visibility across projects.
+        return jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_employee e JOIN oa_delivery_project p ON p.id=e.project_id WHERE e.user_id=? AND p.tenant_id=? AND p.manager_user_id=?", Long.class,
+                user, system.requireCurrentUser().tenantId(), AuthContext.userId()) > 0;
     }
 
     String memberCondition(String alias) {

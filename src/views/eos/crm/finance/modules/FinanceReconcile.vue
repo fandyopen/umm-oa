@@ -40,6 +40,7 @@
       <a-table-column title="净现金贡献" data-index="cashContribution"
         ><template slot-scope="v">{{ money(v) }}</template></a-table-column
       >
+      <a-table-column title="客户创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column>
     </a-table>
   </div>
 </template>

@@ -29,8 +29,10 @@
   </app-shell>
 </template>
 <script>
+import AppShell from '../../components/app-shell/app-shell.vue'
 import { request, login } from '../../services/runtime'
 export default {
+  components: { AppShell },
   data: () => ({ form: { username: '', password: '', code: '', uuid: '' }, captcha: {}, error: '', busy: false }),
   onLoad() {
     this.loadCaptcha()
@@ -39,15 +41,20 @@ export default {
     async loadCaptcha() {
       try {
         const r = await request('/captchaImage')
-        this.captcha = { enabled: r.captchaEnabled === true, image: 'data:image/png;base64,' + r.img }
+        const previousError = this.captcha.error
+        this.captcha = { enabled: r.captchaEnabled !== false && Boolean(r.img), image: r.img ? 'data:image/png;base64,' + r.img : '', error: '' }
         this.form.uuid = r.uuid || ''
+        this.form.code = ''
+        if (previousError && this.error === previousError) this.error = ''
       } catch (e) {
+        this.captcha = { ...this.captcha, error: e.message }
         this.error = e.message
       }
     },
     async submit() {
       if (this.busy) return
       if (!this.form.username || !this.form.password) return this.$toast('请填写账号和密码')
+      if (this.captcha.enabled && !this.form.code) return this.$toast('请填写验证码')
       this.busy = true
       this.error = ''
       try {

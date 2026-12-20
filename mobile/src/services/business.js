@@ -1,5 +1,6 @@
 import { request, can, submitAction } from './runtime'
 import { catalog } from './catalog'
+import { serviceFormSnapshot, serviceFormApprovalGroups } from '../../../src/views/eos/delivery/serviceFormPresentation.js'
 // These maps and stage predicates are the same pure definitions used by the PC workspace.
 export { applicationSubstate } from '../../../src/views/eos/recruitment/shared'
 import { applicationActions, jobFields, talentFields, statuses } from '../../../src/views/eos/recruitment/shared'
@@ -24,6 +25,9 @@ export const fields = {
   contractCode: '合同编号',
   contractName: '合同名称',
   customerName: '客户',
+  projectName: '服务项目',
+  importedNetAmount: '核定实发工资（元）',
+  paidAmount: '已发放金额（元）',
   jobTitle: '职位',
   talentName: '候选人',
   consultantName: '交付顾问',
@@ -121,6 +125,8 @@ export function displayRows(value, custom = []) {
 }
 // Flatten snapshots before rendering because native mini-program components cannot recurse into themselves.
 export function approvalGroups(value, schema = []) {
+  const serviceForm = serviceFormSnapshot(value)
+  if (serviceForm) return serviceFormApprovalGroups(serviceForm)
   const nested = {
     snapshot: '提交时资料',
     fields: '申请变更内容',
@@ -195,7 +201,12 @@ Object.assign(fields, {
   commission: '提成（元）',
   adjustment: '工资调整（元）',
   deduction: '扣款（元）',
+  employeeSocial: '个人社保（含医保）（元）',
+  employeeFund: '个人公积金（元）',
   tax: '个税（元）',
+  employeeIncomeTax: '员工承担个税（元）',
+  companyIncomeTax: '公司承担个税（元）',
+  taxBearer: '员工个税承担方',
   contribution: '社保公积金（元）',
   bonus: '奖金（元）',
   signedDate: '实际签署日期',

@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import compiler from 'vue-template-compiler'
+import { serviceFeeRuleDefinition, settlementTemplateForRule } from '../../src/views/eos/crm/contract/serviceFeeRules.js'
 
 const require = createRequire(import.meta.url)
 const Vue = require('vue')
@@ -29,6 +30,7 @@ function form({ contractId = 0, save = async () => ({ data: { id: 88 } }), valid
   const options = optionsFrom('src/views/eos/crm/contract/modules/ContractForm.vue', {
     storage: { get: () => '' },
     ACCESS_TOKEN: 'token',
+    serviceFeeRuleDefinition, settlementTemplateForRule,
     listContractCustomers: async () => ({ data: [] }),
     getContract: async () => ({}),
     createContract: async data => {
@@ -60,6 +62,55 @@ test('creation keeps customer and opportunity references and emits the new contr
   assert.equal(calls[0].data.opportunityId, 123)
   assert.deepEqual(events, [{ id: 88 }])
   assert.deepEqual(messages, [{ type: 'success', text: '合同已创建，可继续完善并提交审批' }])
+  vm.$destroy()
+})
+
+test('classification changes preserve service selections, tax settings and independent responsibility', async () => {
+  const { vm, calls } = form()
+  assert.equal(vm.form.serviceConfig.responsibility,'none')
+  Object.assign(vm.form.serviceConfig,{recruitmentRequired:true,responsibility:'partial',payrollService:false,taxMethod:'difference',taxRate:5})
+  const config=JSON.stringify(vm.form.serviceConfig)
+  vm.form.serviceType='arbitrary_classification'
+  await Vue.nextTick()
+  assert.equal(JSON.stringify(vm.form.serviceConfig),config)
+  assert.equal(await vm.save(),true)
+  assert.equal(calls[0].data.serviceConfig.responsibility,'partial')
+  assert.equal(calls[0].data.serviceConfig.recruitmentRequired,true)
+  assert.equal(calls[0].data.serviceConfig.taxMethod,'difference')
+  vm.$destroy()
+})
+
+test('management and combined rules require the secondary unit while percentage rules clear it', async () => {
+  const { vm, calls, messages } = form()
+  vm.form.serviceFeeRule = 'Fee1'
+  assert.notEqual(await vm.save(), true)
+  assert.match(messages[0].text, /管理费计量单位/)
+  assert.equal(calls.length, 0)
+  vm.$set(vm.form.serviceConfig, 'managementFeeUnit', 'h')
+  vm.form.serviceFeeRule = 'Fee6'
+  assert.equal(await vm.save(), true)
+  assert.equal(calls[0].data.serviceConfig.managementFeeUnit, 'h')
+  vm.form.serviceFeeRule = 'Fee5'
+  vm.serviceFeeRuleChanged()
+  assert.equal(vm.form.serviceConfig.managementFeeUnit, undefined)
+  assert.equal(await vm.save(), true)
+  assert.equal(calls[1].data.serviceConfig.managementFeeUnit, null)
+  assert.deepEqual(compiler.compile(compiler.parseComponent(read('src/views/eos/crm/contract/modules/ContractForm.vue')).template.content).errors, [])
+  vm.$destroy()
+})
+
+test('monthly estimates can be blank and fee rules select their internal format automatically', async () => {
+  const { vm, calls } = form()
+  vm.form.amount = null
+  vm.form.serviceFeeRule = 'Fee7'
+  assert.deepEqual(vm.formRules.amount, [])
+  assert.equal(vm.feeRuleColumnSpan, 24)
+  assert.equal(await vm.save(), true)
+  assert.equal(calls[0].data.amount, null)
+  assert.equal(calls[0].data.settlementTemplate, 'person_acceptance_amount')
+  assert.equal('serviceJdRequired' in calls[0].data.serviceConfig, false)
+  vm.form.billingMode = 'fixed'
+  assert.equal(vm.formRules.amount[0].required, true)
   vm.$destroy()
 })
 

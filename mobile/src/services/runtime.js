@@ -28,7 +28,7 @@ export function logout() {
 }
 export function baseUrl() {
   // H5 uses the same-origin proxy. Mini programs require an HTTPS server domain.
-  let base = '/api'
+  let base = process.env.NODE_ENV === 'production' ? (process.env.VUE_APP_API_BASE || '/back') : '/api'
   // #ifndef H5
   base = process.env.VUE_APP_API_BASE || ''
   // #endif
@@ -54,6 +54,8 @@ export function request(url, method = 'GET', data) {
           logout()
           return reject(new Error('登录已失效，请重新登录'))
         }
+        if (!res.data || typeof res.data !== 'object' || Array.isArray(res.data))
+          return reject(new Error('接口未返回JSON，请检查API地址和反向代理配置'))
         if (res.statusCode >= 400 || (body.code !== undefined && Number(body.code) !== 200))
           return reject(new Error(body.msg || '请求失败（' + res.statusCode + '）'))
         resolve(body)
@@ -98,7 +100,7 @@ export async function bootstrap(refresh = false) {
   return bootstrapPromise
 }
 export const context = (key) => state.contexts[catalog[key] && catalog[key].component]
-export const visible = (key) => !!state.session && moduleVisible(state.session, context(key))
+export const visible = (key) => !!state.session && !(state.session.user?.workforceType === 'outsourced' && ['attendance', 'commission'].includes(key)) && moduleVisible(state.session, context(key))
 export const can = (key, action) => visible(key) && actionAllowed(state.session, context(key), action)
 export async function requireModule(key, action) {
   await bootstrap(true)

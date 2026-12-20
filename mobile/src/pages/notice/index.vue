@@ -11,9 +11,11 @@
   </app-shell>
 </template>
 <script>
+import AppShell from '../../components/app-shell/app-shell.vue'
 import { bootstrap, request, baseUrl } from '../../services/runtime'
 import { noticeNodes } from '../../services/noticeContent'
 export default {
+  components: { AppShell },
   data: () => ({ id: '', notice: null, content: [], error: '', loading: false }),
   onLoad(query) { this.id = query.id || '' },
   onShow() { this.load() },

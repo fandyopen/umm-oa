@@ -55,6 +55,7 @@ public class LocalDatabaseBootstrap implements ApplicationRunner {
             "sales-performance-menu.sql",
             "retire-business-modules.sql",
             "customer-contract-schema.sql",
+            "service-fee-rules.sql",
             "contract-lifecycle.sql",
             "customer-contract-menu.sql",
             "customer-finance-schema.sql",
@@ -72,6 +73,8 @@ public class LocalDatabaseBootstrap implements ApplicationRunner {
             "junk-cleanup.sql",
             "database-backup.sql",
             "project-management.sql",
+            "project-workforce.sql",
+            "project-form-employees.sql",
             "mobile.sql"
     );
 

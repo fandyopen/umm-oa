@@ -12,7 +12,7 @@
         >
       </div>
       <div class="hr-toolbar">
-        <a-input-search v-model="query.keyword" placeholder="手机号 / 姓名 / 员工编号" class="tw-w-[280px]" @search="load" /><a-select v-model="query.status" allow-clear placeholder="任职状态" class="tw-w-[140px]" @change="load"
+        <a-select v-model="query.workforceType" allow-clear placeholder="内部 / 项目员工" class="tw-w-[160px]" @change="load"><a-select-option value="internal">内部员工</a-select-option><a-select-option value="outsourced">项目员工</a-select-option></a-select><a-input-search v-model="query.assignmentKeyword" placeholder="所属客户 / 项目" class="tw-w-[200px]" @search="load" /><a-input-search v-model="query.keyword" placeholder="手机号 / 姓名 / 员工编号" class="tw-w-[280px]" @search="load" /><a-select v-model="query.status" allow-clear placeholder="任职状态" class="tw-w-[140px]" @change="load"
           ><a-select-option value="active">在职</a-select-option><a-select-option value="leaving">待离职</a-select-option><a-select-option value="departed">已离职</a-select-option></a-select
         ><a-button icon="reload" @click="load">刷新</a-button>
         <a-button v-if="showModuleAction('employees', 'export') && (showModuleAction('employees', 'salary_view') || showModuleAction('employees', 'salary_manage'))" icon="export" @click="exportSalaries">导出薪资标准</a-button>
@@ -20,7 +20,7 @@
         <a-button v-if="showModuleAction('employees', 'salary_submit')" icon="check-square" :disabled="!selectedRowKeys.length" :loading="batchSubmitting" @click="batchSubmitSalary">批量提交薪资审批<span v-if="selectedRowKeys.length">（{{ selectedRowKeys.length }}）</span></a-button>
       </div>
       <a-table :loading="loading" :data-source="rows" row-key="userId" :pagination="{ pageSize: 15 }" :row-selection="canSubmitSalary ? rowSelection : undefined"
-        ><a-table-column title="员工编号" data-index="employeeNo" /><a-table-column title="姓名" data-index="nickName" /><a-table-column title="部门" data-index="deptName" /><a-table-column
+        ><a-table-column title="员工编号" data-index="employeeNo" /><a-table-column title="姓名" data-index="nickName" /><a-table-column title="部门" data-index="deptName" /><a-table-column title="人员类别"><template slot-scope="_, r"><a-tag>{{ r.workforceType === 'outsourced' ? '项目员工' : '内部员工' }}</a-tag></template></a-table-column><a-table-column
           title="手机"
           data-index="phonenumber"
         /><a-table-column title="工作地"><template slot-scope="_, row">{{ row.workProvince }} / {{ row.workCity }}</template></a-table-column><a-table-column title="入职日期" data-index="entryDate"
@@ -47,7 +47,7 @@
           <a-tag>{{ statusNames[employee.employmentStatus] }}</a-tag>
         </div>
         <a-tabs v-model="tab"
-          ><a-tab-pane key="profile" tab="基本与任职资料"
+          ><a-tab-pane key="projectAssignments" tab="项目关联"><a-table :data-source="employee.projectAssignments || []" row-key="id" :pagination="false"><a-table-column title="客户" data-index="customerName" /><a-table-column title="项目" data-index="projectName" /><a-table-column title="服务岗位" data-index="positionName" /><a-table-column title="开始日期" data-index="startDate" /><a-table-column title="结束日期" data-index="endDate" /></a-table></a-tab-pane><a-tab-pane key="profile" tab="基本与任职资料"
             ><a-alert type="info" show-icon message="历史成员的入职日期需补录，不使用账号创建日期代替。账号启停与任职状态分别管理。" class="tw-mb-4" /><a-form-model layout="vertical" :model="employee"
               ><div class="hr-form-grid">
                 <a-form-model-item v-for="field in profileFields" :key="field.key" :label="field.label"

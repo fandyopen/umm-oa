@@ -1,0 +1,22 @@
+{
+  "name": "UMM-OA",
+  "repository": "https://github.com/fandyopen/umm-oa.git",
+  "api": {
+    "productionBaseUrl": "https://oa.ummtec.com/back",
+    "localBackendUrl": "http://127.0.0.1:8080",
+    "webDevelopmentProxyPrefix": "/api-qs"
+  },
+  "mobile": {
+    "wechatAppId": "wxa0f8133215b802a9",
+    "h5PublicPath": "/mobile/",
+    "h5OutputDirectory": "mobile/dist/build/h5",
+    "wechatOutputDirectory": "mobile/dist/build/mp-weixin"
+  },
+  "database": {
+    "engine": "MySQL",
+    "developmentDatabase": "umm_oa_dev",
+    "productionDatabase": "umm_oa_prod",
+    "backendEnvironmentFile": "back/.env.database",
+    "credentials": "由后端环境文件和服务器环境提供，不存放在前端配置中"
+  }
+}

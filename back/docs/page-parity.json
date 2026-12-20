@@ -6,7 +6,7 @@
     "local": {
       "/todoItem/todo": {
         "url": "http://localhost:3000/qs/todoItem/todo",
-        "title": "我的待办 - 啓思",
+        "title": "我的待办 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -43,7 +43,7 @@
       },
       "/todoItem/done": {
         "url": "http://localhost:3000/qs/todoItem/done",
-        "title": "我的已办 - 啓思",
+        "title": "我的已办 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -77,7 +77,7 @@
       },
       "/todoItem/my-process-start": {
         "url": "http://localhost:3000/qs/todoItem/my-process-start",
-        "title": "我的发起 - 啓思",
+        "title": "我的发起 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -109,7 +109,7 @@
       },
       "/todoItem/copy": {
         "url": "http://localhost:3000/qs/todoItem/copy",
-        "title": "抄送我的 - 啓思",
+        "title": "抄送我的 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -142,7 +142,7 @@
       },
       "/sale/business-mange": {
         "url": "http://localhost:3000/qs/sale/business-mange",
-        "title": "商机管理 - 啓思",
+        "title": "商机管理 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -180,7 +180,7 @@
       },
       "/sale/bid": {
         "url": "http://localhost:3000/qs/sale/bid",
-        "title": "招标投标 - 啓思",
+        "title": "招标投标 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -215,7 +215,7 @@
       },
       "/sale/merchant": {
         "url": "http://localhost:3000/qs/sale/merchant",
-        "title": "客商管理 - 啓思",
+        "title": "客商管理 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -250,7 +250,7 @@
       },
       "/projectt/project-manage/project": {
         "url": "http://localhost:3000/qs/project-manage/project",
-        "title": "项目登记 - 啓思",
+        "title": "项目登记 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -290,7 +290,7 @@
       },
       "/projectt/project-manage/projectModify": {
         "url": "http://localhost:3000/qs/project-manage/projectModify",
-        "title": "项目变更 - 啓思",
+        "title": "项目变更 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -330,7 +330,7 @@
       },
       "/projectt/project-manage/project-list1": {
         "url": "http://localhost:3000/qs/project-manage/project-list1",
-        "title": "项目综合查询 - 啓思",
+        "title": "项目综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -391,7 +391,7 @@
       },
       "/projectt/mem": {
         "url": "http://localhost:3000/qs/projectt/mem",
-        "title": "人员安排 - 啓思",
+        "title": "人员安排 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -425,7 +425,7 @@
       },
       "/projectt/work-branch/jfbl": {
         "url": "http://localhost:3000/qs/work-branch/jfbl",
-        "title": "甲方报量 - 啓思",
+        "title": "甲方报量 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [],
@@ -443,7 +443,7 @@
       },
       "/projectt/work-branch/exec": {
         "url": "http://localhost:3000/qs/work-branch/exec",
-        "title": "报量结算 - 啓思",
+        "title": "报量结算 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -480,7 +480,7 @@
       },
       "/projectt/work-branch/employee": {
         "url": "http://localhost:3000/qs/work-branch/employee",
-        "title": "零星用工 - 啓思",
+        "title": "零星用工 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -522,7 +522,7 @@
       },
       "/projectt/work-branch/quantities-all": {
         "url": "http://localhost:3000/qs/work-branch/quantities-all",
-        "title": "分包综合查询 - 啓思",
+        "title": "分包综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -559,7 +559,7 @@
       },
       "/projectt/schedule-manage/schedule": {
         "url": "http://localhost:3000/qs/schedule-manage/schedule",
-        "title": "任务计划 - 啓思",
+        "title": "任务计划 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -595,7 +595,7 @@
       },
       "/projectt/schedule-manage/process": {
         "url": "http://localhost:3000/qs/schedule-manage/process",
-        "title": "工作量填报 - 啓思",
+        "title": "工作量填报 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -632,7 +632,7 @@
       },
       "/projectt/schedule-manage/projectprogress/summary": {
         "url": "http://localhost:3000/qs/schedule-manage/projectprogress/summary",
-        "title": "任务综合查询 - 啓思",
+        "title": "任务综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -677,7 +677,7 @@
       },
       "/projectt/zlgk": {
         "url": "http://localhost:3000/qs/projectt/zlgk",
-        "title": "质量管控 - 啓思",
+        "title": "质量管控 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [],
@@ -695,7 +695,7 @@
       },
       "/projectt/kcgl/warehouse": {
         "url": "http://localhost:3000/qs/kcgl/warehouse",
-        "title": "库房管理 - 啓思",
+        "title": "库房管理 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -728,7 +728,7 @@
       },
       "/projectt/kcgl/warehouseInApply": {
         "url": "http://localhost:3000/qs/kcgl/warehouseInApply",
-        "title": "入库申请 - 啓思",
+        "title": "入库申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -765,7 +765,7 @@
       },
       "/projectt/kcgl/warehouseOutapply": {
         "url": "http://localhost:3000/qs/kcgl/warehouseOutapply",
-        "title": "出库申请 - 啓思",
+        "title": "出库申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -803,7 +803,7 @@
       },
       "/projectt/kcgl/warehouseTransferApply": {
         "url": "http://localhost:3000/qs/kcgl/warehouseTransferApply",
-        "title": "划拨申请 - 啓思",
+        "title": "划拨申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -842,7 +842,7 @@
       },
       "/projectt/kcgl/goods-all": {
         "url": "http://localhost:3000/qs/kcgl/goods-all",
-        "title": "库存盘点 - 啓思",
+        "title": "库存盘点 - 加木企服",
         "breadcrumbs": [
           "首页",
           "/",
@@ -888,7 +888,7 @@
       },
       "/contract-manage/contract3": {
         "url": "http://localhost:3000/qs/contract-manage/contract3",
-        "title": "合同拟定 - 啓思",
+        "title": "合同拟定 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -935,7 +935,7 @@
       },
       "/contract-manage/contractModify": {
         "url": "http://localhost:3000/qs/contract-manage/contractModify",
-        "title": "合同变更 - 啓思",
+        "title": "合同变更 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -970,7 +970,7 @@
       },
       "/contract-manage/contract-list": {
         "url": "http://localhost:3000/qs/contract-manage/contract-list",
-        "title": "合同综合查询 - 啓思",
+        "title": "合同综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1013,7 +1013,7 @@
       },
       "/contract-manage/item-purchase/purchase-apply": {
         "url": "http://localhost:3000/qs/item-purchase/purchase-apply",
-        "title": "采购申请 - 啓思",
+        "title": "采购申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1049,7 +1049,7 @@
       },
       "/contract-manage/item-purchase/purchase-apply-list": {
         "url": "http://localhost:3000/qs/item-purchase/purchase-apply-list",
-        "title": "采购综合查询 - 啓思",
+        "title": "采购综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1095,7 +1095,7 @@
       },
       "/sale-payment1/fund-plan/fund": {
         "url": "http://localhost:3000/qs/fund-plan/fund",
-        "title": "资金计划 - 啓思",
+        "title": "资金计划 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1135,7 +1135,7 @@
       },
       "/sale-payment1/fund-plan/fund-summary": {
         "url": "http://localhost:3000/qs/fund-plan/fund-summary",
-        "title": "资金计划综合查询 - 啓思",
+        "title": "资金计划综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1176,7 +1176,7 @@
       },
       "/sale-payment1/fund-plan/income": {
         "url": "http://localhost:3000/qs/fund-plan/income",
-        "title": "资金计划收入 - 啓思",
+        "title": "资金计划收入 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1218,7 +1218,7 @@
       },
       "/sale-payment1/fund-plan/outcome": {
         "url": "http://localhost:3000/qs/fund-plan/outcome",
-        "title": "资金计划支出 - 啓思",
+        "title": "资金计划支出 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1258,7 +1258,7 @@
       },
       "/sale-payment1/fund-plan/analysis-subject": {
         "url": "http://localhost:3000/qs/fund-plan/analysis-subject",
-        "title": "应收应付查询 - 啓思",
+        "title": "应收应付查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1297,7 +1297,7 @@
       },
       "/sale-payment1/earnestmoney/earnestMoney": {
         "url": "http://localhost:3000/qs/earnestmoney/earnestMoney",
-        "title": "保证金申请 - 啓思",
+        "title": "保证金申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1338,7 +1338,7 @@
       },
       "/sale-payment1/earnestmoney/earnestReturn": {
         "url": "http://localhost:3000/qs/earnestmoney/earnestReturn",
-        "title": "保证金退还 - 啓思",
+        "title": "保证金退还 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1375,7 +1375,7 @@
       },
       "/sale-payment1/earnestmoney/earnestSelect": {
         "url": "http://localhost:3000/qs/earnestmoney/earnestSelect",
-        "title": "保证金查询 - 啓思",
+        "title": "保证金查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1416,7 +1416,7 @@
       },
       "/sale-payment1/data-manage/type": {
         "url": "http://localhost:3000/qs/data-manage/type",
-        "title": "预算科目 - 啓思",
+        "title": "预算科目 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1454,7 +1454,7 @@
       },
       "/sale-payment1/data-manage/budget": {
         "url": "http://localhost:3000/qs/data-manage/budget",
-        "title": "预算制订 - 啓思",
+        "title": "预算制订 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1493,7 +1493,7 @@
       },
       "/sale-payment1/data-manage/yszhcx": {
         "url": "http://localhost:3000/qs/data-manage/yszhcx",
-        "title": "预算综合查询 - 啓思",
+        "title": "预算综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1532,7 +1532,7 @@
       },
       "/sale-payment1/data-manage/budgetModify": {
         "url": "http://localhost:3000/qs/data-manage/budgetModify",
-        "title": "预算变更 - 啓思",
+        "title": "预算变更 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1573,7 +1573,7 @@
       },
       "/sale-payment1/expense-list": {
         "url": "http://localhost:3000/qs/sale-payment1/expense-list",
-        "title": "报销综合查询 - 啓思",
+        "title": "报销综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1626,7 +1626,7 @@
       },
       "/sale-payment1/petty-cash-manage/loan": {
         "url": "http://localhost:3000/qs/petty-cash-manage/loan",
-        "title": "借款申请 - 啓思",
+        "title": "借款申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1667,7 +1667,7 @@
       },
       "/sale-payment1/petty-cash-manage/repay": {
         "url": "http://localhost:3000/qs/petty-cash-manage/repay",
-        "title": "直接还款 - 啓思",
+        "title": "直接还款 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1709,7 +1709,7 @@
       },
       "/sale-payment1/petty-cash-manage/IntegratedQuery": {
         "url": "http://localhost:3000/qs/petty-cash-manage/IntegratedQuery",
-        "title": "借还款综合查询 - 啓思",
+        "title": "借还款综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1756,7 +1756,7 @@
       },
       "/sale-payment1/petty-cash-manage/payBackConfirm": {
         "url": "http://localhost:3000/qs/petty-cash-manage/payBackConfirm",
-        "title": "还款确认 - 啓思",
+        "title": "还款确认 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1793,7 +1793,7 @@
       },
       "/sale-payment1/payment-list": {
         "url": "http://localhost:3000/qs/sale-payment1/payment-list",
-        "title": "付款综合查询 - 啓思",
+        "title": "付款综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1848,7 +1848,7 @@
       },
       "/sale-payment1/expense": {
         "url": "http://localhost:3000/qs/sale-payment1/expense",
-        "title": "个人报销 - 啓思",
+        "title": "个人报销 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1889,7 +1889,7 @@
       },
       "/sale-payment1/payment": {
         "url": "http://localhost:3000/qs/sale-payment1/payment",
-        "title": "业务支付 - 啓思",
+        "title": "业务支付 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1941,7 +1941,7 @@
       },
       "/sale-payment1/cost-manage": {
         "url": "http://localhost:3000/qs/sale-payment1/cost-manage",
-        "title": "成本上报 - 啓思",
+        "title": "成本上报 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -1980,7 +1980,7 @@
       },
       "/sale-payment1/payment-real": {
         "url": "http://localhost:3000/qs/sale-payment1/payment-real",
-        "title": "收款登记 - 啓思",
+        "title": "收款登记 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2029,7 +2029,7 @@
       },
       "/sale-payment1/refund": {
         "url": "http://localhost:3000/qs/sale-payment1/refund",
-        "title": "退款登记 - 啓思",
+        "title": "退款登记 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2066,7 +2066,7 @@
       },
       "/sale-payment1/zfzhcx": {
         "url": "http://localhost:3000/qs/sale-payment1/zfzhcx",
-        "title": "支付综合查询 - 啓思",
+        "title": "支付综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2121,7 +2121,7 @@
       },
       "/sale-payment1/zf": {
         "url": "http://localhost:3000/qs/sale-payment1/zf",
-        "title": "业务支付 - 啓思",
+        "title": "业务支付 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2173,7 +2173,7 @@
       },
       "/sale-payment1/invoice-manage/make1": {
         "url": "http://localhost:3000/qs/invoice-manage/make1",
-        "title": "开票申请 - 啓思",
+        "title": "开票申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2216,7 +2216,7 @@
       },
       "/sale-payment1/invoice-manage/get1": {
         "url": "http://localhost:3000/qs/invoice-manage/get1",
-        "title": "票据登记 - 啓思",
+        "title": "票据登记 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2261,7 +2261,7 @@
       },
       "/sale-payment1/invoice-manage/invoice": {
         "url": "http://localhost:3000/qs/invoice-manage/invoice",
-        "title": "票据综合查询 - 啓思",
+        "title": "票据综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2299,7 +2299,7 @@
       },
       "/sale-payment1/history": {
         "url": "http://localhost:3000/qs/sale-payment1/history",
-        "title": "变更历史 - 啓思",
+        "title": "变更历史 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2331,7 +2331,7 @@
       },
       "/system/zzjg": {
         "url": "http://localhost:3000/qs/system/zzjg",
-        "title": "组织机构 - 啓思",
+        "title": "组织机构 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2390,7 +2390,7 @@
       },
       "/system/menu-perms": {
         "url": "http://localhost:3000/qs/system/menu-perms",
-        "title": "角色权限 - 啓思",
+        "title": "角色权限 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2426,7 +2426,7 @@
       },
       "/system/dict": {
         "url": "http://localhost:3000/qs/system/dict",
-        "title": "基础数据 - 啓思",
+        "title": "基础数据 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2476,7 +2476,7 @@
       },
       "/system/module_manage": {
         "url": "http://localhost:3000/qs/system/module_manage",
-        "title": "流程设置 - 啓思",
+        "title": "流程设置 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2526,7 +2526,7 @@
       },
       "/system/config": {
         "url": "http://localhost:3000/qs/system/config",
-        "title": "参数设置 - 啓思",
+        "title": "参数设置 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2558,7 +2558,7 @@
         ],
         "emptyText": [],
         "errors": [],
-        "mainText": "我的待办 我的已办 我的发起 抄送我的 商机管理 招标投标 客商管理 项目登记 项目变更 项目综合查询 人员安排 甲方报量 报量结算 零星用工 分包综合查询 任务计划 工作量填报 任务综合查询 质量管控 库房管理 入库申请 出库申请 划拨申请 库存盘点 合同拟定 合同变更 合同综合查询 采购申请 采购综合查询 资金计划 资金计划综合查询 资金计划收入 资金计划支出 应收应付查询 保证金申请 保证金退还 保证金查询 预算科目 预算制订 预算综合查询 预算变更 报销综合查询 借款申请 直接还款 借还款综合查询 还款确认 付款综合查询 个人报销 业务支付 成本上报 收款登记 退款登记 支付综合查询 业务支付 开票申请 票据登记 票据综合查询 变更历史 组织机构 角色权限 基础数据 流程设置 参数设置 参数名称 参数键名 查询重置 展开 新增修改删除导出清除缓存 参数主键 参数名称 参数键名 参数键值 系统内置 备注 创建时间 操作 1 登录验证码开关 sys.account.captchaEnabled false 本地开发默认关闭验证码校验 0-0-0 0:0:0 修改 删除 2 系统名称 sys.app.name 啓思 OA 页面标题 0-0-0 0:0:0 修改 删除 3 用户初始密码 sys.user.initPassword admin123123 仅用于本地演示 0-0-0 0:0:0 修改 删除 共 3 条 1 10 条/页",
+        "mainText": "我的待办 我的已办 我的发起 抄送我的 商机管理 招标投标 客商管理 项目登记 项目变更 项目综合查询 人员安排 甲方报量 报量结算 零星用工 分包综合查询 任务计划 工作量填报 任务综合查询 质量管控 库房管理 入库申请 出库申请 划拨申请 库存盘点 合同拟定 合同变更 合同综合查询 采购申请 采购综合查询 资金计划 资金计划综合查询 资金计划收入 资金计划支出 应收应付查询 保证金申请 保证金退还 保证金查询 预算科目 预算制订 预算综合查询 预算变更 报销综合查询 借款申请 直接还款 借还款综合查询 还款确认 付款综合查询 个人报销 业务支付 成本上报 收款登记 退款登记 支付综合查询 业务支付 开票申请 票据登记 票据综合查询 变更历史 组织机构 角色权限 基础数据 流程设置 参数设置 参数名称 参数键名 查询重置 展开 新增修改删除导出清除缓存 参数主键 参数名称 参数键名 参数键值 系统内置 备注 创建时间 操作 1 登录验证码开关 sys.account.captchaEnabled false 本地开发默认关闭验证码校验 0-0-0 0:0:0 修改 删除 2 系统名称 sys.app.name 加木企服 OA 页面标题 0-0-0 0:0:0 修改 删除 3 用户初始密码 sys.user.initPassword admin123123 仅用于本地演示 0-0-0 0:0:0 修改 删除 共 3 条 1 10 条/页",
         "api": [
           {
             "url": "http://localhost:3000/api-qs/system/dict/data/type/sys_yes_no",
@@ -2576,7 +2576,7 @@
       },
       "/system/notice": {
         "url": "http://localhost:3000/qs/system/notice",
-        "title": "通知公告 - 啓思",
+        "title": "通知公告 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2628,7 +2628,7 @@
       },
       "/system/log/operlog": {
         "url": "http://localhost:3000/qs/log/operlog",
-        "title": "操作日志 - 啓思",
+        "title": "操作日志 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2686,7 +2686,7 @@
       },
       "/system/log/logininfor": {
         "url": "http://localhost:3000/qs/log/logininfor",
-        "title": "登录日志 - 啓思",
+        "title": "登录日志 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2736,7 +2736,7 @@
       },
       "/gzt": {
         "url": "http://localhost:3000/qs/gzt",
-        "title": "工作台 - 啓思",
+        "title": "工作台 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [],
@@ -2756,7 +2756,7 @@
     "remote": {
       "/todoItem/todo": {
         "url": "http://silianpan.cn/qs/todoItem/todo",
-        "title": "我的待办 - 啓思",
+        "title": "我的待办 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2790,7 +2790,7 @@
       },
       "/todoItem/done": {
         "url": "http://silianpan.cn/qs/todoItem/done",
-        "title": "我的已办 - 啓思",
+        "title": "我的已办 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2827,7 +2827,7 @@
       },
       "/todoItem/my-process-start": {
         "url": "http://silianpan.cn/qs/todoItem/my-process-start",
-        "title": "我的发起 - 啓思",
+        "title": "我的发起 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2857,7 +2857,7 @@
       },
       "/todoItem/copy": {
         "url": "http://silianpan.cn/qs/todoItem/copy",
-        "title": "抄送我的 - 啓思",
+        "title": "抄送我的 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2890,7 +2890,7 @@
       },
       "/sale/business-mange": {
         "url": "http://silianpan.cn/qs/sale/business-mange",
-        "title": "商机管理 - 啓思",
+        "title": "商机管理 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2928,7 +2928,7 @@
       },
       "/sale/bid": {
         "url": "http://silianpan.cn/qs/sale/bid",
-        "title": "招标投标 - 啓思",
+        "title": "招标投标 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2963,7 +2963,7 @@
       },
       "/sale/merchant": {
         "url": "http://silianpan.cn/qs/sale/merchant",
-        "title": "客商管理 - 啓思",
+        "title": "客商管理 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -2998,7 +2998,7 @@
       },
       "/projectt/project-manage/project": {
         "url": "http://silianpan.cn/qs/project-manage/project",
-        "title": "项目登记 - 啓思",
+        "title": "项目登记 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3038,7 +3038,7 @@
       },
       "/projectt/project-manage/projectModify": {
         "url": "http://silianpan.cn/qs/project-manage/projectModify",
-        "title": "项目变更 - 啓思",
+        "title": "项目变更 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3078,7 +3078,7 @@
       },
       "/projectt/project-manage/project-list1": {
         "url": "http://silianpan.cn/qs/project-manage/project-list1",
-        "title": "项目综合查询 - 啓思",
+        "title": "项目综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3139,7 +3139,7 @@
       },
       "/projectt/mem": {
         "url": "http://silianpan.cn/qs/projectt/mem",
-        "title": "人员安排 - 啓思",
+        "title": "人员安排 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3173,7 +3173,7 @@
       },
       "/projectt/work-branch/jfbl": {
         "url": "http://silianpan.cn/qs/work-branch/jfbl",
-        "title": "甲方报量 - 啓思",
+        "title": "甲方报量 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [],
@@ -3191,7 +3191,7 @@
       },
       "/projectt/work-branch/exec": {
         "url": "http://silianpan.cn/qs/work-branch/exec",
-        "title": "报量结算 - 啓思",
+        "title": "报量结算 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3228,7 +3228,7 @@
       },
       "/projectt/work-branch/employee": {
         "url": "http://silianpan.cn/qs/work-branch/employee",
-        "title": "零星用工 - 啓思",
+        "title": "零星用工 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3270,7 +3270,7 @@
       },
       "/projectt/work-branch/quantities-all": {
         "url": "http://silianpan.cn/qs/work-branch/quantities-all",
-        "title": "分包综合查询 - 啓思",
+        "title": "分包综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3305,7 +3305,7 @@
       },
       "/projectt/schedule-manage/schedule": {
         "url": "http://silianpan.cn/qs/schedule-manage/schedule",
-        "title": "任务计划 - 啓思",
+        "title": "任务计划 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3341,7 +3341,7 @@
       },
       "/projectt/schedule-manage/process": {
         "url": "http://silianpan.cn/qs/schedule-manage/process",
-        "title": "工作量填报 - 啓思",
+        "title": "工作量填报 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3378,7 +3378,7 @@
       },
       "/projectt/schedule-manage/projectprogress/summary": {
         "url": "http://silianpan.cn/qs/schedule-manage/projectprogress/summary",
-        "title": "任务综合查询 - 啓思",
+        "title": "任务综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3423,7 +3423,7 @@
       },
       "/projectt/zlgk": {
         "url": "http://silianpan.cn/qs/projectt/zlgk",
-        "title": "质量管控 - 啓思",
+        "title": "质量管控 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [],
@@ -3441,7 +3441,7 @@
       },
       "/projectt/kcgl/warehouse": {
         "url": "http://silianpan.cn/qs/kcgl/warehouse",
-        "title": "库房管理 - 啓思",
+        "title": "库房管理 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3476,7 +3476,7 @@
       },
       "/projectt/kcgl/warehouseInApply": {
         "url": "http://silianpan.cn/qs/kcgl/warehouseInApply",
-        "title": "入库申请 - 啓思",
+        "title": "入库申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3513,7 +3513,7 @@
       },
       "/projectt/kcgl/warehouseOutapply": {
         "url": "http://silianpan.cn/qs/kcgl/warehouseOutapply",
-        "title": "出库申请 - 啓思",
+        "title": "出库申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3551,7 +3551,7 @@
       },
       "/projectt/kcgl/warehouseTransferApply": {
         "url": "http://silianpan.cn/qs/kcgl/warehouseTransferApply",
-        "title": "划拨申请 - 啓思",
+        "title": "划拨申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3590,7 +3590,7 @@
       },
       "/projectt/kcgl/goods-all": {
         "url": "http://silianpan.cn/qs/kcgl/goods-all",
-        "title": "库存盘点 - 啓思",
+        "title": "库存盘点 - 加木企服",
         "breadcrumbs": [
           "首页",
           "/",
@@ -3638,7 +3638,7 @@
       },
       "/contract-manage/contract3": {
         "url": "http://silianpan.cn/qs/contract-manage/contract3",
-        "title": "合同拟定 - 啓思",
+        "title": "合同拟定 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3685,7 +3685,7 @@
       },
       "/contract-manage/contractModify": {
         "url": "http://silianpan.cn/qs/contract-manage/contractModify",
-        "title": "合同变更 - 啓思",
+        "title": "合同变更 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3720,7 +3720,7 @@
       },
       "/contract-manage/contract-list": {
         "url": "http://silianpan.cn/qs/contract-manage/contract-list",
-        "title": "合同综合查询 - 啓思",
+        "title": "合同综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3763,7 +3763,7 @@
       },
       "/contract-manage/item-purchase/purchase-apply": {
         "url": "http://silianpan.cn/qs/item-purchase/purchase-apply",
-        "title": "采购申请 - 啓思",
+        "title": "采购申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3801,7 +3801,7 @@
       },
       "/contract-manage/item-purchase/purchase-apply-list": {
         "url": "http://silianpan.cn/qs/item-purchase/purchase-apply-list",
-        "title": "采购综合查询 - 啓思",
+        "title": "采购综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3847,7 +3847,7 @@
       },
       "/sale-payment1/fund-plan/fund": {
         "url": "http://silianpan.cn/qs/fund-plan/fund",
-        "title": "资金计划 - 啓思",
+        "title": "资金计划 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3889,7 +3889,7 @@
       },
       "/sale-payment1/fund-plan/fund-summary": {
         "url": "http://silianpan.cn/qs/fund-plan/fund-summary",
-        "title": "资金计划综合查询 - 啓思",
+        "title": "资金计划综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -3930,7 +3930,7 @@
       },
       "/sale-payment1/fund-plan/income": {
         "url": "http://silianpan.cn/qs/fund-plan/income",
-        "title": "资金计划收入 - 啓思",
+        "title": "资金计划收入 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [],
@@ -3948,7 +3948,7 @@
       },
       "/sale-payment1/fund-plan/outcome": {
         "url": "http://silianpan.cn/qs/fund-plan/outcome",
-        "title": "资金计划支出 - 啓思",
+        "title": "资金计划支出 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [],
@@ -3966,7 +3966,7 @@
       },
       "/sale-payment1/fund-plan/analysis-subject": {
         "url": "http://silianpan.cn/qs/fund-plan/analysis-subject",
-        "title": "应收应付查询 - 啓思",
+        "title": "应收应付查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4005,7 +4005,7 @@
       },
       "/sale-payment1/earnestmoney/earnestMoney": {
         "url": "http://silianpan.cn/qs/earnestmoney/earnestMoney",
-        "title": "保证金申请 - 啓思",
+        "title": "保证金申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4048,7 +4048,7 @@
       },
       "/sale-payment1/earnestmoney/earnestReturn": {
         "url": "http://silianpan.cn/qs/earnestmoney/earnestReturn",
-        "title": "保证金退还 - 啓思",
+        "title": "保证金退还 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4085,7 +4085,7 @@
       },
       "/sale-payment1/earnestmoney/earnestSelect": {
         "url": "http://silianpan.cn/qs/earnestmoney/earnestSelect",
-        "title": "保证金查询 - 啓思",
+        "title": "保证金查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4126,7 +4126,7 @@
       },
       "/sale-payment1/data-manage/type": {
         "url": "http://silianpan.cn/qs/data-manage/type",
-        "title": "预算科目 - 啓思",
+        "title": "预算科目 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4164,7 +4164,7 @@
       },
       "/sale-payment1/data-manage/budget": {
         "url": "http://silianpan.cn/qs/data-manage/budget",
-        "title": "预算制订 - 啓思",
+        "title": "预算制订 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4205,7 +4205,7 @@
       },
       "/sale-payment1/data-manage/yszhcx": {
         "url": "http://silianpan.cn/qs/data-manage/yszhcx",
-        "title": "预算综合查询 - 啓思",
+        "title": "预算综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4244,7 +4244,7 @@
       },
       "/sale-payment1/data-manage/budgetModify": {
         "url": "http://silianpan.cn/qs/data-manage/budgetModify",
-        "title": "预算变更 - 啓思",
+        "title": "预算变更 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4283,7 +4283,7 @@
       },
       "/sale-payment1/expense-list": {
         "url": "http://silianpan.cn/qs/sale-payment1/expense-list",
-        "title": "报销综合查询 - 啓思",
+        "title": "报销综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4336,7 +4336,7 @@
       },
       "/sale-payment1/petty-cash-manage/loan": {
         "url": "http://silianpan.cn/qs/petty-cash-manage/loan",
-        "title": "借款申请 - 啓思",
+        "title": "借款申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4379,7 +4379,7 @@
       },
       "/sale-payment1/petty-cash-manage/repay": {
         "url": "http://silianpan.cn/qs/petty-cash-manage/repay",
-        "title": "直接还款 - 啓思",
+        "title": "直接还款 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4421,7 +4421,7 @@
       },
       "/sale-payment1/petty-cash-manage/IntegratedQuery": {
         "url": "http://silianpan.cn/qs/petty-cash-manage/IntegratedQuery",
-        "title": "借还款综合查询 - 啓思",
+        "title": "借还款综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4468,7 +4468,7 @@
       },
       "/sale-payment1/petty-cash-manage/payBackConfirm": {
         "url": "http://silianpan.cn/qs/petty-cash-manage/payBackConfirm",
-        "title": "还款确认 - 啓思",
+        "title": "还款确认 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4503,7 +4503,7 @@
       },
       "/sale-payment1/payment-list": {
         "url": "http://silianpan.cn/qs/sale-payment1/payment-list",
-        "title": "付款综合查询 - 啓思",
+        "title": "付款综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4558,7 +4558,7 @@
       },
       "/sale-payment1/expense": {
         "url": "http://silianpan.cn/qs/sale-payment1/expense",
-        "title": "个人报销 - 啓思",
+        "title": "个人报销 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4599,7 +4599,7 @@
       },
       "/sale-payment1/payment": {
         "url": "http://silianpan.cn/qs/sale-payment1/payment",
-        "title": "业务支付 - 啓思",
+        "title": "业务支付 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4653,7 +4653,7 @@
       },
       "/sale-payment1/cost-manage": {
         "url": "http://silianpan.cn/qs/sale-payment1/cost-manage",
-        "title": "成本上报 - 啓思",
+        "title": "成本上报 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4692,7 +4692,7 @@
       },
       "/sale-payment1/payment-real": {
         "url": "http://silianpan.cn/qs/sale-payment1/payment-real",
-        "title": "收款登记 - 啓思",
+        "title": "收款登记 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4741,7 +4741,7 @@
       },
       "/sale-payment1/refund": {
         "url": "http://silianpan.cn/qs/sale-payment1/refund",
-        "title": "退款登记 - 啓思",
+        "title": "退款登记 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4778,7 +4778,7 @@
       },
       "/sale-payment1/zfzhcx": {
         "url": "http://silianpan.cn/qs/sale-payment1/zfzhcx",
-        "title": "支付综合查询 - 啓思",
+        "title": "支付综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4833,7 +4833,7 @@
       },
       "/sale-payment1/zf": {
         "url": "http://silianpan.cn/qs/sale-payment1/zf",
-        "title": "业务支付 - 啓思",
+        "title": "业务支付 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [],
@@ -4851,7 +4851,7 @@
       },
       "/sale-payment1/invoice-manage/make1": {
         "url": "http://silianpan.cn/qs/invoice-manage/make1",
-        "title": "开票申请 - 啓思",
+        "title": "开票申请 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4889,7 +4889,7 @@
       },
       "/sale-payment1/invoice-manage/get1": {
         "url": "http://silianpan.cn/qs/invoice-manage/get1",
-        "title": "票据登记 - 啓思",
+        "title": "票据登记 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4939,7 +4939,7 @@
       },
       "/sale-payment1/invoice-manage/invoice": {
         "url": "http://silianpan.cn/qs/invoice-manage/invoice",
-        "title": "票据综合查询 - 啓思",
+        "title": "票据综合查询 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -4975,7 +4975,7 @@
       },
       "/sale-payment1/history": {
         "url": "http://silianpan.cn/qs/sale-payment1/history",
-        "title": "变更历史 - 啓思",
+        "title": "变更历史 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -5007,7 +5007,7 @@
       },
       "/system/zzjg": {
         "url": "http://silianpan.cn/qs/system/zzjg",
-        "title": "组织机构 - 啓思",
+        "title": "组织机构 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -5066,7 +5066,7 @@
       },
       "/system/menu-perms": {
         "url": "http://silianpan.cn/qs/system/menu-perms",
-        "title": "角色权限 - 啓思",
+        "title": "角色权限 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -5102,7 +5102,7 @@
       },
       "/system/dict": {
         "url": "http://silianpan.cn/qs/system/dict",
-        "title": "基础数据 - 啓思",
+        "title": "基础数据 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -5152,7 +5152,7 @@
       },
       "/system/module_manage": {
         "url": "http://silianpan.cn/qs/system/module_manage",
-        "title": "流程设置 - 啓思",
+        "title": "流程设置 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -5202,7 +5202,7 @@
       },
       "/system/config": {
         "url": "http://silianpan.cn/qs/system/config",
-        "title": "参数设置 - 啓思",
+        "title": "参数设置 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -5252,7 +5252,7 @@
       },
       "/system/notice": {
         "url": "http://silianpan.cn/qs/system/notice",
-        "title": "通知公告 - 啓思",
+        "title": "通知公告 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -5306,7 +5306,7 @@
       },
       "/system/log/operlog": {
         "url": "http://silianpan.cn/qs/log/operlog",
-        "title": "操作日志 - 啓思",
+        "title": "操作日志 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -5362,7 +5362,7 @@
       },
       "/system/log/logininfor": {
         "url": "http://silianpan.cn/qs/log/logininfor",
-        "title": "登录日志 - 啓思",
+        "title": "登录日志 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [
@@ -5410,7 +5410,7 @@
       },
       "/gzt": {
         "url": "http://silianpan.cn/qs/gzt",
-        "title": "工作台 - 啓思",
+        "title": "工作台 - 加木企服",
         "breadcrumbs": [],
         "headings": [],
         "tableHeaders": [],

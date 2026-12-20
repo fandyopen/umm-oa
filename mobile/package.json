@@ -4,8 +4,8 @@
   "private": true,
   "scripts": {
     "dev:h5": "cross-env NODE_ENV=development UNI_PLATFORM=h5 vue-cli-service uni-serve",
-    "build:h5": "cross-env NODE_ENV=production UNI_PLATFORM=h5 vue-cli-service uni-build",
-    "build:mp-weixin": "cross-env NODE_ENV=production UNI_PLATFORM=mp-weixin vue-cli-service uni-build",
+    "build:h5": "node ../tools/build-mobile.cjs h5",
+    "build:mp-weixin": "node ../tools/build-mobile.cjs mp-weixin",
     "test": "node --test tests/*.test.cjs",
     "test:ui": "playwright test"
   },

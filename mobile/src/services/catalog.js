@@ -124,7 +124,7 @@ export function actionAllowed(session, meta, action) {
     permissions.includes('*:*:*') ||
     permissions.includes(permission) ||
     permissions.includes(`module:${meta.moduleId}:${action}`) ||
-    permissions.includes(`module:${meta.moduleId}:manage`)
+    (!((Number(meta.moduleId) === 341802 && action === 'service_void') || (Number(meta.moduleId) === 341400 && ['void','statement_void'].includes(action)) || (Number(meta.moduleId) === 341409 && action === 'void_project')) && permissions.includes(`module:${meta.moduleId}:manage`))
   )
 }
 export function moduleVisible(session, meta) {

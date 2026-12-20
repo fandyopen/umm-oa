@@ -41,6 +41,7 @@ class CustomerContractIntegrationTest {
     @Autowired com.seal.oa.oa.ContractServiceTypeMigration contractServiceTypeMigration;
     @Autowired ModuleActionService moduleActions;
     @Autowired com.seal.oa.oa.CustomerFinanceService finance;
+    @Autowired com.seal.oa.workflow.WorkflowActionService workflowActions;
     String admin;
     String reviewer;
     String outsider;
@@ -94,6 +95,8 @@ class CustomerContractIntegrationTest {
         Map<String,Object> request = payload(customer);
         request.put("billingMode", "monthly");
         request.put("serviceFeeRule", "actual_service_fee");
+        request.put("settlementTemplate", "person_acceptance_amount");
+        request.put("serviceConfig", Map.of("payrollService",true));
         request.put("feeTerms", List.of());
         JsonNode draft = call(admin, post(base), request, 200).path("data");
         long id = draft.path("id").asLong();
@@ -105,20 +108,23 @@ class CustomerContractIntegrationTest {
         assertEquals("actual_service_fee", active.path("serviceFeeRule").asText());
         assertEquals("按实际服务费结算", active.path("serviceFeeRuleLabel").asText());
         assertEquals(0, active.path("effectiveFeeTerms").size());
+        long project=jdbc.queryForObject("SELECT id FROM oa_delivery_project WHERE contract_id=?",Long.class,id);
 
         com.seal.oa.auth.AuthContext.set(new com.seal.oa.auth.AuthContext.CurrentUser(1L, "13610316814"));
         try {
-            finance.saveMonthlySettlement(Map.of("contractId", id, "serviceMonth", today.toString().substring(0, 7),
-                    "amount", 725, "dueDate", today.plusDays(30).toString(),
-                    "commissionableAmount", 125,
+            var statement=finance.saveMonthlySettlement(Map.of("contractId", id, "projectId",project,"serviceMonth", today.toString().substring(0, 7),
+                    "dueDate", today.plusDays(30).toString(),
+                    "settlementDetails",Map.of("lines",List.of(Map.of("name","本月服务","amount",725,"payrollAmount",600))),
                     "statementAttachment", "[{\"name\":\"客户账单.xlsx\",\"url\":\"/profile/customer-bill.xlsx\",\"fileName\":\"/profile/customer-bill.xlsx\"}]",
                     "statementSummary", "客户提供的上月员工账单"));
+            assertEquals("draft",statement.get("status"));
+            workflowActions.execute(new LinkedHashMap<>(Map.of("moduleId",341400,"actionCode","statement_confirm","submissionKey","contract_test_"+UUID.randomUUID(),"payload",Map.of("statementId",statement.get("id"),"revision",statement.get("revision")))));
             assertThrows(ApiException.class, () -> finance.reconcileMonthlySettlement(id, today.toString().substring(0, 7), Map.of()));
         } finally {
             com.seal.oa.auth.AuthContext.clear();
         }
         JsonNode ledger = call(admin, get("/project/crm/finance/ledger").param("contractId", String.valueOf(id)), null, 200).path("data").path("rows").get(0);
-        String termKey = "month-" + today.toString().substring(0, 7).replace("-", "");
+        String termKey = "month-" + today.toString().substring(0, 7).replace("-", "")+"-p"+project;
         assertEquals(termKey, ledger.path("termKey").asText());
         assertEquals(725, ledger.path("receivableAmount").asInt());
         assertEquals("monthly", ledger.path("billingMode").asText());
@@ -135,6 +141,51 @@ class CustomerContractIntegrationTest {
         assertTrue(monthlySource.path("statementAttachment").asText().contains("customer-bill.xlsx"));
         JsonNode detail = call(admin, get(base + "/" + id), null, 200).path("data");
         assertEquals(termKey, detail.path("effectiveFeeTerms").get(0).path("key").asText());
+    }
+
+    @Test
+    void managementUnitIsDictionaryValidatedAndTheSignedUnitSurvivesDraftChanges() throws Exception {
+        jdbc.update("INSERT INTO sys_dict_data(dict_label,dict_value,dict_type) VALUES('已改名的管理方案','Fee6','ServiceFeeRules')");
+        jdbc.update("INSERT INTO sys_dict_data(dict_label,dict_value,dict_type) VALUES('代发比例','Fee5','ServiceFeeRules')");
+        jdbc.update("INSERT INTO sys_dict_data(dict_label,dict_value,dict_type) VALUES('小时计费','h','FeeJldw')");
+        long customer=createCustomer("管理费联动客户");
+        var request=payload(customer);request.put("billingMode","monthly");request.put("serviceFeeRule","Fee6");request.put("feeTerms",List.of());
+        call(admin,post(base),request,400);
+        request.put("serviceConfig",Map.of("managementFeeUnit","not-a-unit","serviceFeePercent",2));
+        call(admin,post(base),request,400);
+        request.put("serviceConfig",Map.of("managementFeeUnit","h","serviceFeePercent",2));
+        var draft=call(admin,post(base),request,200).path("data");long id=draft.path("id").asLong();
+        assertEquals("h",draft.path("serviceConfig").path("managementFeeUnit").asText());
+        var pending=action(admin,id,"submit",Map.of("revision",draft.path("revision").asInt()));
+        var approved=completeContract(reviewer,id,Map.of("revision",pending.path("revision").asInt(),"decision","approved"));
+        var active=action(admin,id,"sign",Map.of("revision",approved.path("revision").asInt(),"signedDate",today.toString()));
+        assertEquals("h",active.path("effectiveServiceConfig").path("managementFeeUnit").asText());
+        assertEquals("小时计费",active.path("managementFeeUnitLabel").asText());
+        var revision=action(admin,id,"revision",Map.of("revision",active.path("revision").asInt()));
+        request.put("serviceFeeRule","Fee5");request.put("revision",revision.path("revision").asInt());
+        var changed=call(admin,put(base+"/"+id),request,200).path("data");
+        assertFalse(changed.path("serviceConfig").has("managementFeeUnit"));
+        assertEquals("h",changed.path("effectiveServiceConfig").path("managementFeeUnit").asText());
+    }
+
+    @Test
+    void monthlyAnnualEstimateIsOptionalAndRemovedContractFieldsCannotControlWorkflow() throws Exception {
+        long customer=createCustomer("简化月结合同客户");
+        var request=payload(customer);request.put("billingMode","monthly");request.put("serviceFeeRule","Fee7");request.put("amount",null);request.put("settlementTemplate","payroll_service_fee_percentage");
+        request.put("serviceConfig",Map.of("billingBasis","服务费按双方确认的含税金额结算","serviceJdRequired",false,"riskSharing","full","responsibility","partial"));
+        var draft=call(admin,post(base),request,200).path("data");long id=draft.path("id").asLong();
+        assertEquals(0,draft.path("amount").asInt());
+        assertEquals("person_acceptance_amount",draft.path("settlementTemplate").asText());
+        assertTrue(draft.path("remark").asText().contains("服务费按双方确认的含税金额结算"));
+        assertFalse(draft.path("serviceConfig").has("billingBasis"));
+        assertFalse(draft.path("serviceConfig").has("serviceJdRequired"));
+        assertFalse(draft.path("serviceConfig").has("riskSharing"));
+        assertEquals("partial",draft.path("serviceConfig").path("responsibility").asText());
+        var pending=action(admin,id,"submit",Map.of("revision",draft.path("revision").asInt()));
+        var approved=completeContract(reviewer,id,Map.of("revision",pending.path("revision").asInt(),"decision","approved"));
+        var active=action(admin,id,"sign",Map.of("revision",approved.path("revision").asInt(),"signedDate",today.toString()));
+        assertEquals(0,active.path("effectiveAmount").asInt());
+        var fixed=payload(customer);fixed.put("amount",0);call(admin,post(base),fixed,400);
     }
 
     @Test
@@ -195,7 +246,7 @@ class CustomerContractIntegrationTest {
     void contractServiceTypeUsesStableCodeAndReadsTheCurrentDictionaryLabel() throws Exception {
         long customer = createCustomer("合同类型编码客户");
         var body = payload(customer);
-        body.put("serviceType", "全风险转移外包");
+        body.put("serviceType", "full_risk_transfer");
 
         var contract = contracts.create(body);
         long id = ((Number) contract.get("id")).longValue();
@@ -209,8 +260,58 @@ class CustomerContractIntegrationTest {
     }
 
     @Test
+    void configurableClassificationPreservesServicesAndIndependentResponsibility() throws Exception {
+        call(admin,post("/system/dict/data"),Map.of("dictType","crm_contract_service_type","dictValue","custom_service","dictLabel","自定义服务","status","0"),200);
+        var request=payload(createCustomer("独立责任合同客户"));request.put("serviceType","custom_service");
+        request.put("serviceConfig",Map.of("recruitmentRequired",true,"payrollService",true,"taxMethod","difference","taxRate",5,"responsibility","partial"));
+        var draft=call(admin,post(base),request,200).path("data");long id=draft.path("id").asLong();
+        assertEquals("partial",draft.path("serviceConfig").path("responsibility").asText());
+        request.put("revision",draft.path("revision").asInt());request.put("serviceType","social_insurance_only");
+        request.remove("serviceConfig");
+        var changed=call(admin,put(base+"/"+id),request,200).path("data");
+        assertEquals(draft.path("serviceConfig"),changed.path("serviceConfig"));
+        jdbc.update("UPDATE sys_dict_data SET status='1' WHERE dict_type='crm_contract_service_type' AND dict_value='social_insurance_only'");
+        request.put("revision",changed.path("revision").asInt());request.put("name","停用分类仍可修改原合同");
+        call(admin,put(base+"/"+id),request,200);
+        call(admin,post(base),request,400);
+        request.put("serviceType","custom_service");request.put("serviceConfig",Map.of("responsibility","invalid"));
+        call(admin,post(base),request,400);
+    }
+
+    @Test
+    void replacingUsedClassificationKeepsPendingApprovalAndFrozenSnapshot() throws Exception {
+        var draft=createDraft(createCustomer("分类替换在途审批客户"));long id=draft.path("id").asLong();
+        var pending=action(admin,id,"submit",Map.of("revision",draft.path("revision").asInt()));
+        String snapshot=jdbc.queryForObject("SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id=?",String.class,id);
+        String config=jdbc.queryForObject("SELECT service_config_json FROM oa_crm_contract WHERE id=?",String.class,id);
+        long code=jdbc.queryForObject("SELECT dict_code FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND dict_value='full_risk_transfer'",Long.class);
+        call(admin,delete("/system/dict/data/"+code),null,409);
+        call(admin,post("/system/dict/data/"+code+"/replace"),Map.of("replacementValue","position_outsourcing"),200);
+        assertEquals("position_outsourcing",jdbc.queryForObject("SELECT service_type FROM oa_crm_contract WHERE id=?",String.class,id));
+        assertEquals(snapshot,jdbc.queryForObject("SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id=?",String.class,id));
+        assertEquals(config,jdbc.queryForObject("SELECT service_config_json FROM oa_crm_contract WHERE id=?",String.class,id));
+        assertEquals(pending.path("revision").asInt(),jdbc.queryForObject("SELECT revision FROM oa_crm_contract WHERE id=?",Integer.class,id));
+        assertEquals("全风险转移外包",call(admin,get(base+"/"+id),null,200).path("data").path("versions").get(0).path("snapshot").path("serviceTypeLabel").asText());
+        completeContract(reviewer,id,Map.of("revision",pending.path("revision").asInt(),"decision","approved"));
+        call(admin,post("/system/dict/data"),Map.of("dictType","crm_contract_service_type","dictValue","full_risk_transfer","dictLabel","禁止复用历史编码","status","0"),409);
+    }
+
+    @Test
+    void batchClassificationDeletionPreflightsAllOptionsAndDoesNotReseed() throws Exception {
+        call(admin,post("/system/dict/data"),Map.of("dictType","crm_contract_service_type","dictValue","unused_custom","dictLabel","未使用分类","status","0"),200);
+        createDraft(createCustomer("分类批量删除客户"));
+        long unused=jdbc.queryForObject("SELECT dict_code FROM sys_dict_data WHERE dict_value='unused_custom' AND dict_type='crm_contract_service_type'",Long.class);
+        long used=jdbc.queryForObject("SELECT dict_code FROM sys_dict_data WHERE dict_value='full_risk_transfer' AND dict_type='crm_contract_service_type'",Long.class);
+        call(admin,delete("/system/dict/data/"+unused+","+used),null,409);
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_code=?",Integer.class,unused));
+        call(admin,delete("/system/dict/data/"+unused),null,200);
+        contractServiceTypeMigration.run(null);
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_code=?",Integer.class,unused));
+    }
+
+    @Test
     void businessDictionariesSeedCustomerClassificationsAndKeepStoredValuesWhenLabelsChange() throws Exception {
-        assertEquals(14, jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND status='0'", Integer.class));
+        assertTrue(jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND status='0'", Integer.class)>=13);
         assertEquals(5, jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_type WHERE dict_type IN ('crm_customer_industry','crm_customer_company_scale','crm_customer_enterprise_nature','crm_customer_source','crm_customer_taxpayer_type')", Integer.class));
         jdbc.update("UPDATE sys_dict_data SET dict_label='官网线索' WHERE dict_type=? AND dict_value=?",
                 com.seal.oa.system.BusinessDictionary.CUSTOMER_SOURCE, "官网咨询");
@@ -220,20 +321,28 @@ class CustomerContractIntegrationTest {
     }
 
     @Test
-    void contractServiceTypeMigrationConvertsExistingContractAndVersionLabels() throws Exception {
+    void contractServiceTypeMigrationPreservesSnapshotsAndFreezesLegacySettingsOnce() throws Exception {
         long customer = createCustomer("合同类型迁移客户");
         long id = createDraft(customer).path("id").asLong();
         jdbc.update("UPDATE oa_crm_contract SET service_type='岗位外包' WHERE id=?", id);
         jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'pending',1,0)",
                 id, mapper.writeValueAsString(Map.of("serviceType", "岗位外包")));
 
+        jdbc.update("DELETE FROM sys_permission_migration WHERE migration_key='contract_service_classification_v1'");
         contractServiceTypeMigration.run(null);
 
         assertEquals("position_outsourcing", jdbc.queryForObject(
                 "SELECT service_type FROM oa_crm_contract WHERE id=?", String.class, id));
         var snapshot = mapper.readTree(jdbc.queryForObject(
                 "SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id=?", String.class, id));
-        assertEquals("position_outsourcing", snapshot.path("serviceType").asText());
+        assertEquals("岗位外包", snapshot.path("serviceType").asText());
+        assertFalse(snapshot.has("serviceConfig"));
+        var saved=mapper.readTree(jdbc.queryForObject("SELECT config_json FROM oa_contract_service_compat WHERE contract_id=? AND version_no=1",String.class,id));
+        assertTrue(saved.path("recruitmentRequired").asBoolean());
+        jdbc.update("DELETE FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND dict_value='social_insurance_only'");
+        contractServiceTypeMigration.run(null);
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND dict_value='social_insurance_only'",Integer.class));
+        assertEquals("岗位外包",mapper.readTree(jdbc.queryForObject("SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id=?",String.class,id)).path("serviceType").asText());
     }
 
     @Test
@@ -1136,12 +1245,77 @@ class CustomerContractIntegrationTest {
         JsonNode found=null;for(JsonNode row:options)if(row.path("id").asLong()==id)found=row;
         assertNotNull(found);assertTrue(found.path("signed").asBoolean());
         assertEquals(1,found.path("serviceConfig").path("serviceFeePercent").asInt());
-        assertEquals("实发工资，含税",found.path("serviceConfig").path("billingBasis").asText());
+        assertTrue(found.path("remark").asText().contains("实发工资，含税"));
+        assertFalse(found.path("serviceConfig").has("billingBasis"));
         assertEquals("payroll_service_fee_percentage",found.path("settlementTemplate").asText());
         call(reviewer,get(base+"/settlement-options"),null,403);
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(991,341206)");
         JsonNode scoped=call(reviewer,get(base+"/settlement-options"),null,200).path("data");
         assertTrue(scoped.isArray());
+    }
+
+    @Test
+    void contractNameCanChangeOnActiveContractsWithoutChangingIdentityAmountsOrSignedSnapshots() throws Exception {
+        JsonNode active=activate(createDraft(createCustomer("合同改名关联测试")));long id=active.path("id").asLong();
+        String snapshot=jdbc.queryForObject("SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id=? AND version_no=?",String.class,id,active.path("effectiveVersion").asInt());
+        long project=jdbc.queryForObject("SELECT id FROM oa_delivery_project WHERE contract_id=?",Long.class,id);
+        String projectName=jdbc.queryForObject("SELECT name FROM oa_delivery_project WHERE id=?",String.class,project);
+        jdbc.update("INSERT INTO oa_crm_contract_receipt(contract_id,term_key,amount,receipt_date) VALUES(?,'first',250,CURRENT_DATE)",id);
+        JsonNode renamed=call(admin,put(base+"/"+id+"/name"),Map.of("name","  新合同展示名称  ","originalName",active.path("name").asText(),"revision",active.path("revision").asInt(),"code","试图更换编号","amount",9999),200).path("data");
+        assertEquals("新合同展示名称",renamed.path("name").asText());assertEquals(id,renamed.path("id").asLong());assertEquals(active.path("code"),renamed.path("code"));assertEquals(active.path("versionNo"),renamed.path("versionNo"));assertEquals(active.path("effectiveVersion"),renamed.path("effectiveVersion"));assertEquals("active",renamed.path("status").asText());assertEquals(1000,renamed.path("amount").asInt());assertEquals(250,renamed.path("receivedAmount").asInt());
+        assertEquals(snapshot,jdbc.queryForObject("SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id=? AND version_no=?",String.class,id,active.path("effectiveVersion").asInt()));
+        assertEquals(projectName,jdbc.queryForObject("SELECT name FROM oa_delivery_project WHERE id=?",String.class,project));
+        assertEquals("新合同展示名称",call(admin,get("/project/delivery/projects/"+project),null,200).path("data").path("contractName").asText());
+        JsonNode ledger=call(admin,get("/project/crm/finance/ledger").param("contractId",String.valueOf(id)),null,200).path("data").path("rows");assertEquals("新合同展示名称",ledger.get(0).path("contractName").asText());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract_history WHERE contract_id=? AND action='rename' AND reason LIKE '%新合同展示名称%'",Integer.class,id));
+        assertEquals(1,call(admin,get(base).param("keyword","新合同展示名称"),null,200).path("total").asInt());
+    }
+
+    @Test
+    void contractNameChangeDuringApprovalKeepsFrozenNamesAndApprovalsUsable() throws Exception {
+        JsonNode draft=createDraft(createCustomer("合同审批期间改名"));long id=draft.path("id").asLong();JsonNode pending=action(admin,id,"submit",Map.of("revision",draft.path("revision").asInt()));
+        JsonNode renamed=call(admin,put(base+"/"+id+"/name"),Map.of("name","审批期间的新名称","originalName",pending.path("name").asText(),"revision",pending.path("revision").asInt()),200).path("data");
+        assertEquals(pending.path("revision"),renamed.path("revision"));assertEquals("pending",renamed.path("status").asText());
+        assertEquals(pending.path("name").asText(),mapper.readTree(jdbc.queryForObject("SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id=? AND version_no=?",String.class,id,pending.path("versionNo").asInt())).path("name").asText());
+        call(admin,put(base+"/"+id+"/name"),Map.of("name","旧页面覆盖","originalName",pending.path("name").asText(),"revision",pending.path("revision").asInt()),409);
+        JsonNode approved=completeContract(reviewer,id,Map.of("decision","approved"));assertEquals("approved",approved.path("status").asText());assertEquals("审批期间的新名称",approved.path("name").asText());
+    }
+
+    @Test
+    void contractNameChangeDoesNotInvalidateSigningOrTerminationApproval() throws Exception {
+        JsonNode approved=approveDraft(createDraft(createCustomer("签署及终止期间改名")));long id=approved.path("id").asLong();publishSignFlow("17690000901");
+        JsonNode signing=action(admin,id,"sign",Map.of("revision",approved.path("revision").asInt(),"signedDate",today.toString()));
+        call(admin,put(base+"/"+id+"/name"),Map.of("name","签署中的展示名称","originalName",signing.path("name").asText(),"revision",signing.path("revision").asInt()),200);
+        completeSigning(reviewer,signing.path("signingWorkflow"),true,"同意签署",200);
+        JsonNode active=call(admin,get(base+"/"+id),null,200).path("data");assertEquals("active",active.path("status").asText());assertEquals("签署中的展示名称",active.path("name").asText());
+        cancelDeliveryProjects(id);call(admin,put("/system/module/341201/actions/terminate"),Map.of("flowDesignEnabled",true),200);publishContractButtonFlow("terminate","17690000901");
+        JsonNode termination=call(admin,post(base+"/"+id+"/terminate"),Map.of("revision",active.path("revision").asInt()),200).path("data");JsonNode current=call(admin,get(base+"/"+id),null,200).path("data");
+        call(admin,put(base+"/"+id+"/name"),Map.of("name","终止期间的新名称","originalName",current.path("name").asText(),"revision",current.path("revision").asInt()),200);
+        completeSigning(reviewer,termination,true,"同意终止",200);JsonNode ended=call(admin,get(base+"/"+id),null,200).path("data");assertEquals("terminated",ended.path("status").asText());assertEquals("终止期间的新名称",ended.path("name").asText());
+    }
+
+    @Test
+    void contractNameRequiresEditPermissionValidNameAndCurrentRevisionButDoesNotRequireUniqueNames() throws Exception {
+        JsonNode draft=createDraft(createCustomer("改名权限测试"));long id=draft.path("id").asLong();var request=new LinkedHashMap<String,Object>(Map.of("name","统一展示名称","originalName",draft.path("name").asText(),"revision",draft.path("revision").asInt()));
+        call(reviewer,put(base+"/"+id+"/name"),request,403);request.put("name","   ");call(admin,put(base+"/"+id+"/name"),request,400);request.put("name","长".repeat(201));call(admin,put(base+"/"+id+"/name"),request,400);request.put("name","统一展示名称");
+        JsonNode first=call(admin,put(base+"/"+id+"/name"),request,200).path("data");call(admin,put(base+"/"+id+"/name"),request,409);
+        JsonNode second=createDraft(draft.path("customerId").asLong());JsonNode renamed=call(admin,put(base+"/"+second.path("id").asLong()+"/name"),Map.of("name","统一展示名称","originalName",second.path("name").asText(),"revision",second.path("revision").asInt()),200).path("data");assertNotEquals(first.path("id"),renamed.path("id"));assertNotEquals(first.path("code"),renamed.path("code"));
+        jdbc.update("UPDATE oa_crm_contract SET deleted=1 WHERE id=?",id);call(admin,put(base+"/"+id+"/name"),Map.of("name","已删除不应改名","originalName",first.path("name").asText(),"revision",first.path("revision").asInt()),409);
+    }
+
+    @Test
+    void contractServiceSummaryKeepsSignedContentDuringDraftRevisionAndUsesDictionaryNames() throws Exception {
+        long customer=createCustomer("合同服务内容展示测试");var body=payload(customer);
+        body.put("serviceConfig",Map.of("recruitmentRequired",false,"payrollService",true,"socialInsuranceService",false,"housingFundService",true,"commercialInsuranceService",true));
+        JsonNode draft=call(admin,post(base),body,200).path("data");long id=draft.path("id").asLong();
+        assertFalse(draft.path("serviceConfig").path("recruitmentRequired").asBoolean());assertTrue(draft.path("serviceConfig").path("payrollService").asBoolean());assertTrue(draft.path("serviceConfig").path("commercialInsuranceService").asBoolean());
+        JsonNode active=activate(draft);jdbc.update("UPDATE sys_dict_data SET dict_label='自定义风险服务名称' WHERE dict_type='crm_contract_service_type' AND dict_value='full_risk_transfer'");
+        JsonNode revision=action(admin,id,"revision",Map.of("revision",active.path("revision").asInt()));
+        var edited=payload(customer);edited.put("revision",revision.path("revision").asInt());edited.put("serviceType","position_outsourcing");edited.put("serviceConfig",Map.of("recruitmentRequired",true,"payrollService",false,"socialInsuranceService",true,"housingFundService",false,"commercialInsuranceService",false));
+        JsonNode detail=call(admin,put(base+"/"+id),edited,200).path("data");
+        assertEquals("position_outsourcing",detail.path("serviceType").asText());assertEquals("full_risk_transfer",detail.path("effectiveServiceType").asText());assertEquals("自定义风险服务名称",detail.path("effectiveServiceTypeLabel").asText());
+        assertTrue(detail.path("serviceConfig").path("recruitmentRequired").asBoolean());assertFalse(detail.path("effectiveServiceConfig").path("recruitmentRequired").asBoolean());assertTrue(detail.path("effectiveServiceConfig").path("payrollService").asBoolean());assertTrue(detail.path("effectiveServiceConfig").path("housingFundService").asBoolean());assertTrue(detail.path("effectiveServiceConfig").path("commercialInsuranceService").asBoolean());assertFalse(detail.path("effectiveServiceConfig").path("socialInsuranceService").asBoolean());
+        JsonNode row=call(admin,get(base).param("customerId",String.valueOf(customer)),null,200).path("rows").get(0);assertEquals(detail.path("effectiveServiceTypeLabel"),row.path("effectiveServiceTypeLabel"));assertEquals(detail.path("effectiveServiceConfig"),row.path("effectiveServiceConfig"));
     }
 
     private void cancelDeliveryProjects(long contract) throws Exception {

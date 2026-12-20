@@ -1,5 +1,23 @@
 # UMM 移动办公
 
+项目统一配置位于根目录 `src/config/project.json`，包含 API 地址、小程序 AppID、H5 访问路径和数据库用途说明。数据库口令由后端环境提供，不写入前端。移动端生产构建读取该配置；构建时临时生成输入清单，保留原始源码。
+
+在项目根目录执行：
+
+| 命令 | 功能 |
+| --- | --- |
+| `npm run build:h5` | 只打包 H5 到 `mobile/dist/build/h5` |
+| `npm run deploy:production:h5` | 打包并推送 H5 到 `/mobile/`，独立备份和回滚 |
+| `npm run build:mp-weixin` | 只打包微信小程序，并检查启动入口 |
+| `npm run deploy:production:mp-weixin` | 同上，只生成本地产物，不推送服务器 |
+| `npm run deploy:production -- --h5-only` | 通过统一部署命令单独发布 H5 |
+| `npm run deploy:production -- --mp-weixin-only` | 通过统一部署命令单独打包小程序 |
+| `npm run deploy:production` | 默认发布 Web、后端和 H5，同时生成小程序包；小程序暂不上传 |
+
+不带参数的 `deploy:production` 打包 Web、后端、H5 和小程序，向服务器发布前三者，小程序仅保留本地产物。单独 H5 发布不会重启后端或切换数据库，后续 Web 发布会保留线上 `mobile` 目录。首次 H5 发布会从现有 `/api-qs/` 配置复制 `/back/` API 代理，备份 Nginx 配置、检查配置并验证验证码接口；失败会恢复配置。打包本身不会修改服务器路由。
+
+微信开发者工具导入 `mobile/dist/build/mp-weixin`，使用项目配置中的真实 AppID。微信公众平台将 `https://oa.ummtec.com` 配为合法请求域名，接口前缀为 `/back`。打包不等于上线，需在微信工具上传并在平台审核发布。`mobile/build/uni-i18n-locale-loader.cjs` 仅在微信构建中启用 SDK 已提供的 locale 回退，避免 Webpack 5 将可选 `uni` 检查变成循环导入；升级 SDK 时会检查该兼容点。
+
 独立的 **uni-app 标准版 + Vue 2.6** 项目。H5 和微信小程序使用同一套页面、业务接口和权限逻辑，不依赖 PC 的 Vue Router、Ant Design Vue 或 Element UI。现有 PC 页面无需重写。
 
 工作台及底部“消息”页面均提供“通知公告”入口。已登录员工可查看本企业已发布的通知列表、搜索标题并打开正文，发布人和时间与 PC 同步；草稿、撤下通知和其他企业通知不可访问。管理和发布仍在 PC“系统 → 通知公告”完成。
@@ -87,6 +105,7 @@ H5 与小程序共用源码；地址、上传和文件预览通过平台适配�
 
 ## 开发与扩展
 
+- 共用 `app-shell` 处理导航安全区：微信小程序读取状态栏与胶囊实际位置，H5 使用浏览器安全区；业务页不要重复增加顶部状态栏高度。返回按钮保留至少 44×44 的点击区域。
 - `src/services/catalog.js`：移动应用入口与平台组件标识映射。通过 `/system/module-context` 解析当前模块元数据，不硬编码模块编号，不直接跳转 PC 组件地址。
 - `src/services/runtime.js`：登录、会话、请求、模块权限、通用 `submitAction`、上传与下载。流程提交失败重试复用提交标识，连续点击只发一次业务请求。
 - `src/services/business.js`：业务表单和现有接口适配。招聘状态标签与可用操作的纯函数直接复用仓库中的 PC 定义，避免维护两套阶段规则；移动构建依赖独立安装在本目录。

@@ -1,15 +1,15 @@
 <template>
   <div>
     <create-data-form ref="createDataForm" :statusOptions="statusOptions" :dictType="dictType" @ok="getList" />
-    <a-alert v-if="dictType === 'crm_contract_service_type'" type="info" show-icon message="合同服务类型使用系统固定编码，可修改字典标签（显示名称），不支持新增、删除或修改编码。" class="tw-mb-3" />
+    <a-alert v-if="dictType === 'crm_contract_service_type'" type="info" show-icon message="合同服务类型仅用于分类，可新增、改名、排序、停用和删除；已使用的分类可先选择替代分类再删除，历史审批和签署记录保留。" class="tw-mb-3" />
     <a-alert v-else-if="managedBusinessDictionary" type="info" show-icon message="此业务字典编码固定，可修改显示名称、排序和启停状态；已有业务记录引用的选项不能删除。" class="tw-mb-3" />
     <a-card :bordered="false" :style="{ background: 'rgb(190, 200, 200)' }">
       <div class="table-operations">
-        <a-button v-if="dictType !== 'crm_contract_service_type'" type="primary" size="small" @click="$refs.createDataForm.handleAdd()" v-hasPermi="['system:dict:add']" ghost> <a-icon type="plus" />新增 </a-button>
-        <a-button v-if="dictType !== 'crm_contract_service_type'" type="danger" :disabled="multiple" @click="handleDelete" size="small" v-hasPermi="['system:dict:remove']" ghost> <a-icon type="delete" />删除 </a-button>
+        <a-button type="primary" size="small" @click="$refs.createDataForm.handleAdd()" v-hasPermi="['system:dict:add']" ghost> <a-icon type="plus" />新增 </a-button>
+        <a-button type="danger" :disabled="multiple" @click="handleDelete" size="small" v-hasPermi="['system:dict:remove']" ghost> <a-icon type="delete" />删除 </a-button>
         <a-button type="dashed" shape="circle" :loading="loading" class="tw-float-right" icon="reload" size="small" @click="getList" />
       </div>
-      <a-table :loading="loading" rowKey="dictCode" size="small" :columns="columns" :data-source="list" :row-selection="rowSelection" :pagination="false">
+      <a-table :loading="loading" rowKey="dictCode" size="small" :columns="columns" :data-source="list" :row-selection="rowSelection" :pagination="{current:queryParam.pageNum,pageSize:queryParam.pageSize,total,showSizeChanger:true,showTotal:n=>`共 ${n} 条`}" @change="page => changeSize(page.current,page.pageSize)">
         <span slot="status" slot-scope="text, record">
           {{ statusFormat(record) }}
         </span>
@@ -18,16 +18,17 @@
         </span>
         <span slot="operation" slot-scope="text, record">
           <a @click="$refs.createDataForm.handleUpdate(record)" v-hasPermi="['system:dict:edit']"> <a-icon type="edit" />修改 </a>
-          <template v-if="dictType !== 'crm_contract_service_type'"><a-divider type="vertical" />
+          <template><a-divider type="vertical" />
           <a @click="handleDelete(record)" v-hasPermi="['system:dict:remove']"> <a-icon type="delete" />删除 </a></template>
         </span>
       </a-table>
     </a-card>
+    <a-modal :visible="!!replacement" title="替换分类并删除选项" :confirm-loading="replacing" :ok-button-props="{props:{disabled:!replacementValue}}" @cancel="closeReplacement" @ok="confirmReplacement"><template v-if="replacement"><a-alert type="warning" show-icon :message="`“${replacement.dictLabel}”已有 ${replacement.references} 处合同或历史版本引用。`" description="仅替换当前合同的分类，不改变服务设置、金额和审批状态；历史审批及签署快照保留原分类名称。也可以取消后将原选项设为停用。" class="tw-mb-4" /><a-select v-model="replacementValue" placeholder="请选择启用的替代分类" class="tw-w-full"><a-select-option v-for="option in replacement.options" :key="option.dictValue" :value="option.dictValue">{{ option.dictLabel }}</a-select-option></a-select><p v-if="!replacement.options.length" class="tw-mt-3">暂无可用替代分类，请先新增分类，或停用原选项。</p></template></a-modal>
   </div>
 </template>
 
 <script>
-import { listData, delData, exportData } from '/src/api/system/dict/data.js'
+import { listData, delData, exportData, getDataUsage, replaceData } from '/src/api/system/dict/data.js'
 import CreateDataForm from './CreateDataForm.vue'
 
 export default {
@@ -48,6 +49,7 @@ export default {
   data() {
     return {
       list: [],
+      replacement:null,replacementValue:undefined,replacing:false,
       selectedRowKeys: [],
       selectedRows: [],
       // 高级搜索 展开/关闭
@@ -147,7 +149,7 @@ export default {
       return {
         selectedRowKeys: this.selectedRowKeys,
         onChange: this.onSelectChange,
-        getCheckboxProps: row => ({ disabled: this.dictType === 'crm_contract_service_type' })
+        getCheckboxProps: () => ({ disabled: false })
       }
     }
   },
@@ -158,8 +160,7 @@ export default {
       listData(this.queryParam).then(response => {
         this.list = response.rows
         this.total = response.total
-        this.loading = false
-      })
+      }).finally(() => { this.loading = false })
     },
     // 状态字典翻译
     statusFormat(row) {
@@ -199,9 +200,19 @@ export default {
       this.multiple = !selectedRowKeys.length
     },
     /** 删除按钮操作 */
-    handleDelete(row) {
+    async handleDelete(row = {}) {
       var that = this
       const dictCodes = row.dictCode || this.ids
+      if(this.dictType==='crm_contract_service_type'){
+        const ids=Array.isArray(dictCodes)?dictCodes:[dictCodes]
+        const usages=await Promise.all(ids.map(id=>getDataUsage(id)))
+        const used=usages.findIndex(response=>Number(response.data.references)>0)
+        if(used>=0){
+          if(ids.length>1)return this.$message.warning('选中包含已使用分类，请逐项选择替代分类后删除。')
+          const source=this.list.find(item=>Number(item.dictCode)===Number(ids[0])) || row
+          this.replacement={...source,...usages[used].data};this.replacementValue=undefined;return
+        }
+      }
       this.$antdconfirm({
         title: '确认删除所选中数据?',
         content: '当前选中字典编码为' + dictCodes + '的数据',
@@ -214,6 +225,12 @@ export default {
         },
         onCancel() {}
       })
+    },
+    closeReplacement(){if(!this.replacing)this.replacement=null},
+    async confirmReplacement(){
+      if(!this.replacement || !this.replacementValue || this.replacing)return
+      this.replacing=true
+      try{await replaceData(this.replacement.dictCode,this.replacementValue);this.replacement=null;this.onSelectChange([],[]);this.getList();this.$message.success('已替换合同分类并删除原选项')}finally{this.replacing=false}
     },
     /** 导出按钮操作 */
     handleExport() {

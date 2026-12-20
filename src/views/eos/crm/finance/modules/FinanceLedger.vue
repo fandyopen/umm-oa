@@ -38,7 +38,7 @@
       <a-table-column v-if="rows.some(r => r.monthlySettlement)" title="月结核对" width="150">
         <template slot-scope="_, r"><span v-if="r.monthlySettlement && r.monthlyReconciled">已核对 {{ money(r.reconciledAmount) }}</span><span v-else-if="r.monthlySettlement">待核对</span><span v-else>—</span></template>
       </a-table-column>
-      <a-table-column title="操作" fixed="right" width="230"
+      <a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作" fixed="right" width="230"
         ><template slot-scope="r">
           <a-button v-if="r.monthlySettlement" type="link" size="small" @click="viewMonthlyStatement(r)">账单</a-button>
           <a-tooltip v-if="canRegisterReceipt(r) && showModuleAction('finance', 'add') && showModuleAction('receipt')" :title="Number(r.receiptAvailable) <= 0 ? '待审申请已占用全部待收金额，请先处理已有申请' : '登记本次实际到账，可分次收款'">
@@ -79,7 +79,7 @@
         <a-descriptions-item label="合同">{{ monthlyStatementDetail.contractCode }} · {{ monthlyStatementDetail.contractName }}</a-descriptions-item>
         <a-descriptions-item label="服务月份">{{ monthlyStatementDetail.serviceMonth }}</a-descriptions-item>
         <a-descriptions-item label="客户账单金额">{{ money(monthlyStatementDetail.amount) }} 元</a-descriptions-item>
-        <a-descriptions-item label="可提成服务收入">{{ money(monthlyStatementDetail.commissionableAmount) }} 元</a-descriptions-item>
+        <a-descriptions-item label="提成基数">{{ money(monthlyStatementDetail.commissionableAmount) }} 元</a-descriptions-item>
         <a-descriptions-item label="账单核对说明">{{ monthlyStatementDetail.statementSummary || '—' }}</a-descriptions-item>
         <a-descriptions-item label="账单附件"><div v-for="(file,index) in statementFiles(monthlyStatementDetail.statementAttachment)" :key="index"><a :href="file.fileName" target="_blank" rel="noopener noreferrer">{{ file.name || '查看客户账单 ' + (index+1) }}</a></div><span v-if="!statementFiles(monthlyStatementDetail.statementAttachment).length">—</span></a-descriptions-item>
         <a-descriptions-item v-if="monthlyStatementDetail.monthlyReconciled" label="核对实收">{{ money(monthlyStatementDetail.reconciledAmount) }} 元 · {{ monthlyStatementDetail.reconciledBy }} · {{ monthlyStatementDetail.reconciledAt }}</a-descriptions-item>

@@ -18,11 +18,13 @@ public class HrMemberService {
     private final JdbcTemplate jdbc;
     private final PasswordEncoder passwordEncoder;
     private final ObjectProvider<HrEmployeeService> employees;
+    private final ProjectEmployeeRoleService projectRoles;
 
-    public HrMemberService(JdbcTemplate jdbc, PasswordEncoder passwordEncoder, ObjectProvider<HrEmployeeService> employees) {
+    public HrMemberService(JdbcTemplate jdbc, PasswordEncoder passwordEncoder, ObjectProvider<HrEmployeeService> employees, ProjectEmployeeRoleService projectRoles) {
         this.jdbc = jdbc;
         this.passwordEncoder = passwordEncoder;
         this.employees = employees;
+        this.projectRoles=projectRoles;
     }
 
     public void validateInvite(Map<String, Object> body) {
@@ -75,6 +77,7 @@ public class HrMemberService {
                 username
         );
         bind(body, "roleIds", id, "sys_user_role", "user_id", "role_id");
+        if(id!=null) projectRoles.grantIfUnassigned(id);
         bind(body, "postIds", id, "sys_user_post", "user_id", "post_id");
         if (id != null) employees.getObject().memberCreated(id);
         return id == null ? 0L : id;

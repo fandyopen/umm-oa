@@ -69,6 +69,7 @@
         <a-input-search placeholder="手机号 / 姓名 / 员工编号" size="small" class="tw-w-[220px]" allow-clear @search="onSearch" />
       </div>
     </div>
+    <div class="tw-flex tw-flex-wrap tw-gap-3 tw-mb-4"><a-select v-model="UserListParams.workforceType" allow-clear placeholder="内部 / 项目员工" style="width:160px" @change="$refs.table.refresh(true)"><a-select-option value="internal">内部员工</a-select-option><a-select-option value="outsourced">项目员工</a-select-option></a-select><a-input-search v-model="UserListParams.assignmentKeyword" placeholder="所属客户 / 项目" style="width:220px" @search="$refs.table.refresh(true)" /></div>
     <div class="member-table-content">
       <div class="member-table">
         <!-- 数据表格 -->

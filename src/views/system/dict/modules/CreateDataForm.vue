@@ -11,7 +11,7 @@
         <a-input v-model="form.dictLabel" placeholder="请输入数据标签" />
       </a-form-model-item>
       <a-form-model-item label="数据键值" prop="dictValue">
-        <a-input v-model="form.dictValue" :disabled="fixedBusinessValue" :placeholder="customerCategory && form.dictCode === undefined ? '留空时初始使用选项名称作为编码' : '请输入固定编码'" />
+        <a-input v-model="form.dictValue" :max-length="form.dictType==='crm_contract_service_type'?64:100" :disabled="fixedBusinessValue" :placeholder="customerCategory && form.dictCode === undefined ? '留空时初始使用选项名称作为编码' : '请输入唯一编码（保存后保持稳定）'" />
         <div v-if="fixedBusinessValue" class="field-hint">此选项编码固定，显示名称可以修改。</div>
         <div v-else-if="customerCategory && form.dictCode === undefined" class="field-hint">首次保存后编码固定；后续改名只改变显示名称。</div>
       </a-form-model-item>

@@ -46,12 +46,13 @@
   </app-shell>
 </template>
 <script>
+import AppShell from '../../components/app-shell/app-shell.vue'
 import { catalog, positiveId, pageRows } from '../../services/catalog'
 import { requireModule, request, can, visible, chooseUpload, openFile } from '../../services/runtime'
 import { displayRows, availableActions, label, applicationSubstate, saveBusiness } from '../../services/business'
 import ReadOnly from '../../components/ReadOnly.vue'
 export default {
-  components: { ReadOnly },
+  components: { AppShell, ReadOnly },
   data: () => ({ key: '', id: null, info: {}, row: null, error: '', uploading: false }),
   computed: {
     summary() {

@@ -31,7 +31,7 @@
       </div>
       <a-table :loading="loading" :columns="columns" :data-source="rows" row-key="id" :pagination="pagination" size="middle" @change="changePage">
         <span slot="contract" slot-scope="text, record"
-          ><a @click="openDetail(record.id)">{{ text }}</a
+          ><a @click="openDetail(record.id)">{{ text }}</a><a-tooltip v-if="record.canEditCustomer && showModuleAction('contract','edit')" title="修改合同名称"><a-button type="link" size="small" icon="edit" aria-label="修改合同名称" @click.stop="openRename(record)" /></a-tooltip
           ><small class="subline">{{ record.code }}</small></span
         >
         <span slot="customer" slot-scope="text, record"
@@ -39,6 +39,9 @@
           ><span v-else>{{ text }}</span></span
         >
         <span slot="money" slot-scope="value">{{ money(value) }}</span>
+        <span slot="serviceType" slot-scope="_, record"><span v-if="contractServiceSummary(record).recruitmentRequired">{{ contractServiceSummary(record).typeLabel }}<br /></span>{{ contractServiceSummary(record).responsibilityLabel }}</span>
+        <span slot="recruitment" slot-scope="_, record"><a-tag v-if="contractServiceSummary(record).recruitmentRequired != null" :color="contractServiceSummary(record).recruitmentRequired ? 'blue' : undefined">{{ contractServiceSummary(record).recruitmentRequired ? '是' : '否' }}</a-tag><span v-else>—</span></span>
+        <div slot="services" slot-scope="_, record" class="service-content-tags"><a-tag v-for="service in contractServiceSummary(record).services" :key="service" color="cyan">{{ service }}</a-tag><span v-if="!contractServiceSummary(record).services.length" class="subline">未勾选</span></div>
         <div slot="feeDueDates" slot-scope="text, record">
           <div v-for="term in feeTerms(record)" :key="term.key" class="fee-date">
             <a-tooltip>
@@ -58,6 +61,7 @@
         <span slot="action" slot-scope="_, record">
           <contract-approval-button :record="record" @changed="load" />
           <a-button type="link" size="small" @click="openDetail(record.id, detailTab)">查看详情</a-button>
+          <a-button v-if="canEditDraft(record) && showModuleAction('contract','edit')" type="link" size="small" :loading="!!moduleActionBusy.openForm" @click="openForm({}, record.id)">修改</a-button>
           <a-dropdown v-if="availableActions(record).length">
             <a-button type="link" size="small">更多<a-icon type="down" /></a-button>
             <a-menu slot="overlay"
@@ -66,7 +70,9 @@
           </a-dropdown>
         </span>
       </a-table>
+      <p class="service-summary-note">服务类型仅用于分类；是否招聘、服务内容及责任按生效版本展示，尚未生效的合同显示当前填写内容。</p>
       <contract-lifecycle-dialog v-if="lifecycleRecord" :record="lifecycleRecord" :action="lifecycleAction" @close="lifecycleRecord = null" @success="load" />
+      <contract-name-dialog v-if="renameRecord" :record="renameRecord" :module-meta="moduleContexts.contract" @close="renameRecord=null" @success="load" />
     </a-card>
   </page-header-wrapper>
 </template>
@@ -75,12 +81,13 @@
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { crmModules } from '/src/views/eos/crm/moduleContexts.js'
 import { listContracts, listContractCustomers, normalizeContractId } from '/src/api/eos/crm/contracts.js'
-import { contractStatuses, statusColors, displayContractStatus, money } from '../shared.js'
+import { contractStatuses, statusColors, displayContractStatus, contractServiceSummary, money } from '../shared.js'
 import ContractLifecycleDialog from './ContractLifecycleDialog.vue'
 import { contractDetailTabs } from '../navigation.js'
 import ContractForm from './ContractForm.vue'
 import ContractDetail from './ContractDetail.vue'
 import ContractApprovalButton from './ContractApprovalButton.vue'
+import ContractNameDialog from './ContractNameDialog.vue'
 import CustomerDetail from '../../customer/modules/CustomerDetail.vue'
 
 const col = (title, dataIndex, slot, width) => ({ title, dataIndex, width, ...(slot ? { scopedSlots: { customRender: slot } } : {}) })
@@ -89,9 +96,10 @@ export default {
     withModuleContexts(
       { contract: crmModules.contract, customer: crmModules.customer },
       {
-        openForm: { module: 'contract', action: 'add', label: '新建合同' },
+        openForm: function (initial, contractId = 0) { return { module: 'contract', action: contractId ? 'edit' : 'add', label: contractId ? '修改合同草稿' : '新建合同' } },
         openDetail: { module: 'contract', action: 'view', label: '查看合同详情' },
         openCustomer: { module: 'customer', action: 'view', label: '查看客户详情' },
+        openRename: { module: 'contract', action: 'edit', label: '修改合同名称' },
         openLifecycle: function (record, action) {
           return { module: 'contract', action, label: '合同操作' }
         }
@@ -99,7 +107,7 @@ export default {
     )
   ],
   name: 'CrmContractWorkspace',
-  components: { ContractLifecycleDialog, ContractApprovalButton },
+  components: { ContractLifecycleDialog, ContractApprovalButton, ContractNameDialog },
   data() {
     return {
       loading: false,
@@ -113,6 +121,7 @@ export default {
       openedContract: '',
       lifecycleRecord: null,
       lifecycleAction: '',
+      renameRecord: null,
       statuses: contractStatuses,
       statusColors
     }
@@ -136,6 +145,9 @@ export default {
       return [
         col('合同名称 / 编号', 'name', 'contract'),
         col('客户', 'customerName', 'customer'),
+        col('责任约定', 'serviceType', 'serviceType'),
+        col('是否招聘', 'recruitmentRequired', 'recruitment', 86),
+        col('服务内容', 'serviceConfig', 'services', 170),
         col('状态', 'status', 'status'),
         col('合同金额', 'amount', 'money'),
         col('负责人', 'ownerUserName', null),
@@ -159,6 +171,7 @@ export default {
   },
   methods: {
     money,
+    contractServiceSummary,
     displayContractStatus,
     feeTerms(record) {
       return record.effectiveVersion ? record.effectiveFeeTerms || [] : record.feeTerms || []
@@ -222,18 +235,21 @@ export default {
     create() {
       this.openForm(this.query.customerId ? { customerId: this.query.customerId, customerName: this.customers.find(item => item.id === this.query.customerId)?.name } : {})
     },
-    openForm(initial) {
+    canEditDraft(record) { return record.canEditCustomer && !record.deleted && !record.lifecyclePending && !record.signingPending && ['draft','rejected'].includes(record.status) },
+    openForm(initial = {}, contractId = 0) {
+      const editingId = normalizeContractId(contractId) || 0
+      if (contractId && !editingId) return this.$message.warning('合同编号无效，请刷新列表后重试')
       this.$createAntdModal({
-        modalProps: { title: '新建客户合同', width: 920, maskClosable: false, footer: null },
+        modalProps: { title: editingId ? '修改合同草稿' : '新建客户合同', width: 920, maskClosable: false, footer: null },
         onOk: ({ payload }) => {
           if (!normalizeContractId(payload?.id)) {
             this.$message.error('保存结果缺少有效合同编号，请刷新列表核对')
             return false
           }
           this.load()
-          this.openDetail(payload.id)
+          if (!editingId) this.openDetail(payload.id)
         },
-        content: { template: ContractForm, props: { initial } }
+        content: { template: ContractForm, props: { initial, contractId: editingId } }
       })
     },
     openDetail(id, initialTab = 'overview', initialTermKey = '') {
@@ -260,6 +276,7 @@ export default {
         { flag: 'canDelete', action: 'remove', label: '删除合同' }
       ].filter(item => record[item.flag] && this.showModuleAction('contract', item.action))
     },
+    openRename(record) { this.renameRecord={...record} },
     openLifecycle(record, action) {
       this.lifecycleRecord = record
       this.lifecycleAction = action
@@ -269,6 +286,8 @@ export default {
 </script>
 
 <style lang="less" scoped>
+.service-content-tags { display: flex; flex-wrap: wrap; gap: 4px; .ant-tag { margin: 0; white-space: normal; } }
+.service-summary-note { color: #86909c; font-size: 12px; margin: 12px 0 0; }
 .workspace-head {
   display: flex;
   align-items: flex-start;

@@ -53,9 +53,11 @@
   </app-shell>
 </template>
 <script>
+import AppShell from '../../components/app-shell/app-shell.vue'
 import { bootstrap, state, visible, request } from '../../services/runtime'
 import { catalog, pageRows } from '../../services/catalog'
 export default {
+  components: { AppShell },
   data: () => ({
     state,
     tasks: [],

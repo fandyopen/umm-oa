@@ -78,6 +78,8 @@ export default ({ mode }) => {
   }
 
   return defineConfig({
+    // The login action imports this dependency lazily; prepare it before accepting requests.
+    optimizeDeps: { include: ['jsencrypt'] },
     define: {
       'process.env': { ...env }
     },
@@ -91,7 +93,7 @@ export default ({ mode }) => {
         minify: true,
         inject: {
           data: {
-            title: '啓思',
+            title: '加木企服',
             cdn: {
               css: [],
               js: [

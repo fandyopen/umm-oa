@@ -5,6 +5,7 @@ import static com.seal.oa.hr.HrData.*;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.workflow.WorkflowActionContext;
+import com.seal.oa.oa.EmployeeCostCalculator;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +23,7 @@ public class HrPayrollService {
     private final HrAttendanceService attendance;
     private final HrEmployeeService employees;
     private final HrPayrollRuleService ruleService;
+    private final ProjectPayrollCostService projectCosts;
     private static final List<String> ADJUSTABLE =
             List.of("bonus", "commission", "adjustment", "deduction", "tax", "contribution");
     private static final List<String> ACCOUNT_FIELDS = List.of("accountName", "bankName", "bankAccount");
@@ -88,11 +90,12 @@ public class HrPayrollService {
         return Map.of("updatedCount", changes.size());
     }
 
-    public HrPayrollService(HrData d, HrAttendanceService attendance, HrEmployeeService employees, HrPayrollRuleService ruleService) {
+    public HrPayrollService(HrData d, HrAttendanceService attendance, HrEmployeeService employees, HrPayrollRuleService ruleService,ProjectPayrollCostService projectCosts) {
         this.d = d;
         this.attendance = attendance;
         this.employees = employees;
         this.ruleService = ruleService;
+        this.projectCosts=projectCosts;
     }
 
     @Transactional
@@ -201,6 +204,18 @@ public class HrPayrollService {
     }
 
     void access(long id) {
+        var b=batch(id,false);
+        if ("project".equals(b.get("batchType"))) {
+            var rules=d.object(b.get("rulesJson"));
+            var projects=d.rows("SELECT p.manager_user_id,u.dept_id FROM oa_delivery_project p LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.id=? AND p.tenant_id=?",
+                    rules.get("projectId"),d.system.requireCurrentUser().tenantId());
+            boolean can=projects.isEmpty()?d.scope.resolve(AuthContext.userId()).all():d.scope.canAccess(AuthContext.userId(),projects.get(0).get("deptId"),projects.get(0).get("managerUserId"));
+            if(!com.seal.oa.workflow.WorkflowApprovalContext.active(AuthContext.userId()) && !can)
+                throw new ApiException(403,"该项目工资不在数据范围内");
+        } else if(!d.scope.resolve(AuthContext.userId()).all() && !com.seal.oa.workflow.WorkflowApprovalContext.active(AuthContext.userId())
+                && d.jdbc.queryForList("SELECT user_id FROM oa_hr_payroll_item WHERE payroll_id=?",Long.class,id).stream().anyMatch(d.system::isOutsourced)) {
+            throw new ApiException(403,"项目员工的非项目差额工资仅允许有全局人事数据权限的核算人员管理");
+        }
         d.jdbc.queryForList(
                         "SELECT user_id FROM oa_hr_payroll_item WHERE payroll_id=?", Long.class, id)
                 .forEach(d::employee);
@@ -239,10 +254,15 @@ public class HrPayrollService {
                 d.rows(
                         "SELECT p.*,COALESCE(SUM(i.net_amount),0) AS net_amount,COUNT(i.id) AS"
                             + " employee_count FROM oa_hr_payroll p LEFT JOIN oa_hr_payroll_item i"
-                            + " ON i.payroll_id=p.id WHERE p.status<>'void' AND (p.status<>'superseded' OR p.merged_into_payroll_id IS NOT NULL) GROUP BY p.id ORDER BY p.period DESC,p.create_time DESC,p.id DESC")) {
+                            + " ON i.payroll_id=p.id WHERE p.status<>'void' AND (p.status<>'superseded' OR p.merged_into_payroll_id IS NOT NULL) GROUP BY p.id ORDER BY p.create_time DESC,p.id DESC")) {
             if (!text(q.get("period")).isEmpty() && !q.get("period").equals(b.get("period")))
                 continue;
-            if (finance && !"approved".equals(b.get("status"))) continue;
+            if (!text(q.get("batchType")).isEmpty() && !q.get("batchType").equals(b.get("batchType"))) continue;
+            if("project".equals(b.get("batchType"))) {
+                var source=d.object(b.get("rulesJson"));
+                for(String field:List.of("projectId","projectName","customerName","serviceFormId")) b.put(field,source.get(field));
+            }
+            if (finance && !Set.of("approved","approving").contains(text(b.get("status")))) continue;
             try {
                 access(id(b.get("id")));
             } catch (ApiException ex) {
@@ -264,11 +284,12 @@ public class HrPayrollService {
     }
 
     public Map<String, Object> detail(long id, boolean finance) {
+        if(!finance&&!d.allowed(PAYROLL,"access")&&d.allowed(FINANCE,"access"))finance=true;
         readAccess(finance);
         access(id);
         var b = new LinkedHashMap<>(batch(id, false));
-        if (finance && !"approved".equals(b.get("status")))
-            throw new ApiException(403, "仅批准的工资可以进入财务发放");
+        if (finance && !Set.of("approved","approving").contains(text(b.get("status"))))
+            throw new ApiException(403, "财务可复核审批中的工资，批准后才允许发放");
         var items = items(id);
         b.put("rows", items);
         if (!finance && Set.of("draft", "rejected").contains(text(b.get("status"))) && d.allowed(PAYROLL, "edit")) {
@@ -305,6 +326,7 @@ public class HrPayrollService {
                 .map(
                         r -> {
                             r.put("snapshot", d.object(r.remove("snapshotJson")));
+                            var payrollSnapshot=d.object(r.get("snapshot"));if(payrollSnapshot.get("projectWage") instanceof Map<?,?> wage){boolean companyTax=Boolean.TRUE.equals(wage.get("companyBearsIncomeTax"));r.put("taxBearer",companyTax?"本公司承担，不扣员工工资":"员工承担，从工资扣除");r.put("companyBearsIncomeTax",companyTax);r.put("employeeIncomeTax",companyTax?BigDecimal.ZERO:r.get("tax"));r.put("companyIncomeTax",companyTax?r.get("tax"):BigDecimal.ZERO);}
                             r.put("paidAmount", paid(id(r.get("id"))));
                             r.put("commissionSources", commissionSources(id(r.get("id"))));
                             BigDecimal sourceNegative = ((List<Map<String, Object>>) r.get("commissionSources")).stream()
@@ -407,7 +429,8 @@ public class HrPayrollService {
         var rules = ruleService.resolve(period, b);
         var rows = attendance.visibleRows(source, false);
         if (rows.size() != attendance.memberUserIds(source).size()) throw new ApiException(403, "工资批次包含超出权限的员工");
-        if (rows.isEmpty()) throw new ApiException(400, "当前考勤没有可核算的员工");
+        rows = rows.stream().filter(r -> !d.system.isOutsourced(id(r.get("userId")))).toList();
+        if (rows.isEmpty()) throw new ApiException(400, "当前考勤没有可核算的内部员工；外包员工请从项目服务表单生成工资");
         if (d.jdbc.queryForObject(
                         "SELECT COUNT(*) FROM oa_hr_payroll WHERE regular_key=?",
                         Long.class,
@@ -453,6 +476,7 @@ public class HrPayrollService {
             long batch, String period, List<Map<String, Object>> rows, Map<String, Object> rules) {
         for (var a : rows) {
             long user = id(a.get("userId"));
+            if (d.system.isOutsourced(user)) continue;
             var e = d.employee(user);
             e.put("employmentPeriods", employmentPeriods(user, period));
             var salaries = d.effectiveSalaries(user);
@@ -551,7 +575,8 @@ public class HrPayrollService {
             throw new ApiException(400, "考勤月份或类型不一致");
         var rows = attendance.visibleRows(source, false);
         if (rows.size() != attendance.memberUserIds(source).size()) throw new ApiException(403, "考勤包含越权员工");
-        if (rows.isEmpty()) throw new ApiException(400, "当前考勤没有可核算的员工");
+        rows = rows.stream().filter(r -> !d.system.isOutsourced(id(r.get("userId")))).toList();
+        if (rows.isEmpty()) throw new ApiException(400, "当前考勤没有可核算的内部员工；外包员工请从项目服务表单生成工资");
         var rules = ruleService.forRecalculation(text(b.get("period")), body, d.object(b.get("rulesJson")));
         var commissionReasons = new HashMap<Long, String>();
         for (var item : previousItems)
@@ -680,6 +705,7 @@ public class HrPayrollService {
     }
 
     public Map<String, Object> previewImport(long batch, Map<String, Object> body) {
+        if ("project".equals(batch(batch,false).get("batchType"))) throw new ApiException(409,"项目工资按实发金额导入，不重复调整税费扣款；请使用差额批次更正");
         d.require(PAYROLL, "edit");
         var b = batch(batch, false);
         d.revision(b, body);
@@ -781,6 +807,7 @@ public class HrPayrollService {
 
     @Transactional
     public Map<String, Object> saveTax(long payroll, long item, Map<String, Object> body) {
+        if ("project".equals(batch(payroll,false).get("batchType"))) return adjustProject(payroll,item,body,true);
         d.require(PAYROLL, "edit");
         var b = batch(payroll, true);
         d.revision(b, body);
@@ -810,6 +837,7 @@ public class HrPayrollService {
 
     @Transactional
     public Map<String, Object> saveItemAdjustment(long payroll, long item, Map<String, Object> body) {
+        if("project".equals(batch(payroll,false).get("batchType")))return adjustProject(payroll,item,body,false);
         d.require(PAYROLL, "edit");
         var batch = batch(payroll, true);
         d.revision(batch, body);
@@ -863,6 +891,53 @@ public class HrPayrollService {
         for (String key : List.of("bonus", "commission", "adjustment", "deduction", "tax", "contribution", "grossAmount", "netAmount")) after.put(key, next.get(key));
         d.history("payroll", payroll, id(row.get("userId")), "单条调整工资", Map.of("itemId", item, "before", before, "after", after, "commissionSourceAmount", sourceCommission, "commissionManualDelta", commissionDelta, "reason", reason));
         return detail(payroll, false);
+    }
+
+    private Map<String,Object> adjustProject(long payroll,long item,Map<String,Object> body,boolean taxOnly) {
+        d.require(PAYROLL,"edit");var b=batch(payroll,true);d.revision(b,body);d.expect(b,"draft","rejected");access(payroll);
+        var row=d.one("SELECT * FROM oa_hr_payroll_item WHERE payroll_id=? AND id=? FOR UPDATE",payroll,item);var snapshot=d.object(row.get("snapshotJson"));
+        String reason=limited(body.get("reason"),1000);var before=new LinkedHashMap<>(row);BigDecimal net,gross,tax,adjustment,contribution,deduction,base;
+        if("2".equals(String.valueOf(snapshot.get("employeeCostVersion")))) {
+            var wage=d.object(snapshot.get("projectWage"));
+            if(taxOnly)wage.put("incomeTax",body.getOrDefault("tax",0));
+            else {
+                for(String field:EmployeeCostCalculator.FIELDS)if(body.containsKey(field))wage.put(field,body.get(field));
+                if(body.containsKey("adjustment"))wage.put("wageAdjustment",body.get("adjustment"));
+                if(body.containsKey("tax"))wage.put("incomeTax",body.get("tax"));
+                if(body.containsKey("deduction"))wage.put("otherDeduction",body.get("deduction"));
+                if(body.containsKey("allocationConfirmed"))wage.put("allocationConfirmed",Boolean.TRUE.equals(body.get("allocationConfirmed")));
+            }
+            wage=EmployeeCostCalculator.employee(wage);projectCosts.checkAllocation(id(row.get("userId")),text(b.get("period")),payroll,wage);
+            snapshot.put("projectWage",wage);base=EmployeeCostCalculator.n(wage,"grossPay");gross=EmployeeCostCalculator.n(wage,"grossAmount");net=EmployeeCostCalculator.n(wage,"payrollAmount");
+            tax=EmployeeCostCalculator.n(wage,"incomeTax");adjustment=EmployeeCostCalculator.n(wage,"wageAdjustment");contribution=EmployeeCostCalculator.n(wage,"employeeSocial").add(EmployeeCostCalculator.n(wage,"employeeFund"));deduction=EmployeeCostCalculator.n(wage,"otherDeduction");
+        } else {
+            // Historic net-only wages remain net-only; recording withholding never deducts it twice.
+            BigDecimal original=optionalMoney(snapshot.get("importedNetAmount"));
+            BigDecimal delta=taxOnly?optionalMoney(snapshot.get("projectManualAdjustment")):currency(body.getOrDefault("adjustment",snapshot.getOrDefault("projectManualAdjustment",0)),"本期调整");
+            tax=currency(body.getOrDefault("tax",row.get("tax")),"已扣个税");if(tax.signum()<0)throw new ApiException(400,"个税不能为负数");
+            net=original.add(delta);if(net.signum()<0)throw new ApiException(400,"调整后实发不能为负数");
+            snapshot.put("projectManualAdjustment",delta);snapshot.put("recordedTax",tax);base=BigDecimal.ZERO;gross=net;adjustment=net;contribution=BigDecimal.ZERO;deduction=BigDecimal.ZERO;
+        }
+        projectCosts.requireReviewedWage(payroll,id(row.get("userId")),Map.of("grossAmount",gross,"payrollAmount",net,"incomeTax",tax,"companyBearsIncomeTax",Boolean.TRUE.equals(d.object(snapshot.getOrDefault("projectWage",Map.of())).get("companyBearsIncomeTax"))));
+        d.jdbc.update("UPDATE oa_hr_payroll_item SET snapshot_json=?,base_amount=?,gross_amount=?,net_amount=?,adjustment=?,tax=?,contribution=?,deduction=?,verified=0,tax_entered=1,tax_reason=?,tax_operator_id=?,tax_update_time=CURRENT_TIMESTAMP,reason=? WHERE id=?",d.json(snapshot),base,gross,net,adjustment,tax,contribution,deduction,reason,AuthContext.userId(),reason,item);
+        d.jdbc.update("UPDATE oa_hr_payroll SET revision=revision+1 WHERE id=?",payroll);
+        d.history("payroll",payroll,id(row.get("userId")),taxOnly?"核对项目工资个税":"调整项目工资及缴费",Map.of("itemId",item,"before",before,"after",d.one("SELECT * FROM oa_hr_payroll_item WHERE id=?",item),"reason",reason));
+        return detail(payroll,false);
+    }
+    @Transactional
+    public void returnProjectSource(long payroll,Map<String,Object> body) {
+        d.require(PAYROLL,"edit");var b=batch(payroll,true);d.revision(b,body);d.expect(b,"draft","rejected");access(payroll);
+        if(!"project".equals(b.get("batchType")))throw new ApiException(400,"只有项目工资可以退回项目经办");
+        projectCosts.requireMutable(payroll);var rules=d.object(b.get("rulesJson"));
+        var f=d.one("SELECT * FROM oa_project_service_form WHERE id=? AND payroll_id=? FOR UPDATE",rules.get("serviceFormId"),payroll);
+        var project=d.one("SELECT manager_user_id,name FROM oa_delivery_project WHERE id=?",rules.get("projectId"));
+        d.jdbc.update("UPDATE oa_hr_payroll SET status='void',revision=revision+1 WHERE id=?",payroll);
+        d.jdbc.update("UPDATE oa_project_service_form SET status='rejected',payroll_id=NULL,workflow_request_id=NULL,handler_user_id=NULL,revision=revision+1 WHERE id=?",f.get("id"));
+        d.closeTodos("project-form-"+f.get("id"));
+        long manager=optionalId(project.get("managerUserId"));
+        if(manager>0)d.todo(manager,"项目工资资料退回，请修改服务表单："+project.get("name"),"deliveryProjectFollowup",id(rules.get("projectId")),"project-form-return-"+f.get("id"));
+        d.closeTodos("hr-payroll-"+payroll);
+        d.history("payroll",payroll,null,"退回项目经办补正资料",Map.of("serviceFormId",f.get("id"),"reason",limited(body.get("reason"),1000)));
     }
 
     @Transactional
@@ -929,6 +1004,7 @@ public class HrPayrollService {
                 > 0) throw new ApiException(409, "请先核对个税、个人扣款和本期调整项目");
         for (var item : items(batch)) {
             var s = (Map<String, Object>) item.get("snapshot");
+            if("project".equals(b.get("batchType")))projectCosts.requireReviewedWage(batch,id(item.get("userId")),Map.of("grossAmount",item.get("grossAmount"),"payrollAmount",item.get("netAmount"),"incomeTax",item.get("tax"),"companyBearsIncomeTax",Boolean.TRUE.equals(d.object(s.getOrDefault("projectWage",Map.of())).get("companyBearsIncomeTax"))));
             if (text(s.get("accountName")).isEmpty()
                     || text(s.get("bankName")).isEmpty()
                     || text(s.get("bankAccount")).isEmpty())
@@ -1000,6 +1076,7 @@ public class HrPayrollService {
         var b = batch(batch, true);
         d.revision(b, body);
         d.expect(b, "approved");
+        if("project".equals(b.get("batchType")))projectCosts.requireMutable(batch);
         access(batch);
         if (d.jdbc.queryForObject(
                         "SELECT COUNT(*) FROM oa_hr_payment p JOIN oa_hr_payroll_item i ON"
@@ -1173,6 +1250,12 @@ public class HrPayrollService {
                             r.put("employeeNo", snapshot.get("employeeNo"));
                             r.put("employeeName", snapshot.get("nickName"));
                             r.put("deptName", snapshot.get("deptName"));
+                            for(String field:List.of("projectName","customerName","netOnly","importedNetAmount","employeeCostVersion")) r.put(field,snapshot.get(field));
+                            if(snapshot.get("projectWage") instanceof Map<?,?> wage){for(String field:List.of("employeeSocial","employeeFund","socialBase","fundBase"))r.put(field,wage.get(field));boolean companyTax=Boolean.TRUE.equals(wage.get("companyBearsIncomeTax"));r.put("companyBearsIncomeTax",companyTax);r.put("taxBearer",companyTax?"本公司承担，不扣员工工资":"员工承担，从工资扣除");r.put("employeeIncomeTax",companyTax?BigDecimal.ZERO:r.get("tax"));r.put("companyIncomeTax",companyTax?r.get("tax"):BigDecimal.ZERO);}
+                            // An imported net wage has no inferred gross salary/tax breakdown.
+                            if(Boolean.TRUE.equals(snapshot.get("netOnly"))) {
+                                for(String field:List.of("baseAmount","allowance","overtime","bonus","commission","adjustment","deduction","contribution","grossAmount")) r.remove(field);
+                            }
                             r.putAll(payslipReadState(id(r.get("id")), AuthContext.userId()));
                             r.put("paidAmount", paid(id(r.get("id"))));
                             r.put("commissionSources", commissionSources(id(r.get("id"))));
