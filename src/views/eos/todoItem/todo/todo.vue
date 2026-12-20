@@ -11,7 +11,8 @@
       <span slot="action" slot-scope="text, item" class="todo-actions">
         <a v-if="isHrReminder(item)" @click.stop="openHrReminder(item)">进入办理</a>
         <a v-else-if="item.businessType === 'deliveryProject'" @click.stop="openDeliveryReminder(item)">进入项目接单</a>
-        <a v-else-if="item.businessType === 'deliveryProjectFollowup'" @click.stop="openDeliveryReminder(item)">查看项目跟进</a>
+        <a v-else-if="item.businessType === 'deliveryProjectFollowup'" @click.stop="openDeliveryReminder(item)">进入项目办理</a>
+        <a v-else-if="item.businessType === 'deliveryProjectSetup'" @click.stop="$router.push({path:'/delivery/projects',query:{create:'1',contractId:String(item.businessId)}})">建立项目并交接</a>
         <a v-else-if="item.businessType === 'crmCustomerFollowup'" @click.stop="openCustomerReminder(item)">跟进客户</a>
         <a v-else-if="item.businessType === 'crmOpportunityFollowup'" @click.stop="openOpportunityReminder(item)">跟进商机</a>
         <a v-else-if="['crmRisk', 'crmContractApproval'].includes(item.businessType)" @click.stop="handleDetail(item, 'CrmTodoDetail')">{{ item.businessType === 'crmContractApproval' ? '审批合同' : '处理风险' }}</a>
@@ -180,6 +181,7 @@ export default {
       else this.refresh(true)
     },
     async handleDetail(row, detailCompName) {
+        if(row.businessType==='deliveryProjectSetup')return this.$router.push({path:'/delivery/projects',query:{create:'1',contractId:String(row.businessId)}})
       if (['deliveryProject', 'deliveryProjectFollowup'].includes(row.businessType)) return this.openDeliveryReminder(row)
       if (this.isHrReminder(row)) return this.openHrReminder(row)
       if (row.businessType === CUSTOMER_FOLLOWUP_TODO) return this.openCustomerReminder(row)

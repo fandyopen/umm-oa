@@ -929,6 +929,14 @@ public class HrPayrollService {
         d.require(PAYROLL,"edit");var b=batch(payroll,true);d.revision(b,body);d.expect(b,"draft","rejected");access(payroll);
         if(!"project".equals(b.get("batchType")))throw new ApiException(400,"只有项目工资可以退回项目经办");
         projectCosts.requireMutable(payroll);var rules=d.object(b.get("rulesJson"));
+        if(optionalId(rules.get("projectPayrollSourceId"))>0){
+            var source=d.one("SELECT * FROM oa_project_payroll_source WHERE id=? AND payroll_id=? FOR UPDATE",rules.get("projectPayrollSourceId"),payroll);
+            d.jdbc.update("UPDATE oa_hr_payroll SET status='void',revision=revision+1 WHERE id=?",payroll);
+            d.jdbc.update("UPDATE oa_project_payroll_source SET status='rejected',payroll_id=NULL,revision=revision+1 WHERE id=?",source.get("id"));
+            var project=d.one("SELECT manager_user_id,name FROM oa_delivery_project WHERE id=?",source.get("projectId"));long manager=optionalId(project.get("managerUserId"));
+            if(manager>0)d.todo(manager,"项目工资资料已退回，请在人员台账调整："+project.get("name"),"deliveryProjectFollowup",id(source.get("projectId")),"space-payroll-return-"+source.get("id"));
+            d.closeTodos("hr-payroll-"+payroll);d.history("payroll",payroll,null,"退回项目空间调整工资资料",Map.of("projectPayrollSourceId",source.get("id"),"reason",limited(body.get("reason"),1000)));return;
+        }
         var f=d.one("SELECT * FROM oa_project_service_form WHERE id=? AND payroll_id=? FOR UPDATE",rules.get("serviceFormId"),payroll);
         var project=d.one("SELECT manager_user_id,name FROM oa_delivery_project WHERE id=?",rules.get("projectId"));
         d.jdbc.update("UPDATE oa_hr_payroll SET status='void',revision=revision+1 WHERE id=?",payroll);

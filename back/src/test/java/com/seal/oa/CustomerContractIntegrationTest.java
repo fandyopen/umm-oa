@@ -108,6 +108,8 @@ class CustomerContractIntegrationTest {
         assertEquals("actual_service_fee", active.path("serviceFeeRule").asText());
         assertEquals("按实际服务费结算", active.path("serviceFeeRuleLabel").asText());
         assertEquals(0, active.path("effectiveFeeTerms").size());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,id));
+        jdbc.update("INSERT INTO oa_delivery_project(customer_id,contract_id,code,name,service_type,target_date,status,create_by) VALUES(?,?,?,'月结测试项目','payroll_only',?,'active',1)",customer,id,"MONTHLY-"+id,today.plusDays(15));
         long project=jdbc.queryForObject("SELECT id FROM oa_delivery_project WHERE contract_id=?",Long.class,id);
 
         com.seal.oa.auth.AuthContext.set(new com.seal.oa.auth.AuthContext.CurrentUser(1L, "13610316814"));
@@ -1370,7 +1372,7 @@ class CustomerContractIntegrationTest {
         return new LinkedHashMap<>(Map.of("key", "first", "title", "服务费", "chargeMode", "fixed", "amount", amount, "trigger", "候选人入职", "dueDate", today.minusDays(1).toString(), "guaranteeDays", 90));
     }
     private Map<String, Object> payload(long customer) {
-        return new LinkedHashMap<>(Map.of("customerId", customer, "name", "年度招聘合同", "serviceType", "full_risk_transfer", "amount", 1000, "startDate", today.minusDays(30).toString(), "endDate", today.plusDays(15).toString(), "feeTerms", new ArrayList<>(List.of(term(1000)))));
+        return new LinkedHashMap<>(Map.of("customerId", customer, "name", "年度招聘合同", "serviceType", "full_risk_transfer", "serviceConfig", Map.of("recruitmentRequired",true), "amount", 1000, "startDate", today.minusDays(30).toString(), "endDate", today.plusDays(15).toString(), "feeTerms", new ArrayList<>(List.of(term(1000)))));
     }
     private JsonNode createDraft(long customer) throws Exception { return call(admin, post(base), payload(customer), 200).path("data"); }
     private JsonNode activate(JsonNode draft) throws Exception {

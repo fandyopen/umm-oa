@@ -422,11 +422,11 @@ test('project assignment is the prerequisite for per-job overrides, with a singl
   vm.$destroy()
 })
 
-test('non-recruitment projects guide to service forms without requiring JD or delivery allocation', async () => {
+test('non-recruitment projects guide to the independent handover space without JD or delivery allocation', async () => {
   const { vm } = component(workspace)
   const row = { id: 8, status: 'active', managerUserId: 7, recruitmentRequired: false, serviceType: 'a_custom_type', jobCount: 0 }
   assert.equal(vm.nextStep(row).action, 'serviceForms')
-  assert.match(vm.nextStep(row).hint, /工资条/)
+  assert.match(vm.nextStep(row).hint, /工资与客户结算独立/)
   let opened
   vm.openWorkforce = async (...args) => { opened = args }
   await vm.runNextStep(row)

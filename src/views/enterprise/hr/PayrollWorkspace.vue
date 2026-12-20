@@ -6,7 +6,7 @@
         <p>{{ financeMode ? '复核审批中的工资，批准后单个或批量登记实际付款、失败重试及差额扣回。' : '自动引用员工档案中的生效薪资与已确认考勤，核对调整后提交审批。' }}</p>
       </div>
       <a-space
-        ><hr-template-downloads /><project-payroll-sources v-if="!financeMode &amp;&amp; allowed('generate')" @generated="projectGenerated" /><a-button v-if="!financeMode" icon="setting" @click="openRules">计薪规则</a-button><a-button v-if="!financeMode && allowed('generate')" type="primary" @click="openGenerate('generate')">生成工资草稿</a-button
+        ><hr-template-downloads /><project-payroll-sources ref="projectSources" v-if="!financeMode &amp;&amp; allowed('generate')" @generated="projectGenerated" /><a-button v-if="!financeMode" icon="setting" @click="openRules">计薪规则</a-button><a-button v-if="!financeMode && allowed('generate')" type="primary" @click="openGenerate('generate')">生成工资草稿</a-button
         ><a-button v-if="!financeMode && allowed('generate')" @click="openGenerate('supplement')">补发 / 扣回</a-button
         ><a-button icon="download" @click="downloadBlank">下载{{ financeMode ? '发放回执' : '工资调整' }}模板</a-button></a-space
       >
@@ -395,7 +395,8 @@ export default {
   mounted() {
     if (/^\d{4}-\d{2}$/.test(String(this.$route.query.period || ''))) this.period = String(this.$route.query.period)
     this.load()
-    if (this.$route.query.payrollId) this.open(Number(this.$route.query.payrollId))
+      if (this.$route.query.payrollId) this.open(Number(this.$route.query.payrollId))
+      if(this.$route.query.projectSources==='1')this.$nextTick(()=>this.$refs.projectSources?.open())
   },
   methods: {
     money,

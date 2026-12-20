@@ -129,7 +129,7 @@ public class DeliveryProjectService {
                 JOIN oa_process_task t ON t.instance_id=i.id
                 WHERE f.project_id=? AND t.assignee_id=?
                 """,Long.class,tenant(),id,actor)>0;
-        if(!com.seal.oa.workflow.WorkflowApprovalContext.active(actor) && !canSee(p,actor) && !handler && !approver &&
+        if(!com.seal.oa.workflow.WorkflowApprovalContext.active(actor) && !handler && !approver &&
                 !scopes.canAccess(actor,p.get("managerDeptId"),p.get("managerUserId")))
             throw new ApiException(403,"只能管理数据范围内项目的员工和服务资料");
         return p;
@@ -317,7 +317,7 @@ public class DeliveryProjectService {
     public Map<String,Object> options() {
         long tenant = tenant(), actor = AuthContext.userId();
         List<Map<String,Object>> managers = s.rows("SELECT u.user_id AS id,u.nick_name AS name FROM sys_user u LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND " + MemberIdentity.internalCondition("u") + " ORDER BY u.user_id", tenant);
-        return Map.of("managers", managers, "contracts", eligibleContracts(), "currentUserId", actor,"serviceTypes",s.rows("SELECT dict_value AS value,dict_label AS label FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND status='0' ORDER BY dict_sort,dict_code"));
+        return Map.of("managers", managers, "contracts", eligibleContracts(), "currentUserId", actor,"serviceTypes",s.rows("SELECT dict_value AS `value`,dict_label AS label FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND status='0' ORDER BY dict_sort,dict_code"));
     }
     public List<Map<String,Object>> followupAssignees(String instanceId, String taskId) {
         SystemService.UserAccount user = system.requireCurrentUser();
@@ -513,8 +513,9 @@ public class DeliveryProjectService {
                 var versions=s.rows("SELECT c.effective_version,v.snapshot_json FROM oa_crm_contract c LEFT JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version WHERE c.id=?",contract);
                 var basis=serviceConfiguration.snapshot(contract,num(versions.get(0).get("effectiveVersion")),s.object(versions.get(0).get("snapshotJson")));
                 if(!com.seal.oa.oa.ContractServiceType.requiresRecruitment(s.object(basis.get("serviceConfig")))){
-                    String type=required(b.getOrDefault("serviceType",p.get("serviceType")),64,"项目服务类型");
-                    if(!type.equals(text(p.get("serviceType")))&&s.jdbc().queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND dict_value=? AND status='0'",Integer.class,type)!=1)throw new ApiException(400,"请选择启用的项目服务类型");
+                    String previousType=p==null?"":text(p.get("serviceType"));
+                    String type=required(b.getOrDefault("serviceType",previousType),64,"项目服务类型");
+                    if(!type.equals(previousType)&&s.jdbc().queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND dict_value=? AND status='0'",Integer.class,type)!=1)throw new ApiException(400,"请选择启用的项目服务类型");
                     b.put("serviceType",type);
                 }
             }

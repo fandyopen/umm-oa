@@ -27,7 +27,13 @@ public class ProjectSpaceService {
         if(!WorkflowApprovalContext.active(AuthContext.userId()))require("access");
         var p=projects.detail(id);
         if(Boolean.TRUE.equals(p.get("recruitmentRequired")))throw new ApiException(409,"招聘项目继续使用职位与交付流程");
-        if(write){db.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",id);if(Set.of("completed","cancelled","paused").contains(text(p.get("status"))))throw new ApiException(409,"项目已暂停或结束，仅可查看");}
+        if(write){
+            db.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",id);
+            p=projects.detail(id);
+            if(Set.of("completed","cancelled","paused").contains(text(p.get("status"))))throw new ApiException(409,"项目已暂停或结束，仅可查看");
+            var contract=db.one("SELECT status,deleted FROM oa_crm_contract WHERE id=?",p.get("contractId"));
+            if(num(contract.get("deleted"))!=0||Set.of("completed","terminated","void").contains(text(contract.get("status"))))throw new ApiException(409,"合同已结束，仅可查看项目历史资料");
+        }
         return p;
     }
     private boolean manages(Map<String,Object> p){long user=AuthContext.userId();return system.isUnrestricted(user)||num(p.get("managerUserId"))==user;}
@@ -43,7 +49,7 @@ public class ProjectSpaceService {
         var defaults=new LinkedHashMap<String,Object>();defaults.put("customerName",p.get("customerName"));defaults.put("contractName",p.get("contractName"));defaults.put("serviceType",text(p.get("serviceType")));defaults.put("positions",List.of());
         defaults.put("location","");defaults.put("socialInsurance","");defaults.put("housingFund","");defaults.put("commercialInsurance","");
         defaults.put("contractVersion",contract.get("effectiveVersion"));defaults.put("serviceConfig",signed.getOrDefault("serviceConfig",Map.of()));defaults.put("startDate",signed.getOrDefault("startDate",p.get("projectStartDate")));defaults.put("endDate",signed.getOrDefault("endDate",p.get("projectEndDate")));out.put("defaults",defaults);
-        out.put("serviceTypes",db.rows("SELECT dict_value AS value,dict_label AS label FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND status='0' ORDER BY dict_sort,dict_code"));
+        out.put("serviceTypes",db.rows("SELECT dict_value AS `value`,dict_label AS label FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND status='0' ORDER BY dict_sort,dict_code"));
         out.put("canEditHandover",allowed("handover_save"));out.put("canSubmitHandover",allowed("handover_submit"));out.put("canConfirmHandover",allowed("handover_confirm")&&manages(p));out.put("canManageMembers",allowed("space_members")&&manages(p));out.put("canManageFiles",allowed("space_files"));out.put("canManagePeople",allowed("workforce"));out.put("canManagePayroll",allowed("payroll_source"));
         out.put("financeVisible",system.hasModuleAction(AuthContext.userId(),341400L,"access"));
         out.put("files",db.rows("SELECT f.*,u.nick_name AS operator_name FROM oa_project_space_file f LEFT JOIN sys_user u ON u.user_id=f.create_by WHERE f.project_id=? ORDER BY f.create_time DESC,f.id DESC",id));

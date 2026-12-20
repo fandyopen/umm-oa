@@ -68,6 +68,10 @@ public final class BusinessDictionary {
             try {String type=mapper.readTree(source).path("serviceType").asText();if(String.valueOf(value).equals(type)||String.valueOf(value).equals(com.seal.oa.oa.ContractServiceType.code(type)))count++;}
             catch(Exception e){throw new ApiException(409,"历史合同快照格式异常，暂不能确认分类未被使用");}
         }
+        for(String source:jdbc.queryForList("SELECT data_json FROM oa_project_handover",String.class)){
+            try {if(String.valueOf(value).equals(mapper.readTree(source).path("serviceType").asText()))count++;}
+            catch(Exception e){throw new ApiException(409,"历史项目交接格式异常，暂不能确认分类未被使用");}
+        }
         return count;
     }
 }

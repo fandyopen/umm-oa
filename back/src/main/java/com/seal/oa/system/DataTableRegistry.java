@@ -86,6 +86,8 @@ final class DataTableRegistry {
             oa_project_handover|项目交接及变更版本|项目管理|项目总览
             oa_project_payroll_source|项目月度工资资料|项目管理|项目总览
             oa_project_space_file|项目空间文件|项目管理|项目总览
+            oa_shared_category|资料库目录|资料库|公司资料库
+            oa_shared_file|公司共享资料|资料库|公司资料库
             oa_project_form_employee|服务表单员工补充资料|项目管理|项目台账
             oa_delivery_project|客户交付项目|项目管理
             oa_delivery_project_member|项目交付成员|项目管理

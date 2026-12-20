@@ -72,7 +72,7 @@ class DeliveryProjectIntegrationTest {
     Map<String,Object> command(String action,Map<String,Object> payload) {
         return actions.execute(new LinkedHashMap<>(Map.of("moduleId",341802,"actionCode",action,"payload",new LinkedHashMap<>(payload),"submissionKey","delivery_"+UUID.randomUUID())));
     }
-    long create() { Map<String,Object> response=command("add",Map.of("name","签约客户交付项目","contractId",contract,"managerUserId",manager,"targetDate",LocalDate.now().plusDays(30).toString())); return ((Number)((Map<?,?>)response.get("result")).get("id")).longValue(); }
+    long create() { Map<String,Object> response=command("add",Map.of("name","签约客户交付项目","serviceType",jdbc.queryForObject("SELECT service_type FROM oa_crm_contract WHERE id=?",String.class,contract),"contractId",contract,"managerUserId",manager,"targetDate",LocalDate.now().plusDays(30).toString())); return ((Number)((Map<?,?>)response.get("result")).get("id")).longValue(); }
     Map<String,Object> body(long project) { return new LinkedHashMap<>(Map.of("projectId",project,"revision",jdbc.queryForObject("SELECT revision FROM oa_delivery_project WHERE id=?",Integer.class,project))); }
     void link(long project) { Map<String,Object> b=body(project); b.putAll(Map.of("operation","link","jobId",job,"reason","关联招聘需求")); command("jobs",b); }
     void assign(long project,long owner) { if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_job WHERE project_id=?",Integer.class,project)==0)link(project); Map<String,Object> b=body(project); b.putAll(Map.of("ownerUserId",owner,"collaborators",List.of(free),"reason","查看现有负荷后分配")); command("assign",b); }

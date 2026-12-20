@@ -9,7 +9,7 @@ export function deliveryCompatibilityRoutes(routes) {
   })
   visit(routes)
   if (!target) return []
-  const space={path:'/delivery/projects/:id/space',name:'DeliveryProjectSpace',component:'eos/delivery/space/index',hidden:true,meta:{title:'项目空间',moduleId:341802,component:'eos/delivery/projects/index'}}
+  const space={path:'/delivery/projects/:id/space',name:'DeliveryProjectSpace',component:'eos/delivery/space/index',moduleId:341802,hidden:true,meta:{title:'项目空间'}}
   if(legacy)return [space]
   return [space,{
     path: '/delivery/overview', name: 'LegacyDeliveryOverview', component: 'RouteView', hidden: true,

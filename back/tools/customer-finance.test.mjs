@@ -363,7 +363,7 @@ test('statement page saves a draft and only continues to its invoice after confi
   const routes = []
   vm.$router = { push: route => routes.push(route) }
   vm.contracts = [{ id: 5, settlementTemplate: 'unit_price_quantity', serviceConfig: { payrollService: false, socialInsuranceService: false, housingFundService: false, commercialInsuranceService: false } }]
-  vm.form = { contractId: 5, projectId: 6, serviceMonth: '2026-11', settlementDetails: { lines: [{ name: '服务员', quantity: 120, unitPrice: 10 }] }, dueDate: '2026-12-20', statementSummary: '上月员工账单' }
+  vm.form = { amount:1200, contractId: 5, projectId: 6, serviceMonth: '2026-11', settlementDetails: { lines: [{ name: '服务员', quantity: 120, unitPrice: 10 }] }, dueDate: '2026-12-20', statementSummary: '上月员工账单' }
   vm.files = [proof()]
   vm.continueInvoice = true
   vm.$refs.form = { validate: callback => callback(true) }
@@ -372,6 +372,8 @@ test('statement page saves a draft and only continues to its invoice after confi
   assert.equal(requests[0].contractId, 5)
   assert.equal(requests[0].serviceMonth, '2026-11')
   assert.equal(requests[0].amount, 1200)
+  assert.equal(requests[0].manualEntry,true)
+  assert.equal('settlementDetails' in requests[0],false)
   assert.equal('commissionableAmount' in requests[0], false)
   assert.equal(JSON.parse(requests[0].statementAttachment)[0].fileName, '/profile/receipt.pdf')
   assert.equal(vm.visible, false)
@@ -682,9 +684,9 @@ test('signed service scope controls form and Excel fields and rejects disabled p
 })
 
 test('an invalid pass-through amount stops saving while a real loss preserves the service-fee basis', async () => {
-  const { vm, requests, messages } = component(base + 'statements.vue', {}, { createMonthlySettlement: async data => { requests.push(data); return { data: {} } } })
+  const { vm, requests, messages } = component(base + 'statements.vue', {}, { updateMonthlyStatement: async (id,data) => { requests.push(data); return { data: {} } } })
   vm.contracts = [{ id: 5, settlementTemplate: 'unit_price_quantity', serviceConfig: { payrollService: true } }]
-  vm.form = { contractId: 5, projectId: 6, serviceMonth: '2026-11', dueDate: '2026-12-20', settlementDetails: { lines: [{ ...newSettlementLine(), name: '服务员', quantity: 45, unitPrice: 10, payrollAmount: 1000 }] } }
+  vm.form = { id:10, contractId: 5, projectId: 6, serviceMonth: '2026-11', dueDate: '2026-12-20', settlementDetails: { lines: [{ ...newSettlementLine(), name: '服务员', quantity: 45, unitPrice: 10, payrollAmount: 1000 }] } }
   vm.files = [proof()]
   vm.$refs.form = { validate: callback => callback(true) }
   assert.match(vm.calculation.error, /代付合计不能超过/)

@@ -59,10 +59,18 @@ const rootRouter = {
 function menuRoutes(routes) {
   const docs = routes.find(route => Number(route.moduleId) === 341100)
   if (docs) docs.redirect = docsLocation([docs]) || '/docs/access-denied'
+  const library = routes.find(route => Number(route.moduleId) === 341720)
+  if (library) {
+    const children = library.children || []
+    const first = children.find(child => Number(child.moduleId) === 341722) || children.find(child => !child.hidden)
+    if (first) library.redirect = '/library/' + first.path.replace(/^\//, '')
+  }
   const paths = new Set()
   const collect = (items, parentPath = '') => {
     items.forEach(item => {
       if (Number(item.moduleId) === 341301) item.alias = '/recruitment/jobs'
+      if (Number(item.moduleId) === 341722) item.alias = '/docs/library/shared-files'
+      if (Number(item.moduleId) === 341721) item.alias = '/docs/library/templates'
       const path = item.path && item.path.startsWith('/') ? item.path : parentPath + '/' + (item.path || '')
       paths.add(path)
       if (item.children) collect(item.children, path)

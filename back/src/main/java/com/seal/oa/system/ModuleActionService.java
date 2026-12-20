@@ -68,7 +68,7 @@ public class ModuleActionService {
     private static final Map<Long, List<ActionDefinition>> MODULE_ACTIONS = Map.ofEntries(
             Map.entry(341207L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"))),
             Map.entry(341804L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"))),
-            Map.entry(341722L, List.of(new ActionDefinition("access", "访问共享资料"), new ActionDefinition("upload", "上传资料"), new ActionDefinition("download", "下载资料"), new ActionDefinition("remove", "删除资料"))),
+            Map.entry(341722L, List.of(new ActionDefinition("access", "访问公司资料库"), new ActionDefinition("upload", "上传资料"), new ActionDefinition("download", "预览与下载资料"), new ActionDefinition("edit", "更新资料／备注"), new ActionDefinition("categories", "管理资料目录"), new ActionDefinition("remove", "删除资料"))),
             Map.entry(341802L, List.of(
                     new ActionDefinition("add", "新建项目", "delivery.project.add"),
                     new ActionDefinition("edit", "修改项目", "delivery.project.edit"),

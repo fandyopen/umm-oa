@@ -1,4 +1,4 @@
-export const HR_REMINDERS = ['hrPayroll', 'hrPayslip', 'hrHandover']
+export const HR_REMINDERS = ['hrPayroll', 'hrPayslip', 'hrHandover','projectPayrollSource']
 export const hrModules = {
   hrFinance: { component: 'eos/crm/finance/payroll', label: '工资发放' },
   hrPayroll: { component: 'enterprise/hr/payroll', label: '工资管理' },
@@ -13,6 +13,7 @@ export default {
     async openHrReminder(row) {
       await this.ensureModuleContexts(['hrFinance', 'hrPayroll', 'hrSelf', 'hrChanges'])
       let key, path, query
+      if(row.businessType==='projectPayrollSource'){if(!(await this.checkModuleAction({module:'hrPayroll',label:'核对项目工资资料'})))return;this.$emit('read');await this.$router.push({path:'/hr/payroll',query:{projectSources:'1'}});return}
       if (row.businessType === 'hrPayroll') {
         key = this.canViewModule('hrFinance') ? 'hrFinance' : 'hrPayroll'
         path = key === 'hrFinance' ? '/crm/finance/payroll' : '/hr/payroll'

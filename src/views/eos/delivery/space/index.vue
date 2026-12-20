@@ -32,7 +32,8 @@ import storage from 'store'
 import {ACCESS_TOKEN} from '/src/store/mutation-types.js'
 import {withModuleContexts} from '/src/utils/moduleContext.js'
 import {workforceRequest} from '/src/api/eos/delivery/index.js'
-import {withdrawDocument} from '/src/api/documentLifecycle.js'
+import {withdrawStartedProcess} from '/src/api/activiti/process.js'
+import {cancelWorkflowOrder} from '/src/api/system/workflow.js'
 import ProjectWorkforce from '../components/ProjectWorkforce.vue'
 import ProjectMonthlyPayroll from '../components/ProjectMonthlyPayroll.vue'
 import HandoverView from './modules/HandoverView.vue'
@@ -47,7 +48,7 @@ export default {name:'DeliveryProjectSpace',components:{ProjectWorkforce,Project
   async save(){if(this.busy)return;this.busy=true;try{const saved=(await this.api('/handover','post',{id:this.selected?.id,revision:this.selected?.revision,data:this.editing})).data;this.editing=null;this.selectedId=saved.id;await this.load();this.$message.success('交接草稿已保存')}finally{this.busy=false}},
   async submitHandover(){const h=this.selected;this.$antdconfirm({title:'提交项目交接？',content:'按已发布的按钮流程审批；未配置审批时交由项目负责人确认接收。确认后锁定交接版本。',onOk:async()=>{await this.submitConfiguredAction('handover_submit',{projectId:this.project.id,handoverId:h.id,handoverRevision:h.revision,title:this.project.name+' 项目交接 V'+h.versionNo},'提交项目交接','projects');await this.load()}})},
   confirmHandover(){this.$antdconfirm({title:'确认接收并锁定交接版本？',content:'请核对服务要求、人员规模及关键约定。确认后通过项目变更调整，原版本永久保留。',onOk:async()=>{await this.api('/handover/'+this.selected.id+'/confirm','post',{revision:this.selected.revision});await this.load()}})},
-  withdraw(){this.$antdconfirm({title:'撤回待确认交接？',onOk:async()=>{await this.api('/handover/'+this.selected.id+'/withdraw','post',{revision:this.selected.revision});await this.load()}})},async withdrawApproval(){await withdrawDocument(this.selected.workflowRequestId,{});await this.load()},
+  withdraw(){this.$antdconfirm({title:'撤回待确认交接？',onOk:async()=>{await this.api('/handover/'+this.selected.id+'/withdraw','post',{revision:this.selected.revision});await this.load()}})},async withdrawApproval(){this.$antdconfirm({title:'撤回尚未办理的交接审批？',content:'已有审批节点办理时不能撤回，可请当前审批人退回。',onOk:async()=>{const instanceId=this.selected.processInstanceId;if(this.$store.getters.roles?.includes('admin'))await cancelWorkflowOrder(instanceId,{});else await withdrawStartedProcess({instanceId});await this.load()}})},
   async saveMembers(){await this.api('/space/members','put',{userIds:this.memberIds});await this.load();this.$message.success('协作成员已更新')},async upload(info){if(info.file.status==='done'){const r=info.file.response;if(r?.code!==200)return this.$message.error(r?.msg||'上传失败');await this.api('/space/files','post',{name:info.file.name,url:r.fileName||r.url});await this.load()}}
 }}
 </script>
