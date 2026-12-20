@@ -1,7 +1,7 @@
 <template>
   <div>
     <a-alert type="info" show-icon message="项目录入当月工资 → 提交人事核对 → 人事生成工资草稿 → 核对审批 → 财务发放并发布工资条。客户结算单独立登记。" />
-    <div class="tools"><a-button v-if="canManage" type="primary" icon="plus" @click="edit()">录入本月工资</a-button><a-button :loading="loading" @click="load">刷新</a-button></div>
+    <div class="tools"><a-button v-if="canManage" :disabled="loading" type="primary" icon="plus" @click="edit()">录入本月工资</a-button><a-button :loading="loading" @click="load">刷新</a-button></div>
     <a-table :data-source="rows" row-key="id" :loading="loading" :pagination="{pageSize:10}">
       <a-table-column title="月份" data-index="serviceMonth" /><a-table-column title="状态"><template slot-scope="_,r"><a-tag :color="r.status==='generated'?'green':r.status==='submitted'?'blue':'orange'">{{ states[r.status] }}</a-tag></template></a-table-column>
       <a-table-column title="人数"><template slot-scope="_,r">{{ (r.details.rows||[]).length }}</template></a-table-column><a-table-column title="应发 / 实发"><template slot-scope="_,r">{{ total(r,'grossAmount') }} / {{ total(r,'payrollAmount') }}</template></a-table-column>
@@ -20,6 +20,7 @@
 import * as XLSX from 'xlsx'
 import {workforceRequest} from '/src/api/eos/delivery/index.js'
 import {withModuleContexts} from '/src/utils/moduleContext.js'
+import {projectPayrollMonth} from '/src/utils/projectSpace.js'
 import {previousServiceMonth} from '../../crm/finance/statement.js'
 const fields=[['grossPay','应发工资'],['wageAdjustment','工资调整'],['incomeTax','个人所得税'],['employeeSocial','个人社保'],['employerSocial','公司社保'],['employeeFund','个人公积金'],['employerFund','公司公积金'],['commercialInsurance','商业保险'],['otherDeduction','其他扣款']]
 export default {name:'ProjectMonthlyPayroll',props:{project:{type:Object,required:true},canManage:Boolean},mixins:[withModuleContexts({payroll:{component:'enterprise/hr/payroll'}})],data:()=>({rows:[],people:[],loading:false,busy:false,editing:null,fields,states:{draft:'草稿',rejected:'人事已退回',submitted:'待人事核对',generated:'已生成工资'}}),computed:{readOnly(){return !this.canManage||!!this.editing&&!['draft','rejected'].includes(this.editing.status)}},mounted(){this.load()},methods:{
@@ -27,7 +28,7 @@ export default {name:'ProjectMonthlyPayroll',props:{project:{type:Object,require
   async load(){this.loading=true;try{const [sources,people]=await Promise.all([this.api(),workforceRequest(this.project.id,'/workforce')]);this.rows=sources.data||[];this.people=people.data||[]}finally{this.loading=false}},
   total(r,key){return (r.details.rows||[]).reduce((sum,p)=>sum+Number(p[key]||0),0).toFixed(2)},
   net(r){return (Number(r.grossPay||0)+Number(r.wageAdjustment||0)-Number(r.employeeSocial||0)-Number(r.employeeFund||0)-Number(r.otherDeduction||0)-(this.editing?.details.companyBearsIncomeTax?0:Number(r.incomeTax||0))).toFixed(2)},
-  edit(row){this.editing=row?JSON.parse(JSON.stringify(row)):{status:'draft',serviceMonth:previousServiceMonth(),details:{rows:[],companyBearsIncomeTax:false,remark:''}};if(!row)this.fillPeople()},
+  edit(row){if(this.loading)return;this.editing=row?JSON.parse(JSON.stringify(row)):{status:'draft',serviceMonth:projectPayrollMonth(this.project,previousServiceMonth()),details:{rows:[],companyBearsIncomeTax:false,remark:''}};if(!row)this.fillPeople()},
   fillPeople(){if(!this.editing||this.readOnly)return;const month=this.editing.serviceMonth;const seen=new Set();this.editing.details.rows=this.people.filter(p=>{if(seen.has(p.userId))return false;const valid=p.startDate?.slice(0,7)<=month&&(!p.endDate||p.endDate.slice(0,7)>=month);if(valid)seen.add(p.userId);return valid}).filter(p=>p.startDate?.slice(0,7)<=month&&(!p.endDate||p.endDate.slice(0,7)>=month)).map(p=>({...Object.fromEntries(fields.map(([f])=>[f,0])),...(this.editing.details.rows.find(r=>r.userId===p.userId)||{}),userId:p.userId,name:p.nickName,phone:p.phonenumber,employeeNo:p.employeeNo}))},
   async save(){if(this.busy||this.readOnly)return;this.busy=true;try{await this.api('','post',this.editing);this.editing=null;await this.load();this.$message.success('工资资料草稿已保存')}finally{this.busy=false}},
   submit(row){this.$antdconfirm({title:'提交人事核对本月工资？',content:'提交后锁定项目录入资料，可在人事生成工资前撤回。',onOk:async()=>{await this.api('/'+row.id+'/submit','post',{revision:row.revision});await this.load();this.$message.success('已提交人事核对')}})},

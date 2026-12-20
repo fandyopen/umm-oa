@@ -312,6 +312,9 @@ public class DeliveryProjectService {
             types.put(text(type.get("dictValue")),Map.of("value",type.get("dictValue"),"label",type.get("dictLabel")));
         for(var p:all){String code=text(p.get("serviceType"));if(!code.isBlank())types.putIfAbsent(code,Map.of("value",code,"label",p.get("serviceTypeLabel")));}
         result.put("serviceTypes",new ArrayList<>(types.values()));
+        result.put("pendingContracts",system.hasModuleAction(AuthContext.userId(),LEDGER,"add")
+                ? eligibleContracts().stream().filter(c -> !Boolean.TRUE.equals(c.get("recruitmentRequired")) && num(c.get("projectCount"))==0).toList()
+                : List.of());
         return result;
     }
     public Map<String,Object> options() {

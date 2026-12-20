@@ -30,6 +30,7 @@ public class ProjectSpaceService {
         if(write){
             db.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",id);
             p=projects.detail(id);
+            if("running".equals(p.get("workflowStatus")))throw new ApiException(409,"项目设置正在审批，请先完成当前操作");
             if(Set.of("completed","cancelled","paused").contains(text(p.get("status"))))throw new ApiException(409,"项目已暂停或结束，仅可查看");
             var contract=db.one("SELECT status,deleted FROM oa_crm_contract WHERE id=?",p.get("contractId"));
             if(num(contract.get("deleted"))!=0||Set.of("completed","terminated","void").contains(text(contract.get("status"))))throw new ApiException(409,"合同已结束，仅可查看项目历史资料");
@@ -50,8 +51,20 @@ public class ProjectSpaceService {
         defaults.put("location","");defaults.put("socialInsurance","");defaults.put("housingFund","");defaults.put("commercialInsurance","");
         defaults.put("contractVersion",contract.get("effectiveVersion"));defaults.put("serviceConfig",signed.getOrDefault("serviceConfig",Map.of()));defaults.put("startDate",signed.getOrDefault("startDate",p.get("projectStartDate")));defaults.put("endDate",signed.getOrDefault("endDate",p.get("projectEndDate")));out.put("defaults",defaults);
         out.put("serviceTypes",db.rows("SELECT dict_value AS `value`,dict_label AS label FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND status='0' ORDER BY dict_sort,dict_code"));
-        out.put("canEditHandover",allowed("handover_save"));out.put("canSubmitHandover",allowed("handover_submit"));out.put("canConfirmHandover",allowed("handover_confirm")&&manages(p));out.put("canManageMembers",allowed("space_members")&&manages(p));out.put("canManageFiles",allowed("space_files"));out.put("canManagePeople",allowed("workforce"));out.put("canManagePayroll",allowed("payroll_source"));
+        var liveContract=db.one("SELECT status,deleted FROM oa_crm_contract WHERE id=?",p.get("contractId"));
+        boolean writable=!Set.of("paused","completed","cancelled").contains(text(p.get("status")))
+                && num(liveContract.get("deleted"))==0 && !Set.of("completed","terminated","void").contains(text(liveContract.get("status")))
+                && !"running".equals(p.get("workflowStatus"));
+        boolean workforceAccess=false;
+        try{projects.workforceProject(id);workforceAccess=true;}catch(ApiException ex){if(ex.code()!=403)throw ex;}
+        out.put("writable",writable);out.put("readOnlyReason",writable?"":"项目已暂停、结束，或合同／项目操作正在办理，仅可查看已有资料。");
+        out.put("canEditProject",allowed("edit")&&!Set.of("completed","cancelled").contains(text(p.get("status")))&&!"running".equals(p.get("workflowStatus")));
+        out.put("canEditHandover",writable&&allowed("handover_save"));out.put("canSubmitHandover",writable&&allowed("handover_submit"));out.put("canConfirmHandover",writable&&allowed("handover_confirm")&&manages(p));out.put("canManageMembers",writable&&allowed("space_members")&&manages(p));out.put("canManageFiles",writable&&allowed("space_files"));
+        out.put("canViewPeople",workforceAccess&&allowed("workforce"));out.put("canManagePeople",writable&&workforceAccess&&allowed("workforce"));
+        out.put("payrollEnabled",Boolean.TRUE.equals(db.object(signed.get("serviceConfig")).get("payrollService")));
+        out.put("canViewPayroll",workforceAccess&&allowed("payroll_source"));out.put("canManagePayroll",writable&&workforceAccess&&allowed("payroll_source")&&Boolean.TRUE.equals(out.get("payrollEnabled")));
         out.put("financeVisible",system.hasModuleAction(AuthContext.userId(),341400L,"access"));
+        out.put("legacyFormCount",db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_service_form WHERE project_id=?",Integer.class,id));
         out.put("files",db.rows("SELECT f.*,u.nick_name AS operator_name FROM oa_project_space_file f LEFT JOIN sys_user u ON u.user_id=f.create_by WHERE f.project_id=? ORDER BY f.create_time DESC,f.id DESC",id));
         if(allowed("handover_save")||allowed("space_members"))out.put("internalPeople",db.rows("SELECT u.user_id AS id,u.nick_name AS name,d.dept_name FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND "+MemberIdentity.internalCondition("u")+" ORDER BY u.nick_name,u.user_id",p.get("tenantId")));
         return out;
@@ -63,6 +76,8 @@ public class ProjectSpaceService {
         String type=required(input.getOrDefault("serviceType",project.get("serviceType")),64,"项目服务类型");
         if(!type.equals(text(project.get("serviceType")))&&db.jdbc().queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND dict_value=? AND status='0'",Integer.class,type)!=1)throw new ApiException(400,"请选择启用的项目服务类型");
         result.put("serviceType",type);
+        var typeLabels=db.rows("SELECT dict_label FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND dict_value=? ORDER BY dict_sort,dict_code",type);
+        result.put("serviceTypeLabel",typeLabels.isEmpty()?project.getOrDefault("serviceTypeLabel",type):typeLabels.get(0).get("dictLabel"));
         for(String field:List.of("collectionDay","payrollDay")){String value=text(input.get(field));if(!value.isBlank())result.put(field,integer(value,1,31,"每月日期"));}
         for(String field:List.of("collectionMonthOffset","payrollMonthOffset"))result.put(field,integer(input.getOrDefault(field,0),0,1,"月份"));
         var positions=new ArrayList<Map<String,Object>>();

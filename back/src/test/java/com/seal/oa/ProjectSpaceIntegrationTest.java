@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ProjectSpaceIntegrationTest {
     @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ProjectSpaceService space;@Autowired ProjectPayrollSourceService wages;@Autowired ProjectWorkforceService people;@Autowired CustomerFinanceService finance;@Autowired WorkflowActionService actions;@Autowired HrPayrollService payroll;@Autowired ContractDeliveryProjectService contractProjects;
     @Autowired com.seal.oa.lowcode.LowCodeWorkflowService workflow;
+    @Autowired DeliveryProjectService projects;
     long customer,contract,project;final long manager=99701,sales=99702,outsider=99703;
     @BeforeEach void setup()throws Exception{
         jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES(99701,'项目空间测试','space_test','5')");
@@ -63,6 +64,17 @@ class ProjectSpaceIntegrationTest {
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE user_id=? AND business_type='deliveryProjectFollowup' AND task_id=? AND status='todo'",Integer.class,outsider,"project-handover-handler-"+h.get("id")));
     }
     @Test void nonRecruitmentSigningCreatesOneSetupReminderWithoutAutomaticProject(){jdbc.update("DELETE FROM oa_delivery_project WHERE id=?",project);contractProjects.ensureProject(contract,1);contractProjects.ensureProject(contract,1);assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='deliveryProjectSetup' AND business_id=?",Integer.class,contract));}
+    @Test void pendingContractsAreScopedAndSpacePermissionsReflectReadOnlyStatus(){
+        var active=space.view(project);assertEquals(true,active.get("canEditProject"));assertEquals(true,active.get("canViewPeople"));
+        jdbc.update("UPDATE oa_delivery_project SET status='paused' WHERE id=?",project);
+        var paused=space.view(project);assertEquals(false,paused.get("writable"));assertEquals(false,paused.get("canEditHandover"));assertEquals(false,paused.get("canManagePeople"));assertEquals(true,paused.get("canViewPeople"));
+        jdbc.update("DELETE FROM oa_delivery_project WHERE id=?",project);
+        var pending=(List<Map<String,Object>>)projects.workspace(Map.of()).get("pendingContracts");assertTrue(pending.stream().anyMatch(c->((Number)c.get("id")).longValue()==contract));
+        login(outsider);assertTrue(((List<?>)projects.workspace(Map.of()).get("pendingContracts")).isEmpty());
+    }
+    @Test void salesMayReadHandoverWithoutAcquiringOtherProjectsPersonnelPermissions(){
+        login(sales);var result=space.view(project);assertEquals(true,result.get("canEditHandover"));assertEquals(false,result.get("canViewPeople"));assertEquals(false,result.get("canManagePayroll"));
+    }
     @Test void manualBillIsIndependentAndAccountingCannotBeInjected()throws Exception{
         var b=new LinkedHashMap<String,Object>(Map.of("manualEntry",true,"contractId",contract,"projectId",project,"serviceMonth","2026-12","amount",101000,"dueDate","2027-01-15","serviceFeeAmount",101000,"commissionableAmount",101000));
         var saved=finance.saveMonthlySettlement(b);long id=((Number)saved.get("id")).longValue();assertEquals(0,((Number)saved.get("commissionableAmount")).intValue());assertNull(saved.get("grossMargin"));assertNull(saved.get("sourceFormId"));
@@ -78,5 +90,24 @@ class ProjectSpaceIntegrationTest {
         var source=wages.save(project,Map.of("serviceMonth","2026-12","details",Map.of("companyBearsIncomeTax",false,"rows",List.of(Map.of("userId",user,"grossPay",5000,"incomeTax",100)))));long id=((Number)source.get("id")).longValue();wages.submit(project,id,Map.of("revision",source.get("revision")));
         var result=wages.generate(project,id,Map.of("revision",1));long batch=((Number)result.get("payrollId")).longValue();assertEquals(4900,jdbc.queryForObject("SELECT net_amount FROM oa_hr_payroll_item WHERE payroll_id=?",java.math.BigDecimal.class,batch).intValue());assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_service_form WHERE project_id=?",Integer.class,project));
         payroll.returnProjectSource(batch,Map.of("revision",0));assertEquals("rejected",jdbc.queryForObject("SELECT status FROM oa_project_payroll_source WHERE id=?",String.class,id));assertNull(jdbc.queryForObject("SELECT payroll_id FROM oa_project_payroll_source WHERE id=?",Long.class,id));
+        int sourceRevision=jdbc.queryForObject("SELECT revision FROM oa_project_payroll_source WHERE id=?",Integer.class,id);
+        wages.submit(project,id,Map.of("revision",sourceRevision));
+        long replacement=((Number)wages.generate(project,id,Map.of("revision",sourceRevision+1)).get("payrollId")).longValue();assertNotEquals(batch,replacement);
+        long item=jdbc.queryForObject("SELECT id FROM oa_hr_payroll_item WHERE payroll_id=?",Long.class,replacement);
+        payroll.verifyItems(replacement,Map.of("revision",0,"itemIds",List.of(item)));
+        var approval=actions.execute(Map.of("moduleId",341005,"actionCode","submit","submissionKey",UUID.randomUUID().toString(),"payload",Map.of("payrollId",replacement,"revision",1)));assertEquals("completed",approval.get("status"));
+        payroll.publish(replacement,Map.of("revision",jdbc.queryForObject("SELECT revision FROM oa_hr_payroll WHERE id=?",Integer.class,replacement)));
+        AuthContext.set(new AuthContext.CurrentUser(user,"13811009901"));var slips=payroll.self();assertEquals(1,slips.size());assertEquals(4900,((Number)slips.get(0).get("netAmount")).intValue());assertEquals("空间项目",slips.get(0).get("projectName"));
+        assertFalse(slips.get(0).containsKey("serviceFeeAmount"));
+    }
+    @Test void stalePersonnelAssociationsBlockGeneratingWagesAndHrReturnNotifiesTheProject(){
+        var h=save();submit(h);confirm(h);long dept=jdbc.queryForObject("SELECT MIN(dept_id) FROM sys_dept WHERE dept_type='outsourced' AND status='0'",Long.class);
+        people.associate(project,Map.of("deptId",dept,"initialPassword","SpaceTest123!","rows",List.of(Map.of("phone","13811009902","name","人员变动测试","positionName","客服","startDate","2026-12-01"))));
+        long user=jdbc.queryForObject("SELECT user_id FROM sys_user WHERE phonenumber='13811009902'",Long.class);
+        var saved=wages.save(project,Map.of("serviceMonth","2026-12","details",Map.of("rows",List.of(Map.of("userId",user,"grossPay",5000)))));long source=((Number)saved.get("id")).longValue();
+        wages.submit(project,source,Map.of("revision",0));jdbc.update("DELETE FROM oa_project_employee WHERE project_id=? AND user_id=?",project,user);
+        assertThrows(ApiException.class,()->wages.generate(project,source,Map.of("revision",1)));assertNull(jdbc.queryForObject("SELECT payroll_id FROM oa_project_payroll_source WHERE id=?",Long.class,source));
+        wages.reject(project,source,Map.of("revision",1));assertEquals("rejected",jdbc.queryForObject("SELECT status FROM oa_project_payroll_source WHERE id=?",String.class,source));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE user_id=? AND business_type='deliveryProjectFollowup' AND task_id LIKE ?",Integer.class,manager,"project-payroll-return-"+source+"-%"));
     }
 }

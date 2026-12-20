@@ -154,6 +154,7 @@ export default {
     async load() { this.loading = true; try { const response = await listMonthlyStatements({ ...this.query,...(this.fixedProjectId?{projectId:this.fixedProjectId,contractId:this.fixedContractId}:{}), pageNum: this.pageNum, pageSize: this.pageSize }); this.rows = response.data?.rows || []; this.total = response.data?.total || 0 } finally { this.loading = false } },
     search() { this.pageNum = 1; this.load() }, pageChanged(p) { this.pageNum = p.current; this.pageSize = p.pageSize; this.load() },
     async readRoute() {
+      if(this.fixedProjectId)return
       if(this.$route?.query.statementId){await this.showDetail({id:Number(this.$route.query.statementId)});return}
       if (this.$route?.query.create !== '1' || this.openingRoute) return
       const entryPath=this.$route.path

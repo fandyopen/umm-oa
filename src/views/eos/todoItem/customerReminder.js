@@ -6,7 +6,7 @@ export const CUSTOMER_FOLLOWUP_TODO = 'crmCustomerFollowup'
 export const OPPORTUNITY_FOLLOWUP_TODO = 'crmOpportunityFollowup'
 
 export default {
-  mixins: [withModuleContexts({ customer: crmModules.customer, opportunity: crmModules.opportunity, myProjects: { component: 'eos/recruitment/myProjects/index', label: '我的项目' }, delivery: { component: 'eos/delivery/projects/index', label: '项目台账' }, ...hrModules })],
+  mixins: [withModuleContexts({ customer: crmModules.customer, opportunity: crmModules.opportunity, myProjects: { component: 'eos/recruitment/myProjects/index', label: '我的项目' }, delivery: { component: 'eos/delivery/projects/index', label: '项目总览' }, ...hrModules })],
   methods: {
     async openDeliveryReminder(row) {
       const id = Number(row.businessId)
@@ -15,7 +15,7 @@ export default {
       const personal = row.businessType === 'deliveryProject' && this.canViewModule('myProjects')
       if (!(await this.checkModuleAction({ module: personal ? 'myProjects' : 'delivery', label: '查看待接单项目' }))) return
       this.$emit('read')
-      await this.$router.push({ path: personal ? '/recruitment/my-projects' : '/delivery/projects', query: { projectId: String(id) } }).catch(() => {})
+      await this.$router.push({ path: personal ? '/recruitment/my-projects' : '/delivery/projects', query: { projectId: String(id),...(/project-payroll-/.test(String(row.taskId||''))?{tab:'people'}:/project-handover-/.test(String(row.taskId||''))?{tab:'handover'}:{}) } }).catch(() => {})
     },
     async openOpportunityReminder(row) {
       const businessId = Number(row.form?.businessId || row.businessId)
