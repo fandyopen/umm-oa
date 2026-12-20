@@ -635,17 +635,24 @@ public class CustomerFinanceService {
     }
 
     private List<Map<String, Object>> rawRecords() {
+        // Imported databases may use different collations for the two term_key columns.
+        // Batch-index statement identities in Java, avoiding collation-dependent SQL equality and N+1 lookups.
+        var statements=new HashMap<String,Map<String,Object>>();
+        for(var statement:JdbcMaps.camelCase(jdbc.queryForList("SELECT s.id AS statement_id,s.contract_id,s.term_key,s.project_id,s.service_month,p.name AS source_project_name FROM oa_crm_contract_monthly_settlement s LEFT JOIN oa_delivery_project p ON p.id=s.project_id")))
+            statements.put(id(statement.get("contractId"))+":"+text(statement.get("termKey")),statement);
         return JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT r.*,m.tenant_id,m.name AS customer_name,m.owner_user_id,m.create_time AS customer_create_time,c.name AS contract_name,c.code AS contract_code,
                        CASE WHEN j.status='deleted' THEN CONCAT(j.title,'（职位已删除）') ELSE j.title END AS job_title,w.status AS workflow_status,w.process_instance_id AS instance_id,
-                       w.process_task_name AS task_name,ms.id AS statement_id,ms.project_id,ms.service_month,p.name AS source_project_name
+                       w.process_task_name AS task_name
                 FROM oa_finance_record r JOIN oa_merchant m ON m.id=r.customer_id
                 LEFT JOIN oa_crm_contract c ON c.id=r.contract_id LEFT JOIN oa_recruit_job j ON j.id=r.job_id
-                LEFT JOIN oa_crm_contract_monthly_settlement ms ON ms.contract_id=r.contract_id AND ms.term_key=r.term_key
-                LEFT JOIN oa_delivery_project p ON p.id=ms.project_id
                 LEFT JOIN oa_workflow_request w ON w.id=r.workflow_request_id ORDER BY r.create_time DESC,r.id DESC
                 """)).stream().peek(row -> {
-                    if(blank(text(row.get("projectName"))))row.put("projectName",row.get("sourceProjectName"));
+                    var statement=statements.get(id(row.get("contractId"))+":"+text(row.get("termKey")));
+                    if(statement!=null) {
+                        for(String key:List.of("statementId","projectId","serviceMonth"))row.put(key,statement.get(key));
+                        if(blank(text(row.get("projectName"))))row.put("projectName",statement.get("sourceProjectName"));
+                    }
                     var context=statementDetails(row.get("contextJson"));
                     for(String key:List.of("projectId","projectName","serviceMonth","statementId","invoiceType","taxMethod","taxRate"))if(context.containsKey(key))row.put(key,context.get(key));
                 }).toList();
