@@ -182,6 +182,7 @@ export default {
   },
   filters: {},
   created() {
+    if(this.$route?.query.dictType)this.queryParam.dictType=this.$route.query.dictType
     this.getList()
     this.getDicts('sys_normal_disable').then(response => {
       this.statusOptions = response.data
@@ -196,6 +197,7 @@ export default {
       listType(this.addDateRange(this.queryParam, this.dateRange)).then(response => {
         this.list = response.rows
         this.total = response.total
+        if(this.$route?.query.dictType){const selected=this.list.find(r=>r.dictType===this.$route.query.dictType);if(selected)this.expandedKeys=[selected.dictId]}
         this.loading = false
       })
     },

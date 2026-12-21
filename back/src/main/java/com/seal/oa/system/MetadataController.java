@@ -22,10 +22,11 @@ public class MetadataController {
 
     private final JdbcTemplate jdbc;
     private final ContractServiceDictionaryService contractDictionary;
+    private final com.seal.oa.commission.CommissionDictionary commissionDictionary;
 
-    public MetadataController(JdbcTemplate jdbc,ContractServiceDictionaryService contractDictionary) {
+    public MetadataController(JdbcTemplate jdbc,ContractServiceDictionaryService contractDictionary,com.seal.oa.commission.CommissionDictionary commissionDictionary) {
         this.jdbc = jdbc;
-        this.contractDictionary=contractDictionary;
+        this.contractDictionary=contractDictionary;this.commissionDictionary=commissionDictionary;
     }
 
     @GetMapping("/system/dict/data/type/{dictType}")
@@ -80,6 +81,7 @@ public class MetadataController {
     public Map<String, Object> dictionaryDatum(@PathVariable Long dictCode) {
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList(
                 "SELECT * FROM sys_dict_data WHERE dict_code = ?", dictCode));
+        if(!rows.isEmpty())commissionDictionary.decorate(rows.get(0));
         return ApiResult.ok(rows.isEmpty() ? null : rows.get(0));
     }
 
@@ -88,6 +90,7 @@ public class MetadataController {
     @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> addDictionaryData(@RequestBody Map<String, Object> body) {
         String type = string(body.get("dictType"));
+        commissionDictionary.validate(body,false);
         contractDictionary.validateNew(body);
         jdbc.update("""
                 INSERT INTO sys_dict_data (
@@ -104,6 +107,7 @@ public class MetadataController {
                 string(body.get("isDefault")),
                 string(body.get("status"))
         );
+        commissionDictionary.saved(body);
         return ApiResult.ok();
     }
 
@@ -121,6 +125,8 @@ public class MetadataController {
                 || !string(current.get(0).get("dict_type")).equals(string(body.get("dictType"))))) {
             throw new com.seal.oa.common.ApiException(400, "业务字典编码固定，只能修改显示名称、顺序或启停状态");
         }
+        if(com.seal.oa.commission.CommissionDictionary.TYPE.equals(body.get("dictType"))&&!com.seal.oa.commission.CommissionDictionary.TYPE.equals(current.get(0).get("dict_type")))throw new com.seal.oa.common.ApiException(400,"请在提成规则字典中新建规则");
+        commissionDictionary.validate(body,true);
         jdbc.update("""
                 UPDATE sys_dict_data SET dict_sort = ?, dict_label = ?, dict_value = ?,
                     dict_type = ?, css_class = ?, list_class = ?, is_default = ?, status = ?
@@ -136,6 +142,7 @@ public class MetadataController {
                 string(body.get("status")),
                 number(body.get("dictCode"), 0L)
         );
+        commissionDictionary.saved(body);
         return ApiResult.ok();
     }
 

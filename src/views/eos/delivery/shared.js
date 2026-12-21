@@ -1,4 +1,5 @@
 export const deliveryModules = {
+  commission: { component: 'eos/crm/finance/commission', label: '提成核算' },
   statements: { component: 'eos/crm/finance/statements', label: '客户账单' },
   projects: { component: 'eos/delivery/projects/index', label: '项目总览' },
   my: { component: 'eos/recruitment/myProjects/index', label: '我的项目' },

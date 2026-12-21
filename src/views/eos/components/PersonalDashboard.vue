@@ -1,7 +1,7 @@
 <template>
   <component :is="departmentUserId ? 'div' : 'page-header-wrapper'" :breadcrumb="$store.getters.breadcrumb">
     <a-card :bordered="false" class="personal-dashboard">
-      <div class="board-heading"><div><h2>{{ departmentUserId ? subjectName + '的关联项目' : '我的看板' }}</h2><p>{{ perspective === 'customer' ? '查看本人负责客户的合同、项目收益和回款。' : perspective === 'recruitment' ? '查看本人关联招聘项目的结算、回款、成本、毛利及交付提成。' : '查看本人负责或参与项目的结算、成本和回款。' }}同一项目兼任多个角色只统计一次。</p></div><a-button icon="reload" :loading="loading" @click="refresh">刷新</a-button></div>
+      <div class="board-heading"><div><h2>{{ departmentUserId ? subjectName + '的关联项目' : '个人经营看板' }}</h2><p>{{ perspective === 'customer' ? '查看本人负责客户的合同、项目收益和回款。' : perspective === 'recruitment' ? '查看本人关联招聘项目的结算、回款、成本、毛利及交付提成。' : '查看本人负责或参与项目的结算、成本和回款。' }}同一项目兼任多个角色只统计一次。</p></div><a-button icon="reload" :loading="loading" @click="refresh">刷新</a-button></div>
       <a-form layout="inline" class="board-filters" @submit.prevent="search">
         <a-form-item><a-input v-model="query.keyword" allow-clear placeholder="项目 / 客户 / 合同名称或编号" @pressEnter="search" /></a-form-item>
         <a-form-item><a-select v-model="query.customerId" allow-clear show-search option-filter-prop="children" placeholder="全部客户" @change="search"><a-select-option v-for="c in customers" :key="c.id" :value="c.id">{{ c.name }}</a-select-option></a-select></a-form-item>

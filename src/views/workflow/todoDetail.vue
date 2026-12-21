@@ -42,13 +42,13 @@
       <a-table :data-source="row.lines || []" row-key="id" :pagination="false" size="small">
         <a-table-column title="人员" data-index="employeeName" />
         <a-table-column title="贡献"
-          ><template slot-scope="_, r">{{ r.side === 'development' ? '客户拓展' : '招聘交付' }}</template></a-table-column
+          ><template slot-scope="_, r">{{ {development:'客户拓展',delivery:'招聘交付',pm:'PM提成',commercial:'商务提成',backoffice:'中后台提成',supervisor:'主管团提',quarter_bonus:'季度奖励',tax_bonus:'税源地奖励',manual:'财务调整'}[r.side] || r.side }}</template></a-table-column
         >
         <a-table-column title="客户" data-index="snapshot.customerName" /><a-table-column title="职位" data-index="snapshot.jobTitle" /><a-table-column title="候选人" data-index="snapshot.talentName" />
         <a-table-column title="净回款" data-index="snapshot.netAllocated" /><a-table-column title="规则" data-index="snapshot.rule.name" /><a-table-column title="累计可核算" data-index="snapshot.eligible" /><a-table-column
           title="以前核算"
           data-index="snapshot.reserved"
-        /><a-table-column title="本次差额" data-index="amount" />
+        /><a-table-column title="本次差额" data-index="amount" /><a-table-column title="财务修正原因" data-index="snapshot.reason" />
       </a-table>
     </template>
     <hr-approval-detail v-if="row.payrollId || row.salaryId || row.eventId" :row="row" />

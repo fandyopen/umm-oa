@@ -119,7 +119,7 @@ export function displayRows(value, custom = []) {
       value: ['status', 'stage', 'feedbackStatus', 'offerStatus', 'guaranteeStatus', 'result', 'interviewResult'].includes(key)
         ? label(v)
         : key === 'side'
-        ? { development: '客户拓展', delivery: '招聘交付' }[v] || v
+        ? { development: '客户拓展', delivery: '招聘交付', commercial:'商务提成',pm:'PM提成',backoffice:'中后台提成',supervisor:'主管团提',quarter_bonus:'季度奖励',tax_bonus:'税源地奖励',manual:'财务调整' }[v] || v
         : String(v)
     }))
 }

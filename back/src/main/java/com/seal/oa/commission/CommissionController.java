@@ -9,6 +9,14 @@ import java.util.Map;
 public class CommissionController {
     private final CommissionService service;
     public CommissionController(CommissionService service){this.service=service;}
+    @GetMapping("/department/options") public Map<String,Object> departmentOptions(){return ApiResult.ok(service.departmentOptions());}
+    @GetMapping("/department/plans") public Map<String,Object> departmentPlanCatalog(){return ApiResult.ok(service.departmentPlanCatalog());}
+    @GetMapping("/department/plans/{type}/{id}") public Map<String,Object> departmentPlan(@PathVariable String type,@PathVariable long id){return ApiResult.ok(service.departmentPlan(type,id));}
+    @PostMapping("/department/plans/{type}/{id}") public Map<String,Object> saveDepartmentPlan(@PathVariable String type,@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveDepartmentPlan(type,id,body));}
+    @GetMapping("/department/projects/{id}/statements") public Map<String,Object> departmentStatements(@PathVariable long id){return ApiResult.ok(service.departmentStatements(id));}
+    @GetMapping("/department/statements/{id}") public Map<String,Object> departmentBasis(@PathVariable long id){return ApiResult.ok(service.departmentBasis(id));}
+    @PostMapping("/department/statements/{id}") public Map<String,Object> saveDepartmentBasis(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveDepartmentBasis(id,body));}
+    @PostMapping("/batches/{id}/employees/adjust") public Map<String,Object> adjustEmployee(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(service.adjustEmployee(id,body));}
     @GetMapping("/rules") public Map<String,Object> rules(){return ApiResult.ok(service.rules());}
     @PostMapping("/rules") public Map<String,Object> saveRule(@RequestBody Map<String,Object>b){return ApiResult.ok(service.saveRule(b));}
     @PostMapping("/rules/{id}/enabled") public Map<String,Object> enable(@PathVariable long id,@RequestBody Map<String,Object>b){service.toggleRule(id,b);return ApiResult.ok();}

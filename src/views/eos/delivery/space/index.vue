@@ -3,7 +3,7 @@
     <div v-if="project.id" class="project-space">
       <div class="heading">
         <div>
-          <a @click="$router.push(info.personalView ? '/recruitment/my-projects' : '/delivery/projects')"><a-icon type="left" /> {{ info.personalView ? '我的项目' : '项目总览' }}</a>
+          <a @click="$router.push(info.personalView ? '/delivery/my-projects' : '/delivery/projects')"><a-icon type="left" /> {{ info.personalView ? '我的项目' : '项目总览' }}</a>
           <h1>
             {{ project.name }} <a-tag :color="project.status === 'active' ? 'green' : 'orange'">{{ statusLabel }}</a-tag
             ><a-tag color="blue">{{ project.serviceTypeLabel || '待选择项目服务类型' }}</a-tag>
@@ -11,7 +11,7 @@
           <p>{{ project.customerName }} · {{ project.code }}　销售负责人：{{ project.salesName || '未指定' }}　项目负责人：{{ project.managerName || '未指定' }}</p>
         </div>
         <a-space
-          ><a-button v-if="info.canEstimate" icon="calculator" @click="$router.push({ path: '/delivery/cost-estimates', query: { projectId: project.id } })">费用测算</a-button><a-button v-if="info.canEditProject" icon="setting" @click="settingsVisible = true">修改项目</a-button><a-button :loading="loading" @click="load">刷新</a-button
+          ><a-button v-if="showModuleAction('commission')" @click="openCommission">提成方案</a-button><a-button v-if="info.canEstimate" icon="calculator" @click="$router.push({ path: '/delivery/cost-estimates', query: { projectId: project.id } })">费用测算</a-button><a-button v-if="info.canEditProject" icon="setting" @click="settingsVisible = true">修改项目</a-button><a-button :loading="loading" @click="load">刷新</a-button
           ><a-button v-if="info.canEditHandover && confirmed && !pending" type="primary" @click="createChange">发起项目变更</a-button></a-space
         >
       </div>
@@ -218,7 +218,7 @@ export default {
     ProjectSettingsDialog,
     LegacyProjectForms
   },
-  mixins: [withModuleContexts({ projects: { component: 'eos/delivery/projects/index' }, payroll: { component: 'enterprise/hr/payroll' } })],
+  mixins: [withModuleContexts({ commission:{component:'eos/crm/finance/commission',label:'提成核算'}, projects: { component: 'eos/delivery/projects/index' }, payroll: { component: 'enterprise/hr/payroll' } })],
   data: () => ({
     loading: false,
     busy: false,
@@ -297,6 +297,7 @@ export default {
     this.load()
   },
   methods: {
+    async openCommission(){if(await this.checkModuleAction('commission'))this.$router.push({path:'/finance/commission',query:{projectId:String(this.project.id),tab:'departments'}})},
     viewPipeline(jobId) {
       this.progressJobId = Number(jobId) || 0
       this.tab = 'progress'

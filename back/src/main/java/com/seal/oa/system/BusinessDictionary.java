@@ -28,7 +28,7 @@ public final class BusinessDictionary {
     private BusinessDictionary() {}
 
     public static boolean managed(String type) {
-        return CONTRACT_SERVICE.equals(type) || HR_EMPLOYMENT.equals(type) || CUSTOMER_COLUMNS.containsKey(type);
+        return "CommissionRules".equals(type) || CONTRACT_SERVICE.equals(type) || HR_EMPLOYMENT.equals(type) || CUSTOMER_COLUMNS.containsKey(type);
     }
 
     public static boolean fixedOptions(String type) {

@@ -1,7 +1,8 @@
 <template>
   <div>
     <create-data-form ref="createDataForm" :statusOptions="statusOptions" :dictType="dictType" @ok="getList" />
-    <a-alert v-if="dictType === 'crm_contract_service_type'" type="info" show-icon message="合同服务类型仅用于分类，可新增、改名、排序、停用和删除；已使用的分类可先选择替代分类再删除，历史审批和签署记录保留。" class="tw-mb-3" />
+    <a-alert v-if="dictType === 'CommissionRules'" type="info" show-icon message="各部门提成规则：新增、修改和删除都在这里维护。删除后不能新选，已保存的项目及账单快照仍保留；删除的编码不能重复使用。" class="tw-mb-3" />
+    <a-alert v-else-if="dictType === 'crm_contract_service_type'" type="info" show-icon message="合同服务类型仅用于分类，可新增、改名、排序、停用和删除；已使用的分类可先选择替代分类再删除，历史审批和签署记录保留。" class="tw-mb-3" />
     <a-alert v-else-if="managedBusinessDictionary" type="info" show-icon message="此业务字典编码固定，可修改显示名称、排序和启停状态；已有业务记录引用的选项不能删除。" class="tw-mb-3" />
     <a-card :bordered="false" :style="{ background: 'rgb(190, 200, 200)' }">
       <div class="table-operations">

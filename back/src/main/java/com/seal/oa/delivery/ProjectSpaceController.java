@@ -6,6 +6,11 @@ import java.util.Map;
 public class ProjectSpaceController {
     private final ProjectSpaceService space;
     public ProjectSpaceController(ProjectSpaceService space){this.space=space;}
+    @GetMapping("/handovers") public Map<String,Object> handovers(){return ApiResult.ok(space.handoverManagementList());}
+    @GetMapping("/handovers/options") public Map<String,Object> handoverOptions(){return ApiResult.ok(space.handoverManagementOptions());}
+    @PostMapping("/handovers/contracts/{contractId}") public Map<String,Object> saveStandalone(@PathVariable long contractId,@RequestBody Map<String,Object> b){return ApiResult.ok(space.saveStandaloneHandover(contractId,b));}
+    @PostMapping("/handovers/{id}/submit") public Map<String,Object> submitStandalone(@PathVariable long id,@RequestBody Map<String,Object> b){return ApiResult.ok(space.submitStandaloneHandover(id,b));}
+    @GetMapping("/contracts/{contractId}/handovers/available") public Map<String,Object> availableHandovers(@PathVariable long contractId){return ApiResult.ok(space.availableHandovers(contractId));}
     @GetMapping("/projects/{id}/space") public Map<String,Object> view(@PathVariable long id){return ApiResult.ok(space.view(id));}
     @GetMapping("/projects/{id}/handover/{record}/approval") public Map<String,Object> approval(@PathVariable long id,@PathVariable long record){return ApiResult.ok(space.approval(id,record));}
     @PostMapping("/projects/{id}/handover") public Map<String,Object> save(@PathVariable long id,@RequestBody Map<String,Object> b){return ApiResult.ok(space.saveHandover(id,b));}

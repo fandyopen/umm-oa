@@ -1,6 +1,7 @@
 <template>
   <a-modal :visible="!!statement" title="财务核定毛利与提成" :width="760" :confirm-loading="busy" :mask-closable="!busy" :closable="!busy" :body-style="{ maxHeight: '72vh', overflowY: 'auto' }" :ok-text="estimated ? '保存预计核算' : '确认核定'" @cancel="close" @ok="submit">
     <template v-if="statement">
+      <a-alert class="notice" type="info" show-icon message="此处保留账单毛利及原方式提成基数。采用各部门字典规则的项目，请从账单「部门提成核定」填写成本与运营分摊；该方案以部门核定结果计算，不叠加原方式提成。" />
       <a-alert class="notice" show-icon :type="estimated ? 'warning' : 'info'" :message="estimated ? '尚未实际开票，按客户账单金额预计核算；开票后须重新核定，预计金额不进入提成。' : '按本账单实际开票金额自动计算毛利；完成核定后，提成仍按确认净回款进度及已有提成比例核算。'" />
       <a-alert v-if="statement.accountingNeedsReview" class="notice" type="warning" show-icon message="实际开票金额已变化，旧毛利与提成基数暂停使用，请按最新金额重新核对。" />
       <a-descriptions bordered size="small" :column="2" class="notice">

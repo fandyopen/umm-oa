@@ -22,7 +22,7 @@
           <a-alert v-if="commissionError" type="error" :message="commissionError" show-icon />
           <a-table :data-source="commissionProgress" row-key="id" size="small" class="tw-mt-3">
             <a-table-column title="客户" data-index="customerName" /><a-table-column title="合同" data-index="contractName" />
-            <a-table-column title="贡献"><template slot-scope="_, r">{{ r.side === 'development' ? '客户拓展' : '招聘交付' }}</template></a-table-column>
+            <a-table-column title="贡献"><template slot-scope="_, r">{{ departmentRoleName(r.side) }}</template></a-table-column>
             <a-table-column title="预计提成"><template slot-scope="_, r">{{ money(r.expectedAmount) }}</template></a-table-column>
             <a-table-column title="累计满足条件"><template slot-scope="_, r">{{ money(r.earnedAmount) }}</template></a-table-column>
             <a-table-column title="待核算 / 扣回"><template slot-scope="_, r">{{ money(r.pendingAmount) }}</template></a-table-column>
@@ -32,7 +32,7 @@
           <a-table :data-source="commissions" row-key="id" class="tw-mt-4">
             <a-table-column title="月份" data-index="period" /><a-table-column title="核算批次" data-index="batchId" />
             <a-table-column title="客户" data-index="snapshot.customerName" /><a-table-column title="合同" data-index="snapshot.contractName" /><a-table-column title="职位" data-index="snapshot.jobTitle" /><a-table-column title="候选人" data-index="snapshot.talentName" />
-            <a-table-column title="贡献"><template slot-scope="_, r">{{ r.side === 'development' ? '客户拓展' : '招聘交付' }}</template></a-table-column>
+            <a-table-column title="贡献"><template slot-scope="_, r">{{ departmentRoleName(r.side) }}</template></a-table-column>
             <a-table-column title="本次提成 / 扣回"><template slot-scope="_, r">{{ money(r.amount) }}</template></a-table-column>
             <a-table-column title="工资批次" data-index="payrollId" /><a-table-column title="结清状态" data-index="paymentStatus" />
           </a-table>
@@ -44,6 +44,7 @@
 <script>
 import AttendanceWorkspace from './AttendanceWorkspace.vue'
 import { commission } from '/src/api/eos/crm/commission.js'
+import { departmentRoleName } from '/src/views/eos/crm/finance/departmentRules.js'
 import { hr } from '/src/api/enterprise/hr.js'
 import { exportTemplate } from './templates.js'
 import { money } from './hrShared.js'
@@ -83,6 +84,7 @@ export default {
     if (!this.outsourced) this.loadCommissions()
   },
   methods: {
+    departmentRoleName,
     money,
     formatTime(value) { return String(value).replace('T', ' ').slice(0, 19) },
     async loadCommissions() {

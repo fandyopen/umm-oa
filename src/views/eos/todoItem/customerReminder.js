@@ -15,7 +15,7 @@ export default {
       const personal = row.businessType === 'deliveryProject' && this.canViewModule('myProjects')
       if (!(await this.checkModuleAction({ module: personal ? 'myProjects' : 'delivery', label: '查看待接单项目' }))) return
       this.$emit('read')
-      await this.$router.push({ path: personal ? '/recruitment/my-projects' : '/delivery/projects', query: { projectId: String(id),...(/project-payroll-/.test(String(row.taskId||''))?{tab:'people'}:/project-handover-/.test(String(row.taskId||''))?{tab:'handover'}:{}) } }).catch(() => {})
+      await this.$router.push({ path: personal ? '/delivery/my-projects' : '/delivery/projects', query: { projectId: String(id),...(/project-payroll-/.test(String(row.taskId||''))?{tab:'people'}:/project-handover-/.test(String(row.taskId||''))?{tab:'handover'}:{}) } }).catch(() => {})
     },
     async openOpportunityReminder(row) {
       const businessId = Number(row.form?.businessId || row.businessId)

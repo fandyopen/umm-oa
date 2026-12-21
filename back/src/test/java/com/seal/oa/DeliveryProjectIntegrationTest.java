@@ -39,6 +39,7 @@ class DeliveryProjectIntegrationTest {
     @Autowired com.seal.oa.lowcode.LowCodeWorkflowService workflow;
     @Autowired com.seal.oa.lowcode.ModuleFlowBindingService flowBindings;
     @Autowired com.seal.oa.delivery.DeliveryWorkspaceMigration workspaceMigration;
+    @Autowired com.seal.oa.delivery.ProjectPersonalMenusMigration projectPersonalMenusMigration;
     @Autowired com.seal.oa.system.SystemService system;
     final long manager=99770, recruiter=99771, free=99772, outsider=99773, outsideDepartment=99774, role=99770, deliveryRole=99771;
     long customer, contract, job;
@@ -554,6 +555,23 @@ class DeliveryProjectIntegrationTest {
         var forged=body(project);forged.putAll(Map.of("operation","assign","jobId",job,"ownerUserId",free,"reason","尝试绕过独立按钮权限"));
         assertThrows(ApiException.class,()->personalCommand("jobs",forged));
         assertEquals(recruiter,jdbc.queryForObject("SELECT owner_user_id FROM oa_recruit_job WHERE id=?",Long.class,job));
+    }
+
+    @Test void salesAndDeliveryStaffShareMyProjectsMenuWhilePersonalBoardStaysSeparate() {
+        var myProjectsMenu=jdbc.queryForMap("SELECT parent_id,module_name,route_name,path FROM sys_module WHERE module_id=341305");
+        assertEquals(341800L,((Number)myProjectsMenu.get("parent_id")).longValue());assertEquals("我的项目",myProjectsMenu.get("module_name"));assertEquals("DeliveryMyProjects",myProjectsMenu.get("route_name"));
+        assertEquals("个人经营看板",jdbc.queryForObject("SELECT module_name FROM sys_module WHERE module_id=341804",String.class));
+        long project=create();jdbc.update("UPDATE oa_merchant SET owner_user_id=? WHERE id=?",outsider,customer);login(outsider);
+        var rows=projects.myProjects(Map.of());assertEquals(1,rows.size());assertEquals(project,((Number)rows.get(0).get("id")).longValue());assertEquals("sales",rows.get(0).get("myRole"));
+        var detail=projects.myDetail(project);assertEquals("项目测试客户",detail.get("customerName"));assertEquals("sales",detail.get("myRole"));
+    }
+
+    @Test void customerAndContractRolesReceiveOnlyTheNewPersonalProjectListModule() {
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,340352)",role);
+        jdbc.update("DELETE FROM sys_permission_migration WHERE migration_key='project_management_personal_menus_v1'");
+        projectPersonalMenusMigration.run(new org.springframework.boot.DefaultApplicationArguments(new String[0]));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module WHERE role_id=? AND module_id=341305",Integer.class,role));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module_action WHERE role_id=? AND module_id=341305",Integer.class,role));
     }
 
     @Test void jobParticipantsAndProjectCollaboratorsSeeOnlyAccessibleJobsAndCannotTakeOverProjectOperations() {

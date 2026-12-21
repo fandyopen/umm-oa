@@ -217,7 +217,7 @@
           <a-alert type="info" show-icon message="下方显示已批准的提成来源。当前工资草稿可记录单独的提成修正差额；再次覆盖同步时会保留该修正，原提成核算历史不变。" />
           <a-table :data-source="selectedItem.commissionSources" row-key="id" :pagination="false" size="small">
             <a-table-column title="核算批次" data-index="batchId" /><a-table-column title="客户" data-index="customerName" /><a-table-column title="职位" data-index="jobTitle" /><a-table-column title="候选人" data-index="talentName" />
-            <a-table-column title="贡献"><template slot-scope="_, r">{{ r.side === 'development' ? '客户拓展' : '招聘交付' }}</template></a-table-column>
+            <a-table-column title="贡献"><template slot-scope="_, r">{{ departmentRoleName(r.side) }}</template></a-table-column>
             <a-table-column title="本次提成 / 扣回"><template slot-scope="_, r">{{ money(r.amount) }}</template></a-table-column>
           </a-table>
         </template>
@@ -250,6 +250,7 @@ import ProjectPayrollSources from './ProjectPayrollSources.vue'
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { hr } from '/src/api/enterprise/hr.js'
 import { commission } from '/src/api/eos/crm/commission.js'
+import { departmentRoleName } from '/src/views/eos/crm/finance/departmentRules.js'
 import PayrollRules from './PayrollRules.vue'
 import { payrollRuleFields, payrollRuleLabel } from './payrollRules.js'
 import HrTemplateDownloads from '/src/components/HrTemplateDownloads/index.vue'
@@ -399,6 +400,7 @@ export default {
       if(this.$route.query.projectSources==='1')this.$nextTick(()=>this.$refs.projectSources?.open())
   },
   methods: {
+    departmentRoleName,
     money,
     async openTax(row) {
       if (!(await this.guard('edit', '填写个税'))) return

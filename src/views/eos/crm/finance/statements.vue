@@ -25,6 +25,7 @@
         <a @click="showDetail(row)">详情</a><a v-if="showModuleAction('finance','export')" @click="exportStatement(row)">导出结算单</a>
         <a v-if="row.canEdit && showModuleAction('finance', 'edit')" @click="openForm(row)">核对 / 修改</a>
         <a v-if="row.manualEntry&&['draft','rejected','active'].includes(row.status)&&showModuleAction('finance','statement_accounting')" @click="openAccounting(row)">核定毛利／提成</a>
+        <a v-if="row.projectId && showModuleAction('commission')" @click="openDepartmentCommission(row)">部门提成核定</a>
         <a v-if="row.canConfirm && showModuleAction('finance','statement_confirm')" @click="confirmBill(row)">确认账单</a>
         <a v-if="row.canWithdraw" @click="withdrawBill(row)">撤回审批</a>
         <a v-if="row.canReopen && showModuleAction('finance','statement_reopen')" @click="reopenBill(row)">撤回核对</a>
@@ -122,7 +123,7 @@ export default {
   name: 'FinanceStatements', financeWorkspace: 'statements',
   props:{fixedProjectId:{type:Number,default:0},fixedContractId:{type:Number,default:0}},
   components: { DocumentVoidDialog, StatementPayrollTable, StatementAccountingDialog },
-  mixins: [withModuleContexts({ finance: { component: 'eos/crm/finance/index', label: '财务与回款管理' }, invoice: { component: 'eos/crm/finance/invoice', label: '开票管理' }, receipt: { component: 'eos/crm/finance/receipt', label: '回款登记' }, payroll:{component:'enterprise/hr/payroll',label:'工资管理'} }, {
+  mixins: [withModuleContexts({ commission:{component:'eos/crm/finance/commission',label:'提成核算'}, finance: { component: 'eos/crm/finance/index', label: '财务与回款管理' }, invoice: { component: 'eos/crm/finance/invoice', label: '开票管理' }, receipt: { component: 'eos/crm/finance/receipt', label: '回款登记' }, payroll:{component:'enterprise/hr/payroll',label:'工资管理'} }, {
     openForm(row) { return { module: 'finance', action: row?.id ? 'edit' : 'add', label: '维护客户账单' } },
     save() { return { module: 'finance', action: this.form.id ? 'edit' : 'add', label: '保存客户账单' } },
     reopenBill: { module:'finance',action:'statement_reopen',label:'撤回账单核对' },
@@ -156,6 +157,7 @@ export default {
   watch: { '$route.query'() { this.readRoute() } },
   async mounted() { await this.loadOptions(); await this.load(); await this.readRoute() },
   methods: {
+    async openDepartmentCommission(row){if(!await this.checkModuleAction('commission'))return;this.detail=null;this.$router.push({path:'/finance/commission',query:{projectId:String(row.projectId),tab:'departments'}})},
     async openAccounting(row) {
       const current = (await getMonthlyStatement(row.id)).data
       if (!current?.manualEntry || !['draft', 'rejected', 'active'].includes(current.status)) return this.$message.warning('当前账单不能核定毛利，请刷新后重试')

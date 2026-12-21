@@ -12,6 +12,12 @@ test('project list and project creation show the service dates of the selected s
   const {vm}=component(workspace);vm.options={contracts:[{id:7,projectStartDate:'2026-01-01',projectEndDate:'2026-12-31'},{id:8,projectStartDate:'2027-01-01',projectEndDate:'2027-12-31'}]};vm.form={contractId:7}
   assert.deepEqual(vm.projectFormPeriod,{start:'2026-01-01',end:'2026-12-31'});vm.form.contractId=8;assert.equal(vm.projectFormPeriod.start,'2027-01-01');assert(vm.projectColumns.some(c=>c.key==='projectPeriod'));vm.$destroy()
 })
+test('project overview columns keep readable widths and scroll instead of stacking headers vertically',()=>{
+  const {vm}=component(workspace);const widths=vm.projectColumns.map(column=>column.width)
+  assert(widths.every(width=>width>=100));assert.equal(vm.projectColumns.find(column=>column.key==='actions').fixed,'right')
+  assert(vm.projectTableWidth>=1600);assert(workspace.template.content.includes(':scroll="{ x: projectTableWidth }"'))
+  assert.match(workspace.styles[0].content,/project-overview-table \.ant-table-thead/);vm.$destroy()
+})
 function component(parsed, overrides = {}) {
   const dependencies = {
     withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), ProjectServiceSettings: {}, DeliveryPeople: {}, RecruitmentForm: {}, ProjectWorkforce: {},

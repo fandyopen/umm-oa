@@ -1,5 +1,5 @@
 <template>
-  <a-drawer width="35%" :label-col="4" :wrapper-col="14" :visible="open" @close="onClose">
+  <a-drawer :width="form.dictType === 'CommissionRules' ? 'min(920px,96vw)' : '35%'" :label-col="4" :wrapper-col="14" :visible="open" @close="onClose">
     <a-divider orientation="left">
       <b>{{ formTitle }}</b>
     </a-divider>
@@ -32,6 +32,7 @@
       <a-form-model-item label="备注" prop="remark">
         <a-input v-model="form.remark" placeholder="请输入内容" type="textarea" allow-clear />
       </a-form-model-item>
+      <commission-rule-fields v-if="form.dictType === 'CommissionRules'" v-model="form.commissionConfig" />
       <div class="bottom-control">
         <a-space>
           <a-button type="primary" @click="submitForm"> 保存 </a-button>
@@ -43,6 +44,8 @@
 </template>
 
 <script>
+import CommissionRuleFields from '/src/views/eos/crm/finance/modules/CommissionRuleFields.vue'
+import { defaultDepartmentRule } from '/src/views/eos/crm/finance/departmentRules.js'
 import { getData, addData, updateData } from '/src/api/system/dict/data.js'
 
 export default {
@@ -57,7 +60,7 @@ export default {
       required: true
     }
   },
-  components: {},
+  components: { CommissionRuleFields },
   data() {
     return {
       loading: false,
@@ -83,7 +86,7 @@ export default {
   created() {},
   computed: {
     fixedBusinessValue() {
-      return this.form.dictCode !== undefined && ['crm_contract_service_type', 'hr_employment_type', 'crm_customer_industry', 'crm_customer_company_scale', 'crm_customer_enterprise_nature', 'crm_customer_source', 'crm_customer_taxpayer_type'].includes(this.form.dictType)
+      return this.form.dictCode !== undefined && ['CommissionRules', 'crm_contract_service_type', 'hr_employment_type', 'crm_customer_industry', 'crm_customer_company_scale', 'crm_customer_enterprise_nature', 'crm_customer_source', 'crm_customer_taxpayer_type'].includes(this.form.dictType)
     },
     customerCategory() {
       return ['crm_customer_industry', 'crm_customer_company_scale', 'crm_customer_enterprise_nature', 'crm_customer_source', 'crm_customer_taxpayer_type'].includes(this.form.dictType)
@@ -116,6 +119,7 @@ export default {
       this.open = true
       this.formTitle = '添加字典数据'
       this.form.dictType = this.dictType
+      if(this.dictType === 'CommissionRules') this.$set(this.form,'commissionConfig',defaultDepartmentRule())
     },
     /** 修改按钮操作 */
     handleUpdate(row) {

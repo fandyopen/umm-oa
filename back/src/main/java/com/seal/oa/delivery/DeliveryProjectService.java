@@ -25,6 +25,7 @@ public class DeliveryProjectService {
     public static final long PROJECT_DEPARTMENT_ID = 330L;
     private static final Set<String> FINISHED = Set.of("completed", "cancelled");
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<ProjectRecruitmentService> recruitmentRoster;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<ProjectSpaceService> projectSpace;
     private final RecruitmentService s;
     private final DataScopeService scopes;
     private final SystemService system;
@@ -84,6 +85,8 @@ public class DeliveryProjectService {
         return jobs(num(p.get("id"))).stream().anyMatch(j -> num(j.get("ownerUserId")) == user || s.array(j.get("collaboratorsJson")).stream().anyMatch(v -> num(v) == user));
     }
     private boolean participates(Map<String,Object> p, long user) {
+        // Sales owners need the same personal project entry as project and delivery owners.
+        if (num(p.get("salesUserId")) == user || s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_merchant WHERE id=? AND tenant_id=? AND owner_user_id=?",Long.class,p.get("customerId"),tenant(),user)>0) return true;
         if (num(p.get("managerUserId")) == user) return true;
         if (members(num(p.get("id"))).stream().anyMatch(m -> num(m.get("userId")) == user)) return true;
         return jobs(num(p.get("id"))).stream().anyMatch(j -> num(j.get("ownerUserId")) == user
@@ -251,7 +254,7 @@ public class DeliveryProjectService {
         boolean ready=hasReadyJob(id);
         p.put("readyForAssignment",ready);
         p.put("assignmentBlockedReason",ready ? "" : "请由 PM 先创建并关联职位，完成需求确认后再分配交付人员");
-        p.put("myRole", num(p.get("ownerUserId")) == AuthContext.userId() ? "owner" : num(p.get("managerUserId")) == AuthContext.userId() ? "manager"
+        p.put("myRole", num(p.get("salesUserId")) == AuthContext.userId() ? "sales" : num(p.get("ownerUserId")) == AuthContext.userId() ? "owner" : num(p.get("managerUserId")) == AuthContext.userId() ? "manager"
                 : members.stream().anyMatch(m -> num(m.get("userId")) == AuthContext.userId()) ? "collaborator" : "jobOwner");
         p.put("lifecycleStatus",lifecycleStatus(p));
         return p;
@@ -782,6 +785,7 @@ public class DeliveryProjectService {
             id = s.insert("INSERT INTO oa_delivery_project(tenant_id,customer_id,contract_id,code,name,manager_user_id,target_date,requirements,create_by,service_type) VALUES(?,?,?,?,?,?,?,?,?,?)",tenant,b.get("customerId"),b.get("contractId"),"PRJ-"+UUID.randomUUID().toString().substring(0,12).toUpperCase(Locale.ROOT),b.get("name"),b.get("managerUserId"),b.get("targetDate"),b.get("requirements"),actor,b.get("serviceType"));
             s.jdbc().update("UPDATE oa_todo SET status='done' WHERE tenant_id=? AND business_type='deliveryProjectSetup' AND business_id=?",tenant,b.get("contractId"));
             if(b.containsKey("_projectServices"))projectConfiguration.save(id,s.object(b.get("_projectServices")));
+            if(num(b.get("handoverId"))>0)projectSpace.getObject().associateSubmittedHandover(id,num(b.get("handoverId")),num(b.get("contractId")),num(b.get("managerUserId")));
             Map<String,Object> created=raw(id,tenant,false);
             if(!recruitmentProject(created)) s.jdbc().update("UPDATE oa_delivery_project SET status='active' WHERE id=?",id);
         } else if ("edit".equals(action)) {

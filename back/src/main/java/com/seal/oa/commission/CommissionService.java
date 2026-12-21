@@ -35,10 +35,17 @@ public class CommissionService {
     private final SystemService system;
     private final DataScopeService scope;
     private final HrPayrollService payroll;
+    private final DepartmentCommissionService departments;
 
-    public CommissionService(JdbcTemplate jdbc, ObjectMapper mapper, SystemService system, DataScopeService scope, HrPayrollService payroll) {
-        this.jdbc=jdbc; this.mapper=mapper; this.system=system; this.scope=scope; this.payroll=payroll;
+    public CommissionService(JdbcTemplate jdbc, ObjectMapper mapper, SystemService system, DataScopeService scope, HrPayrollService payroll, DepartmentCommissionService departments) {
+        this.jdbc=jdbc; this.mapper=mapper; this.system=system; this.scope=scope; this.payroll=payroll;this.departments=departments;
     }
+    boolean allDataScope(){return scope.resolve(actor()).all();}
+    boolean hasDepartmentPlan(long contract){return count("SELECT COUNT(*) FROM oa_commission_plan WHERE tenant_id=? AND ((entity_type='contract' AND entity_id=?) OR (entity_type='project' AND entity_id IN (SELECT id FROM oa_delivery_project WHERE contract_id=?)))",tenant(),contract,contract)>0;}
+    private void requireLegacyPlan(long contract){if(hasDepartmentPlan(contract))throw new ApiException(409,"该合同项目已配置部门提成方案，请在项目月份核定，不能重复确认原方式归属");}
+    JdbcTemplate jdbc(){return jdbc;}
+    SystemService system(){return system;}
+    BigDecimal moneyValue(String sql,Object...args){return money(jdbc.queryForObject(sql,BigDecimal.class,args));}
     long tenant() { return system.requireCurrentUser().tenantId(); }
     long actor() { return AuthContext.userId(); }
     void require(String action) {
@@ -125,7 +132,8 @@ public class CommissionService {
         result.put("canManage",system.hasModuleAction(actor(),MODULE,"attribute"));
         result.put("canViewFinance",system.hasModuleAccess(actor(),MODULE));
         var cashEvidence=new ArrayList<Object>();BigDecimal netReceived=contractCash(id,today(),cashEvidence);result.put("netReceived",money(netReceived));
-        result.put("legacy",count("SELECT COUNT(*) FROM oa_commission_attribution WHERE contract_id=? AND tenant_id=? AND contract_source_id IS NULL AND parent_id IS NULL",id,tenant())>0);
+        result.put("legacy",count("SELECT COUNT(*) FROM oa_commission_attribution WHERE contract_id=? AND tenant_id=? AND contract_source_id IS NULL AND parent_id IS NULL AND source_type<>'department'",id,tenant())>0);
+        result.put("departmentPlan",hasDepartmentPlan(id));result.put("billingMode",c.get("billingMode"));
         if(!plan.isEmpty()) {
             var view=new LinkedHashMap<>(plan);view.put("rule",object(view.remove("ruleJson")));view.put("participants",list(view.remove("participantsJson")));result.put("plan",view);
             var rule=object(plan.get("ruleJson"));BigDecimal estimated=money(decimal(c.get("effectiveAmount")).multiply(decimal(rule.get("poolRate"))).divide(HUNDRED,8,RoundingMode.HALF_UP));
@@ -149,6 +157,7 @@ public class CommissionService {
     @Transactional public Map<String,Object> saveContractCommission(long id,Map<String,Object>b) {
         require("attribute");mutex();var c=contract(id);
         if(number(c.get("effectiveVersion"))==0||number(c.get("deleted"))!=0)throw new ApiException(409,"请先签署生效合同");
+        if(count("SELECT COUNT(*) FROM oa_commission_plan WHERE tenant_id=? AND ((entity_type='contract' AND entity_id=?) OR (entity_type='project' AND entity_id IN (SELECT id FROM oa_delivery_project WHERE contract_id=?)))",tenant(),id,id)>0)throw new ApiException(409,"该合同项目已配置部门提成方案，请在项目月份核定提成，不能重复使用原方式");
         var old=contractPlan(id);
         if(!old.isEmpty()){version(old,b);expect(old,"draft");}
         if(count("SELECT COUNT(*) FROM oa_commission_attribution WHERE contract_id=? AND tenant_id=? AND contract_source_id IS NULL AND parent_id IS NULL",id,tenant())>0)
@@ -165,6 +174,7 @@ public class CommissionService {
     }
     @Transactional public Map<String,Object> confirmContractCommission(long id,Map<String,Object>b) {
         require("attribute");mutex();var c=contract(id);var plan=contractPlan(id);version(plan,b);expect(plan,"draft");
+        requireLegacyPlan(id);
         if(number(c.get("effectiveVersion"))!=number(plan.get("contractVersion"))||number(c.get("deleted"))!=0)throw new ApiException(409,"生效合同版本已变化，请重新保存归属");
         if("first".equals(plan.get("businessKind")))firstContract(number(c.get("customerId")),id);
         jdbc.update("UPDATE oa_commission_attribution SET status='confirmed',revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",plan.get("id"));
@@ -246,6 +256,7 @@ public class CommissionService {
         require("attribute"); mutex(); var a=application(applicationId);
         if(number(a.get("contractId"))==0) throw new ApiException(409,"职位须先关联生效合同");
         one("SELECT id FROM oa_crm_contract WHERE id=? AND tenant_id=? AND effective_version>0",a.get("contractId"),tenant());
+        if(count("SELECT COUNT(*) FROM oa_commission_plan WHERE tenant_id=? AND ((entity_type='contract' AND entity_id=?) OR (entity_type='project' AND entity_id IN (SELECT id FROM oa_delivery_project WHERE contract_id=?)))",tenant(),a.get("contractId"),a.get("contractId"))>0)throw new ApiException(409,"该合同项目已使用部门提成方案，不能再创建原方式招聘归属");
         var found=rows("SELECT * FROM oa_commission_attribution WHERE application_id=?",applicationId);
         long id=found.isEmpty()?0:number(found.get(0).get("id"));
         if(id>0) { version(found.get(0),b); expect(found.get(0),"draft"); }
@@ -315,6 +326,7 @@ public class CommissionService {
         if(!"application".equals(r.get("sourceType")))throw new ApiException(409,"请通过合同提成入口维护合同或验收归属");
         var a=application(number(r.get("applicationId")));
         if(confirm) {
+            requireLegacyPlan(number(r.get("contractId")));
             expect(r,"draft");
             if("first".equals(r.get("businessKind")) && count("SELECT COUNT(*) FROM oa_commission_attribution WHERE tenant_id=? AND customer_id=? AND business_kind='first' AND status='confirmed' AND contract_id<>?",tenant(),r.get("customerId"),r.get("contractId"))>0)
                 throw new ApiException(409,"客户已确认其他首单合同，请重新保存为续单归属");
@@ -462,6 +474,7 @@ public class CommissionService {
         var budgets=new HashMap<Long,Map<Long,BigDecimal>>();
         var attributions=selfUser==null?attributions():rows("SELECT * FROM oa_commission_attribution WHERE tenant_id=? AND status='confirmed' ORDER BY id",tenant()).stream().filter(a->list(a.get("participantsJson")).stream().anyMatch(p->number(p.get("userId"))==selfUser)).toList();
         for(var attribution:attributions) {
+            if("department".equals(attribution.get("sourceType")))continue;
             long id=number(attribution.get("id")); if(frozenScope!=null && !frozenScope.contains(id)) continue;
             if(day(attribution.get("basisDate")).isAfter(cutoff)) continue;
             boolean sales="contract".equals(attribution.get("sourceType")),acceptance="acceptance".equals(attribution.get("sourceType"));
@@ -520,6 +533,8 @@ public class CommissionService {
                     "ruleName",rule.get("name"),"netAllocated",money(cash),"participants",personRows,"guaranteeStatus",text(a.get("guaranteeStatus"))));view.put("contractId",attribution.get("contractId"));view.put("customerId",attribution.get("customerId"));view.put("contractName",contract.get("name"));view.put("sourceType",attribution.get("sourceType"));overview.add(view);
             view.put("basisDate",attribution.get("basisDate"));
         }
+        departments.contribute(this,cutoff,excluded,frozenScope,selfUser,lines,overview,evidence);
+        appendAdjustments(excluded,selfUser,lines,evidence);
         return new Calculation(lines,overview,hash(evidence));
     }
     public List<Map<String,Object>> overview(String cutoff) {
@@ -641,6 +656,38 @@ public class CommissionService {
         do { added=false; for(var d:departments) if(result.contains(number(d.get("parentId")))) added|=result.add(number(d.get("deptId"))); } while(added);
         return result;
     }
+    public Map<String,Object> departmentOptions(){return departments.options(this);}
+    public Map<String,Object> departmentPlanCatalog(){return departments.catalog(this);}
+    public Map<String,Object> departmentPlan(String type,long id){return departments.plan(this,type,id);}
+    @Transactional public Map<String,Object> saveDepartmentPlan(String type,long id,Map<String,Object> body){return departments.savePlan(this,type,id,body);}
+    public List<Map<String,Object>> departmentStatements(long project){return departments.statements(this,project);}
+    public Map<String,Object> departmentBasis(long statement){return departments.basis(this,statement);}
+    @Transactional public Map<String,Object> saveDepartmentBasis(long statement,Map<String,Object> body){return departments.saveBasis(this,statement,body);}
+    private void appendAdjustments(long batch,Long self,List<Map<String,Object>> lines,List<Object> evidence){
+        if(batch<=0)return;
+        for(var a:rows("SELECT * FROM oa_commission_adjustment WHERE batch_id=? ORDER BY user_id",batch)){
+            long user=number(a.get("userId"));if(self!=null&&self!=user)continue;
+            var snapshot=object(a.get("snapshotJson"));snapshot.put("financialAdjustment",true);snapshot.put("automaticAmount",money(lines.stream().filter(l->number(l.get("userId"))==user).map(l->decimal(l.get("amount"))).reduce(BigDecimal.ZERO,BigDecimal::add)));
+            evidence.add(List.of("financial-adjustment",a));
+            if(decimal(a.get("deltaAmount")).signum()!=0)lines.add(Map.of("attributionId",0L,"userId",user,"side","manual","amount",a.get("deltaAmount"),"snapshot",snapshot));
+        }
+    }
+    @Transactional public Map<String,Object> adjustEmployee(long batchId,Map<String,Object> body){
+        require("adjust");mutex();batchAccess(batchId);var batch=batch(batchId);version(batch,body);expect(batch,"draft","rejected");fresh(batchId);
+        long user=number(body.get("userId"));var person=departments.internal(this,user);
+        var desired=money(body.get("amount"));if(body.get("amount")==null||decimal(body.get("amount")).scale()>2||desired.abs().compareTo(new BigDecimal("999999999999.99"))>0)throw new ApiException(400,"请填写最多两位小数的调整后提成金额，扣回可填负数");
+        var automatic=moneyValue("SELECT COALESCE(SUM(amount),0) FROM oa_commission_line WHERE batch_id=? AND user_id=? AND side<>'manual'",batchId,user);
+        String reason=required(body.get("reason"),1000);var old=rows("SELECT * FROM oa_commission_adjustment WHERE batch_id=? AND user_id=?",batchId,user);
+        var snap=new LinkedHashMap<String,Object>();snap.put("name",person.get("name"));snap.put("deptName",text(person.get("deptName")));snap.put("rule",Map.of("name","财务逐人核对调整"));snap.put("reason",reason);snap.put("targetAmount",desired);snap.put("automaticAmount",automatic);snap.put("customerName","");snap.put("jobTitle","本期提成修正");snap.put("talentName","");snap.put("eligible",desired);snap.put("reserved",0);snap.put("share",100);
+        BigDecimal delta=desired.subtract(automatic);
+        jdbc.update("DELETE FROM oa_commission_adjustment WHERE batch_id=? AND user_id=?",batchId,user);
+        jdbc.update("INSERT INTO oa_commission_adjustment(batch_id,user_id,delta_amount,reason,snapshot_json) VALUES(?,?,?,?,?)",batchId,user,delta,reason,json(snap));
+        jdbc.update("DELETE FROM oa_commission_line WHERE batch_id=? AND user_id=? AND side='manual'",batchId,user);
+        if(delta.signum()!=0)jdbc.update("INSERT INTO oa_commission_line(batch_id,attribution_id,user_id,side,amount,snapshot_json) VALUES(?,0,?,'manual',?,?)",batchId,user,delta,json(snap));
+        var calc=calculate(day(batch.get("cutoffDate")),batchId,frozenScope(batch));
+        jdbc.update("UPDATE oa_commission_batch SET signature=?,revision=revision+1 WHERE id=?",calc.signature(),batchId);
+        history("batch",batchId,"财务逐人核对修正",Map.of("userId",user,"before",old,"automaticAmount",automatic,"adjustedAmount",desired,"delta",delta,"reason",reason));return detail(batchId);
+    }
     public List<Map<String,Object>> batches() {
         require("access");
         return rows("""
@@ -676,7 +723,11 @@ public class CommissionService {
             var snapshot=object(l.remove("snapshotJson"));l.put("snapshot",snapshot);l.put("employeeName",snapshot.get("name"));
             l.put("paymentStatus",number(l.get("payrollItemId"))==0?"unlinked":"approved".equals(l.get("payrollStatus")) && decimal(l.get("payrollPaid")).compareTo(decimal(l.get("netAmount")))==0?"paid":"unpaid");
         }
-        b.put("lines",lines); b.put("history",rows("SELECT * FROM oa_commission_history WHERE tenant_id=? AND entity_type='batch' AND entity_id=? ORDER BY id DESC",tenant(),id));
+        b.put("lines",lines);
+        var employeeTotals=new TreeMap<Long,Map<String,Object>>();
+        for(var l:lines){long user=number(l.get("userId"));var total=employeeTotals.computeIfAbsent(user,k->new LinkedHashMap<>(Map.of("userId",user,"name",text(l.get("employeeName")),"automaticAmount",BigDecimal.ZERO,"adjustmentAmount",BigDecimal.ZERO,"amount",BigDecimal.ZERO)));String key="manual".equals(l.get("side"))?"adjustmentAmount":"automaticAmount";total.put(key,money(decimal(total.get(key)).add(decimal(l.get("amount")))));total.put("amount",money(decimal(total.get("amount")).add(decimal(l.get("amount")))));}
+        b.put("employees",new ArrayList<>(employeeTotals.values()));
+        b.put("history",rows("SELECT * FROM oa_commission_history WHERE tenant_id=? AND entity_type='batch' AND entity_id=? ORDER BY id DESC",tenant(),id));
         return b;
     }
     @Transactional public Map<String,Object> generate(long id,Map<String,Object>b) {
@@ -849,6 +900,7 @@ public class CommissionService {
         for(var attribution:rows("SELECT * FROM oa_commission_attribution WHERE tenant_id=? ORDER BY id DESC",tenant())) {
             for(var person:list(attribution.get("participantsJson"))) {
                 if(number(person.get("userId"))!=actor())continue;
+                if("department".equals(attribution.get("sourceType"))){continue;}
                 var c=contract(number(attribution.get("contractId")),false);String side=text(person.get("side"));
                 Map<String,Object> progress=calculated.stream().filter(v->number(v.get("id"))==number(attribution.get("id"))).flatMap(v->list(v.get("participants")).stream()).filter(p->side.equals(p.get("side"))).findFirst().orElse(Map.of());
                 BigDecimal total=money(progress.get("totalCommission")),eligible=money(progress.get("eligible")),reserved=money(progress.get("reserved"));
@@ -869,6 +921,9 @@ public class CommissionService {
                 if(eligible.subtract(reserved).signum()<0)row.put("reason","退款或分摊调整，待核算扣回");
             }
         }
+        for(var view:calculated)if("department".equals(view.get("sourceType")))for(var p:list(view.get("participants"))){
+            BigDecimal eligible=money(p.get("eligible")),previous=money(p.get("reserved"));var row=new LinkedHashMap<String,Object>();row.put("id",view.get("id")+":"+p.get("side"));row.put("contractName",view.get("contractName"));row.put("customerName",view.get("customerName"));row.put("side",p.get("side"));row.put("expectedAmount",p.get("totalCommission"));row.put("earnedAmount",eligible);row.put("pendingAmount",eligible.subtract(previous));row.put("heldAmount",p.get("held"));row.put("state",eligible.subtract(previous).signum()!=0?"待核算":previous.signum()!=0?"已核算":"待满足条件");row.put("reason",p.get("holdReason"));result.add(row);
+        }
         return result;
     }
     public List<Map<String,Object>> self() {
@@ -882,7 +937,7 @@ public class CommissionService {
                 WHERE b.tenant_id=? AND l.user_id=? AND b.status IN ('approved','linked') ORDER BY l.id DESC
                 """,tenant(),actor());
         for(var r:result) {
-            var s=object(r.remove("snapshotJson")); s.remove("rule");s.remove("reserved");r.put("snapshot",s);
+            var s=object(r.remove("snapshotJson")); s.remove("rule");s.remove("reserved");s.remove("calculation");r.put("snapshot",s);
             r.put("paymentStatus",number(r.get("payrollItemId"))==0?"待纳入工资":"approved".equals(r.get("payrollStatus")) && decimal(r.get("netAmount")).compareTo(decimal(r.get("payrollPaid")))==0?"已结清":"工资待结清");
         }
         return result;

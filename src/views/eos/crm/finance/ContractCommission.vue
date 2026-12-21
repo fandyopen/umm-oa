@@ -2,6 +2,11 @@
   <a-spin :spinning="loading">
     <a-alert v-if="error" :message="error" type="error" show-icon />
     <template v-if="data.contract">
+      <template v-if="data.departmentPlan || (data.billingMode==='monthly' && !data.legacy && !data.plan)">
+        <department-commission v-if="data.canViewFinance" :initial-contract-id="contractId" :can-manage="data.canManage" @dictionary="openRuleDictionary" />
+        <a-alert v-else type="info" show-icon message="此合同采用项目月度部门提成，请联系有提成核算权限的人员配置合同默认方案，并按项目、服务月份核定。" />
+      </template>
+      <template v-else>
       <a-alert type="info" show-icon message="销售按合同净回款结算，不等待候选人入职；交付按入职或服务验收结算，共用一份合同提成预算。" class="tw-mb-4" />
       <a-alert v-if="data.legacy" type="warning" show-icon message="此合同已有原方式的招聘提成归属，继续在业绩明细核算，保留历史，避免重复计提。" class="tw-mb-4" />
       <a-alert v-if="!data.contract.effectiveVersion" type="info" show-icon message="合同签署生效后，可在这里绑定规则并确认销售归属。" class="tw-mb-4" />
@@ -72,15 +77,18 @@
           <a-form-model-item label="验收说明"><a-textarea v-model="acceptance.reason" :max-length="1000" /></a-form-model-item>
         </a-form-model>
       </a-modal>
+      </template>
     </template>
   </a-spin>
 </template>
 <script>
 import { commission } from '/src/api/eos/crm/commission.js'
+import DepartmentCommission from './modules/DepartmentCommission.vue'
 import { money } from '/src/views/enterprise/hr/hrShared.js'
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
 export default {
   name: 'ContractCommission',
+  components:{DepartmentCommission},
   props: { contractId: { type: Number, required: true } },
   data: () => ({ data: {}, form: { participants: [], settlementMode: 'entry' }, acceptance: { participants: [] }, acceptanceVisible: false, loading: false, busy: false, error: '' }),
   computed: {
@@ -97,6 +105,7 @@ export default {
   watch: { contractId: { immediate: true, handler: 'load' } },
   methods: {
     money,
+    openRuleDictionary(){this.$emit('performance');this.$router.push({name:'Dict',query:{dictType:'CommissionRules'}})},
     showPerformance() { this.$emit('performance'); this.$router.push({ path: '/finance/commission', query: { contractId: String(this.contractId), tab: 'performance' } }) },
     async load() {
       const id = this.contractId
