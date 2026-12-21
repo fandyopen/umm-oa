@@ -83,7 +83,7 @@ import { saveAs } from 'file-saver'
 import { searchCleanupCustomers, previewCustomerCleanup, cleanCustomerRelations, deleteCleanedCustomer, listCustomerCleanups, downloadCustomerCleanupBackup } from '/src/api/system/customerCleanup.js'
 
 export default {
-  name: 'SystemSpecialFunctions',
+  name: 'CustomerChainCleanup',
   data: () => ({ keyword: '', customers: [], searched: false, searching: false, previewing: false, busy: false, preview: null, result: null, confirmation: '', form: {}, history: [], historyDetail: null, historyLoading: false, searchVersion: 0 }),
   methods: {
     error(e) { this.$message.error(e.message || '操作失败，请刷新后重试') },

@@ -4,7 +4,7 @@ import test from 'node:test'
 import Vue from 'vue'
 import compiler from 'vue-template-compiler'
 
-const source = fs.readFileSync(new URL('../../src/views/system/customerCleanup/index.vue', import.meta.url), 'utf8')
+const source = fs.readFileSync(new URL('../../src/views/system/customerCleanup/components/CustomerChain.vue', import.meta.url), 'utf8')
 const parsed = compiler.parseComponent(source)
 const preview = total => ({ customer: { id: 25, name: '清理测试客户' }, signature: 'scope-' + total, total, tables: [], amounts: { netReceipts: 50 }, payroll: { items: [], sharedBatches: 0 } })
 function page(overrides = {}) {
@@ -23,7 +23,6 @@ function page(overrides = {}) {
 }
 function confirm(vm, type = 'cleanup') {
   vm.confirm(type)
-  vm.form = { confirmId: '25', confirmName: '清理测试客户', reason: '删除测试业务' }
 }
 
 test('cleanup page template compiles and requires explicit customer selection', async () => {
@@ -37,19 +36,16 @@ test('cleanup page template compiles and requires explicit customer selection', 
   assert.equal(calls.length, 0)
   vm.$destroy()
 })
-test('exact customer confirmation is required and cleanup reason is optional', async () => {
+test('confirmation binds the selected customer automatically and never asks for a deletion reason', async () => {
   const { vm, calls } = page()
   vm.preview = preview(3)
   confirm(vm)
   vm.confirm('delete')
   assert.equal(vm.confirmation, 'cleanup')
-  vm.form.confirmName = '另一客户'
-  await vm.execute()
-  assert.equal(calls.length, 0)
-  vm.form.confirmName = '清理测试客户'
-  vm.form.reason = ' '
+  assert.deepEqual(vm.form, { confirmId: '25', confirmName: '清理测试客户' })
   await vm.execute()
   assert.equal(calls.length, 1)
+  assert.equal(calls[0].data.reason, undefined)
   vm.$destroy()
 })
 test('cleanup keeps customer and refreshes preview before a separately confirmed final deletion', async () => {
@@ -104,7 +100,7 @@ test('failed cleanup preserves confirmation input and does not claim success', a
   confirm(vm)
   await vm.execute()
   assert.equal(vm.result, null)
-  assert.equal(vm.form.reason, '删除测试业务')
+  assert.equal(vm.form.confirmId, '25')
   assert.equal(vm.confirmation, 'cleanup')
   assert.equal(messages.filter(message => message.type === 'success').length, 0)
   vm.$destroy()

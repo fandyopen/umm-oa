@@ -47,6 +47,8 @@ final class DataTableRegistry {
             sys_permission_migration|权限升级标记|系统
             sys_data_table_history|数据维护记录|系统
             sys_customer_cleanup_history|客户数据清理记录|系统
+            sys_business_cleanup_history|业务数据清理记录|系统
+            sys_business_deleted_record|业务软删除记录|系统
             sys_junk_cleanup_history|垃圾数据清理记录|系统
             oa_merchant|客户主档|客户与合同|客户档案
             oa_merchant_contact|客户联系人|客户与合同
@@ -164,11 +166,13 @@ final class DataTableRegistry {
         rel("oa_recruit_search","user_id","sys_user","user_id"); rel("oa_recruit_task","talent_id","oa_recruit_talent","id");
         rel("oa_recruit_dispute","talent_id","oa_recruit_talent","id"); rel("oa_recruit_attachment","application_id","oa_recruit_application","id");
         rel("oa_commission_line","batch_id","oa_commission_batch","id");
+        rel("oa_commission_line","payroll_item_id","oa_hr_payroll_item","id");
         rel("oa_crm_contract_history","contract_id","oa_crm_contract","id");
         rel("oa_finance_record","job_id","oa_recruit_job","id");
         rel("oa_finance_record","workflow_request_id","oa_workflow_request","id");
         rel("oa_finance_record","original_record_id","oa_finance_record","id");
         rel("oa_finance_record","original_receipt_id","oa_crm_contract_receipt","id");
+        rel("oa_finance_record","receipt_id","oa_crm_contract_receipt","id");
         rel("oa_commission_allocation","receipt_id","oa_crm_contract_receipt","id");
         rel("oa_commission_allocation","attribution_id","oa_commission_attribution","id");
         rel("oa_commission_line","attribution_id","oa_commission_attribution","id");

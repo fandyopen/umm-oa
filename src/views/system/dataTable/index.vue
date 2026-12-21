@@ -574,6 +574,8 @@ export default {
           if (this.sourceProfile) this.sourceProfile = this.businessPages.find(p => p.key === this.sourceProfile.key) || null
           await this.loadRows(quiet)
         }
+        else if (!this.selected && this.$route.query.pageKey && this.businessPages.some(p => p.key === this.$route.query.pageKey)) await this.selectPage(this.$route.query.pageKey)
+        else if (!this.selected && this.$route.query.table && data.some(t => t.name === this.$route.query.table)) await this.selectTable(data.find(t => t.name === this.$route.query.table))
         else if (!this.selected) await this.selectTable(data.find(t => t.name === 'sys_user') || data[0])
       } catch (e) {
         this.error = e.message || '加载数据表失败'

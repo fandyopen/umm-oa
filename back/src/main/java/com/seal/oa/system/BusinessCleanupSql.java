@@ -17,8 +17,9 @@ public final class BusinessCleanupSql {
     private static final Set<String> RESERVED=Set.of("where","left","right","inner","outer","cross","full","join","on","group","order","having","limit","offset","union","for","set","using","when","then","else","end","fetch","returning","as","and","or","not","use","force","ignore");
     record Token(String word,int start,int end,int depth){}
     record Edit(int start,int end,String value){}
-    public static String key(String table){return table.equals("oa_hr_employee")?"user_id":"id";}
-    private static String predicate(String table,String alias){return "NOT EXISTS (SELECT 1 FROM sys_business_deleted_record cleanup_deleted WHERE cleanup_deleted.table_name='"+table+"' AND CAST(cleanup_deleted.record_id AS BINARY(128))=CAST("+alias+".`"+key(table)+"` AS BINARY(128)))";}
+    public static String key(String table){return switch(table){case "oa_hr_employee"->"user_id";case "oa_hr_salary_effective"->"salary_id";default->"id";};}
+    private static String predicate(String table,String alias){return "NOT EXISTS (SELECT 1 FROM sys_business_deleted_record cleanup_deleted WHERE cleanup_deleted.table_name='"+table+"' AND "+idEquals("cleanup_deleted.record_id",alias+".`"+key(table)+"`")+")";}
+    static String idEquals(String left,String right){return "CAST(CAST("+left+" AS CHAR(128)) AS BINARY(128))=CAST(CAST("+right+" AS CHAR(128)) AS BINARY(128))";}
     public static String rewrite(String sql){
         var tokens=tokens(sql);if(tokens.isEmpty())return sql;String first=tokens.get(0).word;
         if(!Set.of("select","update","delete","insert","with").contains(first))return sql;

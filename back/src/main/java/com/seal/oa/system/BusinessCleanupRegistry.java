@@ -30,7 +30,22 @@ final class BusinessCleanupRegistry {
         add("commission-lines","财务与回款管理","个人提成明细","oa_commission_line","eos/crm/finance/commission");
         add("commission-attributions","财务与回款管理","提成业绩归属 / 验收","oa_commission_attribution","eos/crm/finance/commission");
         add("commission-allocations","财务与回款管理","提成回款分配","oa_commission_allocation","eos/crm/finance/commission");
+        add("finance-manual-receivables","财务与回款管理","应收台账 / 手工应收","oa_finance_receivable","eos/crm/finance/ledger");
+        add("contract-versions","客户与合同管理","合同版本","oa_crm_contract_version","eos/crm/contract/versions");
+        summary("contract-approvals","客户与合同管理","合同审批","oa_crm_contract","eos/crm/contract/approvals");
+        summary("contract-terms","客户与合同管理","收费条款（生效版本内）","oa_crm_contract","eos/crm/contract/fees");
+        summary("contract-reminders","客户与合同管理","合同提醒","oa_crm_contract","eos/crm/contract/reminders");
+        summary("customer-analysis","客户与合同管理","客户分析","oa_merchant","eos/crm/analysis/index");
+        summary("customer-risk","客户与合同管理","风险提醒","oa_crm_contract","eos/crm/risk/index");
+        summary("customer-department","客户与合同管理","部门看板","oa_delivery_project","eos/crm/salesPerformance/index");
+        summary("hr-members","人事管理","成员管理（员工档案来源）","oa_hr_employee","enterprise/hr/index");
+        summary("hr-self","人事管理","我的考勤与工资","oa_hr_payroll_item","enterprise/hr/self");
+        summary("recruit-my-projects","招聘管理","我的项目","oa_delivery_project","eos/recruitment/myProjects/index");
+        summary("recruit-department","招聘管理","部门看板","oa_delivery_project","eos/recruitment/monitor/index");
+        summary("project-department","项目管理","部门看板","oa_delivery_project","eos/delivery/departmentDashboard/index");
+        PAGES.put("recruit-offers",new Page("recruit-offers","招聘管理","Offer / 待入职（所属招聘流程）","oa_recruit_application","eos/recruitment/pipeline/index",List.of(new DataPageRegistry.Filter("stage","in",List.of("offer","entry"))),false));
     }
     private static void add(String key,String group,String title,String table,String component){PAGES.put(key,new Page(key,group,title,table,component,List.of(),false));}
+    private static void summary(String key,String group,String title,String table,String component){PAGES.put(key,new Page(key,group,title,table,component,List.of(),true));}
     static Page page(String key){var p=PAGES.get(key);if(p==null)throw new com.seal.oa.common.ApiException(400,"请选择已登记的业务列表");return p;}
 }

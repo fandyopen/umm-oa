@@ -48,7 +48,7 @@ public class HrEmployeeService {
         if (user == 1L || d.system.isSuperAdminIdentity(user)) return;
         var rows = d.rows("SELECT del_flag FROM sys_user WHERE user_id=?", user);
         if (rows.isEmpty()) return;
-        var existing = d.rows("SELECT employee_no FROM oa_hr_employee WHERE user_id=?", user);
+        var existing = com.seal.oa.system.BusinessCleanupScope.raw(()->d.rows("SELECT employee_no FROM oa_hr_employee WHERE user_id=?", user));
         if (existing.isEmpty()) {
             d.jdbc.update("INSERT INTO oa_hr_employee(user_id,employee_no,employment_status) VALUES(?,?,?)",
                     user, employeeNumbers.next(), "2".equals(text(rows.get(0).get("delFlag"))) ? "departed" : "active");

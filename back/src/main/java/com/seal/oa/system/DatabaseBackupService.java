@@ -36,6 +36,7 @@ import com.zaxxer.hikari.HikariDataSource;
 
 @Service
 public class DatabaseBackupService {
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<BusinessCleanupMigration> cleanupMigration;
     private static final Pattern BACKUP_NAME = Pattern.compile("(?:umm-oa-db-backup|umm_oa_(?:dev|prod|h2))-[0-9]{8}-[0-9]{4}(?:-[0-9]{2})?\\.sql\\.gz");
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm", Locale.ROOT);
     private static final Pattern MYSQL_URL = Pattern.compile("^jdbc:mysql://([^/:?]+)(?::([0-9]+))?/([^?;]+).*$", Pattern.CASE_INSENSITIVE);
@@ -247,6 +248,8 @@ public class DatabaseBackupService {
             if (isH2()) restoreH2(sql);
             else if (isMySql()) restoreMySql(sql);
             else throw new ApiException(501, "当前数据库类型暂不支持在线恢复");
+            // Older backups predate business cleanup; recreate its additive metadata before ordinary queries resume.
+            BusinessCleanupScope.raw(()->{cleanupMigration.getObject().run(null);return null;});
         } catch (ApiException exception) {
             throw exception;
         } catch (Exception exception) {
@@ -321,7 +324,8 @@ public class DatabaseBackupService {
         if (matcher.group(2) != null) command.add("--port=" + matcher.group(2));
         runCommand(command, null, input);
         // Drop pooled connections whose sessions may reference replaced tables.
-        if (dataSource instanceof HikariDataSource hikari && hikari.getHikariPoolMXBean() != null) {
+        HikariDataSource hikari = dataSource instanceof HikariDataSource direct ? direct : dataSource.isWrapperFor(HikariDataSource.class) ? dataSource.unwrap(HikariDataSource.class) : null;
+        if (hikari != null && hikari.getHikariPoolMXBean() != null) {
             hikari.getHikariPoolMXBean().softEvictConnections();
         }
     }

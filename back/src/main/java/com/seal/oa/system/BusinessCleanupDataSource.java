@@ -14,7 +14,7 @@ public class BusinessCleanupDataSource implements BeanPostProcessor {
     @Override public Object postProcessAfterInitialization(Object bean,String name){
         if(!(bean instanceof DataSource source)||bean instanceof Visibility)return bean;
         var enabled=new AtomicBoolean(false);
-        return Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{DataSource.class,Visibility.class},(proxy,method,args)->{
+        return Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{DataSource.class,Visibility.class,AutoCloseable.class},(proxy,method,args)->{
             if(method.getDeclaringClass()==Visibility.class){enabled.set(true);return null;}
             Object value=invoke(source,method,args);
             return method.getName().equals("getConnection")?connection((Connection)value,enabled):value;
