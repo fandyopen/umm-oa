@@ -18,3 +18,8 @@ test('customized canonical paths remain authoritative and an existing legacy rou
  assert.equal(deliveryCompatibilityRoutes([{moduleId:341802,path:'/work/projects'}]).find(route=>route.path==='/delivery/overview').redirect({query:{}}).path,'/work/projects')
  assert.equal(deliveryCompatibilityRoutes([{path:'/delivery',children:[{moduleId:341802,path:'projects'},{moduleId:341801,path:'overview'}]}]).filter(route=>route.path==='/delivery/overview').length,0)
 })
+
+test('personal recruitment roles receive only the hidden project-space route',()=>{
+ const routes=deliveryCompatibilityRoutes([{path:'/recruitment',children:[{moduleId:341305,path:'my-projects'}]}])
+ assert.equal(routes.length,1);assert.equal(routes[0].moduleId,341305);assert.equal(routes[0].hidden,true)
+})

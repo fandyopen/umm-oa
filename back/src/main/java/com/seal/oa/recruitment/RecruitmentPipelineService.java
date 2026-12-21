@@ -12,9 +12,12 @@ import static com.seal.oa.recruitment.RecruitmentService.*;
 @Service
 public class RecruitmentPipelineService {
     final RecruitmentService s;
+    private final com.seal.oa.delivery.ProjectRecruitmentService projectRoster;
+    private final com.seal.oa.delivery.DeliveryProjectService projects;
     static final String SELECT="""
             SELECT a.*,j.title AS job_title,j.customer_id,j.owner_user_id,j.collaborators_json,
               j.contract_id,j.status AS job_status,j.demand_status,m.name AS customer_name,
+              project.id AS project_id,project.name AS project_name,project.code AS project_code,
               t.name AS talent_name,u.nick_name AS consultant_name,owner.dept_id AS owner_dept_id,
               latest_interview.status AS interview_status,latest_interview.result AS interview_result,
               active_interview.id AS active_interview_id,active_interview.interview_time AS active_interview_time,
@@ -29,6 +32,8 @@ public class RecruitmentPipelineService {
               (SELECT COUNT(*) FROM oa_recruit_approval wa WHERE wa.entity_type='application' AND wa.entity_id=a.id AND wa.action_code='waiver' AND wa.status='pending') AS guarantee_waiver_pending
             FROM oa_recruit_application a JOIN oa_recruit_job j ON j.id=a.job_id
             JOIN oa_merchant m ON m.id=j.customer_id JOIN oa_recruit_talent t ON t.id=a.talent_id
+            LEFT JOIN oa_delivery_project_job project_job ON project_job.job_id=j.id
+            LEFT JOIN oa_delivery_project project ON project.id=project_job.project_id AND project.tenant_id=a.tenant_id
             LEFT JOIN sys_user u ON u.user_id=a.consultant_id LEFT JOIN sys_user owner ON owner.user_id=j.owner_user_id
             LEFT JOIN oa_recruit_interview latest_interview ON latest_interview.id=(
               SELECT i.id FROM oa_recruit_interview i WHERE i.application_id=a.id
@@ -46,11 +51,15 @@ public class RecruitmentPipelineService {
               SUM(CASE WHEN status='open' AND exception_type<>'guarantee_replacement' THEN 1 ELSE 0 END) AS open_followup_count
               FROM oa_recruit_exception GROUP BY application_id) exception_stats ON exception_stats.application_id=a.id
             """;
-    public RecruitmentPipelineService(RecruitmentService s){this.s=s;}
+    public RecruitmentPipelineService(RecruitmentService s,com.seal.oa.delivery.ProjectRecruitmentService projectRoster,com.seal.oa.delivery.DeliveryProjectService projects){this.s=s;this.projectRoster=projectRoster;this.projects=projects;}
     boolean visible(Map<String,Object>r){return s.visible(r)||num(r.get("consultantId"))==AuthContext.userId()||s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_recruit_exception WHERE application_id=? AND owner_user_id=?",Long.class,r.get("id"),AuthContext.userId())>0;}
     public Map<String,Object> application(long id,boolean lock){if(lock)s.one("SELECT id FROM oa_recruit_application WHERE id=? AND tenant_id=1 FOR UPDATE",id);Map<String,Object>r=s.one(SELECT+" WHERE a.id=? AND a.tenant_id=1",id);if(!visible(r))throw new ApiException(403,"无权访问该招聘流程");return r;}
     public Map<String,Object> workflowApplication(long id){s.one("SELECT id FROM oa_recruit_application WHERE id=? AND tenant_id=1 FOR UPDATE",id);return s.one(SELECT+" WHERE a.id=? AND a.tenant_id=1",id);}
-    public List<Map<String,Object>> list(Map<String,String>q){return s.rows(SELECT+" WHERE a.tenant_id=1 ORDER BY a.submitted_date DESC,a.create_time DESC,a.id DESC").stream().filter(this::visible)
+    public List<Map<String,Object>> list(Map<String,String>q){
+        long project=num(q.get("projectId"));java.util.Set<Long> jobs=null;
+        if(project>0){projects.spaceProject(project);jobs=new java.util.HashSet<>(s.jdbc().queryForList("SELECT job_id FROM oa_delivery_project_job WHERE project_id=?",Long.class,project));}
+        final java.util.Set<Long> projectJobs=jobs;
+        return s.rows(SELECT+" WHERE a.tenant_id=1 ORDER BY a.submitted_date DESC,a.create_time DESC,a.id DESC").stream().filter(this::visible).filter(r->projectJobs==null||projectJobs.contains(num(r.get("jobId"))))
             .filter(r->contains(r.get("talentName"),q.get("keyword"))||contains(r.get("jobTitle"),q.get("keyword"))||contains(r.get("customerName"),q.get("keyword")))
             .filter(r->filter(r,q,"jobId")&&filter(r,q,"talentId")&&filter(r,q,"customerId")&&filter(r,q,"consultantId")&&filter(r,q,"stage")&&s.dates(r,q)).map(r->{r.remove("guaranteeSnapshotJson");return decorate(r);}).toList();}
     Map<String,Object> decorate(Map<String,Object>r){List<String>warnings=new ArrayList<>();if(r.get("feedbackDueDate")!=null&&Set.of("recommended","feedback").contains(text(r.get("stage")))&&today().isAfter(date(r.get("feedbackDueDate"),"反馈期限"))&&Set.of("pending","need_info").contains(text(r.get("feedbackStatus"))))warnings.add("客户反馈停滞");if(r.get("guaranteeEnd")!=null&&"active".equals(r.get("guaranteeStatus"))){long days=java.time.temporal.ChronoUnit.DAYS.between(today(),date(r.get("guaranteeEnd"),"保证期"));if(days<=7)warnings.add(days<0?"保证期待确认结束":"保证期即将到期");}r.put("guaranteeWaiverPending",num(r.get("guaranteeWaiverPending"))>0);if("entry".equals(r.get("stage"))&&r.get("expectedEntryDate")!=null&&today().isAfter(date(r.get("expectedEntryDate"),"预计入职")))warnings.add("入职延期");r.put("warnings",warnings);r.put("availableOperations",RecruitmentPipelineRules.operations(r));r.remove("collaboratorsJson");return r;}
@@ -87,6 +96,7 @@ public class RecruitmentPipelineService {
             case "exception"->exception(id,r,b,reason);
             default->throw new ApiException(400,"不支持的招聘操作");
         }
+        if("guarantee".equals(action)&&b.get("exitDate")!=null)projectRoster.confirmedDeparture(id,b.get("exitDate"));
         s.jdbc().update("UPDATE oa_recruit_application SET revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",id);
         s.event("application",id,action,action+" / "+text(b.getOrDefault("operation",b.getOrDefault("status","登记")))+"："+reason,safeEvent(b));syncJob(num(r.get("jobId")));return detail(id);
     }
@@ -114,6 +124,7 @@ public class RecruitmentPipelineService {
         if(frozen.isEmpty()){Map<String,Object>contract=s.one("SELECT id,effective_version FROM oa_crm_contract WHERE id=?",j.get("contractId"));frozen=Map.of("contractId",contract.get("id"),"versionNo",contract.get("effectiveVersion"),"term",term);}
         LocalDate end=actual.plusDays(days);s.jdbc().update("UPDATE oa_recruit_application SET actual_entry_date=?,entry_attachment=?,guarantee_days=?,guarantee_term_key=?,guarantee_snapshot_json=?,guarantee_start=?,guarantee_end=?,guarantee_status='active',stage='guarantee' WHERE id=?",actual,text(b.get("attachmentId")),days,key,s.json(frozen),actual,end,id);
         for(Map<String,Object>link:s.rows("SELECT * FROM oa_recruit_replacement WHERE replacement_application_id=? AND status='pending' FOR UPDATE",id)){s.jdbc().update("UPDATE oa_recruit_replacement SET status='completed',complete_time=CURRENT_TIMESTAMP WHERE id=?",link.get("id"));s.jdbc().update("UPDATE oa_recruit_exception SET status='closed',result=?,close_time=CURRENT_TIMESTAMP WHERE application_id=? AND exception_type='guarantee_replacement' AND status='open'","替换候选人已确认入职，招聘记录 #"+id,link.get("originalApplicationId"));s.event("application",num(link.get("originalApplicationId")),"replacement_completed","替换候选人已入职，原替换异常自动结案",Map.of("replacementApplicationId",id));}
+        projectRoster.confirmedEntry(id);
         s.event("job",num(j.get("id")),"entry",("correct".equals(op)?"纠正":"确认")+"候选人入职："+r.get("talentName"),Map.of("applicationId",id,"guaranteeDays",days));
     }
     void guarantee(long id,Map<String,Object>r,Map<String,Object>b,String reason){if("completed".equals(r.get("stage"))){departureAfterGuarantee(id,r,b,reason);return;}stage(r,"guarantee");if(!"active".equals(r.get("guaranteeStatus")))throw new ApiException(409,"保证期已关闭");String op=text(b.get("operation"));String operation=switch(op){case "complete"->"completeGuarantee";case "exit"->"guaranteeExit";case "replacement"->"guaranteeReplacement";case "refund"->"guaranteeRefund";default->throw new ApiException(400,"保证期操作无效");};requireOperation(r,operation);if("complete".equals(op)){if(today().isBefore(date(r.get("guaranteeEnd"),"保证期结束")))throw new ApiException(409,"保证期尚未结束");s.jdbc().update("UPDATE oa_recruit_application SET stage='completed',guarantee_status='completed' WHERE id=?",id);}else if(Set.of("exit","refund","replacement").contains(op)){LocalDate exit=date(b.get("exitDate"),"退出日期");if(exit.isBefore(date(r.get("actualEntryDate"),"入职日期"))||exit.isAfter(today()))throw new ApiException(400,"退出日期须在实际入职至今天之间");java.math.BigDecimal amount=money(b.get("amount"));if("refund".equals(op)){if(amount.signum()<=0||num(b.get("attachmentId"))==0)throw new ApiException(400,"退费登记须填写正数金额并选择凭证");attachment(id,b.get("attachmentId"));}s.insert("INSERT INTO oa_recruit_guarantee_handling (application_id,operation,event_date,amount,attachment_id,reason,operator_id) VALUES (?,?,?,?,?,?,?)",id,op,exit,"refund".equals(op)?amount:java.math.BigDecimal.ZERO,"refund".equals(op)?num(b.get("attachmentId")):null,reason,AuthContext.userId());s.jdbc().update("UPDATE oa_recruit_application SET stage='exited',guarantee_status=? WHERE id=?",op,id);followup(id,"guarantee_"+op,b,reason,num(r.get("consultantId")),"replacement".equals(op));}else throw new ApiException(400,"保证期操作无效");}

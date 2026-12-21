@@ -66,8 +66,12 @@ public class ModuleActionService {
     );
 
     private static final Map<Long, List<ActionDefinition>> MODULE_ACTIONS = Map.ofEntries(
+            Map.entry(341806L, List.of(new ActionDefinition("add", "新建测算方案"),new ActionDefinition("edit", "修改测算方案"),new ActionDefinition("remove", "删除测算方案"),new ActionDefinition("view_profit", "查看与填写成本及毛利"))),
             Map.entry(341207L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"))),
             Map.entry(341804L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"))),
+            Map.entry(341306L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"))),
+            Map.entry(341304L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"),new ActionDefinition("view_commission", "查看人员提成统计"))),
+            Map.entry(341805L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"),new ActionDefinition("view_commission", "查看人员提成统计"))),
             Map.entry(341722L, List.of(new ActionDefinition("access", "访问公司资料库"), new ActionDefinition("upload", "上传资料"), new ActionDefinition("download", "预览与下载资料"), new ActionDefinition("edit", "更新资料／备注"), new ActionDefinition("categories", "管理资料目录"), new ActionDefinition("remove", "删除资料"))),
             Map.entry(341802L, List.of(
                     new ActionDefinition("add", "新建项目", "delivery.project.add"),
@@ -137,7 +141,7 @@ public class ModuleActionService {
                     new ActionDefinition("reconcile", "查看对账报表"))),
             Map.entry(340590L, List.of(ADD, EDIT, REMOVE, TRACK)),
             Map.entry(340644L, ADD_EDIT_REMOVE),
-            Map.entry(341112L, List.of(new ActionDefinition("rule_manage", "维护监管规则"))),
+            Map.entry(341112L, List.of(new ActionDefinition("rule_manage", "维护监管规则"),new ActionDefinition("view_profit", "查看成本与预计毛利"),new ActionDefinition("view_commission", "查看人员提成统计"))),
             Map.entry(340352L, List.of(ADD, EDIT, REMOVE, EXPORT, TRACK)),
             Map.entry(340314L, CRUD_ACTIONS),
             Map.entry(340315L, CRUD_ACTIONS),

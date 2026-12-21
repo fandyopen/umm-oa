@@ -295,12 +295,14 @@ test('personal project page uses its own list, detail and action module without 
   } })
   vm.mode = 'my'
   vm.showModuleAction = module => module !== 'projects'
+  const navigations=[];vm.$router={push:async route=>navigations.push(route)}
   const checked = []
   vm.checkModuleAction = async options => { checked.push(options.module); return options.module === 'my' }
   await vm.load()
   await vm.openDetail(8, 'jobs')
   assert.deepEqual(calls.map(call => call.path), ['/my-projects', '/my-projects/8'])
-  assert.equal(vm.detailTab, 'jobs')
+  assert.deepEqual(navigations,[{path:'/delivery/projects/8/space',query:{tab:'jobs'}}])
+  assert.equal(vm.detailVisible,false)
   assert.deepEqual(checked, ['my'])
   assert(!vm.canAct('jobs', row))
   assert(!vm.canAct('edit', row))

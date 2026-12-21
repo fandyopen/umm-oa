@@ -1,50 +1,61 @@
 <script lang="jsx">
 import events from './events'
+import { isNavigationFailure } from 'vue-router'
+import { routeTabKey, rememberRouteTab } from '/src/utils/multiTab.js'
 
 export default {
   name: 'MultiTab',
   data() {
     return {
-      fullPathList: [],
       pages: [],
       activeKey: '',
       newTabIndex: 0
     }
   },
   created() {
-    // bind event
-    events
-      .$on('open', val => {
+    this._tabListeners = {
+      open: val => {
         if (!val) {
           throw new Error(`multi-tab: open tab ${val} err`)
         }
-        this.activeKey = val
-      })
-      .$on('close', val => {
+        this.navigateTo(val)
+      },
+      close: val => {
         if (!val) {
           this.closeThat(this.activeKey)
           return
         }
-        this.closeThat(val)
-      })
-      .$on('rename', ({ key, name }) => {
-        try {
-          const item = this.pages.find(item => item.path === key)
-          item.meta.customTitle = name
-          this.$forceUpdate()
-        } catch (e) {}
-      })
-    this.pages.push(this.$route)
-    this.fullPathList.push(this.$route.fullPath)
-    this.selectedLastPath()
+        const page = this.pages.find(item => item.fullPath === val || routeTabKey(item) === val)
+        this.closeThat(page ? routeTabKey(page) : val)
+      },
+      rename: ({ key, name }) => {
+        const item = this.pages.find(item => routeTabKey(item) === key || item.fullPath === key || item.path === key)
+        if (item) this.$set(item.meta, 'customTitle', name)
+      }
+    }
+    Object.entries(this._tabListeners).forEach(([event, listener]) => events.$on(event, listener))
+    this.visitRoute(this.$route)
+  },
+  beforeDestroy() {
+    Object.entries(this._tabListeners).forEach(([event, listener]) => events.$off(event, listener))
   },
   methods: {
+    routeTabKey,
+    visitRoute(route) {
+      this.pages = rememberRouteTab(this.pages, route)
+      this.activeKey = routeTabKey(route)
+    },
+    navigateTo(target) {
+      const destination = typeof target === 'string' ? this.pages.find(page => routeTabKey(page) === target)?.fullPath || target : target
+      const resolved = this.$router.resolve(destination).route
+      if (resolved.fullPath === this.$route.fullPath) return
+      return this.$router.push(destination).catch(error => { if (!isNavigationFailure(error)) throw error })
+    },
     onEdit(targetKey, action) {
       this[action](targetKey)
     },
     remove(targetKey) {
-      this.pages = this.pages.filter(page => page.fullPath !== targetKey)
-      this.fullPathList = this.fullPathList.filter(path => path !== targetKey)
+      this.pages = this.pages.filter(page => routeTabKey(page) !== targetKey)
       // 判断当前标签是否关闭，若关闭则跳转到最后一个还存在的标签页
       if (!this.fullPathList.includes(this.activeKey)) {
         this.selectedLastPath()
@@ -122,24 +133,23 @@ export default {
 
       return (
         <a-dropdown overlay={menu} trigger={['contextmenu']}>
-          <span class="tw-select-none">{title} </span>
+          <span class="tw-select-none multi-tab-title" title={title}>{title} </span>
         </a-dropdown>
       )
     }
   },
   watch: {
     $route: function (newVal) {
-      this.activeKey = newVal.fullPath
-      if (this.fullPathList.indexOf(newVal.fullPath) < 0) {
-        this.fullPathList.push(newVal.fullPath)
-        this.pages.push(newVal)
-      }
+      this.visitRoute(newVal)
     },
-    activeKey: function (newPathKey) {
-      this.$router.push({ path: newPathKey })
+    activeKey: function (key) {
+      this.navigateTo(key)
     }
   },
   computed: {
+    fullPathList() {
+      return this.pages.map(routeTabKey)
+    },
     moduleTitles() {
       const titles = {}
       const collect = routes => (routes || []).forEach(route => {
@@ -159,9 +169,9 @@ export default {
       return (
         <a-tab-pane
           class="tw-h-0"
-          tab={this.renderTabPane(page.meta.customTitle || this.moduleTitles[page.meta.moduleId] || page.meta.title, page.fullPath)}
-          key={page.fullPath}
-          closable={pages.length > 1 && (page.path === this.activeKey || page.path === '/processDesign')}
+          tab={this.renderTabPane(page.meta.customTitle || this.moduleTitles[page.meta.moduleId] || page.meta.title, routeTabKey(page))}
+          key={routeTabKey(page)}
+          closable={pages.length > 1 && (routeTabKey(page) === this.activeKey || page.path === '/processDesign')}
         ></a-tab-pane>
       )
     })
@@ -181,6 +191,14 @@ export default {
 
 <style lang="less">
 .ant-pro-multi-tab {
+  .multi-tab-title {
+    display: inline-block;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: top;
+    white-space: nowrap;
+  }
   .ant-tabs-bar {
     height: 36px;
     padding-top: 0 !important;

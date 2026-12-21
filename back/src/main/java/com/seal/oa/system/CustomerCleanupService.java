@@ -242,7 +242,7 @@ public class CustomerCleanupService {
         p.delete("oa_recruit_version",r -> has(jobIds,r,"job_id"));
         var serviceFormIds=ids(p.all("oa_project_service_form").stream().filter(r -> has(projectIds,r,"project_id")).toList());
         p.delete("oa_project_form_employee",r -> has(serviceFormIds,r,"form_id"));
-        for(String table:List.of("oa_project_handover","oa_project_space_file","oa_project_payroll_source","oa_project_service_form","oa_project_employee","oa_delivery_project_event","oa_delivery_project_member","oa_delivery_project_job")) p.delete(table,r -> has(projectIds,r,"project_id"));
+        for(String table:List.of("oa_project_cost_estimate","oa_project_recruit_entry","oa_project_handover","oa_project_space_file","oa_project_payroll_source","oa_project_service_form","oa_project_employee","oa_delivery_project_event","oa_delivery_project_member","oa_delivery_project_job")) p.delete(table,r -> has(projectIds,r,"project_id"));
         p.deleted.put("oa_delivery_project",projects);
         p.deleted.put("oa_recruit_application",applications);
         p.delete("oa_finance_history",r -> ("record".equals(r.get("entity_type"))&&has(financeIds,r,"entity_id"))

@@ -222,8 +222,7 @@
         </a-table>
         <p v-for="item in impacts" :key="item.table + item.column">{{ item.label }}（{{ item.table }}.{{ item.column }}）：{{ item.count }} 条 <a v-if="pendingClearRelated" @click="drillClearRelated(item.table)">查看并处理下游</a></p>
         <pre v-if="!pendingClearRelated" class="dt-value">{{ pendingRow && JSON.stringify(pendingRow.key) }}</pre>
-        <a-textarea v-model="reason" :rows="2" :max-length="500" placeholder="删除原因（选填）"
-      /></template>
+      </template>
       <template v-else
         ><p>操作原因：{{ reason }}</p>
         <a-table size="small" :columns="diffColumns" :data-source="previewDiff" row-key="field" :pagination="false">
@@ -260,7 +259,7 @@
           </template>
         </div>
         <a-form layout="vertical" class="dt-clear-form">
-          <a-form-item label="清理原因（选填）"><a-textarea v-model="clearReason" :rows="2" :max-length="500" placeholder="可填写清理原因" /></a-form-item>
+
         </a-form>
       </a-spin>
       <a-alert v-if="clearError" type="error" show-icon :message="clearError" />

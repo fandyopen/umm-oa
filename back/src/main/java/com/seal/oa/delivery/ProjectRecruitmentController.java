@@ -1,0 +1,11 @@
+package com.seal.oa.delivery;
+import com.seal.oa.common.ApiResult;
+import org.springframework.web.bind.annotation.*;
+import java.util.Map;
+@RestController @RequestMapping("/project/delivery/projects/{project}")
+public class ProjectRecruitmentController {
+    private final ProjectRecruitmentService service;
+    public ProjectRecruitmentController(ProjectRecruitmentService service){this.service=service;}
+    @GetMapping("/recruitment-roster") public Map<String,Object> roster(@PathVariable long project){return ApiResult.ok(service.roster(project));}
+    @GetMapping("/assignment-employees") public Map<String,Object> employees(@PathVariable long project,@RequestParam(defaultValue="") String keyword){return ApiResult.ok(service.existingEmployees(project,keyword));}
+}

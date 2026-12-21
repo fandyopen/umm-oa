@@ -1,5 +1,5 @@
 <template>
-  <page-header-wrapper :breadcrumb="$store.getters.breadcrumb">
+  <component :is="fixedProjectId ? 'div' : 'page-header-wrapper'" :breadcrumb="fixedProjectId ? undefined : $store.getters.breadcrumb">
     <a-card :bordered="false">
       <div class="workspace-head">
         <div>
@@ -12,6 +12,7 @@
       <a-alert v-if="kind === 'jobs'" type="info" show-icon message="先确认职位需求，再推荐人才。每行“下一步”会提示当前应做什么，点击右侧按钮即可办理。" />
       <a-alert v-if="kind === 'talents'" type="info" show-icon message="联系方式按权限脱敏；简历保留版本并单独授权预览和下载。建议先查重，再新建，重复档案可发起合并申请。" />
       <a-alert v-if="kind === 'applications'" type="info" show-icon message="按“下一步”提示推进招聘。按钮随实际阶段变化；请在业务实际发生后登记反馈、面试、Offer和入职。" />
+      <p v-if="kind === 'applications' && fixedProjectId" class="project-scope"><a-tag color="cyan">仅当前项目</a-tag>{{ fixedProjectName || '当前项目' }} · 当前筛选 {{ total }} 条招聘流程</p>
       <div v-if="kind === 'jobs'" class="metrics">
         <div v-for="item in metrics" :key="item.label">
           <small>{{ item.label }}</small
@@ -23,7 +24,7 @@
         <a-select v-model="query[statusKey]" placeholder="全部状态" allow-clear class="tw-w-[150px]" @change="refresh"
           ><a-select-option v-for="item in stateOptions" :key="item.value" :value="item.value">{{ item.label }}</a-select-option></a-select
         >
-        <a-select v-if="kind !== 'talents'" v-model="query.customerId" placeholder="全部客户" show-search :filter-option="filterOption" allow-clear class="tw-w-[190px]" @change="refresh"
+        <a-select v-if="kind !== 'talents' && !fixedProjectId" v-model="query.customerId" placeholder="全部客户" show-search :filter-option="filterOption" allow-clear class="tw-w-[190px]" @change="refresh"
           ><a-select-option v-for="c in options.customers || []" :key="c.id" :value="c.id">{{ c.name }}</a-select-option></a-select
         >
         <a-select v-model="query[ownerKey]" placeholder="全部负责人 / 顾问" show-search :filter-option="filterOption" allow-clear class="tw-w-[175px]" @change="refresh"
@@ -71,6 +72,7 @@
         :data-source="rows"
         :loading="loading"
         :pagination="pagination"
+        :locale="fixedProjectId ? { emptyText: '当前项目在所选条件下暂无招聘流程，可点击“创建推荐”为本项目职位添加候选人' } : {}"
         :row-selection="kind === 'talents' ? { selectedRowKeys: selected, onChange: selectRows } : undefined"
         :scroll="{ x: tableWidth }"
         size="middle"
@@ -95,6 +97,7 @@
           ><a-tag color="blue">{{ stateLabel(value) }}</a-tag
           ><small v-if="stageSubstatus(row)" class="subline">{{ stageSubstatus(row) }}</small></span
         >
+        <span slot="project" slot-scope="_, row"><strong v-if="row.projectName">{{ row.projectName }}</strong><a-tag v-else color="orange">未关联项目</a-tag><small v-if="row.projectCode" class="subline">{{ row.projectCode }}</small></span>
         <span slot="demand" slot-scope="value"
           ><a-tag>{{ approvalStates[value] || value }}</a-tag></span
         >
@@ -308,7 +311,7 @@
     <a-modal :visible="previewVisible" :title="previewName" :width="'85%'" :footer="null" @cancel="closePreview"
       ><iframe v-if="previewUrl" :src="previewUrl" title="文件预览" style="width: 100%; height: 75vh; border: none"
     /></a-modal>
-  </page-header-wrapper>
+  </component>
 </template>
 
 <script>
@@ -346,7 +349,14 @@ export default {
   name: 'RecruitmentWorkspace',
   components: { RecruitmentForm },
   mixins: [withModuleContexts({ ...recruitmentModules, commission: crmModules.commission })],
-  props: { kind: { type: String, required: true } },
+  props: {
+    kind: { type: String, required: true },
+    fixedProjectId: { type: Number, default: 0 },
+    fixedProjectName: { type: String, default: '' },
+    fixedJobIds: { type: Array, default: () => [] },
+    fixedJobId: { type: Number, default: 0 },
+    initialRecordId: { type: Number, default: 0 }
+  },
   data() {
     return {
       rows: [],
@@ -489,6 +499,7 @@ export default {
         ]
       return [
         col('候选人 / 职位', 'talentName', 'name', 240),
+        col('所属项目', 'projectName', 'project', 200),
         col('阶段', 'stage', 'applicationStage', 170),
         col('下一步', 'nextStep', 'nextStep', 250),
         col('客户', 'customerName', null, 170),
@@ -549,6 +560,7 @@ export default {
           : [
               ['talentName', '候选人'],
               ['jobTitle', '职位'],
+              ['projectName', '所属项目'],
               ['customerName', '客户'],
               ['consultantName', '负责顾问'],
               ['stage', '招聘阶段'],
@@ -775,11 +787,18 @@ export default {
       try {
         const r = await api('/options')
         this.options = r.data || {}
+        if (this.fixedProjectId) this.options.jobs = (this.options.jobs || []).filter(j => this.fixedJobIds.some(id => Number(id) === Number(j.id)))
       } catch (e) {
         this.options = {}
       }
     },
     async readRoute() {
+      if (this.fixedProjectId) {
+        this.query.jobId = this.fixedJobId || undefined
+        await this.load()
+        if (this.initialRecordId) await this.openDetail(this.initialRecordId)
+        return
+      }
       if (this.$route.meta?.component !== recruitmentModules[this.kind].component) return
       this.query = { ...this.query, jobId: this.$route.query.jobId || undefined, talentId: this.$route.query.talentId || undefined, customerId: this.$route.query.customerId || undefined }
       await this.load()
@@ -797,10 +816,16 @@ export default {
       this.loading = true
       try {
         const path = '/' + this.kind + (this.kind !== 'applications' && this.duplicateMode ? '/duplicates' : '')
-        const r = await api(path, 'get', { ...this.query, pageNum: this.page, pageSize: this.size })
+        const r = await api(path, 'get', {
+          ...this.query,
+          ...(this.fixedProjectId ? { projectId: this.fixedProjectId, ...(this.fixedJobId ? { jobId: this.fixedJobId } : {}) } : {}),
+          pageNum: this.page,
+          pageSize: this.size
+        })
         this.rows = r.rows || []
         this.total = r.total || 0
         this.summary = r.summary || {}
+        if (this.fixedProjectId) this.$emit('changed')
         const last = Math.max(1, Math.ceil(this.total / this.size))
         if (this.page > last) {
           this.page = last
@@ -1468,6 +1493,10 @@ export default {
 </script>
 
 <style lang="less" scoped>
+.project-scope {
+  margin: 14px 0;
+  color: var(--umm-text-secondary, #86909c);
+}
 .workspace-head {
   display: flex;
   justify-content: space-between;

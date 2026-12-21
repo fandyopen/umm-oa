@@ -17,6 +17,7 @@ public class CustomerCleanupGate implements HandlerInterceptor {
     @Override public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws InterruptedException {
         if (java.util.Set.of("GET", "HEAD", "OPTIONS").contains(request.getMethod())
                 || request.getRequestURI().startsWith("/system/customer-cleanup")
+                || request.getRequestURI().startsWith("/system/business-cleanup")
                 || request.getRequestURI().startsWith("/system/database-backup")
                 || request.getRequestURI().startsWith("/system/project-code-backup")) return true;
         if (!lock.readLock().tryLock(5, TimeUnit.SECONDS)) throw new ApiException(409, "正在清理客户数据，请稍后重试");

@@ -24,6 +24,7 @@ public class DeliveryProjectService {
     public static final long DELIVERY_DEPARTMENT_ID = 335L;
     public static final long PROJECT_DEPARTMENT_ID = 330L;
     private static final Set<String> FINISHED = Set.of("completed", "cancelled");
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<ProjectRecruitmentService> recruitmentRoster;
     private final RecruitmentService s;
     private final DataScopeService scopes;
     private final SystemService system;
@@ -73,6 +74,7 @@ public class DeliveryProjectService {
             throw new ApiException(400,"项目负责人须选择项目部及其下属部门的内部在职人员，请重新选择");
     }
     private boolean canSee(Map<String,Object> p, long user) {
+        if(num(p.get("salesUserId"))==user)return true;
         if(!recruitmentProject(p) && (num(p.get("salesUserId"))==user || com.seal.oa.workflow.WorkflowApprovalContext.active(user)))return true;
         DataScopeService.Scope scope = scopes.resolve(user);
         if (scope.all() || num(p.get("managerUserId")) == user || num(p.get("createBy")) == user) return true;
@@ -155,6 +157,14 @@ public class DeliveryProjectService {
         return p;
     }
 
+    /** A workflow decision authorizes only its own frozen project payload and assigned task. */
+    public Map<String,Object> recruitmentWorkflowProject(long id,long requestId){
+        var rows=s.rows("SELECT w.payload_json,t.id AS task_id,t.instance_id,t.assignee_id FROM oa_workflow_request w JOIN oa_process_instance i ON i.id=w.process_instance_id AND i.business_id=w.id AND i.tenant_id=w.tenant_id JOIN oa_process_task t ON t.id=w.process_task_id AND t.instance_id=i.id WHERE w.id=? AND w.tenant_id=? AND w.module_id=341802 AND w.handler_key='delivery.recruit.staff' AND w.status='running'",requestId,tenant());
+        if(rows.isEmpty())throw new ApiException(403,"增员审批请求不存在或已结束");
+        var task=rows.get(0);boolean delegated=com.seal.oa.workflow.WorkflowApprovalContext.permits(text(task.get("instanceId")),text(task.get("taskId")),AuthContext.userId(),num(task.get("assigneeId")));
+        if(num(s.object(task.get("payloadJson")).get("projectId"))!=id||(num(task.get("assigneeId"))!=AuthContext.userId()&&!delegated))throw new ApiException(403,"只能办理本人获授权的项目增员任务");
+        return raw(id,tenant(),true);
+    }
     /** Project employees share an external department, so access follows the project's manager. */
     public Map<String,Object> workforceProject(long id) {
         var p=raw(id,tenant(),false);
@@ -322,6 +332,17 @@ public class DeliveryProjectService {
         Map<String,Object> p = decorate(accessible(id));
         p.put("events", s.rows("SELECT e.*,u.nick_name AS operator_name FROM oa_delivery_project_event e LEFT JOIN sys_user u ON u.user_id=e.operator_id WHERE project_id=? ORDER BY e.create_time DESC,e.id DESC", id));
         return p;
+    }
+    public Map<String,Object> spaceProject(long id){
+        if(system.hasModuleAccess(AuthContext.userId(),LEDGER))return detail(id);
+        if(system.hasModuleAccess(AuthContext.userId(),MY_PROJECTS))return myDetail(id);
+        throw new ApiException(403,"没有项目空间访问权限");
+    }
+    // The estimate module has its own access permission; project data boundaries still apply.
+    Map<String,Object> estimationProject(long id){return accessible(id);}
+    List<Map<String,Object>> estimationProjects(){
+        return s.rows("SELECT id FROM oa_delivery_project WHERE tenant_id=? ORDER BY create_time DESC,id DESC",tenant()).stream()
+                .map(r->raw(num(r.get("id")),tenant(),false)).filter(p->canSee(p,AuthContext.userId())).toList();
     }
     public Map<String,Object> overview() {
         List<Map<String,Object>> all = projects(Map.of());
@@ -803,7 +824,7 @@ public class DeliveryProjectService {
         } else if ("jobs".equals(action)) {
             long job = num(b.get("jobId"));
             switch(text(b.get("operation"))) {
-                case "link" -> { s.jdbc().update("INSERT INTO oa_delivery_project_job(project_id,job_id) VALUES(?,?)",id,job); synchronizeJobAccess(id,actor); }
+                case "link" -> { s.jdbc().update("INSERT INTO oa_delivery_project_job(project_id,job_id) VALUES(?,?)",id,job); synchronizeJobAccess(id,actor);for(long application:s.jdbc().queryForList("SELECT id FROM oa_recruit_application WHERE job_id=? AND actual_entry_date IS NOT NULL",Long.class,job))recruitmentRoster.getObject().confirmedEntry(application); }
                 case "unlink" -> s.jdbc().update("DELETE FROM oa_delivery_project_job WHERE project_id=? AND job_id=?",id,job);
                 case "assign" -> {
                     boolean follows = "project".equals(b.get("assignmentMode"));

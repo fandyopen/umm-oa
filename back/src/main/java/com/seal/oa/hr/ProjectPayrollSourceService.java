@@ -20,7 +20,7 @@ public class ProjectPayrollSourceService {
     public ProjectPayrollSourceService(HrData d,DeliveryProjectService projects){this.d=d;this.projects=projects;}
     private Map<String,Object> project(long id,boolean write){
         var p=projects.workforceProject(id);d.require(341802,write?"payroll_source":"access");
-        if(Boolean.TRUE.equals(p.get("recruitmentRequired")))throw new ApiException(409,"招聘项目继续使用原工资流程");
+        if(Boolean.TRUE.equals(p.get("recruitmentRequired"))&&!"company".equals(d.object(p.get("serviceConfig")).get("employmentEmployer")))throw new ApiException(409,"客户聘用人员不纳入本公司项目工资");
         if(write&&(num(p.get("managerUserId"))==0||Set.of("paused","completed","cancelled").contains(text(p.get("status")))))throw new ApiException(409,"请先指定项目负责人并恢复项目履约");return p;
     }
     private Map<String,Object> source(long project,long id,boolean lock){return d.one("SELECT * FROM oa_project_payroll_source WHERE id=? AND project_id=?"+(lock?" FOR UPDATE":""),id,project);}

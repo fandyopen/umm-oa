@@ -47,6 +47,7 @@ public class WebConfig implements WebMvcConfigurer {
                 );
         registry.addInterceptor(moduleActionInterceptor)
                 .addPathPatterns("/**");
+        registry.addInterceptor(new com.seal.oa.system.MaintenanceReadInterceptor()).addPathPatterns("/**");
         registry.addInterceptor(workflowApiGuard).addPathPatterns("/**");
         registry.addInterceptor(cleanupGate).addPathPatterns("/**");
         registry.addInterceptor(operationLogInterceptor)

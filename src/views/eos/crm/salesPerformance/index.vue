@@ -40,6 +40,7 @@
         </div>
         <div class="scope-note">统计范围：拓展客户部及其下属部门，当前 {{ people.length }} 位在职人员（含零业绩）；客户与风险不受成果日期限制。客户连续 3 天（72 小时）未跟进提示停滞，商机按 {{ rules.stagnantOpportunityDays }} 天未推进提示。更新于 {{ asOf || '—' }}。</div>
         <a-tabs v-model="tab">
+          <a-tab-pane key="profit" tab="人员项目收益"><department-profit-board v-if="tab === 'profit'" perspective="customer" /></a-tab-pane>
           <a-tab-pane key="people" tab="人员跟进情况">
             <a-table row-key="userId" :data-source="people" :columns="peopleColumns" :scroll="{ x: 1915 }" :pagination="{ pageSize: 10, showSizeChanger: true }" size="middle">
               <template slot="person" slot-scope="_, row"
@@ -126,6 +127,7 @@ import moment from 'moment'
 import { getSalesMonitor, getSalesMonitorDetails, saveSalesPerformanceRules } from '/src/api/eos/crm/index.js'
 import { commission } from '/src/api/eos/crm/commission.js'
 import MonitorRecords from './MonitorRecords.vue'
+import DepartmentProfitBoard from '/src/views/eos/components/DepartmentProfitBoard.vue'
 import { metrics, salesRankings, moneyMetrics, currentMetrics, rankedPeople, formatTime, money } from './metrics.js'
 const dates = period => ({
   startDate: moment()
@@ -136,7 +138,7 @@ const dates = period => ({
 const personMetrics = ['customers', 'newCustomers', 'contacted', 'followups', 'activeOpportunities', 'pendingContracts', 'signedContracts', 'signedAmount', 'receivedAmount', 'stagnant', 'overdue', 'stagnantOpportunities']
 export default {
   name: 'CrmSalesPerformance',
-  components: { MonitorRecords },
+  components: { MonitorRecords, DepartmentProfitBoard },
   data: () => ({
     metrics,
     personMetrics,

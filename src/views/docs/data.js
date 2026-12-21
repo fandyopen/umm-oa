@@ -282,16 +282,16 @@ export const routeMapEntries = [
     permission: 'crm:contract:list'
   },
   {
-    related: ['src/views/eos/crm/contract/feeCalculator/index.vue', 'src/views/docs/components/CustomerContractRules.vue'],
-    api: ['src/api/system/dict/data.js'],
-    backend: ['MetadataController'],
-    note: '销售测算与财务项目月结共用三类模板，计算服务费、开票金额、成本和预计毛利；本页不生成正式账单，原单价快速测算保留。',
-    group: '客户与合同',
-    menu: '合同费用结算',
-    route: '/crm/contracts/fee-calculator',
-    component: 'eos/crm/contract/feeCalculator/index',
-    file: 'src/views/eos/crm/contract/feeCalculator/index.vue',
-    permission: 'crm:contract:list'
+    related: ['src/views/eos/delivery/costEstimates/index.vue', 'src/views/docs/components/CustomerContractRules.vue'],
+    api: ['src/api/eos/delivery/estimates.js', 'src/api/system/dict/data.js'],
+    backend: ['ProjectEstimateController', 'ProjectEstimateService', 'ProjectEstimateCalculator'],
+    note: '按项目和月份独立保存、复制及对比预计收费方案，支持开票总额或明细计算、成本拆分与预计毛利。只在明确操作时带入项目工资汇总；测算不计入正式账单、工资、看板及提成。',
+    group: '项目管理',
+    menu: '项目费用测算',
+    route: '/delivery/cost-estimates',
+    component: 'eos/delivery/costEstimates/index',
+    file: 'src/views/eos/delivery/costEstimates/index.vue',
+    permission: 'delivery:estimate:list'
   },
   {
     related: ['src/views/eos/crm/contract/modules/LegacyContractEntry.vue'],

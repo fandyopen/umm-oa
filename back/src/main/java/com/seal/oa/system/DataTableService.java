@@ -24,6 +24,23 @@ import java.util.stream.Collectors;
 /** Account-specific data maintenance. All SQL identifiers originate in JDBC metadata. */
 @Service
 public class DataTableService {
+    record CleanupTable(String name,List<String> keys,Set<String> columns){}
+    CleanupTable cleanupTable(String name){var t=table(name);return new CleanupTable(name,List.copyOf(t.keys),Set.copyOf(t.columns.keySet()));}
+    List<DataTableRegistry.Relation> cleanupRelations(){return List.copyOf(catalog().relations);}
+    List<Map<String,Object>> cleanupRows(String name,String column,Object value,boolean lock){
+        var t=table(name);var args=new ArrayList<Object>();String where=requiredScope(t);
+        if(column!=null){var c=t.columns.get(column);if(c==null)return List.of();where+=" AND d."+q(column)+"=?";args.add(convert(c,value));}
+        return jdbc.queryForList("SELECT "+select(t)+" FROM "+q(name)+" d WHERE "+where+" ORDER BY "+t.keys.stream().map(k->"d."+q(k)).collect(Collectors.joining(","))+" LIMIT 5001"+(lock?" FOR UPDATE":""),args.toArray());
+    }
+    Map<String,Object> cleanupSnapshot(String name,Map<String,Object> row){return snapshot(table(name),row);}
+    void cleanupDelete(String name,Map<String,Object> row){var t=table(name);var args=new ArrayList<Object>();var key=new LinkedHashMap<String,Object>();for(String k:t.keys)key.put(k,row.get(k));String where=keyWhere(t,key,args).replace("d.","");jdbc.update("DELETE FROM "+q(name)+" WHERE "+where,args.toArray());}
+    Set<String> cleanupExistingTables(){return Set.copyOf(catalog().tables.keySet());}
+    long cleanupCount(String name,List<DataPageRegistry.Filter> filters,boolean deleted){
+        var t=table(name);var args=new ArrayList<Object>();String where=requiredScope(t)+fixedFilters(t,filters,args);
+        where+=" AND "+(deleted?"":"NOT ")+"EXISTS (SELECT 1 FROM sys_business_deleted_record z WHERE z.table_name='"+name+"' AND z.record_id=d."+q(BusinessCleanupSql.key(name))+")";
+        if(name.equals("oa_hr_employee"))where+=" AND EXISTS (SELECT 1 FROM sys_user member WHERE member.user_id=d.user_id AND "+MemberIdentity.condition("member")+")";
+        return jdbc.queryForObject("SELECT COUNT(*) FROM "+q(name)+" d WHERE "+where,Long.class,args.toArray());
+    }
     private final JdbcTemplate jdbc;
     private final SystemService system;
     private final ObjectMapper json;

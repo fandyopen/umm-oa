@@ -9,6 +9,14 @@ public class LibraryMigration implements ApplicationRunner {
     private final JdbcTemplate jdbc;
     public LibraryMigration(JdbcTemplate jdbc){this.jdbc=jdbc;}
     @Override public void run(ApplicationArguments args)throws Exception{
+        String iconKey="company_document_library_icons_v1";
+        if(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission_migration WHERE migration_key=?",Integer.class,iconKey)==0){
+            // The previous document icon does not exist in the bundled SVG symbol set.
+            // Preserve administrator-selected icons; repair the missing built-in one only.
+            jdbc.update("UPDATE sys_module SET icon='iconfont-folder-open-fill' WHERE module_id IN(341720,341722) AND (icon='iconfont-wenjian' OR icon IS NULL OR icon='')");
+            jdbc.update("UPDATE sys_module SET icon='iconfont-xiazai1' WHERE module_id=341721 AND (icon='iconfont-biaoge' OR icon IS NULL OR icon='')");
+            jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES(?)",iconKey);
+        }
         String key="company_document_library_v1";if(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission_migration WHERE migration_key=?",Integer.class,key)>0)return;
         jdbc.execute("CREATE TABLE IF NOT EXISTS oa_shared_category(id BIGINT AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT NOT NULL,parent_id BIGINT,category_key VARCHAR(80) NOT NULL,name VARCHAR(100) NOT NULL,sort_no INT NOT NULL DEFAULT 0,UNIQUE(tenant_id,category_key))");
         try(var c=jdbc.getDataSource().getConnection()){String schema=c.getMetaData().getDatabaseProductName().equals("MySQL")?c.getCatalog():c.getSchema();

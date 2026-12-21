@@ -333,13 +333,18 @@ public class CommissionService {
     }
     public List<Map<String,Object>> receipts() {
         require("access");
+        // Imported MySQL tables can have different term_key collations. Match the stable
+        // contract/term identities in Java instead of comparing differently collated columns.
+        var statementProjects=new HashMap<String,Long>();
+        for(var s:rows("SELECT s.contract_id,s.term_key,s.project_id FROM oa_crm_contract_monthly_settlement s JOIN oa_crm_contract c ON c.id=s.contract_id WHERE c.tenant_id=? AND s.status='active'",tenant()))
+            statementProjects.merge(number(s.get("contractId"))+":"+text(s.get("termKey")),number(s.get("projectId")),Math::max);
         return rows("""
                 SELECT r.*,c.customer_id,c.name AS contract_name,m.name AS customer_name,m.owner_user_id,
-                (SELECT MAX(s.project_id) FROM oa_crm_contract_monthly_settlement s WHERE s.contract_id=r.contract_id AND s.term_key=r.term_key AND s.status='active') AS project_id,
                 COALESCE((SELECT SUM(x.amount) FROM oa_commission_allocation x WHERE x.receipt_id=r.id),0) AS allocated_amount
                 FROM oa_crm_contract_receipt r JOIN oa_crm_contract c ON c.id=r.contract_id
                 JOIN oa_merchant m ON m.id=c.customer_id WHERE r.amount>0 AND c.tenant_id=? AND m.tenant_id=? ORDER BY r.create_time DESC,r.id DESC
-                """,tenant(),tenant()).stream().filter(r->canAccessOwner(r.get("ownerUserId"))).toList();
+                """,tenant(),tenant()).stream().filter(r->canAccessOwner(r.get("ownerUserId")))
+                .peek(r->r.put("projectId",statementProjects.get(number(r.get("contractId"))+":"+text(r.get("termKey"))))).toList();
     }
     Map<String,Object> receipt(long id) {
         return one("""

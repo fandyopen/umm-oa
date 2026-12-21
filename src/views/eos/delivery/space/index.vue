@@ -3,7 +3,7 @@
     <div v-if="project.id" class="project-space">
       <div class="heading">
         <div>
-          <a @click="$router.push('/delivery/projects')"><a-icon type="left" /> 项目总览</a>
+          <a @click="$router.push(info.personalView ? '/recruitment/my-projects' : '/delivery/projects')"><a-icon type="left" /> {{ info.personalView ? '我的项目' : '项目总览' }}</a>
           <h1>
             {{ project.name }} <a-tag :color="project.status === 'active' ? 'green' : 'orange'">{{ statusLabel }}</a-tag
             ><a-tag color="blue">{{ project.serviceTypeLabel || '待选择项目服务类型' }}</a-tag>
@@ -11,7 +11,7 @@
           <p>{{ project.customerName }} · {{ project.code }}　销售负责人：{{ project.salesName || '未指定' }}　项目负责人：{{ project.managerName || '未指定' }}</p>
         </div>
         <a-space
-          ><a-button v-if="info.canEditProject" icon="setting" @click="settingsVisible = true">修改项目</a-button><a-button :loading="loading" @click="load">刷新</a-button
+          ><a-button v-if="info.canEstimate" icon="calculator" @click="$router.push({ path: '/delivery/cost-estimates', query: { projectId: project.id } })">费用测算</a-button><a-button v-if="info.canEditProject" icon="setting" @click="settingsVisible = true">修改项目</a-button><a-button :loading="loading" @click="load">刷新</a-button
           ><a-button v-if="info.canEditHandover && confirmed && !pending" type="primary" @click="createChange">发起项目变更</a-button></a-space
         >
       </div>
@@ -23,7 +23,8 @@
           <span>项目期限</span><strong>{{ project.projectStartDate }} ～ {{ project.projectEndDate }}</strong>
         </div>
         <div>
-          <span>项目外包人员</span><strong>{{ project.projectEmployeeCount || 0 }} 人</strong>
+          <span>{{ isRecruitment ? '已确认入职' : '项目外包人员' }}</span
+          ><strong>{{ isRecruitment ? project.hired || 0 : project.projectEmployeeCount || 0 }} 人</strong>
         </div>
         <div>
           <span>当前执行版本</span><strong>{{ confirmed ? 'V' + confirmed.versionNo : '尚未确认' }}</strong>
@@ -71,14 +72,28 @@
             <handover-participants :handover="selected" :project="project" /></template
           ><a-empty v-else description="尚未填写首次交接表" />
         </a-tab-pane>
+        <a-tab-pane v-if="isRecruitment" key="jobs" tab="项目岗位"
+          ><project-jobs v-if="tab === 'jobs'" :project="project" :can-manage="info.canManageRecruitment" :can-view-pipeline="info.canViewPipeline" :personal="info.personalView" :read-only="!info.writable" @changed="load" @pipeline="viewPipeline"
+        /></a-tab-pane>
+        <a-tab-pane v-if="isRecruitment" key="progress" tab="招聘进度"
+          ><recruitment-workspace
+            v-if="tab === 'progress' && info.canViewPipeline"
+            :key="project.id + ':' + progressJobId"
+            kind="applications"
+            :fixed-project-id="project.id"
+            :fixed-project-name="project.name"
+            :fixed-job-ids="(project.jobs || []).filter(j => j.jobKind !== 'service').map(j => j.id)"
+            :fixed-job-id="progressJobId"
+            @changed="load" /><a-alert v-else-if="!info.canViewPipeline" type="info" show-icon message="招聘明细和办理按钮按招聘流程权限开放，请联系管理员配置。岗位汇总仍可在项目岗位查看。"
+        /></a-tab-pane>
         <a-tab-pane key="people" tab="人员台账"
-          ><project-workforce
-            v-if="tab === 'people' && info.canViewPeople"
+          ><recruitment-roster v-if="tab === 'people' && isRecruitment" :project="project" :can-manage="info.canOnboard" @changed="load" /><project-workforce
+            v-if="tab === 'people' && info.canViewPeople && !isRecruitment"
             :project="project"
             :service-positions="(confirmed?.data || latest?.data || {}).positions || []"
             :project-read-only="!info.writable"
             space-mode
-            @changed="load" /><a-alert v-else-if="!info.canViewPeople" message="人员资料按项目员工权限开放，请联系管理员授权。" /><project-monthly-payroll
+            @changed="load" /><a-alert v-else-if="!info.canViewPeople && !isRecruitment" message="人员资料按项目员工权限开放，请联系管理员授权。" /><project-monthly-payroll
             v-if="tab === 'people' && info.canViewPayroll"
             :project="project"
             :can-manage="info.canManagePayroll"
@@ -179,12 +194,18 @@ import HandoverEditor from './modules/HandoverEditor.vue'
 import HandoverParticipants from './modules/HandoverParticipants.vue'
 import HandoverApprovalDetail from '/src/views/eos/todoItem/todo/busDetail.vue'
 import FinanceStatements from '../../crm/finance/statements.vue'
+import ProjectJobs from './modules/ProjectJobs.vue'
+import RecruitmentRoster from './modules/RecruitmentRoster.vue'
+import RecruitmentWorkspace from '../../recruitment/components/RecruitmentWorkspace.vue'
 import ProjectSettingsDialog from './modules/ProjectSettingsDialog.vue'
 import LegacyProjectForms from './modules/LegacyProjectForms.vue'
 import { projectSpaceTab, projectSpaceStep } from '/src/utils/projectSpace.js'
 export default {
   name: 'DeliveryProjectSpace',
   components: {
+    ProjectJobs,
+    RecruitmentRoster,
+    RecruitmentWorkspace,
     ATimeline: Timeline,
     ATimelineItem: Timeline.Item,
     AEmpty: Empty,
@@ -207,12 +228,16 @@ export default {
     legacyOpened: false,
     requestVersion: 0,
     tab: 'overview',
+    progressJobId: 0,
     selectedId: null,
     editing: null,
     memberIds: [],
     states: { draft: '草稿', submitted: '待项目负责人确认', approving: '审批中', rejected: '已退回', withdrawn: '已撤回', confirmed: '已确认并锁定' }
   }),
   computed: {
+    isRecruitment() {
+      return this.project.recruitmentRequired === true
+    },
     project() {
       return this.info.project || {}
     },
@@ -254,12 +279,17 @@ export default {
   },
   watch: {
     '$route.params.id'() {
+      if (this.$route.name !== 'DeliveryProjectSpace') return
       this.selectedId = null
       this.editing = null
+      this.progressJobId = 0
+      this.info = {}
+      this.tab = projectSpaceTab(this.$route.query.tab)
       this.load()
     },
     '$route.query.tab'(value) {
-      this.tab = projectSpaceTab(value, this.info.financeVisible)
+      if (this.$route.name !== 'DeliveryProjectSpace') return
+      this.tab = projectSpaceTab(value, this.info.financeVisible, this.project.id ? this.isRecruitment : true)
     }
   },
   mounted() {
@@ -267,6 +297,11 @@ export default {
     this.load()
   },
   methods: {
+    viewPipeline(jobId) {
+      this.progressJobId = Number(jobId) || 0
+      this.tab = 'progress'
+      return this.changeTab('progress')
+    },
     clone(v) {
       return JSON.parse(JSON.stringify(v || {}))
     },
@@ -274,13 +309,15 @@ export default {
       return workforceRequest(this.$route.params.id, path, method, data)
     },
     async load() {
+      if (this.$route.name !== 'DeliveryProjectSpace') return
       const version = ++this.requestVersion
       this.loading = true
       try {
         const response = await this.api('/space')
         if (version !== this.requestVersion) return
         this.info = response.data
-        this.tab = projectSpaceTab(this.tab, this.info.financeVisible)
+        this.$multiTab?.rename('/delivery/projects/' + this.project.id + '/space', '项目：' + this.project.name)
+        this.tab = projectSpaceTab(this.tab, this.info.financeVisible, this.isRecruitment)
         this.memberIds = (this.project.members || []).filter(m => m.memberRole === 'collaborator').map(m => m.userId)
         if (!this.selectedId || !this.handovers.some(h => h.id === this.selectedId)) this.selectedId = this.latest?.id || null
       } catch (e) {

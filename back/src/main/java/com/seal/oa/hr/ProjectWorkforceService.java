@@ -63,7 +63,13 @@ public class ProjectWorkforceService {
     }
     @Transactional
     public Map<String,Object> associate(long project,Map<String,Object> body) {
-        var p=project(project,true);
+        return associateInternal(project,body,false,0);
+    }
+    @Transactional public Map<String,Object> associateRecruitment(long project,Map<String,Object> body,long request){return associateInternal(project,body,true,request);}
+    private Map<String,Object> associateInternal(long project,Map<String,Object> body,boolean verifiedRecruitment,long request) {
+        var p=request>0?projects.recruitmentWorkflowProject(project,request):project(project,true);
+        if(request>0)mutableProject(p);
+        if(Boolean.TRUE.equals(p.get("recruitmentRequired"))&&!verifiedRecruitment)throw new ApiException(409,"招聘项目新增人员请从已确认入职记录或已有员工派驻流程办理");
         d.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",project);
         var rows=d.records(body.get("rows"));
         if(rows.size()>500) throw new ApiException(400,"每次最多导入500名项目员工");

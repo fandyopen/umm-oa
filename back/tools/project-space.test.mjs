@@ -2,6 +2,38 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { projectSpaceTab, projectSpaceStep, projectPayrollMonth } from '../../src/utils/projectSpace.js'
 
+test('project-space staffing retains independent permissions and individual JD assignments', async () => {
+  const fs = await import('node:fs')
+  const { createRequire } = await import('node:module')
+  const require = createRequire(import.meta.url)
+  const compiler = require('vue-template-compiler')
+  const Vue = require('vue')
+  const source = fs.readFileSync(new URL('../../src/views/eos/delivery/space/modules/ProjectJobs.vue', import.meta.url), 'utf8')
+  const parsed = compiler.parseComponent(source)
+  assert.deepEqual(compiler.compile(parsed.template.content).errors, [])
+  const options = new Function('withModuleContexts', 'RecruitmentForm', 'DeliveryPeople', parsed.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(() => ({}), {}, {})
+  const project = { id: 41, revision: 3, status: 'active', ownerUserId: 7, readyForAssignment: true }
+  const vm = new Vue({ ...options, propsData: { project, canManage: false }, methods: { ...options.methods, showModuleAction: () => true } })
+  const calls = []
+  vm.submitConfiguredAction = async (...args) => { calls.push(args); return { data: { status: 'completed' } } }
+  vm.$antdconfirm = ({ onOk }) => onOk()
+  assert.equal(vm.canAssign, true, 'staffing permission does not require JD maintenance permission')
+  const job = { id: 61, revision: 2, ownerUserId: 7, status: 'recruiting', customAssignment: 1 }
+  assert.equal(vm.canAssignJob(job), true)
+  vm.openJobAssignment(job)
+  vm.ownerId = 8
+  await vm.assign()
+  assert.equal(calls[0][0], 'assign_job')
+  assert.deepEqual(calls[0][1], { projectId: 41, revision: 3, ownerUserId: 8, operation: 'assign', assignmentMode: 'individual', jobId: 61, jobRevision: 2 })
+  await vm.restoreAssignment(job)
+  assert.equal(calls[1][1].assignmentMode, 'project')
+  assert.equal(project.ownerUserId, 7)
+  vm.readOnly = true
+  assert.equal(vm.canAssign, false)
+  assert.equal(vm.canAssignJob(job), false)
+  vm.$destroy()
+})
+
 test('project-space links retain useful legacy tabs and reject inaccessible tabs',()=>{
   assert.equal(projectSpaceTab('forms'),'handover')
   assert.equal(projectSpaceTab('workforce'),'people')
@@ -107,7 +139,7 @@ async function navigationContext() {
   Vue.use(VueRouter)
   const source = fs.readFileSync(new URL('../../src/views/eos/delivery/space/index.vue', import.meta.url), 'utf8')
   const parsed = require('vue-template-compiler').parseComponent(source)
-  const deps = { storage: {}, Timeline: { Item: {} }, Empty: {}, ACCESS_TOKEN: '', withModuleContexts: () => ({}), workforceRequest: async () => ({}), withdrawStartedProcess: async () => {}, cancelWorkflowOrder: async () => {}, ProjectWorkforce: {}, ProjectMonthlyPayroll: {}, HandoverView: {}, HandoverEditor: {}, HandoverParticipants: {}, HandoverApprovalDetail: {}, FinanceStatements: {}, ProjectSettingsDialog: {}, LegacyProjectForms: {}, projectSpaceTab, projectSpaceStep, isNavigationFailure: VueRouter.isNavigationFailure, NavigationFailureType: VueRouter.NavigationFailureType }
+  const deps = { ProjectJobs:{},RecruitmentRoster:{},RecruitmentWorkspace:{},storage: {}, Timeline: { Item: {} }, Empty: {}, ACCESS_TOKEN: '', withModuleContexts: () => ({}), workforceRequest: async () => ({}), withdrawStartedProcess: async () => {}, cancelWorkflowOrder: async () => {}, ProjectWorkforce: {}, ProjectMonthlyPayroll: {}, HandoverView: {}, HandoverEditor: {}, HandoverParticipants: {}, HandoverApprovalDetail: {}, FinanceStatements: {}, ProjectSettingsDialog: {}, LegacyProjectForms: {}, projectSpaceTab, projectSpaceStep, isNavigationFailure: VueRouter.isNavigationFailure, NavigationFailureType: VueRouter.NavigationFailureType }
   const options = new Function(...Object.keys(deps), parsed.script.content.replace(/^import .*$/gm, '').replace(/import\.meta\.env/g, '({})').replace('export default', 'return'))(...Object.values(deps))
   const router = new VueRouter({ mode: 'abstract', routes: [{ path: '/delivery/projects/:id/space', component: {} }] })
   await router.push('/delivery/projects/19/space?tab=handover&keep=1#sheet')
@@ -181,4 +213,15 @@ test('handover flow design offers the handler field from module buttons and the 
   assert.deepEqual(fields.call({ catalogMode: false, actionCode: 'handover_submit', selectedAction: { handlerKey: 'delivery.space.handover' } }), [{ label: '办事负责人', value: 'handlerUserId' }])
   assert.deepEqual(fields.call({ catalogMode: true, $route: { query: { actionCode: 'handover_submit' } } }), [{ label: '办事负责人', value: 'handlerUserId' }])
   assert.deepEqual(fields.call({ catalogMode: false, actionCode: 'edit', selectedAction: {} }), [])
+})
+
+test('recruitment projects use project jobs, assignment and pipeline steps after handover',()=>{
+ const info={writable:true,project:{managerUserId:7,recruitmentRequired:true},handovers:[{status:'confirmed'}]}
+ assert.equal(projectSpaceStep(info).tab,'jobs')
+ Object.assign(info.project,{jobCount:1,readyForAssignment:true,ownerUserId:9})
+ assert.equal(projectSpaceStep(info).tab,'progress')
+ info.personalView=true;info.project.canAccept=true
+ assert.equal(projectSpaceStep(info).tab,'jobs')
+ assert.equal(projectSpaceTab('jobs',true,false),'overview')
+ assert.equal(projectSpaceTab('pipeline',true,true),'progress')
 })

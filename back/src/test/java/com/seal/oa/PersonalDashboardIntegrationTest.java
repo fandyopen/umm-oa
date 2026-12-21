@@ -20,6 +20,7 @@ class PersonalDashboardIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired PersonalDashboardService service;
     @Autowired PersonalDashboardMigration migration;
+    @Autowired com.seal.oa.oa.RecruitmentDashboardMigration recruitmentMigration;
     @Autowired ObjectMapper json;
     long customer,contract,p1,p2;
     final long sales=998601,manager=998602,handler=998603,outsider=998604;
@@ -129,5 +130,104 @@ class PersonalDashboardIntegrationTest {
         var board=service.dashboard(true,Map.of());assertEquals(1,summary(board).get("unassignedCostCount"));assertEquals(1,list(board,"pendingCosts").size());amount(summary(board),"grossMargin","567");
         var filtered=service.dashboard(true,Map.of("status","active"));assertEquals(0,summary(filtered).get("unassignedCostCount"));
         login(manager);assertTrue(list(service.dashboard(false,Map.of()),"pendingCosts").isEmpty());jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=?",sales);login(sales);assertTrue(list(service.dashboard(true,Map.of()),"pendingCosts").isEmpty());
+    }
+
+    void departmentStaff(){
+        jdbc.update("UPDATE sys_user SET dept_id=326 WHERE user_id=?",sales);
+        jdbc.update("UPDATE sys_user SET dept_id=330 WHERE user_id IN (?,?)",manager,handler);
+    }
+    @Test void departmentFinancialsReusePersonalFactsAndDeduplicateProjectsAcrossMembers() {
+        departmentStaff();login(1);
+        var customerBoard=service.department(true,Map.of());var salesRow=list(customerBoard,"people").stream().filter(r->((Number)r.get("userId")).longValue()==sales).findFirst().orElseThrow();
+        amount(salesRow,"grossMargin","567");amount(salesRow,"netReceivedAmount","5900");assertEquals(2,salesRow.get("projectCount"));
+        var board=service.department(false,Map.of());amount(summary(board),"grossMargin","67");assertEquals(1,summary(board).get("projectCount"));
+        for(long user:List.of(manager,handler)){var row=list(board,"people").stream().filter(r->((Number)r.get("userId")).longValue()==user).findFirst().orElseThrow();amount(row,"grossMargin","67");}
+        amount(summary(service.departmentPerson(false,manager,Map.of())),"grossMargin","67");
+        amount(service.departmentProject(false,manager,p1,Map.of()),"costAmount","5100");
+        assertThrows(ApiException.class,()->service.departmentProject(false,manager,p2,Map.of()));
+        assertThrows(ApiException.class,()->service.departmentPerson(false,outsider,Map.of()));
+    }
+    @Test void departmentScopeAndProfitPermissionRemainRequiredForListAndDrilldown() throws Exception {
+        departmentStaff();jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341805)",manager);
+        jdbc.update("UPDATE sys_role SET data_scope='5' WHERE role_id=?",manager);login(manager);
+        var board=service.department(false,Map.of());assertEquals(1,list(board,"people").size());assertFalse(board.get("canViewProfit").equals(true));
+        assertFalse(summary(board).containsKey("grossMargin"));assertFalse(list(board,"people").get(0).containsKey("costAmount"));
+        var person=service.departmentPerson(false,manager,Map.of());assertFalse(summary(person).containsKey("grossMargin"));assertFalse(list(person,"rows").get(0).containsKey("grossMargin"));
+        assertFalse(list(person,"rows").get(0).containsKey("accountedCommission"));
+        assertThrows(ApiException.class,()->service.departmentPerson(false,handler,Map.of()));
+        assertThrows(ApiException.class,()->service.department(true,Map.of()));
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341805,'view_profit')",manager);
+        amount(summary(service.department(false,Map.of())),"grossMargin","67");
+    }
+    @Test void personalCommissionTotalsFollowApprovalAndMonthAndNeverMultiplyAcrossProjects() {
+        jdbc.update("INSERT INTO oa_commission_attribution(tenant_id,customer_id,contract_id,rule_id,rule_json,participants_json,business_kind,basis_date,reason,create_by,source_type,contract_source_id,status) VALUES(1,?,?,1,'{}','[]','first','2026-10-01','',1,'contract',?,'confirmed')",customer,contract,contract);long attribution=max("oa_commission_attribution");
+        for(String state:List.of("approved","linked","draft","approving","void")){
+            jdbc.update("INSERT INTO oa_commission_batch(tenant_id,period,cutoff_date,status,signature,scope_json,create_by) VALUES(1,'2026-10','2026-10-31',?,'test','[]',1)",state);long batch=max("oa_commission_batch");
+            jdbc.update("INSERT INTO oa_commission_line(batch_id,attribution_id,user_id,side,amount,snapshot_json) VALUES(?,?,?,'development',100,'{}')",batch,attribution,sales);
+            jdbc.update("INSERT INTO oa_commission_line(batch_id,attribution_id,user_id,side,amount,snapshot_json) VALUES(?,?,?,'development',999,'{}')",batch,attribution,outsider);
+        }
+        var board=service.dashboard(true,Map.of());amount(summary(board),"accountedCommission","200");amount(summary(board),"pendingApprovalCommission","200");amount(summary(board),"payrollCommission","100");
+        for(var row:list(board,"rows"))amount(row,"accountedCommission","0");
+        amount(summary(service.dashboard(true,Map.of("startMonth","2026-11"))),"accountedCommission","0");
+        departmentStaff();login(1);amount(summary(service.department(true,Map.of())),"accountedCommission","200");
+    }
+
+    long recruitmentFixture() throws Exception {
+        jdbc.update("INSERT INTO sys_dept(dept_id,tenant_id,parent_id,dept_name,dept_type,status,del_flag) SELECT 335,1,322,'已改名的招聘部门','internal','0','0' WHERE NOT EXISTS(SELECT 1 FROM sys_dept WHERE dept_id=335)");
+        // The empty H2 bootstrap may allocate 335 to its default external department;
+        // this fixture explicitly models the real installation's internal delivery department.
+        jdbc.update("UPDATE sys_dept SET tenant_id=1,dept_name='已改名的招聘部门',dept_type='internal',status='0',del_flag='0' WHERE dept_id=335");
+        for(long user:List.of(manager,handler,outsider)){
+            jdbc.update("UPDATE sys_user SET dept_id=335 WHERE user_id=?",user);
+            jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341306)",user);
+            jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341304)",user);
+            for(long module:List.of(341306L,341304L))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,?,'view_profit')",user,module);
+        }
+        // The live project setting is authoritative even when the signed contract did not need recruitment.
+        jdbc.update("UPDATE oa_delivery_project SET service_settings_json=?,service_settings_version=1 WHERE id=?",json.writeValueAsString(Map.of("serviceConfig",Map.of("recruitmentRequired",true))),p1);
+        jdbc.update("INSERT INTO oa_recruit_job(customer_id,contract_id,owner_user_id,title,code,collaborators_json,status,job_kind,create_by) VALUES(?,?,?,'招聘看板岗位','RECRUIT-BOARD-JOB','[]','recruiting','recruitment',1)",customer,contract,handler);long job=max("oa_recruit_job");
+        jdbc.update("INSERT INTO oa_delivery_project_job(project_id,job_id) VALUES(?,?)",p1,job);
+        jdbc.update("INSERT INTO oa_recruit_talent(owner_user_id,name,phone,create_by) VALUES(?,'招聘看板候选人','13911113333',1)",outsider);long talent=max("oa_recruit_talent");
+        jdbc.update("INSERT INTO oa_recruit_application(job_id,talent_id,consultant_id,stage) VALUES(?,?,?,'recommended')",job,talent,outsider);
+        return job;
+    }
+    @Test void recruitmentPersonalDashboardIncludesConsultantsAndUsesIndependentPagePermissions() throws Exception {
+        recruitmentFixture();login(outsider);
+        var board=service.dashboard("recruitment",Map.of("userId",String.valueOf(sales)));assertEquals(1,summary(board).get("projectCount"));amount(summary(board),"grossMargin","67");
+        var row=list(board,"rows").get(0);assertEquals(p1,((Number)row.get("id")).longValue());assertTrue(((Collection<?>)row.get("roleCodes")).contains("consultant"));
+        assertEquals(1,summary(service.dashboard("recruitment",Map.of("role","consultant"))).get("projectCount"));
+        assertThrows(ApiException.class,()->service.detail("recruitment",p2,Map.of()));
+        jdbc.update("DELETE FROM sys_role_module WHERE role_id=? AND module_id=341306",outsider);
+        assertThrows(ApiException.class,()->service.dashboard("recruitment",Map.of()));
+        login(1);assertEquals(0,summary(service.dashboard("recruitment",Map.of())).get("projectCount"));
+    }
+    @Test void recruitmentDepartmentProfitDeduplicatesProjectsAndHonorsSelfScopeAndDrilldownGrants() throws Exception {
+        recruitmentFixture();login(1);
+        var board=service.department("recruitment",Map.of());assertEquals(1,summary(board).get("projectCount"));amount(summary(board),"grossMargin","67");
+        for(long user:List.of(manager,handler,outsider)){var row=list(board,"people").stream().filter(r->((Number)r.get("userId")).longValue()==user).findFirst().orElseThrow();assertEquals(1,row.get("projectCount"));amount(row,"grossMargin","67");}
+        assertTrue(list(board,"people").stream().noneMatch(r->((Number)r.get("userId")).longValue()==1));
+        amount(service.departmentProject("recruitment",outsider,p1,Map.of()),"costAmount","5100");
+        assertThrows(ApiException.class,()->service.departmentProject("recruitment",outsider,p2,Map.of()));
+        jdbc.update("UPDATE sys_role SET data_scope='5' WHERE role_id=?",outsider);login(outsider);
+        assertEquals(1,list(service.department("recruitment",Map.of()),"people").size());
+        assertThrows(ApiException.class,()->service.departmentPerson("recruitment",handler,Map.of()));
+        jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=? AND module_id IN(341304,341306)",outsider);
+        var privateBoard=service.departmentPerson("recruitment",outsider,Map.of());assertFalse(summary(privateBoard).containsKey("grossMargin"));assertFalse(list(privateBoard,"rows").get(0).containsKey("accountedCommission"));
+        assertFalse(service.departmentProject("recruitment",outsider,p1,Map.of()).containsKey("costAmount"));
+    }
+    @Test void recruitmentPersonalAndDepartmentCommissionsCountOnlyOwnDeliveryLines() throws Exception {
+        long job=recruitmentFixture();
+        jdbc.update("INSERT INTO oa_commission_attribution(tenant_id,customer_id,contract_id,job_id,rule_id,rule_json,participants_json,business_kind,basis_date,reason,create_by,status) VALUES(1,?,?,?,1,'{}','[]','first','2026-10-01','',1,'confirmed')",customer,contract,job);long attribution=max("oa_commission_attribution");
+        jdbc.update("INSERT INTO oa_commission_batch(tenant_id,period,cutoff_date,status,signature,scope_json,create_by) VALUES(1,'2026-10','2026-10-31','approved','test','[]',1)");long batch=max("oa_commission_batch");
+        for(String side:List.of("delivery","development"))jdbc.update("INSERT INTO oa_commission_line(batch_id,attribution_id,user_id,side,amount,snapshot_json) VALUES(?,?,?,?,?,'{}')",batch,attribution,outsider,side,side.equals("delivery")?120:999);
+        login(outsider);var board=service.dashboard("recruitment",Map.of());amount(summary(board),"accountedCommission","120");amount(list(board,"rows").get(0),"accountedCommission","120");
+        amount(summary(service.dashboard("recruitment",Map.of("startMonth","2026-11"))),"accountedCommission","0");
+        login(1);amount(summary(service.department("recruitment",Map.of())),"accountedCommission","120");
+    }
+    @Test void recruitmentDashboardInstallKeepsConfiguredRoleGrantsAndDoesNotDuplicateMenus() {
+        recruitmentMigration.run(null);recruitmentMigration.run(null);
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sys_module WHERE module_id=341306 AND parent_id=341300",Integer.class));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module WHERE module_id=341306",Integer.class));
+        assertEquals(3,jdbc.queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id IN(341306,341304) AND action_code IN('view_profit','view_commission')",Integer.class));
     }
 }

@@ -61,6 +61,9 @@ public class ProjectServiceConfiguration implements ApplicationRunner {
         try{guarantee=new BigDecimal(String.valueOf(input.getOrDefault("guaranteeDays",0))).intValueExact();}catch(Exception e){throw new ApiException(400,"招聘保证期须为0至3650的整数");}
         if(guarantee<0||guarantee>3650)throw new ApiException(400,"招聘保证期须为0至3650的整数");
         config.put("guaranteeDays",Boolean.TRUE.equals(config.get("recruitmentRequired"))?guarantee:0);
+        String employer=text(input.getOrDefault("employmentEmployer",Boolean.TRUE.equals(config.get("recruitmentRequired"))?"client":"company"));
+        if(!Set.of("client","company").contains(employer))throw new ApiException(400,"请选择有效的人员劳动关系归属");
+        config.put("employmentEmployer",employer);
         String mode=text(input.getOrDefault("pricingMode","separate"));
         if(!Set.of("separate","bundled").contains(mode)||"bundled".equals(mode)&&(!ContractServiceFeeRule.management(rule)||ContractServiceFeeRule.percentage(rule)))throw new ApiException(400,"综合报价仅适用于单价乘工作量规则");
         config.put("pricingMode",mode);

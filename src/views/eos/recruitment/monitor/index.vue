@@ -18,6 +18,7 @@
         <div class="cards"><button v-for="key in cards" :key="key" type="button" @click="openDetails(key)"><span>{{ metrics[key] }}</span><strong :class="{ danger: key === 'overdue' && summary[key] > 0 }">{{ summary[key] || 0 }}</strong><small>查看明细 <a-icon type="right" /></small></button></div>
         <div class="scope-note">当前状态及风险不受成果日期限制；停滞按连续 {{ threshold }} 天（{{ threshold * 24 }} 小时）未有效跟进计算。数据更新于 {{ asOf || '—' }}。</div>
         <a-tabs v-model="tab">
+          <a-tab-pane key="profit" tab="人员项目收益"><department-profit-board v-if="tab === 'profit'" perspective="recruitment" /></a-tab-pane>
           <a-tab-pane key="people" tab="人员跟进情况">
             <a-table row-key="userId" :data-source="people" :columns="peopleColumns" :scroll="{ x: 1390 }" :pagination="{ pageSize: 10, showSizeChanger: true }" size="middle">
               <template slot="person" slot-scope="_, row"><strong>{{ row.userName }}</strong><div class="muted">{{ row.deptName || '未分部门' }}</div></template>
@@ -71,6 +72,7 @@ import moment from 'moment'
 import { recruitmentRequest } from '/src/api/eos/recruitment/index.js'
 import { commission } from '/src/api/eos/crm/commission.js'
 import MonitorRecords from './MonitorRecords.vue'
+import DepartmentProfitBoard from '/src/views/eos/components/DepartmentProfitBoard.vue'
 import { monitorMetrics, rankingMetrics, rankedPeople, formatMonitorTime } from './metrics.js'
 
 const dates = period => {
@@ -80,7 +82,7 @@ const dates = period => {
 const personMetrics = ['active', 'followups', 'pending', 'overdue', 'stagnant', 'recommended', 'interviewed', 'offered', 'entered', 'completed']
 export default {
   name: 'RecruitmentMonitor',
-  components: { MonitorRecords },
+  components: { MonitorRecords, DepartmentProfitBoard },
   data: () => ({
     metrics: monitorMetrics, rankingMetrics, personMetrics, cards: ['active', 'feedback', 'interview', 'entry', 'guarantee', 'overdue'],
     query: { ...dates('month'), deptId: undefined, userId: undefined, customerId: undefined, jobId: undefined }, appliedQuery: {}, period: 'month',

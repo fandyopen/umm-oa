@@ -19,4 +19,8 @@ public class PersonalDashboardController {
     public Map<String,Object> customerProject(@PathVariable long id, @RequestParam Map<String,String> query) { return ApiResult.ok(service.detail(true, id, query)); }
     @GetMapping("/delivery/projects/{id}") @RequiresModuleAction(moduleId=341804, action="access")
     public Map<String,Object> deliveryProject(@PathVariable long id, @RequestParam Map<String,String> query) { return ApiResult.ok(service.detail(false, id, query)); }
+    @GetMapping("/recruitment") @RequiresModuleAction(moduleId=341306, action="access")
+    public Map<String,Object> recruitment(@RequestParam Map<String,String> query) { return ApiResult.ok(service.dashboard("recruitment", query)); }
+    @GetMapping("/recruitment/projects/{id}") @RequiresModuleAction(moduleId=341306, action="access")
+    public Map<String,Object> recruitmentProject(@PathVariable long id, @RequestParam Map<String,String> query) { return ApiResult.ok(service.detail("recruitment", id, query)); }
 }

@@ -4,9 +4,11 @@ com\seal\oa\oa\ContractServiceType.class
 com\seal\oa\auth\JwtService.class
 com\seal\oa\recruitment\RecruitmentService.class
 com\seal\oa\system\DataPageRegistry$Filter.class
+com\seal\oa\oa\RecruitmentDashboardMigration.class
 com\seal\oa\oa\BusinessQueryController$1.class
 com\seal\oa\oa\CrmContractService$2.class
 com\seal\oa\common\ApiResult.class
+com\seal\oa\delivery\RecruitmentStaffActionHandler.class
 com\seal\oa\workflow\WorkflowApiGuardInterceptor.class
 com\seal\oa\oa\ActivityController.class
 com\seal\oa\oa\ContractServiceTypeMigration.class
@@ -32,6 +34,7 @@ com\seal\oa\oa\SalesPerformanceController.class
 com\seal\oa\system\WorkflowManagementController.class
 com\seal\oa\lowcode\LowCodeWorkflowService$BusinessProcessKey.class
 com\seal\oa\workflow\CrmContractSignActionHandler.class
+com\seal\oa\delivery\ProjectServiceConfiguration.class
 com\seal\oa\system\DataTableController.class
 com\seal\oa\system\CustomerCleanupService$Plan.class
 com\seal\oa\system\HrMemberService.class
@@ -63,6 +66,7 @@ com\seal\oa\system\SystemController.class
 com\seal\oa\common\ApiException.class
 com\seal\oa\web\RequiresAnyModuleAction.class
 com\seal\oa\hr\ProjectPayrollCostService.class
+com\seal\oa\delivery\ProjectRecruitmentService.class
 com\seal\oa\workflow\ContractLifecycleActionHandler.class
 com\seal\oa\hr\ProjectPayrollSourceController.class
 com\seal\oa\web\ModuleActionRequirement.class
@@ -118,6 +122,7 @@ com\seal\oa\oa\SalesMonitorService.class
 com\seal\oa\recruitment\RecruitmentFileService$1.class
 com\seal\oa\auth\AuthInterceptor.class
 com\seal\oa\system\DataTableService$CascadeRow.class
+com\seal\oa\oa\DepartmentDashboardController.class
 com\seal\oa\lowcode\ModuleFlowBindingService.class
 com\seal\oa\workflow\NoopWorkflowActionHandler.class
 com\seal\oa\system\SharedFileService$2.class
@@ -136,6 +141,7 @@ com\seal\oa\workflow\WorkflowActionContext.class
 com\seal\oa\lowcode\LowCodeWorkflowService$Assignment.class
 com\seal\oa\system\DataTableService$CascadePlan.class
 com\seal\oa\oa\CustomerAccessService.class
+com\seal\oa\delivery\ProjectRecruitmentController.class
 com\seal\oa\oa\CustomerFinanceService$1.class
 com\seal\oa\workflow\WorkflowApiRegistry.class
 com\seal\oa\hr\HrEmploymentType.class
@@ -158,6 +164,7 @@ com\seal\oa\system\OrganizationPermissionService.class
 com\seal\oa\delivery\ProjectSpaceService.class
 com\seal\oa\workflow\WorkflowActionRequestService.class
 com\seal\oa\hr\ProjectPayrollCostService$1.class
+com\seal\oa\oa\DepartmentDashboardMigration.class
 com\seal\oa\system\DataTableService$ClearSelection.class
 com\seal\oa\system\SharedFileService$1.class
 com\seal\oa\oa\ContractServiceConfiguration$1.class
@@ -174,6 +181,7 @@ com\seal\oa\system\SharedFileService.class
 com\seal\oa\common\JdbcMaps.class
 com\seal\oa\system\ModuleActionService$ActionKey.class
 com\seal\oa\web\WebConfig.class
+com\seal\oa\delivery\RecruitmentSpaceMigration.class
 com\seal\oa\oa\CustomerFinanceService$2.class
 com\seal\oa\system\NoticeService.class
 com\seal\oa\hr\HrEmployeeService.class
@@ -182,6 +190,7 @@ com\seal\oa\system\ModuleController.class
 com\seal\oa\system\DataTableService.class
 com\seal\oa\hr\ProjectFormEmployeeService.class
 com\seal\oa\workflow\WorkflowApiRegistry$Endpoint.class
+com\seal\oa\oa\FinanceContextMigration.class
 com\seal\oa\delivery\ProjectSpaceController.class
 com\seal\oa\system\ModuleActionService$ApprovalPermission.class
 com\seal\oa\system\DataPageRegistry.class
@@ -203,6 +212,7 @@ com\seal\oa\oa\SalesMonitorService$1.class
 com\seal\oa\system\FixedTemplateController.class
 com\seal\oa\auth\PasswordCipher.class
 com\seal\oa\system\LibraryMigration.class
+com\seal\oa\oa\PersonalDashboardService$Perspective.class
 com\seal\oa\web\OperationLogInterceptor.class
 com\seal\oa\workflow\CrmContractActionHandler.class
 com\seal\oa\oa\ParityRecordService.class
@@ -221,6 +231,7 @@ com\seal\oa\workflow\HrMemberActionHandler.class
 com\seal\oa\system\BackupDisplayNames$1.class
 com\seal\oa\oa\ContractServiceTypeMigration$1.class
 com\seal\oa\system\MemberImportService.class
+com\seal\oa\oa\StatementAccounting.class
 com\seal\oa\oa\ContractServiceConfiguration.class
 com\seal\oa\oa\CustomerFinanceController.class
 com\seal\oa\commission\CommissionService$2.class

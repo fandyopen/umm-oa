@@ -6,6 +6,7 @@
       <a-radio-group :value="config.recruitmentRequired" :disabled="recruitmentLocked" @change="e=>setConfig('recruitmentRequired',e.target.value)"><a-radio :value="true">需要招聘</a-radio><a-radio :value="false">客户提供人员／不招聘</a-radio></a-radio-group>
       <div class="hint">招聘项目准备 JD、分配交付人员；非招聘项目通过项目交接安排办事负责人。</div>
     </a-form-model-item>
+    <a-form-model-item v-if="config.recruitmentRequired" label="新入职人员劳动关系"><a-radio-group :value="config.employmentEmployer || 'client'" @change="e=>setConfig('employmentEmployer',e.target.value)"><a-radio value="client">客户聘用</a-radio><a-radio value="company">本公司聘用（项目外包员工）</a-radio></a-radio-group><div class="hint">客户聘用只登记项目招聘成果；本公司聘用在实际入职后办理外包建档。已有入职记录保留原劳动关系。</div></a-form-model-item>
     <a-form-model-item label="包含服务内容"><div class="services"><a-checkbox v-for="item in serviceFields" :key="item[0]" :checked="config[item[0]]" @change="e=>setConfig(item[0],e.target.checked)">{{ item[1] }}</a-checkbox></div></a-form-model-item>
     <a-form-model-item v-if="config.recruitmentRequired && billingMode==='monthly'" label="招聘保证期（天）"><a-input-number :value="config.guaranteeDays" :min="0" :max="3650" :precision="0" @change="v=>setConfig('guaranteeDays',v)" /><div class="hint">用于本项目新入职记录的保证期，无保证期填0；已入职记录不变。固定金额合同仍沿用对应收费条款的保证期。</div></a-form-model-item>
     <a-form-model-item label="服务费规则">
