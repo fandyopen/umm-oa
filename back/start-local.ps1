@@ -53,8 +53,10 @@ try {
     if (-not (Test-Path -LiteralPath $wrapper)) {
         throw "Maven Wrapper was not found: $wrapper"
     }
+    $externalToolchain = if ($env:UMM_OA_TOOLCHAIN) { $env:UMM_OA_TOOLCHAIN } elseif (Test-Path -LiteralPath 'E:\tool') { 'E:\tool' } else { $null }
     $jdkCandidates = @(
         $env:JAVA_HOME
+        $(if ($externalToolchain) { Get-ChildItem -Path $externalToolchain -Filter java.exe -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { Split-Path (Split-Path $_.FullName -Parent) -Parent } })
         (Get-ChildItem -Path "$env:LOCALAPPDATA/umm-oa/toolchain" -Filter java.exe -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { Split-Path (Split-Path $_.FullName -Parent) -Parent })
         (Join-Path $env:USERPROFILE '.jdks/jdk-17.0.21')
         (Get-ChildItem -Path "$env:LOCALAPPDATA/Programs/Microsoft/jdk-17*", "$env:ProgramFiles/Eclipse Adoptium/jdk-17*", "$env:ProgramFiles/Java/jdk-17*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object { $_.FullName })

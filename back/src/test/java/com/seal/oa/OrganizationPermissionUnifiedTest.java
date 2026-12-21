@@ -308,6 +308,40 @@ class OrganizationPermissionUnifiedTest {
 
     @Test
     @Transactional
+    void roleMemberListKeepsMembersWithoutDepartment() throws Exception {
+        String authorization = login("13610316814");
+        Integer memberCount = jdbc.queryForObject("SELECT COUNT(*) FROM sys_user_role WHERE role_id=19", Integer.class);
+        org.junit.jupiter.api.Assertions.assertTrue(memberCount != null && memberCount > 0);
+        jdbc.update("UPDATE sys_user SET dept_id=NULL WHERE user_id IN (SELECT user_id FROM sys_user_role WHERE role_id=19)");
+
+        mockMvc.perform(get("/system/role/list_member?roleId=19")
+                        .header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.rows[0].dept.deptId").value(0))
+                .andExpect(jsonPath("$.rows[0].dept.deptName").value(""));
+    }
+
+    @Test
+    @Transactional
+    void roleAdminListIncludesUngroupedRolesWithoutServerError() throws Exception {
+        String authorization = login("13610316814");
+        jdbc.update("INSERT INTO sys_role(tenant_id,role_name,role_key,role_sort,data_scope,status,del_flag) VALUES(1,'清理测试未分组角色','test_ungrouped_role',999,'5','0','0')");
+        Long roleId = jdbc.queryForObject("SELECT role_id FROM sys_role WHERE role_key='test_ungrouped_role'", Long.class);
+        jdbc.update("DELETE FROM sys_role_group_member WHERE role_id=?", roleId);
+
+        MvcResult result = mockMvc.perform(get("/system/role/admin/list")
+                        .header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andReturn();
+        JsonNode groups = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("roleGroups");
+        org.junit.jupiter.api.Assertions.assertTrue(groups.toString().contains("\"ungrouped\":true"));
+    }
+
+    @Test
+    @Transactional
     void inviteMemberWithoutUserNameUsesPhoneAsLoginName() throws Exception {
         String authorization = login("17600000001");
 
@@ -334,6 +368,40 @@ class OrganizationPermissionUnifiedTest {
         org.junit.jupiter.api.Assertions.assertEquals("13654343456", user.get("user_name"));
         org.junit.jupiter.api.Assertions.assertEquals("欧值到", user.get("nick_name"));
         org.junit.jupiter.api.Assertions.assertEquals(324L, ((Number) user.get("dept_id")).longValue());
+    }
+
+    @Test
+    @Transactional
+    void companyDirectMemberCanBeInvitedAndListedWithoutDepartment() throws Exception {
+        String authorization = login("17600000001");
+
+        mockMvc.perform(post("/system/user/add")
+                        .header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "nickName": "公司直属成员测试",
+                                  "phonenumber": "13654343457",
+                                  "companyDirect": true
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+
+        Map<String, Object> user = jdbc.queryForMap(
+                "SELECT dept_id FROM sys_user WHERE phonenumber = ?", "13654343457");
+        org.junit.jupiter.api.Assertions.assertNull(user.get("dept_id"));
+
+        mockMvc.perform(get("/system/user/list")
+                        .header("Authorization", authorization)
+                        .param("keyword", "13654343457")
+                        .param("companyDirect", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.rows[0].nickName").value("公司直属成员测试"))
+                .andExpect(jsonPath("$.rows[0].deptName").value("公司直属"))
+                .andExpect(jsonPath("$.rows[0].dept.deptName").value("公司直属"));
     }
 
     @Test

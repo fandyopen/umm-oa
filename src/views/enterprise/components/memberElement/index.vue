@@ -132,6 +132,15 @@
             </a-form-model>
           </div>
           <div class="dept-item">
+            <div class="item-label">成员归属：</div>
+            <div class="item-content">
+              <a-radio-group v-model="inviteCompanyDirect">
+                <a-radio :value="false">加入部门</a-radio>
+                <a-radio :value="true">公司直属（不归属部门）</a-radio>
+              </a-radio-group>
+            </div>
+          </div>
+          <div class="dept-item" v-if="!inviteCompanyDirect">
             <div class="item-label">部门：</div>
             <div class="item-content">
               <SelectDepartmentElement :multiple="false" :treeData="treeData" @returnData="returnData" />
@@ -218,6 +227,7 @@ export default {
       type: Number,
       default: null
     },
+    companyDirect: { type: Boolean, default: false },
     treeNodeData: {
       type: Object,
       require: false,
@@ -255,7 +265,8 @@ export default {
       UserListParams: {
         orderByColumn: 'create_time',
         isAsc: 'desc',
-        ...(this.deptId ? { deptId: this.deptId } : {})
+        ...(this.deptId ? { deptId: this.deptId } : {}),
+        ...(this.companyDirect ? { companyDirect: true } : {})
       },
       filterDeptId: null,
       addedDateRange: [],
@@ -322,7 +333,7 @@ export default {
           dataIndex: 'deptName',
           align: 'center',
           ellipsis: true,
-          customRender: (text, record) => record.dept?.deptName || text || '-'
+          customRender: (text, record) => record.dept?.deptName || text || (record.deptId == null ? '公司直属' : '-')
         },
         {
           title: '部门ID',
@@ -380,6 +391,7 @@ export default {
       /* 添加子部门 */
       /* 部门ID */
       selectTreeNodeId: null,
+      inviteCompanyDirect: false,
       /* 邀请成员弹窗 */
       isIMmodal: false,
       current: ['手动添加成员'],
@@ -608,16 +620,19 @@ export default {
     /* 邀请成员 */
     inviteMembers() {
       this.isIMmodal = true
+      this.inviteCompanyDirect = this.companyDirect
+      this.rData = null
       /* 部门 */
       getTreeMenu().then(res => {
-        this.treeData = res.data
+        this.treeData = res.data || []
       })
     },
     /* 邀请成员提交 */
     onSubmit() {
       this.$refs.ruleForm.validate(valid => {
         if (valid) {
-          const params = { ...this.form, countryCode: this.countryCode, deptId: this.rData }
+          if (!this.inviteCompanyDirect && !this.rData) return this.$message.warning('请选择部门，或将成员归属切换为公司直属')
+          const params = { ...this.form, countryCode: this.countryCode, deptId: this.inviteCompanyDirect ? null : this.rData, companyDirect: this.inviteCompanyDirect }
           this.submitConfiguredAction('invite', params, '邀请成员').then(res => {
             if (res && res.code === 200) {
               this.form = {}
@@ -841,10 +856,21 @@ export default {
       }
     },
     deptId(data) {
-      if (this.title !== '全部成员' && this.title !== '离职成员') {
-        this.UserListParams.deptId = data
+      if (this.title !== '全部成员' && this.title !== '离职成员' && !this.companyDirect) {
+        if (data) this.UserListParams.deptId = data
+        else delete this.UserListParams.deptId
         this.$refs.table.refresh()
       }
+    },
+    companyDirect(data) {
+      if (data) {
+        delete this.UserListParams.deptId
+        this.UserListParams.companyDirect = true
+      } else {
+        delete this.UserListParams.companyDirect
+      }
+      this.resetListFilters()
+      this.$refs.table.refresh(true)
     },
     /* 树节点Data */
     treeNodeData: {

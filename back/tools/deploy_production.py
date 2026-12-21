@@ -60,6 +60,17 @@ def file_sha256(path: pathlib.Path) -> str:
     return digest.hexdigest()
 
 
+def toolchain_cache() -> pathlib.Path:
+    """Keep the downloaded JDK off a nearly-full system drive when possible."""
+    configured = os.environ.get("UMM_OA_TOOLCHAIN")
+    if configured:
+        return pathlib.Path(configured).expanduser()
+    external = pathlib.Path("E:/tool") if os.name == "nt" else None
+    if external is not None and (external.is_dir() or pathlib.Path("E:/").is_dir()):
+        return external
+    return pathlib.Path(os.environ.get("LOCALAPPDATA", pathlib.Path.home() / "AppData/Local")) / "umm-oa" / "toolchain"
+
+
 def ensure_java_17() -> pathlib.Path:
     configured = os.environ.get("JAVA_HOME")
     if configured and valid_jdk(pathlib.Path(configured)):
@@ -71,7 +82,7 @@ def ensure_java_17() -> pathlib.Path:
         if valid_jdk(discovered):
             return discovered
 
-    cache = pathlib.Path(os.environ.get("LOCALAPPDATA", pathlib.Path.home() / "AppData/Local")) / "umm-oa" / "toolchain"
+    cache = toolchain_cache()
     if cache.is_dir():
         for java_executable in cache.rglob("java.exe"):
             discovered = java_executable.parent.parent

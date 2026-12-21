@@ -87,6 +87,9 @@ public class SystemController {
             where += " AND u.dept_id = ?";
             arguments.add(Long.parseLong(query.get("deptId")));
         }
+        if ("true".equalsIgnoreCase(query.get("companyDirect")) || "1".equals(query.get("companyDirect"))) {
+            where += " AND u.dept_id IS NULL";
+        }
         if (StringUtils.hasText(query.get("status"))) {
             where += " AND u.status = ?";
             arguments.add(query.get("status"));
@@ -138,8 +141,11 @@ public class SystemController {
             row.put("roles", roles(((Number) row.get("userId")).longValue()));
             Map<String, Object> dept = new LinkedHashMap<>();
             dept.put("deptId", row.get("deptId"));
-            dept.put("deptName", row.get("deptName"));
+            dept.put("deptName", row.get("deptId") == null ? "公司直属" : row.get("deptName"));
             row.put("dept", dept);
+            if (row.get("deptId") == null) {
+                row.put("deptName", "公司直属");
+            }
         });
         return ApiResult.page(result, total == null ? 0 : total);
     }
@@ -300,12 +306,19 @@ public class SystemController {
         if (ids(body, "roleIds").contains(SUPER_ADMIN_ROLE_ID)) {
             throw new ApiException(403, "超级管理员角色不能分配给其他账号");
         }
+        boolean companyDirect = Boolean.TRUE.equals(body.get("companyDirect"))
+                || "true".equalsIgnoreCase(String.valueOf(body.get("companyDirect")));
+        Object departmentId = companyDirect
+                ? null
+                : body.get("deptId") != null && StringUtils.hasText(String.valueOf(body.get("deptId")))
+                        ? longValue(body.get("deptId"), 101L)
+                        : jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE user_id = ?", Long.class, userId);
         jdbc.update("""
                 UPDATE sys_user SET dept_id = ?, nick_name = ?, email = ?, phonenumber = ?,
                     sex = ?, status = ?, remark = ?, update_by = ?, update_time = ?
                 WHERE user_id = ?
                 """,
-                longValue(body.get("deptId"), 101L),
+                departmentId,
                 defaultString(body.get("nickName"), ""),
                 defaultString(body.get("email"), ""),
                 defaultString(body.get("phonenumber"), ""),
@@ -878,9 +891,13 @@ public class SystemController {
                 ORDER BY u.user_id
                 """.formatted(MemberIdentity.condition("u")), roleId));
         rows.forEach(row -> {
+            // A valid member can temporarily have no department. Map.of rejects null
+            // values, which previously turned the role member list into a 500 response.
+            Object deptId = row.get("deptId");
+            Object deptName = row.get("deptName");
             row.put("dept", Map.of(
-                    "deptId", row.getOrDefault("deptId", 0L),
-                    "deptName", row.getOrDefault("deptName", "")
+                    "deptId", deptId == null ? 0L : deptId,
+                    "deptName", deptName == null ? "" : deptName
             ));
             row.put("roles", roles(longValue(row.get("userId"), 0L)));
         });
@@ -975,11 +992,13 @@ public class SystemController {
     }
 
     private List<Map<String, Object>> roleGroupRows() {
-        List<Map<String, Object>> groups = JdbcMaps.camelCase(jdbc.queryForList("""
+        // JdbcMaps.camelCase(List) uses Stream.toList(), which is immutable. This list
+        // must accept the synthetic "未分组角色" group appended below.
+        List<Map<String, Object>> groups = new ArrayList<>(JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT group_id, group_name, sort, create_time
                 FROM sys_role_group
                 ORDER BY sort, group_id
-                """));
+                """)));
         for (Map<String, Object> group : groups) {
             long groupId = longValue(group.get("groupId"), 0L);
             group.put("roles", JdbcMaps.camelCase(jdbc.queryForList("""

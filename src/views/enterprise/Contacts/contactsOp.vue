@@ -40,6 +40,12 @@
             <span>公司</span>
             <a-button v-if="canManageDepartments" type="link" size="small" icon="plus" title="新建部门" @click="openCreateDepartment">新建部门</a-button>
           </div>
+          <a-menu class="member-menu company-direct-menu" mode="inline" :selectedKeys="selectedKeys" @click="handleCompanyDirectMenu">
+            <a-menu-item key="公司直属成员">
+              <a-icon type="user" />
+              公司直属成员
+            </a-menu-item>
+          </a-menu>
           <department-tree :tree-data="treeData" :selected-keys="selectedTreeKeys" :editable="canManageDepartments" @select="treeNodeSelect" @add="openCreateChildDepartment" @edit="openEditDepartment" @delete="deleteDepartment" />
           <a-modal title="新建部门" :visible="createDepartmentVisible" :confirm-loading="savingDepartment" @ok="createDepartment" @cancel="createDepartmentVisible = false">
             <a-form-model :model="departmentForm" layout="vertical">
@@ -138,9 +144,10 @@
           :module-meta="moduleContexts.members"
           :hide-department-name-actions="true"
           :allow-role-management="true"
-          v-if="selectedKeys.includes('全部成员') || selectedKeys.includes('离职成员') || deptId"
+          v-if="selectedKeys.includes('全部成员') || selectedKeys.includes('离职成员') || selectedKeys.includes('公司直属成员') || deptId"
           :title="mTitle"
           :deptId="deptId"
+          :company-direct="companyDirect"
           @clearDeptId="clearDeptId"
           :treeNodeData="treeNodeData"
           @saveSuccess="saveSuccess"
@@ -204,6 +211,7 @@ export default {
       mTitle: '',
       /* 部门ID */
       deptId: null,
+      companyDirect: false,
       selectedKeys: ['全部成员'],
       /* 部门选中节点 */
       selectedTreeKeys: [],
@@ -331,12 +339,23 @@ export default {
       this.selectedKeys[0] = key
       this.selectedTreeKeys = []
       this.treeNodeData = {}
+      this.companyDirect = false
+      this.deptId = null
+    },
+    handleCompanyDirectMenu() {
+      this.mTitle = '公司直属成员'
+      this.selectedKeys = ['公司直属成员']
+      this.selectedTreeKeys = []
+      this.treeNodeData = {}
+      this.companyDirect = true
+      this.deptId = null
     },
     /* 点击树节点 */
     treeNodeSelect(expandedKeys, { selected, node }) {
       if (selected) {
         this.selectedTreeKeys = expandedKeys
         this.mTitle = node.dataRef ? node.dataRef.label : node.title
+        this.companyDirect = false
         // 全部成员、离职成员
         this.clearMemberSelectedKeys()
         // 岗位树

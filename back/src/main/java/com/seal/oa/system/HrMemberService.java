@@ -50,6 +50,9 @@ public class HrMemberService {
     public long invite(Map<String, Object> body, String operator) {
         validateInvite(body);
         String username = username(body);
+        boolean companyDirect = Boolean.TRUE.equals(body.get("companyDirect"))
+                || "true".equalsIgnoreCase(string(body.get("companyDirect")));
+        Object departmentId = companyDirect ? null : longValue(body.get("deptId"), 101L);
         String rawPassword = StringUtils.hasText(string(body.get("password")))
                 ? string(body.get("password"))
                 : "admin123123";
@@ -60,7 +63,7 @@ public class HrMemberService {
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 longValue(body.get("tenantId_"), 1L),
-                longValue(body.get("deptId"), 101L),
+                departmentId,
                 username,
                 defaultString(body.get("nickName"), username),
                 passwordEncoder.encode(rawPassword),
