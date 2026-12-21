@@ -25,24 +25,38 @@ import java.util.stream.Collectors;
 @Service
 public class DataTableService {
     record CleanupTable(String name,List<String> keys,Set<String> columns){}
-    CleanupTable cleanupTable(String name){var t=table(name);return new CleanupTable(name,List.copyOf(t.keys),Set.copyOf(t.columns.keySet()));}
+    // Business cleanup calls these package-private methods only after its super-admin gate.
+    // Avoid reloading the authenticated user for every table in the catalog.
+    CleanupTable cleanupTable(String name){var t=cleanupTableDefinition(name);return new CleanupTable(name,List.copyOf(t.keys),Set.copyOf(t.columns.keySet()));}
     List<DataTableRegistry.Relation> cleanupRelations(){return List.copyOf(catalog().relations);}
     List<Map<String,Object>> cleanupRows(String name,String column,Object value,boolean lock){
-        var t=table(name);var args=new ArrayList<Object>();String where=requiredScope(t);
+        return cleanupRows(name,column,value,lock,admin().tenantId());
+    }
+    List<Map<String,Object>> cleanupRows(String name,String column,Object value,boolean lock,long tenant){
+        var t=cleanupTableDefinition(name);var args=new ArrayList<Object>();String where=scope(t,"d",new HashSet<>(),tenant);
+        if(where==null)throw new ApiException(403,"此表的企业归属尚未登记，暂仅开放结构查看");
         if(column!=null){var c=t.columns.get(column);if(c==null)return List.of();where+=" AND d."+q(column)+"=?";args.add(convert(c,value));}
         return jdbc.queryForList("SELECT "+select(t)+" FROM "+q(name)+" d WHERE "+where+" ORDER BY "+t.keys.stream().map(k->"d."+q(k)).collect(Collectors.joining(","))+" LIMIT 5001"+(lock?" FOR UPDATE":""),args.toArray());
     }
-    Map<String,Object> cleanupSnapshot(String name,Map<String,Object> row){return snapshot(table(name),row);}
-    void cleanupDelete(String name,Map<String,Object> row){var t=table(name);var args=new ArrayList<Object>();var key=new LinkedHashMap<String,Object>();for(String k:t.keys)key.put(k,row.get(k));String where=keyWhere(t,key,args).replace("d.","");jdbc.update("DELETE FROM "+q(name)+" WHERE "+where,args.toArray());}
+    Map<String,Object> cleanupSnapshot(String name,Map<String,Object> row){return snapshot(cleanupTableDefinition(name),row);}
+    void cleanupDelete(String name,Map<String,Object> row){var t=cleanupTableDefinition(name);var args=new ArrayList<Object>();var key=new LinkedHashMap<String,Object>();for(String k:t.keys)key.put(k,row.get(k));String where=keyWhere(t,key,args).replace("d.","");jdbc.update("DELETE FROM "+q(name)+" WHERE "+where,args.toArray());}
     Set<String> cleanupExistingTables(){return Set.copyOf(catalog().tables.keySet());}
     long cleanupCount(String name,List<DataPageRegistry.Filter> filters,boolean deleted){
-        var t=table(name);var args=new ArrayList<Object>();String where=requiredScope(t)+fixedFilters(t,filters,args);
+        var t=cleanupTableDefinition(name);var args=new ArrayList<Object>();String where=requiredScope(t)+fixedFilters(t,filters,args);
         where+=" AND "+(deleted?"":"NOT ")+"EXISTS (SELECT 1 FROM sys_business_deleted_record z WHERE z.table_name='"+name+"' AND "+BusinessCleanupSql.idEquals("z.record_id","d."+q(BusinessCleanupSql.key(name)))+")";
         if(name.equals("oa_hr_employee"))where+=" AND EXISTS (SELECT 1 FROM sys_user member WHERE member.user_id=d.user_id AND "+MemberIdentity.condition("member")+")";
         return jdbc.queryForObject("SELECT COUNT(*) FROM "+q(name)+" d WHERE "+where,Long.class,args.toArray());
     }
+    record CleanupCounts(long normal,long deleted){}
+    CleanupCounts cleanupCounts(String name,List<DataPageRegistry.Filter> filters,long tenant){
+        var t=cleanupTableDefinition(name);var args=new ArrayList<Object>();String where=scope(t,"d",new HashSet<>(),tenant)+fixedFilters(t,filters,args);
+        if(name.equals("oa_hr_employee"))where+=" AND EXISTS (SELECT 1 FROM sys_user member WHERE member.user_id=d.user_id AND "+MemberIdentity.condition("member")+")";
+        String tombstone="EXISTS (SELECT 1 FROM sys_business_deleted_record z WHERE z.table_name='"+name+"' AND "+BusinessCleanupSql.idEquals("z.record_id","d."+q(BusinessCleanupSql.key(name)))+")";
+        Map<String,Object> row=jdbc.queryForMap("SELECT COALESCE(SUM(CASE WHEN "+tombstone+" THEN 0 ELSE 1 END),0) AS normal_count,COALESCE(SUM(CASE WHEN "+tombstone+" THEN 1 ELSE 0 END),0) AS deleted_count FROM "+q(name)+" d WHERE "+where,args.toArray());
+        return new CleanupCounts(((Number)row.get("normalCount")!=null?(Number)row.get("normalCount"):((Number)row.get("normal_count"))).longValue(),((Number)row.get("deletedCount")!=null?(Number)row.get("deletedCount"):((Number)row.get("deleted_count"))).longValue());
+    }
     List<Map<String,Object>> cleanupQueryRows(String name,List<DataPageRegistry.Filter> filters,String state,String keyword){
-        var t=table(name);var args=new ArrayList<Object>();String where=requiredScope(t)+fixedFilters(t,filters,args);
+        var t=cleanupTableDefinition(name);var args=new ArrayList<Object>();String where=requiredScope(t)+fixedFilters(t,filters,args);
         if(!state.equals("all"))where+=" AND "+(state.equals("deleted")?"":"NOT ")+"EXISTS (SELECT 1 FROM sys_business_deleted_record z WHERE z.table_name='"+name+"' AND "+BusinessCleanupSql.idEquals("z.record_id","d."+q(BusinessCleanupSql.key(name)))+")";
         if(!keyword.isBlank()){
             String value="%"+keyword.replace("!","!!").replace("%","!%").replace("_","!_")+"%";var terms=new ArrayList<String>();
@@ -127,6 +141,12 @@ public class DataTableService {
     }
     private Table table(String name) {
         admin(); q(name);
+        Table t = cleanupTableDefinition(name);
+        if (t == null) throw new ApiException(404, "数据表不存在");
+        return t;
+    }
+    private Table cleanupTableDefinition(String name) {
+        q(name);
         Table t = catalog().tables.get(name);
         if (t == null) throw new ApiException(404, "数据表不存在");
         return t;
@@ -271,10 +291,13 @@ public class DataTableService {
                 }
                 item.put("currentTitle",String.join(" / ",names));
                 String route = String.join("/",paths).replaceAll("/+","/");
-                if (!route.isBlank()) item.put("route",route.startsWith("/") ? route : "/"+route);
+                // DataPageRegistry stores the real front-end route. The module path is only
+                // a fallback; replacing an explicit route here sends summary pages to the
+                // wrong sibling menu (for example, a department board to the project list).
+                if (!route.isBlank() && Objects.toString(item.get("route"),"").isBlank()) item.put("route",route.startsWith("/") ? route : "/"+route);
                 break;
             }
-            item.put("readable",scope(t) != null); result.add(item);
+            item.put("readable",scope(t,"d",new HashSet<>(),tenant) != null); result.add(item);
         }
         return result;
     }

@@ -14,6 +14,7 @@ import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.zip.*;
 
@@ -22,20 +23,28 @@ import java.util.zip.*;
 public class BusinessCleanupService {
     private final JdbcTemplate jdbc;private final DataTableService data;private final SystemService system;private final ObjectMapper json;
     private final CustomerCleanupGate gate;private final TransactionTemplate tx;private final Path backups;
+    private final Map<Long,CatalogCache> catalogCache=new ConcurrentHashMap<>();
+    private final ThreadLocal<SystemService.UserAccount> requestAdmin=new ThreadLocal<>();
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<com.seal.oa.oa.CrmContractService> contracts;
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<com.seal.oa.recruitment.RecruitmentService> recruitment;
     private static final int LIMIT=5000;
+    private record CatalogCache(long created,List<Map<String,Object>> pages){}
     public BusinessCleanupService(JdbcTemplate jdbc,DataTableService data,SystemService system,ObjectMapper json,CustomerCleanupGate gate,PlatformTransactionManager manager,@Value("${app.business-cleanup-backup-dir:./data/business-cleanup-backups}")String backups){
         this.jdbc=jdbc;this.data=data;this.system=system;this.json=json;this.gate=gate;this.tx=new TransactionTemplate(manager);tx.setIsolationLevel(TransactionDefinition.ISOLATION_SERIALIZABLE);this.backups=Path.of(backups).toAbsolutePath().normalize();
     }
-    private SystemService.UserAccount admin(){var u=system.requireCurrentUser();if(!system.isSuperAdminIdentity(u.userId()))throw new ApiException(403,"业务数据清理仅限固定超级管理员使用");return u;}
-    private <T>T raw(Supplier<T> work){admin();return BusinessCleanupScope.raw(work);}
+    private SystemService.UserAccount admin(){var cached=requestAdmin.get();if(cached!=null)return cached;var u=system.requireCurrentUser();if(!system.isSuperAdminIdentity(u.userId()))throw new ApiException(403,"业务数据清理仅限固定超级管理员使用");return u;}
+    private long tenant(){return admin().tenantId();}
+    private <T>T raw(Supplier<T> work){
+        var previous=requestAdmin.get();var u=previous!=null?previous:loadAdmin();requestAdmin.set(u);
+        try{return BusinessCleanupScope.raw(work);}finally{if(previous==null)requestAdmin.remove();else requestAdmin.set(previous);}
+    }
+    private SystemService.UserAccount loadAdmin(){var u=system.requireCurrentUser();if(!system.isSuperAdminIdentity(u.userId()))throw new ApiException(403,"业务数据清理仅限固定超级管理员使用");return u;}
     private String s(Object v){return v==null?"":v.toString();}
     private String json(Object value){try{return json.writeValueAsString(value);}catch(Exception e){throw new ApiException(400,"清理数据格式错误");}}
     private String hash(Object value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json(value).getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
     private Map<String,Object> object(Object value){if(!(value instanceof Map<?,?> m))throw new ApiException(400,"清理参数格式错误");var out=new LinkedHashMap<String,Object>();m.forEach((k,v)->out.put(k.toString(),v));return out;}
     private String identity(String table,Map<String,Object> row){return table+":"+s(row.get(BusinessCleanupSql.key(table)));}
-    private boolean deleted(String table,Object id){return jdbc.queryForObject("SELECT COUNT(*) FROM sys_business_deleted_record WHERE table_name=? AND record_id=? AND tenant_id=?",Integer.class,table,s(id),admin().tenantId())>0;}
+    private boolean deleted(String table,Object id){return jdbc.queryForObject("SELECT COUNT(*) FROM sys_business_deleted_record WHERE table_name=? AND record_id=? AND tenant_id=?",Integer.class,table,s(id),tenant())>0;}
     private boolean matches(BusinessCleanupRegistry.Page page,Map<String,Object> row){
         for(var f:page.filters()){boolean hit=f.values().contains(s(row.get(f.field())));if(f.op().equals("ne")?hit:!hit)return false;}
         if(page.table().equals("oa_hr_employee")){long user=Long.parseLong(s(row.get("user_id")));if(user==1||system.isSuperAdminIdentity(user))return false;}
@@ -56,14 +65,15 @@ public class BusinessCleanupService {
         }return out;
     }
     public List<Map<String,Object>> catalog(){return raw(()->{
+        var user=admin();long tenant=user.tenantId();var cached=catalogCache.get(tenant);if(cached!=null&&System.currentTimeMillis()-cached.created()<15000)return cached.pages();
         var registered=data.pages();var out=new ArrayList<Map<String,Object>>();var existing=data.cleanupExistingTables();
         for(var p:BusinessCleanupRegistry.PAGES.values())if(existing.contains(p.table())){
             var item=new LinkedHashMap<String,Object>();item.put("key",p.key());item.put("group",p.group());item.put("title",p.title());item.put("table",p.table());item.put("summary",p.summary());
             for(var r:registered)if(p.key().equals(r.get("key"))){item.put("currentTitle",r.getOrDefault("currentTitle",p.title()));item.put("route",r.getOrDefault("route",""));item.put("sources",r.get("sources"));}
             if(!item.containsKey("currentTitle")){var names=jdbc.queryForList("SELECT module_name FROM sys_module WHERE tenant_id=? AND component=? AND status='0' ORDER BY hidden,module_id",admin().tenantId(),p.component());if(!names.isEmpty()&&!p.title().contains(" / "))item.put("currentTitle",p.group()+" / "+names.get(0).get("module_name"));}
-            if(!p.summary()){item.put("count",data.cleanupCount(p.table(),p.filters(),false));item.put("deletedCount",data.cleanupCount(p.table(),p.filters(),true));}
+            if(!p.summary()){var counts=data.cleanupCounts(p.table(),p.filters(),tenant);item.put("count",counts.normal());item.put("deletedCount",counts.deleted());}
             out.add(item);
-        }return out;
+        }var result=List.copyOf(out);catalogCache.put(tenant,new CatalogCache(System.currentTimeMillis(),result));return result;
     });}
     public Map<String,Object> rows(String key,Map<String,String> q){return raw(()->{
         var page=BusinessCleanupRegistry.page(key);if(page.summary())return Map.of("rows",List.of(),"total",0,"summary",true);
@@ -77,10 +87,12 @@ public class BusinessCleanupService {
         var keys=data.cleanupTable(table).columns();return common.stream().filter(k->keys.contains(k)||rows.stream().anyMatch(r->r.containsKey(k))).map(k->Map.of("key",k,"label",switch(k){case "business_name"->"商机名称";case "business_code"->"商机编号";case "employee_name"->"员工姓名";case "employee_phone"->"手机号";case "customer_name"->"客户";case "contract_name"->"合同";case "project_name"->"项目";case "talent_name"->"候选人";case "job_title"->"职位";default->DataTableRegistry.fieldLabel(k,"");})).toList();
     }
     private Map<String,Object> pack(String table,Map<String,Object> row){
-        var base=new LinkedHashMap<>(row);for(String field:List.of("business_name","business_code","customer_name","contract_name","project_name","employee_name","employee_phone","talent_name","job_title"))base.remove(field);
+        var base=rawRow(row);
         var view=new LinkedHashMap<>(data.cleanupSnapshot(table,row));for(String field:List.of("business_name","business_code","customer_name","contract_name","project_name","employee_name","employee_phone","talent_name","job_title"))if(row.containsKey(field))view.put(field,row.get(field));
-        return Map.of("id",s(row.get(BusinessCleanupSql.key(table))),"values",view,"version",hash(data.cleanupSnapshot(table,base)),"deleted",deleted(table,row.get(BusinessCleanupSql.key(table))));
+        return Map.of("id",s(row.get(BusinessCleanupSql.key(table))),"values",view,"version",version(table,base),"deleted",deleted(table,row.get(BusinessCleanupSql.key(table))));
     }
+    private Map<String,Object> rawRow(Map<String,Object> row){var base=new LinkedHashMap<>(row);for(String field:List.of("business_name","business_code","customer_name","contract_name","project_name","employee_name","employee_phone","talent_name","job_title"))base.remove(field);return base;}
+    private String version(String table,Map<String,Object> row){return hash(data.cleanupSnapshot(table,rawRow(row)));}
     private record Row(String table,Map<String,Object> values){}
     private Map<String,Object> payload(Object value){try{return json.readValue(s(value),new TypeReference<Map<String,Object>>(){});}catch(Exception e){return Map.of();}}
     private static final class Plan {final LinkedHashMap<String,Row> rows=new LinkedHashMap<>();final List<Row> order=new ArrayList<>();final Set<String> path=new HashSet<>();final List<String> blocks=new ArrayList<>();final List<Row> roots=new ArrayList<>();boolean cycle;}
@@ -90,8 +102,8 @@ public class BusinessCleanupService {
         if(Boolean.TRUE.equals(body.get("allFiltered"))){var filter=object(body.getOrDefault("query",Map.of()));var q=new HashMap<String,String>();for(String field:List.of("keyword","state"))if(filter.containsKey(field))q.put(field,s(filter.get(field)));selected=pageRows(page,q).stream().map(r->pack(page.table(),r)).toList();}
         else selected=body.get("records") instanceof List<?> r?r:List.of();
         if(selected.isEmpty()||selected.size()>LIMIT)throw new ApiException(400,"请选择1至5000条业务记录");
-        for(var value:selected){var chosen=object(value);var found=data.cleanupRows(page.table(),BusinessCleanupSql.key(page.table()),chosen.get("id"),lock);var row=found.isEmpty()?null:found.get(0);if(row==null||!matches(page,row))throw new ApiException(409,"记录已变化或不属于当前列表，请刷新");
-            if(!Objects.equals(s(chosen.get("version")),hash(data.cleanupSnapshot(page.table(),row))))throw new ApiException(409,"记录已更新，请重新预览");
+        for(var value:selected){var chosen=object(value);var found=data.cleanupRows(page.table(),BusinessCleanupSql.key(page.table()),chosen.get("id"),lock,tenant());var row=found.isEmpty()?null:found.get(0);if(row==null||!matches(page,row))throw new ApiException(409,"记录已变化或不属于当前列表，请刷新");
+            if(!Objects.equals(s(chosen.get("version")),version(page.table(),row)))throw new ApiException(409,"记录已更新，请重新预览");
             if(plan.roots.stream().noneMatch(r->identity(r.table,r.values).equals(identity(page.table(),row))))plan.roots.add(new Row(page.table(),row));collect(page.table(),row,plan,lock);
         }
         // Jobs are owned by their unique project link, while candidates and user accounts remain shared.
@@ -116,7 +128,7 @@ public class BusinessCleanupService {
         plan.path.add(id);plan.rows.put(id,new Row(table,row));
         for(var rel:data.cleanupRelations())if(rel.target().equals(table)&&row.get(rel.targetColumn())!=null){
             if(!BusinessCleanupSql.TABLES.contains(rel.table()))continue;
-            for(var child:data.cleanupRows(rel.table(),rel.column(),row.get(rel.targetColumn()),lock))collect(rel.table(),child,plan,lock);
+            for(var child:data.cleanupRows(rel.table(),rel.column(),row.get(rel.targetColumn()),lock,tenant()))collect(rel.table(),child,plan,lock);
         }
         // Employee files are not accounts; only explicitly employee-owned business records follow them.
         if(table.equals("oa_hr_employee"))for(String child:List.of("oa_hr_salary","oa_hr_employment_period","oa_hr_event","oa_hr_attendance_row","oa_hr_payroll_item","oa_hr_handover","oa_project_employee","oa_commission_line"))
@@ -136,11 +148,11 @@ public class BusinessCleanupService {
         String type=switch(table){case "oa_delivery_project"->"deliveryProjectFollowup";case "oa_project_payroll_source"->"projectPayrollSource";default->"";};
         if(!type.isEmpty())childrenFiltered("oa_todo","business_id",row.get("id"),"business_type",Set.of(type),plan,lock);
         // Free-form billing term keys are a real relation, not a numeric ID coincidence.
-        if(table.equals("oa_crm_contract_monthly_settlement")&&row.get("term_key")!=null){for(String child:List.of("oa_finance_record","oa_crm_contract_receipt","oa_finance_collection"))for(var c:data.cleanupRows(child,"contract_id",row.get("contract_id"),lock))if(s(c.get("term_key")).equals(s(row.get("term_key"))))collect(child,c,plan,lock);}
+        if(table.equals("oa_crm_contract_monthly_settlement")&&row.get("term_key")!=null){for(String child:List.of("oa_finance_record","oa_crm_contract_receipt","oa_finance_collection"))for(var c:data.cleanupRows(child,"contract_id",row.get("contract_id"),lock,tenant()))if(s(c.get("term_key")).equals(s(row.get("term_key"))))collect(child,c,plan,lock);}
         plan.order.add(new Row(table,row));plan.path.remove(id);
     }
-    private void children(String table,String column,Object value,Plan plan,boolean lock){if(value!=null&&data.cleanupExistingTables().contains(table))for(var child:data.cleanupRows(table,column,value,lock))collect(table,child,plan,lock);}
-    private void childrenFiltered(String table,String column,Object value,String filter,Set<String> values,Plan plan,boolean lock){if(value!=null&&data.cleanupExistingTables().contains(table))for(var child:data.cleanupRows(table,column,value,lock))if(values.contains(s(child.get(filter))))collect(table,child,plan,lock);}
+    private void children(String table,String column,Object value,Plan plan,boolean lock){if(value!=null&&data.cleanupExistingTables().contains(table))for(var child:data.cleanupRows(table,column,value,lock,tenant()))collect(table,child,plan,lock);}
+    private void childrenFiltered(String table,String column,Object value,String filter,Set<String> values,Plan plan,boolean lock){if(value!=null&&data.cleanupExistingTables().contains(table))for(var child:data.cleanupRows(table,column,value,lock,tenant()))if(values.contains(s(child.get(filter))))collect(table,child,plan,lock);}
     private boolean independent(Row root,Plan plan){
         Set<String> owned=switch(root.table){case "oa_merchant"->Set.of("oa_merchant_contact","oa_merchant_account","oa_merchant_collaborator","oa_customer_followup");case "oa_crm_contract"->Set.of("oa_crm_contract_version","oa_crm_contract_history","oa_crm_contract_reminder_log");case "oa_recruit_talent"->Set.of("oa_recruit_resume","oa_recruit_event");case "oa_recruit_job"->Set.of("oa_recruit_version","oa_recruit_event");case "oa_finance_record","oa_finance_collection","oa_finance_receivable"->Set.of("oa_finance_history");case "oa_hr_attendance_batch"->Set.of("oa_hr_attendance_row");case "oa_project_cost_estimate"->Set.of();default->Set.of();};
         return !plan.cycle&&plan.blocks.isEmpty()&&plan.rows.values().stream().allMatch(r->identity(r.table,r.values).equals(identity(root.table,root.values))||owned.contains(r.table))&&plan.rows.values().stream().noneMatch(r->deleted(r.table,r.values.get(BusinessCleanupSql.key(r.table))));
@@ -174,8 +186,8 @@ public class BusinessCleanupService {
         }
         if(hard==0&&soft==0)throw new ApiException(409,"所选记录已经软删除；可在清理记录中恢复，或重新预览后选择彻底删除");
         var result=new LinkedHashMap<String,Object>();result.put("id",operation);result.put("physicalDeleted",hard);result.put("softDeleted",soft);result.put("rootCount",plan.roots.size());result.put("tables",summaryTables(plan));result.put("restorable",soft>0);
-        refreshCustomerTotals(plan.rows.values());
-        jdbc.update("UPDATE sys_business_cleanup_history SET result_json=? WHERE id=?",json(result),operation);return result;
+         refreshCustomerTotals(plan.rows.values());
+         jdbc.update("UPDATE sys_business_cleanup_history SET result_json=? WHERE id=?",json(result),operation);catalogCache.remove(user.tenantId());return result;
     })));}
     private List<Map<String,Object>> summaryTables(Plan plan){var counts=new LinkedHashMap<String,Integer>();for(var r:plan.order)counts.merge(r.table,1,Integer::sum);return counts.entrySet().stream().map(e->{Map<String,Object> r=new LinkedHashMap<>();r.put("table",e.getKey());r.put("label",DataTableRegistry.describe(e.getKey(),"").label());r.put("count",e.getValue());return r;}).toList();}
     private void refreshCustomerTotals(Collection<Row> affected){
@@ -189,8 +201,8 @@ public class BusinessCleanupService {
         var rows=jdbc.queryForList("SELECT * FROM sys_business_deleted_record WHERE cleanup_id=? AND tenant_id=? FOR UPDATE",id,admin().tenantId());if(rows.isEmpty())throw new ApiException(409,"本次清理没有可恢复的软删除记录");
         // Restore only when all retained parents are available; do not resume a separately deleted chain.
         Set<String> restored=new HashSet<>();for(var row:rows)restored.add(s(row.get("table_name"))+":"+s(row.get("record_id")));
-        var affected=new ArrayList<Row>();for(var marker:rows){String table=s(marker.get("table_name"));var found=data.cleanupRows(table,BusinessCleanupSql.key(table),marker.get("record_id"),true);if(found.isEmpty())throw new ApiException(409,"部分原始记录已被物理删除，请从备份核对后处理");affected.add(new Row(table,found.get(0)));for(var rel:data.cleanupRelations())if(rel.table().equals(table)&&BusinessCleanupSql.TABLES.contains(rel.target())&&found.get(0).get(rel.column())!=null){var parent=data.cleanupRows(rel.target(),rel.targetColumn(),found.get(0).get(rel.column()),false);for(var p:parent)if(deleted(rel.target(),p.get(BusinessCleanupSql.key(rel.target())))&&!restored.contains(identity(rel.target(),p)))throw new ApiException(409,"仍有关联上游处于已删除状态，请先恢复上游清理批次");}}
-        int count=jdbc.update("DELETE FROM sys_business_deleted_record WHERE cleanup_id=? AND tenant_id=?",id,admin().tenantId());refreshCustomerTotals(affected);return Map.of("restored",count,"id",id);
+        var affected=new ArrayList<Row>();for(var marker:rows){String table=s(marker.get("table_name"));var found=data.cleanupRows(table,BusinessCleanupSql.key(table),marker.get("record_id"),true,tenant());if(found.isEmpty())throw new ApiException(409,"部分原始记录已被物理删除，请从备份核对后处理");affected.add(new Row(table,found.get(0)));for(var rel:data.cleanupRelations())if(rel.table().equals(table)&&BusinessCleanupSql.TABLES.contains(rel.target())&&found.get(0).get(rel.column())!=null){var parent=data.cleanupRows(rel.target(),rel.targetColumn(),found.get(0).get(rel.column()),false,tenant());for(var p:parent)if(deleted(rel.target(),p.get(BusinessCleanupSql.key(rel.target())))&&!restored.contains(identity(rel.target(),p)))throw new ApiException(409,"仍有关联上游处于已删除状态，请先恢复上游清理批次");}}
+         int count=jdbc.update("DELETE FROM sys_business_deleted_record WHERE cleanup_id=? AND tenant_id=?",id,admin().tenantId());refreshCustomerTotals(affected);catalogCache.remove(admin().tenantId());return Map.of("restored",count,"id",id);
     })));}
     public byte[] backup(String id){return raw(()->{var rows=jdbc.queryForList("SELECT backup_name FROM sys_business_cleanup_history WHERE id=? AND tenant_id=?",id,admin().tenantId());if(rows.isEmpty())throw new ApiException(404,"清理记录不存在");Path path=backups.resolve(s(rows.get(0).get("backup_name"))).normalize();if(!path.getParent().equals(backups))throw new ApiException(400,"备份路径无效");try{return Files.readAllBytes(path);}catch(Exception e){throw new ApiException(404,"清理备份不存在");}});}
 }

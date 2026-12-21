@@ -51,6 +51,12 @@ class BusinessCleanupIntegrationTest {
         var body=Map.<String,Object>of("allFiltered",true,"query",Map.of("state","normal","keyword","清理测试客户"));execute("finance-invoice",body,"auto");assertEquals(0,rawCount("oa_finance_record",invoice));assertEquals(1,rawCount("oa_finance_record",cost));
         assertThrows(ApiException.class,()->cleanup.preview("finance-invoice",selection("finance-cost",cost)));
     }
+    @Test void financeReceiptListVersionCanBePreviewedWithoutAFalseStaleRecordError(){
+        long receipt=db.insert("INSERT INTO oa_finance_record(record_type,customer_id,contract_id,amount,business_date,status,create_token) VALUES('receipt',?,?,100,'2026-12-01','draft',?)",customer,contract,UUID.randomUUID().toString());
+        var preview=cleanup.preview("finance-receipt",selection("finance-receipt",receipt));
+        assertEquals(1,((Number)preview.get("rootCount")).intValue());
+        assertTrue(((Number)preview.get("total")).intValue()>=1);
+    }
     @Test void administratorsAreProtectedAndOrdinaryUsersCannotCallMaintenance(){
         assertTrue(rows("employees","all").stream().noneMatch(r->r.get("id").equals("1")));
         AuthContext.set(new AuthContext.CurrentUser(4L,"test"));assertThrows(ApiException.class,()->cleanup.catalog());assertThrows(ApiException.class,()->cleanup.rows("customers",Map.of()));

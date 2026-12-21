@@ -37,7 +37,7 @@ final class BusinessCleanupRegistry {
         summary("contract-reminders","客户与合同管理","合同提醒","oa_crm_contract","eos/crm/contract/reminders");
         summary("customer-analysis","客户与合同管理","客户分析","oa_merchant","eos/crm/analysis/index");
         summary("customer-risk","客户与合同管理","风险提醒","oa_crm_contract","eos/crm/risk/index");
-        summary("customer-department","客户与合同管理","部门看板","oa_delivery_project","eos/crm/salesPerformance/index");
+        summary("customer-department","客户与合同管理","部门看板","oa_merchant","eos/crm/salesPerformance/index");
         summary("hr-members","人事管理","成员管理（员工档案来源）","oa_hr_employee","enterprise/hr/index");
         summary("hr-self","人事管理","我的考勤与工资","oa_hr_payroll_item","enterprise/hr/self");
         summary("recruit-my-projects","招聘管理","我的项目","oa_delivery_project","eos/recruitment/myProjects/index");
