@@ -1,7 +1,7 @@
 <template>
   <div>
     <template v-if="isApplication && !todoItem.approvalInbox">
-      <a-descriptions title="申请信息" bordered :column="{ xs: 1, sm: 2 }" size="small" class="approval-summary">
+      <a-descriptions :title="todoItem.nodeType === 'notify' ? '业务提醒' : '申请信息'" bordered :column="{ xs: 1, sm: 2 }" size="small" class="approval-summary">
         <a-descriptions-item label="申请事项" :span="2">{{ detailRow.title || todoItem.processName || '—' }}</a-descriptions-item>
         <a-descriptions-item label="发起人">{{ todoItem.applyUserName || '—' }}</a-descriptions-item>
         <a-descriptions-item label="推送时间">{{ pushTime }}</a-descriptions-item>
@@ -11,7 +11,7 @@
     </template>
     <component :is="detailCompName" :row="detailRow" :formId="formId" :formKey="formKey" :todo-item="todoItem" :readonly="isOnlyShowProcess" @approval-fields-change="handleApprovalFieldsChange" @changed="handleGetList" @close="handleClose" />
     <template v-if="!['crmRisk', 'crmContractApproval', 'crmCustomerFollowup', 'crmOpportunityFollowup'].includes(todoItem.businessType)">
-      <a-divider>流程记录与审批</a-divider>
+      <a-divider>{{ isOnlyShowProcess || todoItem.nodeType === 'handling' || todoItem.nodeType === 'notify' ? '流程记录' : '流程记录与审批' }}</a-divider>
       <view-verify :isOnlyShowProcess="isOnlyShowProcess" :isShowReApply="false" :todoItem="todoItem" :approval-fields="approvalFields" :allowDelegate="!(todoItem.businessType === 'workflowAction' && detailRow.contractId)" @getList="handleGetList" @delegateTask="handleDelegateTask" @close="handleClose" />
     </template>
   </div>

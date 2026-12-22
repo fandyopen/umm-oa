@@ -339,7 +339,7 @@ public class WorkflowManagementService {
             Map<String, Object> node = object(item);
             if (node.isEmpty()) continue;
             Map<String, Object> displayed = new LinkedHashMap<>();
-            for (String field : List.of("id", "name", "type", "approver", "approvalMode", "condition", "editableFields")) displayed.put(field, node.get(field));
+            for (String field : List.of("id", "name", "type", "approver", "approvalMode", "condition", "editableFields", "assigneeSource", "assigneeField", "businessPage", "handlingAction", "recipientFields", "rejectTo")) displayed.put(field, node.get(field));
             displayed.put("approverLabel", approver(text(node.get("approver")), tenant));
             result.add(displayed);
         }

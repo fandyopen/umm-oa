@@ -6,7 +6,8 @@ export const deliveryModules = {
   people: { component: 'eos/delivery/people/index', label: '交付人员' },
   overview: { component: 'eos/delivery/overview/index', label: '项目总览' },
   jobs: { component: 'eos/recruitment/jobs/index', label: '职位管理' },
-  pipeline: { component: 'eos/recruitment/pipeline/index', label: '招聘流程' }
+  pipeline: { component: 'eos/recruitment/pipeline/index', label: '招聘流程' },
+  handovers: { component: 'eos/delivery/handovers/index', label: '项目交接' }
 }
 export const projectStatuses = [
   { value: 'manager_unassigned', label: '待指定项目负责人', color: 'orange' },

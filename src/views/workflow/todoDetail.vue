@@ -1,5 +1,6 @@
 <template>
   <div>
+    <handover-workflow-fields v-if="row.standaloneHandover" :row="row" :task="todoItem" @approval-fields-change="$emit('approval-fields-change', $event)" @close="$emit('close')" />
     <template v-if="row.memberImport">
       <a-alert type="info" show-icon :message="'批量邀请 ' + (row.rows || []).length + ' 名成员。以下为申请时校验通过的名单与部门，审批通过后整批创建。'" class="tw-mb-4" />
       <a-table :data-source="row.rows || []" row-key="rowNumber" :pagination="{ pageSize: 8 }" size="small">
@@ -16,7 +17,7 @@
       </a-table>
     </template>
     <project-service-form-details v-if="serviceForm" :value="serviceForm" />
-    <a-descriptions v-else-if="displayFields.length" title="审批申请内容" bordered :column="1" class="tw-mb-4">
+    <a-descriptions v-else-if="displayFields.length && !row.standaloneHandover" title="审批申请内容" bordered :column="1" class="tw-mb-4">
       <a-descriptions-item v-for="(field, index) in displayFields" :key="index" :label="field.label">
         <span style="white-space: pre-wrap; overflow-wrap: anywhere">{{ formatApprovalValue(field.value) }}</span>
       </a-descriptions-item>
@@ -64,7 +65,7 @@
       <a-alert type="info" show-icon message="此处展示提交时冻结的招聘资料和变更内容。全部审批节点通过后执行，退回不改变正式数据。" class="tw-my-4 tw-mx-0" />
       <a-table :columns="recruitColumns" :data-source="recruitSnapshot" row-key="key" :pagination="false" size="small" />
     </template>
-    <template v-if="row.contractId && !row.financeRecord && !row.deliveryProject && !serviceForm">
+    <template v-if="row.contractId && !row.financeRecord && !row.deliveryProject && !row.standaloneHandover && !serviceForm">
       <a-alert type="info" show-icon message="审批内容为本次提交时冻结的合同版本；完成当前节点后，按已发布流程流转。" class="tw-my-4 tw-mx-0" />
       <a-table :columns="feeColumns" :data-source="row.feeTerms || []" row-key="key" :pagination="false" size="small" />
       <a-button type="link" icon="file-text" @click="openContract">查看关联合同与流程记录</a-button>
@@ -81,6 +82,7 @@ import { normalizeContractId } from '/src/api/eos/crm/contracts.js'
 import { getRecruitmentFile } from '/src/api/eos/recruitment/index.js'
 import ProjectServiceFollowupForm from '/src/views/eos/delivery/components/ProjectServiceFollowupForm.vue'
 import ProjectServiceFormDetails from '/src/views/eos/delivery/components/ProjectServiceFormDetails.vue'
+import HandoverWorkflowFields from '/src/views/eos/delivery/components/HandoverWorkflowFields.vue'
 import { serviceFormSnapshot } from '/src/views/eos/delivery/serviceFormPresentation.js'
 
 const labels = {
@@ -136,7 +138,7 @@ const financeTypes = { invoice: '开票申请', receipt: '回款确认', refund:
 
 export default {
   name: 'WorkflowActionTodoDetail',
-  components: { SDescriptions, HrApprovalDetail, ProjectServiceFollowupForm, ProjectServiceFormDetails },
+  components: { SDescriptions, HrApprovalDetail, ProjectServiceFollowupForm, ProjectServiceFormDetails, HandoverWorkflowFields },
   data() {
     return {
       feeColumns: [

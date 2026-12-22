@@ -40,6 +40,7 @@ class DeliveryProjectIntegrationTest {
     @Autowired com.seal.oa.lowcode.ModuleFlowBindingService flowBindings;
     @Autowired com.seal.oa.delivery.DeliveryWorkspaceMigration workspaceMigration;
     @Autowired com.seal.oa.delivery.ProjectPersonalMenusMigration projectPersonalMenusMigration;
+    @Autowired com.seal.oa.delivery.ProjectSpaceService projectSpace;
     @Autowired com.seal.oa.system.SystemService system;
     final long manager=99770, recruiter=99771, free=99772, outsider=99773, outsideDepartment=99774, role=99770, deliveryRole=99771;
     long customer, contract, job;
@@ -84,6 +85,57 @@ class DeliveryProjectIntegrationTest {
     private void projectRuleDictionaries() {
         for(String code:List.of("Fee1","Fee5","Fee6"))jdbc.update("INSERT INTO sys_dict_data(dict_type,dict_value,dict_label,status) SELECT 'ServiceFeeRules',?,?,'0' WHERE NOT EXISTS(SELECT 1 FROM sys_dict_data WHERE dict_type='ServiceFeeRules' AND dict_value=?)",code,code,code);
         jdbc.update("INSERT INTO sys_dict_data(dict_type,dict_value,dict_label,status) SELECT 'FeeJldw','m','元/人/月','0' WHERE NOT EXISTS(SELECT 1 FROM sys_dict_data WHERE dict_type='FeeJldw' AND dict_value='m')");
+    }
+    @Test void standaloneHandoverOptionsExposeCurrentServiceDictionaryWithoutLedgerPermission() throws Exception {
+        jdbc.update("DELETE FROM sys_role_module WHERE role_id=? AND module_id=341802",deliveryRole);
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341807)",deliveryRole);
+        jdbc.update("UPDATE oa_merchant SET owner_user_id=? WHERE id=?",free,customer);
+        jdbc.update("UPDATE oa_crm_contract SET service_type='full_risk_transfer' WHERE id=?",contract);
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'active',?,?)",
+                contract,json.writeValueAsString(Map.of("serviceType","full_risk_transfer","serviceConfig",Map.of("recruitmentRequired",false))),free,manager);
+        jdbc.update("UPDATE sys_dict_data SET dict_label='客户自定义风险服务' WHERE dict_type='crm_contract_service_type' AND dict_value='full_risk_transfer'");
+        jdbc.update("UPDATE sys_dict_data SET status='1' WHERE dict_type='crm_contract_service_type' AND dict_value='social_insurance_only'");
+        jdbc.update("INSERT INTO sys_dict_data(dict_type,dict_value,dict_label,status) VALUES('crm_contract_service_type','handover_custom_service','新增交接服务','0')");
+        login(free);
+        assertTrue(system.hasModuleAccess(free,341807L));
+        assertFalse(system.hasModuleAccess(free,341802L));
+        var result=mvc.perform(get("/project/delivery/handovers/options").header("Authorization","Bearer "+jwt.createToken(free,"delivery"+free)))
+                .andExpect(jsonPath("$.code").value(200)).andReturn();
+        var data=json.readTree(result.getResponse().getContentAsByteArray()).path("data");
+        var types=data.path("serviceTypes");
+        assertTrue(types.isArray());
+        assertTrue(types.size()>1);
+        var labels=new HashMap<String,String>();
+        for(var type:types)labels.put(type.path("value").asText(),type.path("label").asText());
+        assertEquals("客户自定义风险服务",labels.get("full_risk_transfer"));
+        assertEquals("新增交接服务",labels.get("handover_custom_service"));
+        assertFalse(labels.containsKey("social_insurance_only"));
+        var defaults=data.path("contracts").get(0).path("defaults");
+        assertEquals("full_risk_transfer",defaults.path("serviceType").asText());
+        assertEquals("客户自定义风险服务",defaults.path("serviceTypeLabel").asText());
+    }
+    @Test void salesHandoverCanBeSavedAndRequiresPublishedApprovalBeforeSubmission() throws Exception {
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341807)",role);
+        for(String action:List.of("add","edit","submit"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341807,?)",role,action);
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'active',?,?)",
+                contract,json.writeValueAsString(Map.of("serviceType","recruitment","serviceConfig",Map.of("recruitmentRequired",true))),manager,manager);
+        var token="Bearer "+jwt.createToken(manager,"delivery"+manager);
+        var created=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/project/delivery/handovers/contracts/"+contract)
+                .header("Authorization",token).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("title","销售交接资料","data",Map.of("partyBName","签约乙方","requirements","项目交接需求")))))
+                .andExpect(jsonPath("$.code").value(200)).andReturn();
+        var draft=json.readTree(created.getResponse().getContentAsByteArray()).path("data");
+        long handover=draft.path("id").asLong();
+        assertTrue(handover>0);
+        assertNull(jdbc.queryForObject("SELECT project_id FROM oa_project_handover WHERE id=?",Long.class,handover));
+        assertEquals(contract,jdbc.queryForObject("SELECT contract_id FROM oa_project_handover WHERE id=?",Long.class,handover));
+        assertEquals("draft",draft.path("status").asText());
+        var edited=projectSpace.saveStandaloneHandover(contract,Map.of("id",handover,"revision",draft.path("revision").asInt(),"title","销售交接资料修订","data",Map.of("requirements","修订后的交接需求")));
+        jdbc.update("DELETE FROM oa_module_action_flow WHERE module_id=341807 AND action_code='submit'");
+        var failure=assertThrows(ApiException.class,()->projectSpace.submitStandaloneHandover(handover,Map.of("revision",edited.get("revision"))));
+        assertEquals(409,failure.code());
+        assertEquals("draft",jdbc.queryForObject("SELECT status FROM oa_project_handover WHERE id=?",String.class,handover));
+        assertNull(jdbc.queryForObject("SELECT workflow_request_id FROM oa_project_handover WHERE id=?",Long.class,handover));
     }
     @Test void projectServiceSettingsAreIndependentAndLegacyBackfillDoesNotOverwriteProjectOverrides() throws Exception {
         projectRuleDictionaries();

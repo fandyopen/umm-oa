@@ -5,11 +5,20 @@ import java.util.Map;
 @RestController @RequestMapping("/project/delivery")
 public class ProjectSpaceController {
     private final ProjectSpaceService space;
-    public ProjectSpaceController(ProjectSpaceService space){this.space=space;}
+    private final HandoverWorkflowService handovers;
+    private final SplitHandoverService split;
+    public ProjectSpaceController(ProjectSpaceService space,HandoverWorkflowService handovers,SplitHandoverService split){this.space=space;this.handovers=handovers;this.split=split;}
     @GetMapping("/handovers") public Map<String,Object> handovers(){return ApiResult.ok(space.handoverManagementList());}
     @GetMapping("/handovers/options") public Map<String,Object> handoverOptions(){return ApiResult.ok(space.handoverManagementOptions());}
     @PostMapping("/handovers/contracts/{contractId}") public Map<String,Object> saveStandalone(@PathVariable long contractId,@RequestBody Map<String,Object> b){return ApiResult.ok(space.saveStandaloneHandover(contractId,b));}
-    @PostMapping("/handovers/{id}/submit") public Map<String,Object> submitStandalone(@PathVariable long id,@RequestBody Map<String,Object> b){return ApiResult.ok(space.submitStandaloneHandover(id,b));}
+    @PostMapping("/handovers/{id}/submit") public Map<String,Object> submitStandalone(@PathVariable long id,@RequestBody Map<String,Object> b){return ApiResult.ok(handovers.submit(id,b));}
+    @GetMapping("/handovers/{id}/task") public Map<String,Object> handoverTask(@PathVariable long id,@RequestParam(defaultValue="current") String phase){return ApiResult.ok(handovers.task(id,phase));}
+    @GetMapping("/handovers/{id}/assignment-options") public Map<String,Object> assignmentOptions(@PathVariable long id){return ApiResult.ok(split.assignmentPeople(id));}
+    @PostMapping("/handovers/{id}/assign") public Map<String,Object> assignHandover(@PathVariable long id,@RequestBody Map<String,Object> b){return ApiResult.ok(split.assign(id,b));}
+    @PostMapping("/handovers/{id}/handle") public Map<String,Object> handleHandover(@PathVariable long id,@RequestBody Map<String,Object> b){return ApiResult.ok(handovers.handle(id,b));}
+    @GetMapping("/handovers/{id}/projects") public Map<String,Object> handlingProjects(@PathVariable long id){return ApiResult.ok(handovers.handlingProjects(id));}
+    @PostMapping("/handovers/{id}/change") public Map<String,Object> changeHandover(@PathVariable long id){return ApiResult.ok(handovers.change(id));}
+    @GetMapping("/handovers/assignees") public Map<String,Object> handoverPeople(@RequestParam String instanceId,@RequestParam String taskId,@RequestParam(defaultValue="false") boolean project){return ApiResult.ok(Map.of("rows",handovers.people(instanceId,taskId,project)));}
     @GetMapping("/contracts/{contractId}/handovers/available") public Map<String,Object> availableHandovers(@PathVariable long contractId){return ApiResult.ok(space.availableHandovers(contractId));}
     @GetMapping("/projects/{id}/space") public Map<String,Object> view(@PathVariable long id){return ApiResult.ok(space.view(id));}
     @GetMapping("/projects/{id}/handover/{record}/approval") public Map<String,Object> approval(@PathVariable long id,@PathVariable long record){return ApiResult.ok(space.approval(id,record));}

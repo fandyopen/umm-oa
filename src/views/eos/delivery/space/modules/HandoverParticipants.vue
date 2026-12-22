@@ -32,7 +32,7 @@ export default {
           notes: [task.taskName + ' · ' + this.decision(task) + (task.completeTime ? ' · ' + this.time(task.completeTime) : ''), ...(delegated ? ['原指定：' + task.assigneeName] : [])]
         }
       })
-      const executorNotes = h.executorName ? [h.status === 'confirmed' ? '审批已通过，已通知办理' : '审批中已指定，待通过后通知办理'] : ['由审批人选择办事负责人后确定']
+      const executorNotes = h.executorName ? [h.status === 'confirmed' ? (h.assignmentRequestId ? '办理已完成，已发送业务提醒' : '审批已通过，已通知办理') : (h.assignmentRequestId ? '办理中已指定，确认提交后通知' : '审批中已指定，待通过后通知办理')] : ['由审批人选择办事负责人后确定']
       if (h.executorName && h.status === 'confirmed' && h.confirmedTime) executorNotes.unshift('生效于 ' + this.time(h.confirmedTime))
       return [
         { key: 'submit', title: '提交人', color: '#7e6bc4', people: [{ name: h.submitName, placeholder: '尚未提交', notes: [h.submitTime ? '提交于 ' + this.time(h.submitTime) : '待提交交接'] }] },
@@ -49,7 +49,7 @@ export default {
         },
         {
           key: 'review',
-          title: '中后台审批人',
+          title: h.assignmentRequestId ? '中后台办理人' : '中后台审批人',
           color: '#487bbb',
           people: reviews.length ? reviews : [{ name: '', placeholder: h.processInstanceId ? '审批记录待加载' : '未启用审批流程', notes: [h.processInstanceId ? '请查看交接审批详情' : '由项目负责人直接确认接收'] }]
         },
@@ -71,8 +71,8 @@ export default {
         ? '已驳回'
         : task.status === 'done'
         ? '已办理'
-        : task.status === 'todo' && this.handover.status === 'approving'
-        ? '待审批'
+        : task.status === 'todo' && ['approving', 'backoffice'].includes(this.handover.status)
+        ? (this.handover.assignmentRequestId ? '待办理' : '待审批')
         : '已停止'
     }
   }

@@ -1188,6 +1188,33 @@ class HrIntegrationTest {
     }
 
     @Test
+    void companyDirectTransferPreservesMemberAndCanReturnToDepartment() {
+        jdbc.update("DELETE FROM sys_dept_principal WHERE dept_id=?", dept);
+        jdbc.update("INSERT INTO sys_dept_principal(dept_id,user_id) VALUES(?,?)", dept, user);
+        jdbc.update("UPDATE sys_dept SET leader='直属调整测试' WHERE dept_id=?", dept);
+        members.transfer(0L, List.of(user), true);
+        assertNull(jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE user_id=?", Long.class, user));
+        assertEquals("active", employees.detail(user).get("employmentStatus"));
+        assertTrue(jdbc.queryForObject("SELECT after_json FROM oa_hr_event WHERE user_id=? AND event_type='transfer' ORDER BY id DESC LIMIT 1", String.class, user).contains("\"companyDirect\":true"));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sys_dept_principal WHERE user_id=?", Integer.class, user));
+        assertEquals("", jdbc.queryForObject("SELECT leader FROM sys_dept WHERE dept_id=?", String.class, dept));
+        assertEquals(1, employees.events(user, false).size());
+
+        members.transfer(dept, List.of(user));
+        assertEquals(dept, jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE user_id=?", Long.class, user));
+        assertEquals(2, employees.events(user, false).size());
+    }
+
+    @Test
+    void companyDirectTransferRequiresExplicitTargetAndRetainsValidation() {
+        assertThrows(ApiException.class, () -> members.validateTransfer(0L, List.of(user)));
+        assertThrows(ApiException.class, () -> members.validateTransfer(dept, List.of(user), true));
+        assertThrows(ApiException.class, () -> members.validateTransfer(0L, List.of(), true));
+        assertThrows(ApiException.class, () -> members.transfer(0L, List.of(1L), true));
+        assertEquals(dept, jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE user_id=?", Long.class, user));
+    }
+
+    @Test
     void originalMemberActionsCreateProfilesHistoryAndDisableDepartedAccounts() {
         assertEquals(
                 1,

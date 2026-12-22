@@ -44,10 +44,15 @@ public class HrMemberActionHandler implements WorkflowActionHandler {
                     context.payload().put("memberImport", true);
                 } else hrMemberService.validateInvite(context.payload());
             }
-            case "transfer" -> hrMemberService.validateTransfer(
+            case "transfer" -> {
+                hrMemberService.validateTransfer(
                     longValue(context.payload().get("deptId"), 0L),
-                    userIds(context.payload())
-            );
+                    userIds(context.payload()), companyDirect(context.payload())
+                );
+                context.payload().put("_workflowDisplay", List.of(
+                        Map.of("label", "目标部门", "value", companyDirect(context.payload()) ? "公司直属成员" : String.valueOf(context.payload().get("deptId"))),
+                        Map.of("label", "调整成员编号", "value", userIds(context.payload()))));
+            }
             case "dismiss" -> hrMemberService.validateDismiss(userIds(context.payload()));
             default -> throw new ApiException(400, "不支持的人事管理动作");
         }
@@ -74,7 +79,7 @@ public class HrMemberActionHandler implements WorkflowActionHandler {
             case "transfer" -> {
                 int count = hrMemberService.transfer(
                         longValue(context.payload().get("deptId"), 0L),
-                        userIds(context.payload())
+                        userIds(context.payload()), companyDirect(context.payload())
                 );
                 result.put("count", count);
                 result.put("message", "部门调整完成");
@@ -95,6 +100,11 @@ public class HrMemberActionHandler implements WorkflowActionHandler {
             return handlerKey.substring(HANDLER_PREFIX.length());
         }
         return context.actionCode();
+    }
+
+    private boolean companyDirect(Map<String, Object> payload) {
+        return Boolean.TRUE.equals(payload.get("companyDirect"))
+                || "true".equalsIgnoreCase(String.valueOf(payload.get("companyDirect")));
     }
 
     private List<Long> userIds(Map<String, Object> payload) {

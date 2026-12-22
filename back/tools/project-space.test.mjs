@@ -46,7 +46,7 @@ test('project-space guidance leads through manager, handover, review and personn
   info.project.managerUserId=7
   assert.equal(projectSpaceStep(info).tab,'handover')
   info.handovers=[{status:'submitted'}]
-  assert.match(projectSpaceStep(info).title,/确认接收/)
+  assert.match(projectSpaceStep(info).title,/待发起审批/)
   info.handovers[0].status='approving'
   assert.match(projectSpaceStep(info).title,/审批/)
   assert.equal(projectSpaceStep(info).action,'approval')
@@ -149,18 +149,19 @@ async function navigationContext() {
   return { ctx, router }
 }
 
-test('the pending-handover shortcut and version link do not navigate again when already on that tab', async () => {
-  const { ctx, router } = await navigationContext()
-  let calls = 0
-  const replace = router.replace.bind(router)
-  router.replace = (...args) => { calls++; return replace(...args) }
+test('project-space handover guidance opens the independent management page after permission checking', async () => {
+  const { ctx } = await navigationContext()
+  ctx.info.project.id = 19
+  ctx.info.project.contractId = 20
+  const destinations = [], checks = []
+  ctx.checkModuleAction = async value => { checks.push(value); return true }
+  ctx.$router = { push: async value => destinations.push(value) }
   await ctx.runNextStep()
-  await ctx.runNextStep()
-  await ctx.openHandover(9)
-  assert.equal(calls, 0)
-  assert.equal(ctx.selectedId, 9)
-  assert.equal(ctx.tab, 'handover')
-  assert.equal(ctx.editing, null)
+  assert.equal(checks[0].module, 'handovers')
+  assert.deepEqual(destinations, [{ path: '/delivery/handovers', query: { projectId: '19', contractId: '20' } }])
+  ctx.checkModuleAction = async () => false
+  await ctx.manageHandover()
+  assert.equal(destinations.length, 1)
 })
 
 test('switching project-space tabs retains the other route filters and anchor', async () => {
@@ -184,23 +185,18 @@ test('a duplicate that races with navigation is ignored while genuine navigation
 })
 
 
-test('view handover approval opens the actual task drawer and preserves readonly versus approver access', async () => {
-  const { ctx } = await navigationContext()
-  let requested, drawer
-  ctx.info.handovers[0].status = 'approving'
-  ctx.approvalOpening = false
-  ctx.api = async path => { requested = path; return { data: { taskId: 'task-1', canApprove: true, data: { projectHandover: true }, approvalEditableFields: ['handlerUserId'] } } }
-  ctx.$createAntdDrawer = value => { drawer = value }
-  await ctx.runNextStep()
-  assert.equal(requested, '/handover/9/approval')
-  assert.equal(drawer.content.props.isOnlyShowProcess, false)
-  assert.equal(drawer.content.props.todoItem.approvalEditableFields[0], 'handlerUserId')
-  assert.equal(ctx.approvalOpening, false)
-  ctx.api = async () => ({ data: { canApprove: false, data: {} } })
-  await ctx.openApproval({ id: 9 })
-  assert.equal(drawer.content.props.isOnlyShowProcess, true)
+test('project space retains readonly handover versions and removes duplicate submit and edit controls', async () => {
+  const fs = await import('node:fs')
+  const { createRequire } = await import('node:module')
+  const compiler = createRequire(import.meta.url)('vue-template-compiler')
+  const source = fs.readFileSync(new URL('../../src/views/eos/delivery/space/index.vue', import.meta.url), 'utf8')
+  const template = compiler.parseComponent(source).template.content
+  assert.deepEqual(compiler.compile(template).errors, [])
+  assert.ok(template.includes('进入项目交接管理'))
+  assert.ok(template.includes('handover-view'))
+  assert.ok(!template.includes('handover-editor'))
+  for (const action of ['submitHandover', 'confirmHandover', 'newDraft', 'createChange']) assert.ok(!template.includes(action))
 })
-
 
 test('handover flow design offers the handler field from module buttons and the workflow catalog', async () => {
   const fs = await import('node:fs')

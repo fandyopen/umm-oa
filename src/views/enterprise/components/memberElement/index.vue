@@ -43,7 +43,8 @@
         <a-popover placement="bottom" :trigger="[]" :visible="adjusDepVisible">
           <template slot="content">
             <div class="setDepTree">
-              <SelectDepartmentElement :multiple="false" :treeData="adjusDepTreeData" :replaceFields="adjusReplaceFields" @returnData="returnAdjusData" />
+              <SelectDepartmentElement v-if="adjusDepVisible" :multiple="false" :treeData="adjusDepTreeData" :replaceFields="adjusReplaceFields" @returnData="returnAdjusData" />
+              <small>选择“公司直属成员”后，员工将不再归属具体部门。</small>
             </div>
             <div class="editNameBtn">
               <a-button @click="adjusting(0)"> 取消 </a-button>
@@ -419,7 +420,7 @@ export default {
       adjusDepTreeData: [],
       adjusReplaceFields: { children: 'children', title: 'label', key: 'id', value: 'id' },
       /* 调整部门返回数据 */
-      adjus_rData: []
+      adjus_rData: null
       /* 单选 */
     }
   },
@@ -657,10 +658,15 @@ export default {
         if (this.selectedRowKeys.length === 0) {
           return this.$message.warning('选择需要调整的部门成员')
         }
-        this.submitConfiguredAction(
+        const companyDirect = this.adjus_rData === 'company-direct'
+        if (!companyDirect && !(Number(this.adjus_rData) > 0)) {
+          return this.$message.warning('请选择目标部门或公司直属成员')
+        }
+        return this.submitConfiguredAction(
           'transfer',
           {
-            deptId: this.adjus_rData,
+            deptId: companyDirect ? null : this.adjus_rData,
+            companyDirect,
             userIds: this.selectedRowKeys
           },
           '调整部门'
@@ -669,6 +675,7 @@ export default {
             this.$message.success(this.actionSuccessMessage(res, '调整成功'))
             this.adjusDepVisible = false
             this.selectedRowKeys = []
+            this.selectedRows = []
             this.$refs.table.refresh()
           }
         })
@@ -794,8 +801,10 @@ export default {
     },
     /* 初始化调整部门树 */
     initAdjusDepTreeData() {
+      if (!this.selectedRowKeys.length) return this.$message.warning('请选择需要调整的成员')
+      this.adjus_rData = null
       return getTreeMenu().then(res => {
-        this.adjusDepTreeData = res.data
+        this.adjusDepTreeData = [{ id: 'company-direct', label: '公司直属成员' }, ...(res.data || [])]
         this.adjusDepVisible = true
       })
     },

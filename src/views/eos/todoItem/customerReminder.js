@@ -1,13 +1,33 @@
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { crmModules } from '/src/views/eos/crm/moduleContexts.js'
 import { hrModules } from './hrReminder.js'
+import request from '/src/utils/axios/request.js'
+import BusDetail from './todo/busDetail.vue'
+import { handoverHandlingLocation } from '/src/utils/handoverWorkflow.js'
 
 export const CUSTOMER_FOLLOWUP_TODO = 'crmCustomerFollowup'
 export const OPPORTUNITY_FOLLOWUP_TODO = 'crmOpportunityFollowup'
 
 export default {
-  mixins: [withModuleContexts({ customer: crmModules.customer, opportunity: crmModules.opportunity, myProjects: { component: 'eos/recruitment/myProjects/index', label: '我的项目' }, delivery: { component: 'eos/delivery/projects/index', label: '项目总览' }, ...hrModules })],
+  mixins: [withModuleContexts({ customer: crmModules.customer, opportunity: crmModules.opportunity, handovers: { component: 'eos/delivery/handovers/index', label: '项目交接' }, myProjects: { component: 'eos/recruitment/myProjects/index', label: '我的项目' }, delivery: { component: 'eos/delivery/projects/index', label: '项目总览' }, ...hrModules })],
   methods: {
+    async openHandoverHandling(row) {
+      if (!(await this.checkModuleAction({ module: 'handovers', label: '办理项目交接' }))) return
+      return this.$router.push(handoverHandlingLocation(row))
+    },
+    async openWorkflowNotice(row) {
+      const { data: task } = await request({ url: `/workflow/notices/${row.id}/read`, method: 'post' })
+      this.$createAntdDrawer({ drawerProps: { title: '业务提醒', width: 'min(1200px,96vw)' }, content: { template: BusDetail, props: { todoItem: task, row: task.form || {}, detailCompName: 'WorkflowActionTodoDetail', isOnlyShowProcess: true } } })
+      this.$emit('read')
+      if (this.refresh) this.refresh()
+    },
+    async openProjectSetupReminder(row, create = true) {
+      const contractId = Number(row.businessId)
+      if (!Number.isSafeInteger(contractId) || contractId <= 0) return this.$message.warning('合同编号无效，请刷新待办')
+      if (!(await this.checkModuleAction({ module: 'handovers', action: create ? 'add' : 'view', label: create ? '填写项目交接单' : '查看项目交接单' }))) return
+      this.$emit('read')
+      await this.$router.push({ path: '/delivery/handovers', query: { ...(create ? { create: '1' } : {}), contractId: String(contractId) } })
+    },
     async openDeliveryReminder(row) {
       const id = Number(row.businessId)
       if (!Number.isSafeInteger(id) || id <= 0) return this.$message.warning('项目编号无效，请刷新待办')

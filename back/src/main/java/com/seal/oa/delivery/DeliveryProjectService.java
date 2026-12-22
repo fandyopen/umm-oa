@@ -423,7 +423,7 @@ public class DeliveryProjectService {
                 WHERE c.tenant_id=? AND c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','cancelled','void','terminated')
                     AND NOT EXISTS(SELECT 1 FROM oa_workflow_request w WHERE w.id=c.lifecycle_request_id AND w.status='running')
                 ORDER BY c.create_time DESC,c.id DESC
-                """, tenant()).stream().filter(c -> scopes.canAccess(actor,c.get("deptId"),c.get("ownerUserId"))).map(c -> {
+                """, tenant()).stream().filter(c -> scopes.canAccess(actor,c.get("deptId"),c.get("ownerUserId"))||assignedHandoverContract(num(c.get("id")),actor)).map(c -> {
                     var effective=serviceConfiguration.snapshot(num(c.get("id")),num(c.get("effectiveVersion")),s.object(c.remove("effectiveContractJson")));
                     c.put("recruitmentRequired",com.seal.oa.oa.ContractServiceType.requiresRecruitment(s.object(effective.get("serviceConfig"))));
                     c.put("projectStartDate",text(effective.get("startDate")).isBlank()?c.get("startDate"):effective.get("startDate"));
@@ -431,6 +431,7 @@ public class DeliveryProjectService {
                     c.remove("deptId"); c.remove("ownerUserId"); return c;
                 }).toList();
     }
+    private boolean assignedHandoverContract(long contract,long user){return s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_handover WHERE tenant_id=? AND contract_id=? AND operator_user_id=? AND status='handling'",Integer.class,tenant(),contract,user)>0;}
     public List<Map<String,Object>> availableJobs(long project) {
         Map<String,Object> p = accessible(project);
         return availableJobsFor(p);
@@ -571,7 +572,7 @@ public class DeliveryProjectService {
                 Map<String,Object> contractRow = s.one("SELECT c.customer_id,m.owner_user_id,u.dept_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id LEFT JOIN sys_user u ON u.user_id=m.owner_user_id WHERE c.id=? AND c.tenant_id=?",contract,tenant);
                 if ("add".equals(action)) {
                     DataScopeService.Scope scope = scopes.resolve(actor);
-                    if (!scope.all() && num(contractRow.get("ownerUserId")) != actor && (scope.selfOnly() || !scope.deptIds().contains(num(contractRow.get("deptId"))))) throw new ApiException(403, "无权使用该客户合同建项目");
+                    if (!scope.all() && num(contractRow.get("ownerUserId")) != actor && (scope.selfOnly() || !scope.deptIds().contains(num(contractRow.get("deptId"))))&&!assignedHandoverContract(contract,actor)) throw new ApiException(403, "无权使用该客户合同建项目");
                     b.put("customerId",contractRow.get("customerId"));
                 }
                 long manager = num(b.get("managerUserId"));

@@ -174,11 +174,11 @@ public class LowCodeWorkflowService {
             throw new ApiException(400, "请先在流程设计中添加审批节点");
         }
 
-        String menuName = value(design.get("menu_name"), "业务审批");
-        String flowName = menuName + "审批";
+        String menuName = value(design.get("menu_name"), "业务流程");
+        String flowName = menuName + (nodes.stream().anyMatch(n->"approval".equals(n.get("type")))?"审批":"流程");
         String instanceId = "biz-" + UUID.randomUUID().toString().replace("-", "");
         String taskId = taskId(instanceId, value(firstNode.get("id"), "approval"));
-        Assignment assignee = resolveAssignee(value(firstNode.get("approver"), ""), starterId);
+        Assignment assignee = nodeAssignee(firstNode,Map.of("process_key",processKey,"business_id",businessId,"starter_id",starterId,"tenant_id",1L));
         String starterName = starterName(starterId, starterUsername);
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
 
@@ -190,7 +190,7 @@ public class LowCodeWorkflowService {
                 ) VALUES (?, 1, ?, ?, ?, ?, ?, 'running', ?)
                 """, instanceId, processKey, businessType, businessId, starterId, starterName, now);
 
-        String todoTitle = "审批：" + flowName
+        String todoTitle = ("handling".equals(firstNode.get("type"))?"业务办理：":"审批：") + flowName
                 + (businessTitle == null || businessTitle.isBlank() ? "" : " - " + businessTitle);
         insertTaskAndTodo(
                 instanceId,
@@ -353,8 +353,10 @@ public class LowCodeWorkflowService {
         if (!editableFields.containsAll(approvalFields.keySet())) throw new ApiException(403, "当前审批节点不允许修改这些申请字段");
         if (pass && editableFields.contains("handlerUserId") && !approvalFields.containsKey("handlerUserId"))
             throw new ApiException(400, "请选择办事负责人");
+        if(pass&&editableFields.contains("projectOperatorUserId")&&!approvalFields.containsKey("projectOperatorUserId"))throw new ApiException(400,"请选择项目承办人员");
+        if(pass&&"handling".equals(currentNode.get("type"))&&!approvalFields.keySet().containsAll(editableFields))throw new ApiException(400,"请在业务页面完成当前办理事项后提交");
         actionRequestService.validateCompletion(instanceId, taskId, pass, comment, operatorId, approvalFields);
-        decisions.record(instance(task), task, operatorId, pass, comment);
+        if(!"handling".equals(currentNode.get("type")))decisions.record(instance(task), task, operatorId, pass, comment);
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
 
         jdbc.update("""
@@ -365,7 +367,8 @@ public class LowCodeWorkflowService {
                 """, taskId);
         saveComment(taskId, comment, operatorId, now);
 
-        if (!pass) {
+        String returnTo=pass?"":value(currentNode.get("rejectTo"),"");
+        if (!pass && returnTo.isBlank()) {
             jdbc.update("""
                     UPDATE oa_process_instance SET status = 'rejected', end_time = ? WHERE id = ?
                     """, now, instanceId);
@@ -374,7 +377,7 @@ public class LowCodeWorkflowService {
         }
 
         List<Map<String, Object>> nodes = processNodes;
-        Map<String, Object> nextNode = firstApproval(nodes, currentNodeId);
+        Map<String, Object> nextNode = returnTo.isBlank()?nextWorkflowNode(instance,nodes,currentNodeId):nodes.stream().filter(n->returnTo.equals(value(n.get("id"),""))&&Set.of("approval","handling").contains(value(n.get("type"),""))).findFirst().orElseThrow(()->new ApiException(409,"退回节点不存在，请重新配置流程"));
         if (nextNode == null) {
             jdbc.update("""
                     UPDATE oa_process_instance SET status = 'approved', end_time = ? WHERE id = ?
@@ -384,10 +387,7 @@ public class LowCodeWorkflowService {
         }
 
         String nextTaskId = taskId(instanceId, value(nextNode.get("id"), "approval"));
-        Assignment assignee = resolveAssignee(
-                value(nextNode.get("approver"), ""),
-                number(instance.get("starter_id"), operatorId)
-        );
+        Assignment assignee = nodeAssignee(nextNode,instance);
         String flowName = flowName(definition);
         insertTaskAndTodo(
                 instanceId,
@@ -395,7 +395,7 @@ public class LowCodeWorkflowService {
                 nextNode,
                 assignee,
                 flowName,
-                "审批：" + flowName,
+                ("handling".equals(nextNode.get("type"))?"业务办理：":"审批：") + flowName,
                 number(instance.get("business_id"), 0L),
                 now
         );
@@ -556,15 +556,16 @@ public class LowCodeWorkflowService {
     ) {
         jdbc.update("""
                 INSERT INTO oa_process_task (
-                    id, instance_id, task_name, assignee_id, assignee_name, status, create_time
-                ) VALUES (?, ?, ?, ?, ?, 'todo', ?)
+                    id, instance_id, task_name, assignee_id, assignee_name, status, create_time,task_kind
+                ) VALUES (?, ?, ?, ?, ?, 'todo', ?,?)
                 """,
                 taskId,
                 instanceId,
                 value(node.get("name"), "审批"),
                 assignee.id(),
                 assignee.name(),
-                now
+                now,
+                "handling".equals(node.get("type"))?"handling":"approval"
         );
         jdbc.update("""
                 INSERT INTO oa_todo (
@@ -622,6 +623,13 @@ public class LowCodeWorkflowService {
         Map<String, Object> processData = object(value(definition.get("process_data"), "{}"));
         long dataId = number(instance.get("business_id"), 0L);
         Map<String, Object> data = businessData(instance);
+        if(Boolean.TRUE.equals(data.get("standaloneHandover"))){
+            for(var field:Map.of("projectOperatorUserId","projectOperatorName","handlerUserId","handlerName").entrySet()){
+                var person=row("SELECT nick_name FROM sys_user WHERE user_id=? AND tenant_id=?",number(data.get(field.getKey()),0),instance.get("tenant_id"));
+                data.put(field.getValue(),value(person.get("nick_name"),""));
+            }
+            var project=row("SELECT name FROM oa_delivery_project WHERE id=? AND tenant_id=?",number(data.get("projectId"),0),instance.get("tenant_id"));data.put("projectName",value(project.get("name"),""));
+        }
         if ((Boolean.TRUE.equals(data.get("deliveryProjectFollowup")) || Boolean.TRUE.equals(data.get("projectHandover"))) && number(data.get("handlerUserId"), 0L) > 0
                 && value(data.get("handlerUserName"), "").isBlank()) {
             Map<String,Object> handler = row("SELECT nick_name FROM sys_user WHERE user_id=?",data.get("handlerUserId"));
@@ -644,7 +652,7 @@ public class LowCodeWorkflowService {
         row.put("applyUserName", value(instance.get("starter_name"), ""));
         row.put("createTime", task == null ? instance.get("start_time") : task.get("create_time"));
         row.put("type", type);
-        row.put("canApprove", "todo".equals(type) && task != null && "todo".equals(value(task.get("status"), ""))
+        row.put("canApprove", "todo".equals(type) && task != null && !"handling".equals(value(task.get("task_kind"),"")) && "todo".equals(value(task.get("status"), ""))
                 && "running".equals(value(instance.get("status"), "")));
         row.put("basicSetting", basicSetting);
         row.put("formData", formData);
@@ -652,6 +660,9 @@ public class LowCodeWorkflowService {
         Map<String, Object> activeNode = task == null ? Map.of() : nodes(processData).stream()
                 .filter(node -> nodeIdFromTask(value(task.get("id"), "")).equals(value(node.get("id"), "")))
                 .findFirst().orElse(Map.of());
+        row.put("nodeType",activeNode.getOrDefault("type","approval"));
+        row.put("canHandle","handling".equals(activeNode.get("type"))&&"todo".equals(type)&&task!=null&&"todo".equals(task.get("status"))&&"running".equals(instance.get("status")));
+        if("handling".equals(activeNode.get("type"))){row.put("businessPage",activeNode.getOrDefault("businessPage","project_handover"));row.put("handlingAction",com.seal.oa.delivery.HandoverSplitDefinition.action(activeNode));row.put("handlingEditableFields",approvalEditableFields(instance,activeNode,nodes(processData)));}
         row.put("approvalEditableFields", approvalEditableFields(instance,activeNode,nodes(processData)));
         row.put("fields", fields(formData));
         row.put("data", data);
@@ -666,7 +677,7 @@ public class LowCodeWorkflowService {
         );
         row.put("businessId", dataId);
         row.put("rejectionCommentRequired", rejectionCommentRequired(instance));
-        row.put("processName", flowName(definition));
+        row.put("processName", "handling".equals(activeNode.get("type")) ? "项目交接办理" : flowName(definition));
         row.put("workflowId", task == null ? "" : Math.abs(value(task.get("id"), "").hashCode()));
         row.put("readUsers", null);
         Map<String, Object> lastActivity = new LinkedHashMap<>();
@@ -826,7 +837,7 @@ public class LowCodeWorkflowService {
             if (design.isEmpty()) {
                 throw new ApiException(404, "业务页面流程设计不存在");
             }
-            String flowName = value(design.get("menu_name"), "业务审批") + "审批";
+            String flowName = value(design.get("menu_name"), "业务流程") + (nodes(object(design.get("process_data"))).stream().anyMatch(n->"approval".equals(n.get("type")))?"审批":"流程");
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("form_key", key);
             result.put("flow_name", flowName);
@@ -1093,6 +1104,7 @@ public class LowCodeWorkflowService {
     }
 
     private Set<String> approvalEditableFields(Map<String,Object> instance,Map<String,Object> node,List<Map<String,Object>> nodes) {
+        if("handling".equals(node.get("type")))return com.seal.oa.delivery.HandoverSplitDefinition.fields(node);
         var fields=new LinkedHashSet<>(stringSet(node.get("editableFields")));
         // Handover requires an executor. Older frozen definitions could not configure this field in the designer.
         // Preserve explicitly configured nodes; otherwise assign this responsibility to the final approval node only.
@@ -1124,11 +1136,46 @@ public class LowCodeWorkflowService {
                 }
                 continue;
             }
-            if ("approval".equals(value(node.get("type"), ""))) {
+            if (Set.of("approval","handling").contains(value(node.get("type"), ""))) {
                 return node;
             }
         }
         return null;
+    }
+
+    private Assignment nodeAssignee(Map<String,Object> node,Map<String,Object> instance){
+        String field=value(node.get("assigneeField"),"");
+        if("handling".equals(node.get("type"))){
+            if("role".equals(value(node.get("assigneeSource"),"field"))){
+                var person=row("SELECT u.user_id,u.user_name,u.nick_name FROM sys_user u JOIN sys_user_role ur ON ur.user_id=u.user_id JOIN sys_role r ON r.role_id=ur.role_id AND r.tenant_id=u.tenant_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND r.status='0' AND r.del_flag='0' AND r.role_key=? ORDER BY u.user_id LIMIT 1",instance.get("tenant_id"),value(node.get("approver"),""));
+                if(person.isEmpty())throw new ApiException(400,"办理角色下没有可用成员，请先配置角色人员");return assignment(person);
+            }
+            if(!Set.of("projectOperatorUserId","handlerUserId","submitterId").contains(field))throw new ApiException(400,"请选择有效的表单办理人字段");
+            long user=number(businessData(instance).get(field),0);
+            var person=row("SELECT user_id,user_name,nick_name FROM sys_user WHERE user_id=? AND tenant_id=? AND status='0' AND del_flag='0'",user,instance.get("tenant_id"));
+            if(person.isEmpty())throw new ApiException(400,"项目承办人员未指定或已停用");return assignment(person);
+        }
+        return resolveAssignee(value(node.get("approver"),""),number(instance.get("starter_id"),0));
+    }
+
+    private Map<String,Object> nextWorkflowNode(Map<String,Object> instance,List<Map<String,Object>> nodes,String after){
+        boolean found=after==null;
+        for(var node:nodes){if(!found){if(after.equals(value(node.get("id"),"")))found=true;continue;}
+            String type=value(node.get("type"),"");
+            if("notify".equals(type)){sendWorkflowNotice(instance,node);continue;}
+            if(Set.of("approval","handling").contains(type))return node;
+        }return null;
+    }
+    private void sendWorkflowNotice(Map<String,Object> instance,Map<String,Object> node){
+        if(!"workflowAction".equals(instance.get("business_type")))throw new ApiException(400,"业务提醒节点仅支持业务按钮流程");
+        var payload=businessData(instance);var recipients=new LinkedHashSet<Long>();
+        for(String field:stringSet(node.get("recipientFields"))){if(!Set.of("submitterId","salesUserId","handlerUserId","projectOperatorUserId").contains(field))throw new ApiException(400,"业务提醒接收对象无效");long user=number(payload.get(field),0);if(user<=0)throw new ApiException(400,"业务提醒接收人员尚未指定");recipients.add(user);}
+        if(recipients.isEmpty())throw new ApiException(400,"请配置业务提醒接收对象");
+        for(long user:recipients){
+            if(row("SELECT user_id FROM sys_user WHERE user_id=? AND tenant_id=? AND status='0' AND del_flag='0'",user,instance.get("tenant_id")).isEmpty())throw new ApiException(400,"业务提醒接收人员已停用");
+            String key="workflow-notice-"+instance.get("id")+"-"+node.get("id")+"-"+user;
+            jdbc.update("INSERT INTO oa_todo(tenant_id,user_id,title,business_type,business_id,task_id,status) SELECT ?,?,?,'workflowNotice',?,?,'todo' WHERE NOT EXISTS(SELECT 1 FROM oa_todo WHERE tenant_id=? AND task_id=?)",instance.get("tenant_id"),user,"业务提醒："+value(node.get("name"),"业务进展")+" · "+value(payload.get("title"),""),instance.get("business_id"),key,instance.get("tenant_id"),key);
+        }
     }
 
     private String processKey(Map<String, Object> instance) {

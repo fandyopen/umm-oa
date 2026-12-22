@@ -8,13 +8,13 @@
       </a-radio-group>
       <a-textarea class="s-mt-16" placeholder="填写批注" v-model="comment" :auto-size="{ minRows: 8 }" />
     </template>
-    <template v-if="!isOnlyShowProcess && taskType === 'todo' && formState !== busFlowState.reject">
-      <a-textarea class="s-mb-16" placeholder="填写审批意见" v-model="comment" :auto-size="{ minRows: 8 }" />
+    <template v-if="!isOnlyShowProcess && todoItem.nodeType !== 'handling' && taskType === 'todo' && formState !== busFlowState.reject">
+      <a-textarea class="s-mb-16" :placeholder="todoItem.nodeType === 'handling' ? '填写办理补充说明' : '填写审批意见'" v-model="comment" :auto-size="{ minRows: 8 }" />
       <!-- class="bottom-control" -->
       <a-space>
-        <a-button :loading="submitting" :disabled="submitting" class="tw-bg-[#52c41a] tw-text-white tw-border-[#52c41a]" @click="complete(true)">{{ todoItem.approvalInbox ? '代审批同意' : '同 意' }}</a-button>
+        <a-button :loading="submitting" :disabled="submitting" class="tw-bg-[#52c41a] tw-text-white tw-border-[#52c41a]" @click="complete(true)">{{ todoItem.nodeType === 'handling' ? '提交中后台审核' : todoItem.approvalInbox ? '代审批同意' : '同 意' }}</a-button>
         <a-button v-if="allowDelegate && !todoItem.approvalInbox" type="primary" :disabled="submitting" @click="handleDelegateTaskClick">转 办</a-button>
-        <a-button :disabled="submitting" class="tw-bg-[#fa541c] tw-text-white tw-border-[#fa541c]" @click="handleRejectTask()">{{ todoItem.approvalInbox ? '代审批驳回' : '驳 回' }}</a-button>
+        <a-button :disabled="submitting" class="tw-bg-[#fa541c] tw-text-white tw-border-[#fa541c]" @click="handleRejectTask()">{{ todoItem.nodeType === 'handling' ? '退回项目经理' : todoItem.approvalInbox ? '代审批驳回' : '驳 回' }}</a-button>
         <a-button v-if="!pass" class="tw-bg-[#fa541c] tw-text-white tw-border-[#fa541c]" @click="handleFinishTask()">结束流程</a-button>
         <a-button @click="close">取 消</a-button>
       </a-space>

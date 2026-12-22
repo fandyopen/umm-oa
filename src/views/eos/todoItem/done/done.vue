@@ -130,6 +130,8 @@ export default {
   },
   methods: {
     async handleDetail(row, detailCompName) {
+      if (row.businessType === 'workflowNotice') return this.openWorkflowNotice(row)
+      if (row.businessType === 'deliveryProjectSetup') return this.openProjectSetupReminder(row, false)
       if (row.businessType === 'deliveryProject') return this.openDeliveryReminder(row)
       if (this.isHrReminder(row)) return this.openHrReminder(row)
       if (row.businessType === CUSTOMER_FOLLOWUP_TODO) return this.openCustomerReminder(row)

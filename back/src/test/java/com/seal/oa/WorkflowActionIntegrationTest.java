@@ -160,6 +160,35 @@ class WorkflowActionIntegrationTest {
     }
 
     @Test
+    void companyDirectTransferWaitsForApprovalThenAppearsInDirectMembers() throws Exception {
+        String adminToken = login("13610316814");
+        jdbc.update("INSERT INTO sys_user(tenant_id,dept_id,user_name,nick_name,password,status,del_flag) SELECT 1,324,'13985500201','直属调整测试',password,'0','0' FROM sys_user WHERE user_id=4");
+        long user = jdbc.queryForObject("SELECT user_id FROM sys_user WHERE user_name='13985500201'", Long.class);
+        publishFlow(adminToken, "transfer", true);
+        var submitted = mockMvc.perform(post("/workflow/action/execute")
+                        .header("Authorization", "Bearer " + adminToken).contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("moduleId",341001,"actionCode","transfer",
+                                "payload",Map.of("companyDirect",true,"userIds",java.util.List.of(user))))))
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.status").value("pendingApproval")).andReturn();
+        var data = objectMapper.readTree(submitted.getResponse().getContentAsByteArray()).path("data");
+        assertEquals(324L, jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE user_id=?", Long.class, user));
+        var payload = objectMapper.readTree(jdbc.queryForObject("SELECT payload_json FROM oa_workflow_request WHERE id=?", String.class, data.path("requestId").asLong()));
+        assertTrue(payload.path("companyDirect").asBoolean());
+        assertEquals("公司直属成员", payload.path("_workflowDisplay").get(0).path("value").asText());
+        mockMvc.perform(post("/activiti/process/complete").header("Authorization", "Bearer " + login("17600000001"))
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
+                                "taskId",data.path("taskId").asText(),"instanceId",data.path("instanceId").asText(),
+                                "variables",Map.of("pass",true,"comment","同意调整为公司直属")))))
+                .andExpect(jsonPath("$.code").value(200));
+        org.junit.jupiter.api.Assertions.assertNull(jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE user_id=?", Long.class, user));
+        mockMvc.perform(get("/system/user/list").header("Authorization", "Bearer " + adminToken)
+                        .param("keyword","直属调整测试").param("companyDirect","true"))
+                .andExpect(jsonPath("$.code").value(200)).andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.rows[0].deptName").value("公司直属"));
+    }
+
+    @Test
     void disabledApprovalExecutesActionImmediately() throws Exception {
         String adminToken = login("13610316814");
         publishFlow(adminToken, "invite", false);

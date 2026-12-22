@@ -32,6 +32,21 @@ function navigation(allowed = true) {
   return { vm, destinations, events, warnings, checks }
 }
 
+test('workflow notices avoid approval read APIs and open only their readonly reminder entry', async () => {
+  const row = { businessType: 'workflowNotice', id: 33 }
+  method('src/views/eos/todoItem/todo/todo.vue', 'methods', 'handleReadClick').call({}, row)
+  const calls = []
+  await method('src/views/eos/todoItem/todo/todo.vue', 'methods', 'handleDetail').call({ openWorkflowNotice: async value => calls.push(value) }, row)
+  assert.deepEqual(calls, [row])
+})
+
+test('handover handling row opens the business page without opening an approval drawer', async () => {
+  const row = { businessType: 'workflowAction', nodeType: 'handling', form: { standaloneHandover: true, handoverId: 3 } }
+  const calls = []
+  await method('src/views/eos/todoItem/todo/todo.vue', 'methods', 'handleDetail').call({ openHandoverHandling: async value => calls.push(value) }, row)
+  assert.deepEqual(calls, [row])
+})
+
 test('customer reminder opens a filtered customer list after checking module access', async () => {
   const { vm, destinations, events, checks } = navigation()
   await reminder.methods.openCustomerReminder.call(vm, { form: { customerId: 782 } })
@@ -45,6 +60,44 @@ test('denied customer access does not navigate or mark the reminder handled', as
   await reminder.methods.openCustomerReminder.call(vm, { businessId: 782 })
   assert.deepEqual(destinations, [])
   assert.deepEqual(events, [])
+})
+
+test('sales contract setup opens handover creation instead of the unauthorized project ledger', async () => {
+  const { vm, destinations, checks, events } = navigation()
+  await reminder.methods.openProjectSetupReminder.call(vm, { businessId: 20 })
+  assert.deepEqual(destinations, [{ path: '/delivery/handovers', query: { create: '1', contractId: '20' } }])
+  assert.deepEqual(checks, [{ module: 'handovers', action: 'add', label: '填写项目交接单' }])
+  assert.deepEqual(events, ['read'])
+})
+
+test('completed setup reminders view handovers without opening another creation form', async () => {
+  const { vm, destinations, checks } = navigation()
+  await reminder.methods.openProjectSetupReminder.call(vm, { businessId: 20 }, false)
+  assert.deepEqual(destinations, [{ path: '/delivery/handovers', query: { contractId: '20' } }])
+  assert.equal(checks[0].action, 'view')
+})
+
+test('contract setup rejects invalid IDs and denied handover permissions before navigating', async () => {
+  for (const businessId of [undefined, '', 0, -1, 'bad', 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const { vm, destinations, checks, events, warnings } = navigation()
+    await reminder.methods.openProjectSetupReminder.call(vm, { businessId })
+    assert.equal(warnings.length, 1)
+    assert.deepEqual([destinations, checks, events], [[], [], []])
+  }
+  const { vm, destinations, events } = navigation(false)
+  await reminder.methods.openProjectSetupReminder.call(vm, { businessId: 20 })
+  assert.deepEqual([destinations, events], [[], []])
+})
+
+test('setup row clicks share the guarded handover entry in pending and completed lists', async () => {
+  const calls = []
+  const vm = { openProjectSetupReminder: async (...args) => calls.push(args) }
+  const row = { businessType: 'deliveryProjectSetup', businessId: 20 }
+  await method('src/views/eos/todoItem/todo/todo.vue', 'methods', 'handleDetail').call(vm, row)
+  await method('src/views/eos/todoItem/done/done.vue', 'methods', 'handleDetail').call(vm, row)
+  assert.deepEqual(calls, [[row], [row, false]])
+  const todo = compiler.parseComponent(read('src/views/eos/todoItem/todo/todo.vue')).template.content
+  assert.ok(todo.includes('@click.stop="openProjectSetupReminder(item)"'))
 })
 
 test('invalid customer references do not invoke navigation', async () => {

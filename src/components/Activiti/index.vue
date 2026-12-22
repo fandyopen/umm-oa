@@ -8,7 +8,7 @@
       <a-dropdown v-if="canTodo || isTodoItem">
         <a-menu slot="overlay">
           <!-- 可以转办 -->
-          <a-menu-item v-if="canTodo">
+          <a-menu-item v-if="canTodo && todoItem.nodeType !== 'handling'">
             <a @click="handleViewUserList"> <a-icon class="s-mr-3" type="user" />转办</a>
           </a-menu-item>
           <!-- 是待办 -->
@@ -36,6 +36,7 @@ import ViewVerify from './ViewVerify/index.vue'
 import BusDetail from '/src/views/eos/todoItem/todo/busDetail.vue'
 import UserSelect from './UserSelect.vue'
 import request from '/src/utils/axios/request.js'
+import { isHandoverHandling, handoverHandlingLocation } from '/src/utils/handoverWorkflow.js'
 
 export default {
   name: 'ActivitiApply',
@@ -77,11 +78,12 @@ export default {
   methods: {
     // 办理
     _handleView() {
+      if (isHandoverHandling(this.todoItem)) return this.$router.push(handoverHandlingLocation(this.todoItem))
       const detailCompName = busFlowMap[this.todoItem.businessType]?.busDetailCompName
       this.$createAntdDrawer({
         stopPropagation: true,
         drawerProps: {
-          title: '审批',
+          title: this.todoItem.nodeType === 'handling' ? '项目交接办理' : '审批',
           width: detailCompName ? '80%' : '50%',
           maskClosable: true
         },

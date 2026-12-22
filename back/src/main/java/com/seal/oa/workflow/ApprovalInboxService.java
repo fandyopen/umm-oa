@@ -21,7 +21,7 @@ public class ApprovalInboxService {
     private final ApprovalDecisionService decisions;
 
     private static final String FROM = """
-            FROM oa_process_task t JOIN oa_process_instance i ON i.id=t.instance_id
+            FROM oa_process_task t JOIN oa_process_instance i ON i.id=t.instance_id AND COALESCE(t.task_kind,'approval')<>'handling'
             LEFT JOIN sys_user au ON au.user_id=t.assignee_id AND au.tenant_id=i.tenant_id
             LEFT JOIN sys_dept ad ON ad.dept_id=au.dept_id AND ad.tenant_id=i.tenant_id
             LEFT JOIN sys_user su ON su.user_id=i.starter_id AND su.tenant_id=i.tenant_id

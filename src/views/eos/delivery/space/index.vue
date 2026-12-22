@@ -12,7 +12,7 @@
         </div>
         <a-space
           ><a-button v-if="showModuleAction('commission')" @click="openCommission">提成方案</a-button><a-button v-if="info.canEstimate" icon="calculator" @click="$router.push({ path: '/delivery/cost-estimates', query: { projectId: project.id } })">费用测算</a-button><a-button v-if="info.canEditProject" icon="setting" @click="settingsVisible = true">修改项目</a-button><a-button :loading="loading" @click="load">刷新</a-button
-          ><a-button v-if="info.canEditHandover && confirmed && !pending" type="primary" @click="createChange">发起项目变更</a-button></a-space
+          ></a-space
         >
       </div>
       <div class="metrics">
@@ -49,28 +49,13 @@
             ></a-card
           ></a-tab-pane
         >
-        <a-tab-pane key="handover" tab="交接表">
-          <div class="toolbar">
-            <a-select v-model="selectedId" style="width: 300px" @change="selectVersion"
-              ><a-select-option v-for="h in handovers" :key="h.id" :value="h.id">{{ h.versionNo === 1 ? '首次交接' : '项目变更' }} V{{ h.versionNo }} · {{ states[h.status] }}</a-select-option></a-select
-            ><a-tag v-if="selected" :color="selected.status === 'confirmed' ? 'green' : 'blue'">{{ states[selected.status] }}</a-tag
-            ><a-button v-if="!latest && info.canEditHandover" @click="newDraft">填写首次交接表</a-button>
-          </div>
-          <a-alert v-if="selected?.status === 'confirmed'" type="success" show-icon message="本交接版本已确认并锁定。首次内容永久保留，后续调整请发起项目变更。" class="notice" />
-          <handover-editor v-if="editing" v-model="editing" :project="project" :service-types="serviceTypes" :is-change="!!confirmed">
-            <a-space class="notice"><a-button :loading="busy" type="primary" @click="save">保存交接草稿</a-button><a-button @click="editing = null">取消编辑</a-button></a-space>
-          </handover-editor>
-          <template v-else-if="selected"
-            ><handover-view :data="selected.data" :project="project" /><a-space class="notice"
-              ><a-button v-if="editable(selected)" @click="editing = clone(selected.data)">修改草稿</a-button
-              ><a-button v-if="editable(selected) && info.canSubmitHandover" type="primary" :loading="busy" @click="submitHandover">提交交接</a-button
-              ><a-button v-if="selected.status === 'submitted' && info.canConfirmHandover" type="primary" @click="confirmHandover">确认接收并锁定</a-button
-              ><a-button v-if="selected.status === 'submitted' && canWithdraw" @click="withdraw">撤回交接</a-button
-              ><a-button v-if="selected.processInstanceId" :loading="approvalOpening" @click="openApproval(selected)">查看交接审批</a-button
-              ><a-button v-if="selected.status === 'approving' && canWithdraw" @click="withdrawApproval">撤回审批</a-button></a-space
-            >
-            <handover-participants :handover="selected" :project="project" /></template
-          ><a-empty v-else description="尚未填写首次交接表" />
+        <a-tab-pane key="handover" tab="交接资料">
+          <a-alert class="notice" type="info" show-icon message="交接单的填写、办理、审批和版本变更已统一到项目交接管理，此处仅展示关联资料。" />
+          <a-button type="primary" @click="manageHandover">进入项目交接管理</a-button>
+          <a-select v-if="handovers.length" v-model="selectedId" style="width:300px;margin:16px" @change="selectVersion"><a-select-option v-for="h in handovers" :key="h.id" :value="h.id">V{{ h.versionNo }} · {{ states[h.status] || h.status }}</a-select-option></a-select>
+          <handover-view v-if="selected" :data="selected.data" :project="project" />
+          <handover-participants v-if="selected" :handover="selected" :project="project" />
+          <a-empty v-else description="尚未关联交接资料" />
         </a-tab-pane>
         <a-tab-pane v-if="isRecruitment" key="jobs" tab="项目岗位"
           ><project-jobs v-if="tab === 'jobs'" :project="project" :can-manage="info.canManageRecruitment" :can-view-pipeline="info.canViewPipeline" :personal="info.personalView" :read-only="!info.writable" @changed="load" @pipeline="viewPipeline"
@@ -107,7 +92,7 @@
           /><a-button v-if="showModuleAction('payroll')" @click="$router.push({ path: '/hr/payroll' })">进入工资管理查看发放</a-button></a-tab-pane
         >
         <a-tab-pane key="changes" tab="项目变更"
-          ><a-button v-if="confirmed && !pending && info.canEditHandover" type="primary" @click="createChange">发起项目变更</a-button
+          ><a-button @click="manageHandover">在项目交接管理中办理变更</a-button
           ><a-table :data-source="handovers.filter(h => h.versionNo > 1)" row-key="id"
             ><a-table-column title="版本" data-index="versionNo" /><a-table-column title="变更说明"
               ><template slot-scope="_, h">{{ h.data.changeSummary || h.data.remark || '—' }}</template></a-table-column
@@ -185,14 +170,10 @@ import 'ant-design-vue/es/empty/style'
 import { ACCESS_TOKEN } from '/src/store/mutation-types.js'
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { workforceRequest } from '/src/api/eos/delivery/index.js'
-import { withdrawStartedProcess } from '/src/api/activiti/process.js'
-import { cancelWorkflowOrder } from '/src/api/system/workflow.js'
 import ProjectWorkforce from '../components/ProjectWorkforce.vue'
 import ProjectMonthlyPayroll from '../components/ProjectMonthlyPayroll.vue'
 import HandoverView from './modules/HandoverView.vue'
-import HandoverEditor from './modules/HandoverEditor.vue'
 import HandoverParticipants from './modules/HandoverParticipants.vue'
-import HandoverApprovalDetail from '/src/views/eos/todoItem/todo/busDetail.vue'
 import FinanceStatements from '../../crm/finance/statements.vue'
 import ProjectJobs from './modules/ProjectJobs.vue'
 import RecruitmentRoster from './modules/RecruitmentRoster.vue'
@@ -212,13 +193,12 @@ export default {
     ProjectWorkforce,
     ProjectMonthlyPayroll,
     HandoverView,
-    HandoverEditor,
     HandoverParticipants,
     FinanceStatements,
     ProjectSettingsDialog,
     LegacyProjectForms
   },
-  mixins: [withModuleContexts({ commission:{component:'eos/crm/finance/commission',label:'提成核算'}, projects: { component: 'eos/delivery/projects/index' }, payroll: { component: 'enterprise/hr/payroll' } })],
+  mixins: [withModuleContexts({ commission:{component:'eos/crm/finance/commission',label:'提成核算'}, projects: { component: 'eos/delivery/projects/index' }, payroll: { component: 'enterprise/hr/payroll' }, handovers: { component: 'eos/delivery/handovers/index', label: '项目交接' } })],
   data: () => ({
     loading: false,
     busy: false,
@@ -232,7 +212,7 @@ export default {
     selectedId: null,
     editing: null,
     memberIds: [],
-    states: { draft: '草稿', submitted: '待项目负责人确认', approving: '审批中', rejected: '已退回', withdrawn: '已撤回', confirmed: '已确认并锁定' }
+    states: { draft: '草稿', submitted: '待发起审批', approving: '待项目经理审批', approved: '待分配负责人', assign_rejected: '待重新分配', assignment_withdrawn: '办理已撤回', handling: '待项目人员办理', backoffice: '待中后台办理', rejected: '已退回', withdrawn: '已撤回', confirmed: '已确认并锁定' }
   }),
   computed: {
     isRecruitment() {
@@ -333,38 +313,18 @@ export default {
       this.tab = 'handover'
       return this.changeTab('handover')
     },
+    async manageHandover() {
+      if (!(await this.checkModuleAction({ module: 'handovers', label: '查看项目交接' }))) return
+      return this.$router.push({ path: '/delivery/handovers', query: { projectId: String(this.project.id), contractId: String(this.project.contractId) } })
+    },
     runNextStep() {
       if (this.nextStep.action === 'settings') {
         this.settingsVisible = true
         return
       }
-      if (this.nextStep.action === 'approval') return this.openApproval(this.latest)
-      if (this.nextStep.tab === 'handover' && !this.latest && this.info.canEditHandover) this.newDraft()
-      else {
-        this.tab = this.nextStep.tab
-        if (this.tab === 'handover') this.selectedId = this.latest?.id || null
-      }
+      if (this.nextStep.tab === 'handover') return this.manageHandover()
+      this.tab = this.nextStep.tab
       return this.changeTab(this.tab)
-    },
-    async openApproval(handover) {
-      if (this.approvalOpening || !handover?.id) return
-      this.approvalOpening = true
-      try {
-        const { data: task } = await this.api('/handover/' + handover.id + '/approval')
-        this.$createAntdDrawer({
-          stopPropagation: true,
-          drawerProps: { title: task.canApprove ? '项目交接审批' : '交接审批详情', width: 'min(1200px, 96vw)', maskClosable: true },
-          content: {
-            template: HandoverApprovalDetail,
-            props: { todoItem: task, detailCompName: 'WorkflowActionTodoDetail', row: task.data || task.form || {}, formId: task.formId, formKey: task.formKey, isOnlyShowProcess: !task.canApprove },
-            on: { getList: () => this.load() }
-          }
-        })
-      } catch (error) {
-        if (!error.notified) this.$message.error(error.message || '交接审批加载失败，请刷新后重试')
-      } finally {
-        this.approvalOpening = false
-      }
     },
     async changeTab(tab) {
       const target = { path: this.$route.path, query: { ...this.$route.query, tab }, hash: this.$route.hash }
@@ -375,76 +335,8 @@ export default {
         if (!isNavigationFailure(error, NavigationFailureType.duplicated)) throw error
       }
     },
-    editable(h) {
-      return this.info.canEditHandover && ['draft', 'rejected', 'withdrawn'].includes(h.status)
-    },
     selectVersion() {
       this.editing = null
-    },
-    newDraft() {
-      this.selectedId = null
-      this.editing = { ...this.clone(this.info.defaults), positions: [], collectionMonthOffset: 0, payrollMonthOffset: 0 }
-      this.tab = 'handover'
-    },
-    createChange() {
-      this.selectedId = null
-      this.editing = { ...this.clone(this.confirmed.data), changeSummary: '' }
-      this.tab = 'handover'
-    },
-    async save() {
-      if (this.busy) return
-      this.busy = true
-      try {
-        const saved = (await this.api('/handover', 'post', { id: this.selected?.id, revision: this.selected?.revision, data: this.editing })).data
-        this.editing = null
-        this.selectedId = saved.id
-        await this.load()
-        this.$message.success('交接草稿已保存')
-      } finally {
-        this.busy = false
-      }
-    },
-    async submitHandover() {
-      const h = this.selected
-      this.$antdconfirm({
-        title: '提交项目交接？',
-        content: '按已发布的按钮流程审批；未配置审批时交由项目负责人确认接收。确认后锁定交接版本。',
-        onOk: async () => {
-          await this.submitConfiguredAction('handover_submit', { projectId: this.project.id, handoverId: h.id, handoverRevision: h.revision, title: this.project.name + ' 项目交接 V' + h.versionNo }, '提交项目交接', 'projects')
-          await this.load()
-        }
-      })
-    },
-    confirmHandover() {
-      this.$antdconfirm({
-        title: '确认接收并锁定交接版本？',
-        content: '请核对服务要求、人员规模及关键约定。确认后通过项目变更调整，原版本永久保留。',
-        onOk: async () => {
-          await this.api('/handover/' + this.selected.id + '/confirm', 'post', { revision: this.selected.revision })
-          await this.load()
-        }
-      })
-    },
-    withdraw() {
-      this.$antdconfirm({
-        title: '撤回待确认交接？',
-        onOk: async () => {
-          await this.api('/handover/' + this.selected.id + '/withdraw', 'post', { revision: this.selected.revision })
-          await this.load()
-        }
-      })
-    },
-    async withdrawApproval() {
-      this.$antdconfirm({
-        title: '撤回尚未办理的交接审批？',
-        content: '已有审批节点办理时不能撤回，可请当前审批人退回。',
-        onOk: async () => {
-          const instanceId = this.selected.processInstanceId
-          if (this.$store.getters.roles?.includes('admin')) await cancelWorkflowOrder(instanceId, {})
-          else await withdrawStartedProcess({ instanceId })
-          await this.load()
-        }
-      })
     },
     async saveMembers() {
       await this.api('/space/members', 'put', { userIds: this.memberIds })

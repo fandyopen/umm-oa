@@ -23,7 +23,7 @@
       </a-select>
       <span v-if="!catalogMode" class="workflow-actions__label">当前动作编码：{{ actionCode }}</span>
       <div v-if="catalogMode || selectedAction" class="workflow-actions__switch">
-        <span>启用审批</span>
+        <span>{{ handoverMode ? '启用当前流程' : '启用审批' }}</span>
         <a-switch v-model="approvalEnabled" size="small" />
       </div>
       <a-button v-if="!catalogMode" size="small" icon="setting" @click="openActionManager"> 修改按钮配置 </a-button>
@@ -32,7 +32,7 @@
     <a-alert v-if="selectedAction && !selectedAction.handlerKey" class="workflow-action-warning" type="warning" show-icon message="该按钮尚未接入业务执行器，可先设计并保存草稿；正式发布启用审批前须完成业务接入。" />
     <a-alert v-if="mockData && mockData.draft" class="workflow-action-warning" type="info" show-icon message="当前为未发布草稿；保存草稿不会改变已发布流程，发布后新申请使用新配置，进行中的审批不受影响。" />
     <div v-if="mockData" class="page__content">
-      <Process ref="processDesign" :conf="mockData.processData" :editable-field-options="editableFieldOptions" tabName="processDesign" v-show="activeStep === 'processDesign'" />
+      <Process ref="processDesign" :conf="mockData.processData" :editable-field-options="editableFieldOptions" :handover-mode="handoverMode" :handover-action="actionCode || $route.query.actionCode || mockData.actionCode || 'submit'" tabName="processDesign" v-show="activeStep === 'processDesign'" />
     </div>
   </div>
 </template>
@@ -84,9 +84,13 @@ export default {
     editableFieldOptions() {
       const actionCode = this.catalogMode ? this.$route.query.actionCode : this.actionCode
       const handlerKey = this.catalogMode ? '' : this.selectedAction?.handlerKey
+      if (['delivery.handover.review','delivery.handover.assign'].includes(handlerKey) || (['submit','assign'].includes(this.$route?.query.actionCode) && Number(this.$route?.query.menuId || this.$route?.query.moduleId) === 341807)) return []
       return ['service_followup', 'handover_submit'].includes(actionCode) || ['delivery.project.service_followup', 'delivery.space.handover'].includes(handlerKey)
         ? [{ label: '办事负责人', value: 'handlerUserId' }]
         : []
+    },
+    handoverMode() {
+      return ['delivery.handover.submit','delivery.handover.review','delivery.handover.assign'].includes(this.selectedAction?.handlerKey) || Number(this.$route.query.menuId || this.$route.query.moduleId) === 341807
     }
   },
   methods: {

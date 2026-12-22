@@ -35,6 +35,10 @@
         ><span class="pre">{{ data.location || '—' }}</span></a-descriptions-item
       >
       <a-descriptions-item label="交接人／业务负责人">{{ data.handoverPersonName || '—' }}</a-descriptions-item>
+      <slot name="responsibilities">
+        <a-descriptions-item label="项目负责人（项目部）">{{ data.projectOperatorName || project.operatorName || project.managerName || '待项目经理指定' }}</a-descriptions-item>
+        <a-descriptions-item label="执行人">{{ data.handlerName || project.handlerName || project.executorName || '待中后台指定' }}</a-descriptions-item>
+      </slot>
       <a-descriptions-item label="回款周期／结算规则" :span="2"
         ><span class="pre">{{ data.settlementNote || '—' }}</span></a-descriptions-item
       >

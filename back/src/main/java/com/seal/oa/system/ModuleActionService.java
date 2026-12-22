@@ -72,7 +72,7 @@ public class ModuleActionService {
             Map.entry(341306L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"))),
             Map.entry(341304L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"),new ActionDefinition("view_commission", "查看人员提成统计"))),
             Map.entry(341805L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"),new ActionDefinition("view_commission", "查看人员提成统计"))),
-            Map.entry(341807L, List.of(ADD, EDIT, new ActionDefinition("submit", "提交交接并等待项目关联", "delivery.handover.submit"), EXPORT)),
+            Map.entry(341807L, List.of(ADD, EDIT, new ActionDefinition("submit", "提交交接审批", "delivery.handover.review"), new ActionDefinition("assign", "分配项目负责人", "delivery.handover.assign"), EXPORT)),
             Map.entry(341722L, List.of(new ActionDefinition("access", "访问公司资料库"), new ActionDefinition("upload", "上传资料"), new ActionDefinition("download", "预览与下载资料"), new ActionDefinition("edit", "更新资料／备注"), new ActionDefinition("categories", "管理资料目录"), new ActionDefinition("remove", "删除资料"))),
             Map.entry(341802L, List.of(
                     new ActionDefinition("add", "新建项目", "delivery.project.add"),
@@ -1048,7 +1048,8 @@ public class ModuleActionService {
         ActionDefinition businessAction = MODULE_ACTIONS.getOrDefault(moduleId, List.of()).stream()
                 .filter(item -> item.code().equals(actionCode)).findFirst().orElse(null);
         if (businessAction != null && businessAction.handlerKey() != null
-                && !businessAction.handlerKey().isBlank() && !businessAction.handlerKey().equals(handlerKey)) {
+                && !businessAction.handlerKey().isBlank() && !businessAction.handlerKey().equals(handlerKey)
+                && !(moduleId==341807&&"submit".equals(actionCode)&&"delivery.handover.submit".equals(handlerKey))) {
             throw new ApiException(400, "该按钮的业务行为须使用执行器 " + businessAction.handlerKey());
         }
         if (handlerKey.isBlank()) {

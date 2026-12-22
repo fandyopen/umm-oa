@@ -9,10 +9,12 @@
     <no-data index v-show="noData" />
     <s-table :customRow="rowClick" class="todo-list" :class="{ 'dashboard-table': simple }" v-show="!noData" :data="loadData" ref="table" :size="simple ? 'small' : 'default'" tableLayout="fixed" :showPagination="!simple" :rowKey="item => item.taskId || item.id" :columns="columns">
       <span slot="action" slot-scope="text, item" class="todo-actions">
-        <a v-if="isHrReminder(item)" @click.stop="openHrReminder(item)">进入办理</a>
+        <a v-if="item.businessType === 'workflowNotice'" @click.stop="openWorkflowNotice(item)">查看业务提醒</a>
+        <a v-else-if="item.nodeType === 'handling' && item.form?.standaloneHandover" @click.stop="openHandoverHandling(item)">进入办理页面</a>
+        <a v-else-if="isHrReminder(item)" @click.stop="openHrReminder(item)">进入办理</a>
         <a v-else-if="item.businessType === 'deliveryProject'" @click.stop="openDeliveryReminder(item)">进入项目接单</a>
         <a v-else-if="item.businessType === 'deliveryProjectFollowup'" @click.stop="openDeliveryReminder(item)">进入项目办理</a>
-        <a v-else-if="item.businessType === 'deliveryProjectSetup'" @click.stop="$router.push({path:'/delivery/projects',query:{create:'1',contractId:String(item.businessId)}})">建立项目并交接</a>
+        <a v-else-if="item.businessType === 'deliveryProjectSetup'" @click.stop="openProjectSetupReminder(item)">填写项目交接单</a>
         <a v-else-if="item.businessType === 'crmCustomerFollowup'" @click.stop="openCustomerReminder(item)">跟进客户</a>
         <a v-else-if="item.businessType === 'crmOpportunityFollowup'" @click.stop="openOpportunityReminder(item)">跟进商机</a>
         <a v-else-if="['crmRisk', 'crmContractApproval'].includes(item.businessType)" @click.stop="handleDetail(item, 'CrmTodoDetail')">{{ item.businessType === 'crmContractApproval' ? '审批合同' : '处理风险' }}</a>
@@ -118,7 +120,7 @@ export default {
           width: this.simple ? 104 : 140
         },
         {
-          title: '审批',
+          title: '当前环节',
           dataIndex: 'taskName',
           align: 'left',
           width: this.simple ? 112 : 170,
@@ -181,7 +183,9 @@ export default {
       else this.refresh(true)
     },
     async handleDetail(row, detailCompName) {
-        if(row.businessType==='deliveryProjectSetup')return this.$router.push({path:'/delivery/projects',query:{create:'1',contractId:String(row.businessId)}})
+      if (row.nodeType === 'handling' && row.form?.standaloneHandover) return this.openHandoverHandling(row)
+      if (row.businessType === 'workflowNotice') return this.openWorkflowNotice(row)
+      if (row.businessType === 'deliveryProjectSetup') return this.openProjectSetupReminder(row)
       if (['deliveryProject', 'deliveryProjectFollowup'].includes(row.businessType)) return this.openDeliveryReminder(row)
       if (this.isHrReminder(row)) return this.openHrReminder(row)
       if (row.businessType === CUSTOMER_FOLLOWUP_TODO) return this.openCustomerReminder(row)
@@ -228,6 +232,7 @@ export default {
     handleProcessHistory,
     // 已读事件
     handleReadClick(item) {
+      if (item.businessType === 'workflowNotice') return
       if (this.isHrReminder(item)) return
       if ([CUSTOMER_FOLLOWUP_TODO, OPPORTUNITY_FOLLOWUP_TODO].includes(item.businessType)) {
         this.$set(item, 'isRead', true)

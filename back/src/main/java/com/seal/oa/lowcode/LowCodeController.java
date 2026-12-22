@@ -289,6 +289,7 @@ public class LowCodeController {
             return ApiResult.message("流程草稿已保存，已发布流程不受影响");
         }
         if (approvalEnabled) moduleActionService.requireWorkflowExecution(menuId, actionCode);
+        if(menuId==341807&&java.util.Set.of("submit","assign").contains(actionCode))com.seal.oa.delivery.HandoverSplitDefinition.validate(object(body.get("processData")),actionCode);
         String requestedId = value(body.get("_id"), "");
         Map<String, Object> currentBinding = flowBindingService.binding(tenantAppId, menuId, actionCode);
         if (!requestedId.isBlank() && !"null".equalsIgnoreCase(requestedId)

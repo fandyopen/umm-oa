@@ -87,11 +87,19 @@ public class HrMemberService {
     }
 
     public void validateTransfer(long deptId, List<Long> userIds) {
-        if (deptId <= 0L) {
-            throw new ApiException(400, "目标部门不能为空");
-        }
+        validateTransfer(deptId, userIds, false);
+    }
+
+    public void validateTransfer(long deptId, List<Long> userIds, boolean companyDirect) {
         if (userIds.isEmpty()) {
             throw new ApiException(400, "请选择需要调整部门的成员");
+        }
+        if (companyDirect) {
+            if (deptId != 0L) throw new ApiException(400, "公司直属成员不能同时指定部门");
+            return;
+        }
+        if (deptId <= 0L) {
+            throw new ApiException(400, "请选择目标部门或公司直属成员");
         }
         Long deptCount = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM sys_dept WHERE dept_id = ? AND status = '0'
@@ -103,10 +111,17 @@ public class HrMemberService {
 
     @Transactional
     public int transfer(long deptId, List<Long> userIds) {
-        validateTransfer(deptId, userIds);
+        return transfer(deptId, userIds, false);
+    }
+
+    @Transactional
+    public int transfer(long deptId, List<Long> userIds, boolean companyDirect) {
+        validateTransfer(deptId, userIds, companyDirect);
         int count = 0;
         for (Long userId : userIds) {
-            employees.getObject().memberChanged(userId, "transfer", Map.of("deptId", deptId), "成员管理调整部门");
+            employees.getObject().memberChanged(userId, "transfer",
+                    companyDirect ? Map.of("companyDirect", true) : Map.of("deptId", deptId),
+                    companyDirect ? "成员管理调整为公司直属成员" : "成员管理调整部门");
             count++;
         }
         return count;

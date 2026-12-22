@@ -11,8 +11,8 @@
       ></a-col>
       <a-col :md="12" :xs="24"
         ><a-form-model-item label="合作类型" required
-          ><a-select v-model="form.serviceType" show-search option-filter-prop="children"
-            ><a-select-option v-for="t in serviceTypes" :key="t.value" :value="t.value">{{ t.label }}</a-select-option></a-select
+          ><a-select v-model="form.serviceType" show-search option-filter-prop="children" placeholder="请选择合作类型"
+            ><a-select-option v-for="t in serviceTypeOptions" :key="t.value" :value="t.value" :disabled="!!t.disabled">{{ t.label }}</a-select-option></a-select
           ></a-form-model-item
         ></a-col
       >
@@ -142,6 +142,12 @@ export default {
     }
   },
   computed: {
+    serviceTypeOptions() {
+      const options = this.serviceTypes || []
+      const current = this.form.serviceType
+      if (!current || options.some(option => option.value === current)) return options
+      return [...options, { value: current, label: this.form.serviceTypeLabel || this.project.serviceTypeLabel || '当前合作类型（未启用或选项未加载）', disabled: true }]
+    },
     initialCount() {
       return (this.form.positions || []).reduce((sum, p) => sum + Number(p.count || 0), 0)
     }

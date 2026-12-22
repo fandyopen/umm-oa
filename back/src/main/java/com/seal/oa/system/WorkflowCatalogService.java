@@ -126,6 +126,7 @@ public class WorkflowCatalogService {
         } else {
             validateProcess(process);
             Map<String, Object> binding = bindingFor(id);
+            if(number(entry.get("moduleId"))==341807&&!binding.isEmpty()&&Set.of("submit","assign").contains(text(binding.get("actionCode"))))com.seal.oa.delivery.HandoverSplitDefinition.validate(process,text(binding.get("actionCode")));
             if (!binding.isEmpty() && approval) requireIntegrated(number(entry.get("moduleId")), text(binding.get("actionCode")));
             Map<String, Object> module = requireModule(number(entry.get("moduleId")), false);
             int updated = jdbc.update("UPDATE oa_process_design SET process_data=?,menu_name=?,status='published',update_time=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?",
@@ -207,7 +208,7 @@ public class WorkflowCatalogService {
         if (!(process.get("nodes") instanceof List<?> nodes) || nodes.isEmpty() || !(process.get("edges") instanceof List<?> edges) || edges.isEmpty()) throw new ApiException(400, "请配置完整审批流程后发布");
         long starts = nodes.stream().map(this::object).filter(node -> "start".equals(text(node.get("type")))).count();
         long ends = nodes.stream().map(this::object).filter(node -> "end".equals(text(node.get("type")))).count();
-        if (starts != 1 || ends != 1 || nodes.stream().map(this::object).noneMatch(node -> "approval".equals(text(node.get("type"))))) throw new ApiException(400, "流程须包含开始、审批和结束节点");
+        if (starts != 1 || ends != 1 || nodes.stream().map(this::object).noneMatch(node -> Set.of("approval","handling").contains(text(node.get("type"))))) throw new ApiException(400, "流程须包含开始、审批或办理、结束节点");
         for (Object node : nodes) {
             Map<String, Object> item = object(node);
             if ("approval".equals(text(item.get("type"))) && text(item.get("approver")).isBlank()) throw new ApiException(400, "请为审批节点设置审批人");
@@ -217,7 +218,7 @@ public class WorkflowCatalogService {
         if (!"start".equals(text(ordered.get(0).get("type"))) || !"end".equals(text(ordered.get(ordered.size()-1).get("type")))) throw new ApiException(400, "流程必须以开始节点起始、结束节点收尾");
         for (Map<String, Object> node : ordered) {
             String nodeId = text(node.get("id"));
-            if (nodeId.isBlank() || !ids.add(nodeId) || !Set.of("start", "end", "approval", "condition").contains(text(node.get("type")))) throw new ApiException(400, "节点类型或标识无效");
+            if (nodeId.isBlank() || !ids.add(nodeId) || !Set.of("start", "end", "approval", "condition", "handling", "notify").contains(text(node.get("type")))) throw new ApiException(400, "节点类型或标识无效");
         }
         Set<String> links = new HashSet<>();
         for (Object edge : edges) {

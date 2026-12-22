@@ -22,9 +22,12 @@ export function projectSpaceStep(info) {
       tab: p.canAccept ? 'jobs' : 'progress',
       button: p.canAccept ? '查看接单岗位' : '进入招聘进度'
     }
-  if (!latest) return { title: '填写首次交接表', description: '补充服务岗位、人数和履约约定，提交后由配置的审批流办理，或由项目负责人确认接收。', tab: 'handover', button: '填写交接表' }
+  if (!latest) return { title: '在项目交接管理中办理交接', description: '销售提交交接单，项目经理指派后由项目人员关联本项目，完成办理再交中后台审批。', tab: 'handover', button: '进入项目交接管理' }
+  if (['approved','assign_rejected','assignment_withdrawn'].includes(latest.status)) return { title: '等待项目经理分配', description: '交接审批已通过；由项目经理在交接单选择负责人，确认分配后启动第二条办理流程。', tab: 'handover', button: '进入交接管理' }
   if (latest.status === 'approving') return { title: '交接正在审批', description: '当前版本已锁定，等待审批节点办理；尚未审批的提交可由提交人撤回。', tab: 'handover', action: 'approval', button: '查看交接审批' }
-  if (latest.status === 'submitted') return { title: '等待项目负责人确认接收', description: '请项目负责人核对交接内容并确认，确认后的版本永久保留。', tab: 'handover', button: '查看待确认交接' }
+  if (latest.status === 'submitted') return { title: '交接单待发起审批', description: '请在独立项目交接管理中检查并提交审批，所有交接操作统一在该模块办理。', tab: 'handover', button: '进入项目交接管理' }
+  if (latest.status === 'handling') return { title: '等待项目人员办理', description: '已分配的项目负责人核对交接并关联项目，确认后提交中后台办理。', tab: 'handover', button: '进入交接办理' }
+  if (latest.status === 'backoffice') return { title: '等待中后台办理', description: '中后台在交接表指定执行人并确认提交，随后通知执行人与对应销售。', tab: 'handover', button: '查看交接流程' }
   if (latest.status !== 'confirmed') return { title: '完善并提交当前交接版本', description: '草稿、已退回和已撤回的版本均可继续修改，确认前不会覆盖当前执行版本。', tab: 'handover', button: '继续办理交接' }
   if (p.recruitmentRequired === true) {
     if (!p.jobCount) return { title: '交接完成，建立项目岗位', description: '直接在项目录入 JD，完成需求确认后分配招聘交付人员。', tab: 'jobs', button: '进入项目岗位' }

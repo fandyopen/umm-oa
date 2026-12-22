@@ -13,7 +13,8 @@ public class ProjectHandoverManagementMigration implements ApplicationRunner {
     public ProjectHandoverManagementMigration(JdbcTemplate jdbc){this.jdbc=jdbc;}
     @Override @Transactional public void run(ApplicationArguments args){
         try(var connection=jdbc.getDataSource().getConnection()){
-            String schema=connection.getMetaData().getDatabaseProductName().equals("MySQL")?connection.getCatalog():connection.getSchema();
+            boolean mysql=connection.getMetaData().getDatabaseProductName().equals("MySQL");
+            String schema=mysql?connection.getCatalog():connection.getSchema();
             if(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE LOWER(table_schema)=LOWER(?) AND LOWER(table_name)='oa_project_handover' AND LOWER(column_name)='tenant_id'",Integer.class,schema)==0)
                 jdbc.execute("ALTER TABLE oa_project_handover ADD COLUMN tenant_id BIGINT");
             // Older project-space deployments created handovers with only project_id.
@@ -21,9 +22,15 @@ public class ProjectHandoverManagementMigration implements ApplicationRunner {
             // contract relation explicit before any backfill references h.contract_id.
             if(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE LOWER(table_schema)=LOWER(?) AND LOWER(table_name)='oa_project_handover' AND LOWER(column_name)='contract_id'",Integer.class,schema)==0){
                 jdbc.execute("ALTER TABLE oa_project_handover ADD COLUMN contract_id BIGINT NULL");
-                jdbc.update("UPDATE oa_project_handover h JOIN oa_delivery_project p ON p.id=h.project_id SET h.contract_id=p.contract_id WHERE h.contract_id IS NULL");
             }
+            if(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE LOWER(table_schema)=LOWER(?) AND LOWER(table_name)='oa_project_handover' AND LOWER(column_name)='title'",Integer.class,schema)==0)
+                jdbc.execute("ALTER TABLE oa_project_handover ADD COLUMN title VARCHAR(200) NOT NULL DEFAULT ''");
+            // A sales handover exists before its project. Run schema repairs even
+            // when the earlier permission migration has already been recorded.
+            if(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE LOWER(table_schema)=LOWER(?) AND LOWER(table_name)='oa_project_handover' AND LOWER(column_name)='project_id' AND UPPER(is_nullable)='NO'",Integer.class,schema)>0)
+                jdbc.execute(mysql?"ALTER TABLE oa_project_handover MODIFY COLUMN project_id BIGINT NULL":"ALTER TABLE oa_project_handover ALTER COLUMN project_id DROP NOT NULL");
         }catch(java.sql.SQLException e){throw new IllegalStateException(e);}
+        jdbc.update("UPDATE oa_project_handover h SET contract_id=(SELECT p.contract_id FROM oa_delivery_project p WHERE p.id=h.project_id) WHERE h.contract_id IS NULL AND h.project_id IS NOT NULL");
         jdbc.update("UPDATE oa_project_handover h SET tenant_id=(SELECT c.tenant_id FROM oa_crm_contract c WHERE c.id=h.contract_id) WHERE h.tenant_id IS NULL");
         String key="standalone_project_handover_management_v1";
         if(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission_migration WHERE migration_key=?",Integer.class,key)>0)return;

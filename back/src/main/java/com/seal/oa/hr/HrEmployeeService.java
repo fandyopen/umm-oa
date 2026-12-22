@@ -837,6 +837,7 @@ public class HrEmployeeService {
         if ("rehire".equals(type) && !"departed".equals(before.get("employmentStatus")))
             throw new ApiException(409, "员工已不处于离职状态");
         if ("transfer".equals(type)
+                && !Boolean.TRUE.equals(b.get("companyDirect"))
                 && d.jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM sys_dept WHERE dept_id=? AND status='0' AND"
                                         + " del_flag='0'",
@@ -873,7 +874,8 @@ public class HrEmployeeService {
                         user);
                 d.jdbc.update("DELETE FROM sys_dept_principal WHERE user_id=?", user);
                 d.jdbc.update(
-                        "UPDATE sys_user SET dept_id=? WHERE user_id=?", id(b.get("deptId")), user);
+                        "UPDATE sys_user SET dept_id=? WHERE user_id=?",
+                        Boolean.TRUE.equals(b.get("companyDirect")) ? null : id(b.get("deptId")), user);
             }
             case "dismiss" -> {
                 if (before.get("entryDate") != null)
