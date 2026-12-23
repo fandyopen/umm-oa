@@ -1,5 +1,5 @@
 <template>
-  <div class="workflow-handling-form">
+  <div class="workflow-handling-form"><pending-workflow :record="task" />
     <a-alert type="info" show-icon class="tw-mb-4" :message="readonly || !task.canHandle ? '以下为本节点的办理表单与已保存结果，当前仅供查看。' : '请核对业务资料并填写办理表单。提交后保存办理结果，继续下一节点。'" />
     <component :is="detailCompName" :row="row" :form-id="task.formId" :form-key="task.formKey" :todo-item="businessTask" @approval-fields-change="approvalFields = $event" />
     <a-divider>{{ task.taskName || '业务办理' }}</a-divider>

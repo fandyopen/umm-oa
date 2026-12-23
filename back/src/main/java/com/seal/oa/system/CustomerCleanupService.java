@@ -52,8 +52,9 @@ public class CustomerCleanupService {
         String key=keyword==null?"":keyword.trim();
         if (key.isEmpty()) return List.of();
         if (key.length()>200) throw new ApiException(400,"查询内容过长");
+        String serialKey=key.toLowerCase(Locale.ROOT);
         return jdbc.queryForList("SELECT id,serial,name,owner_user_name,status FROM oa_merchant WHERE tenant_id=? ORDER BY id DESC",tenant)
-                .stream().filter(r -> key.equals(str(r.get("id"))) || str(r.get("name")).contains(key)).limit(50).toList();
+                .stream().filter(r -> key.equals(str(r.get("id"))) || str(r.get("name")).contains(key) || str(r.get("serial")).toLowerCase(Locale.ROOT).contains(serialKey)).limit(50).toList();
     }
     public Map<String,Object> preview(long id) { return summary(plan(id,admin().tenantId())); }
     public List<Map<String,Object>> history() {

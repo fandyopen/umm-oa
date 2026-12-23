@@ -31,7 +31,8 @@ class ProjectLifecycleIntegrationTest {
             jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,96801)",user);
         }
         for(long module:List.of(341802L,341807L))jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(96801,?)",module);
-        for(String action:List.of("access","add","edit","remove","monthly_manage","month_complete","status"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(96801,341802,?)",action);
+        // The merged project overview separates project viewing from department statistics.
+        for(String action:List.of("access","view_projects","add","edit","remove","monthly_manage","month_complete","status"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(96801,341802,?)",action);
         for(String action:List.of("access","add","edit","remove","cancel","submit"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(96801,341807,?)",action);
         customer=db.insert("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES('生命周期客户',?,'0','0')",creator);
         contract=db.insert("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,status,effective_version,billing_mode,start_date,end_date,terms_json) VALUES(?,?,'生命周期合同','full_risk_transfer','active',1,'monthly','2020-01-01','2035-12-31','[]')",customer,"LIFE-"+UUID.randomUUID());

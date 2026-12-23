@@ -8,7 +8,7 @@
             <a-tag v-if="project.executionProgress?.label" :color="project.executionProgress.status === 'done' ? 'green' : 'orange'">{{ project.executionProgress.label }}</a-tag>
             {{ project.name }} <a-tag v-if="project.recruitmentStage" :color="recruitmentStageInfo(project.recruitmentStage).color">{{ recruitmentStageInfo(project.recruitmentStage).label }}</a-tag><a-tag :color="statusInfo(projectLifecycleStatus(project)).color">{{ statusLabel }}</a-tag
             ><a-tag color="blue">{{ project.serviceTypeLabel || '待选择项目服务类型' }}</a-tag>
-          </h1>
+          </h1><pending-workflow :record="project" />
           <p>{{ project.customerName }} · {{ project.code }}　销售负责人：{{ project.salesName || '未指定' }}　项目负责人：{{ project.managerName || '未指定' }}</p>
         </div>
         <a-space

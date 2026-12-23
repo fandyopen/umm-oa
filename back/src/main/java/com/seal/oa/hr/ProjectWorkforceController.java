@@ -18,7 +18,7 @@ public class ProjectWorkforceController {
     @PostMapping("/projects/{project}/workforce/{assignment}/end")
     public Map<String,Object> end(@PathVariable long project,@PathVariable long assignment,@RequestBody Map<String,Object> b) {s.endAssignment(project,assignment,b);return ApiResult.ok();}
     @GetMapping("/projects/{project}/service-forms")
-    public Map<String,Object> forms(@PathVariable long project) {return ApiResult.ok(s.forms(project));}
+    @com.seal.oa.workflow.PendingWorkflowView({"service-form"}) public Map<String,Object> forms(@PathVariable long project) {return ApiResult.ok(s.forms(project));}
     @PostMapping("/projects/{project}/service-forms")
     public Map<String,Object> create(@PathVariable long project,@RequestBody Map<String,Object> b) {return ApiResult.ok(s.saveForm(project,0,b));}
     @PostMapping("/projects/{project}/service-form-employees/check")

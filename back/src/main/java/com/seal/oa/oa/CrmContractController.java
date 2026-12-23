@@ -35,13 +35,14 @@ public class CrmContractController {
             @ModuleActionRequirement(moduleId = 341203, action = "access"),
             @ModuleActionRequirement(moduleId = 341204, action = "access")
     })
-    public Map<String, Object> list(@RequestParam Map<String, String> query) {
+    @com.seal.oa.workflow.PendingWorkflowView({"contract"}) public Map<String, Object> list(@RequestParam Map<String, String> query) {
         List<Map<String, Object>> rows = contracts.list(query);
         int page = positive(query.get("pageNum"), 1);
         int size = Math.min(positive(query.get("pageSize"), 20), 200);
         long offset = (long) (page - 1) * size;
         Map<String, Object> result = ApiResult.page(rows.subList((int) Math.min(offset, rows.size()), (int) Math.min(offset + size, rows.size())), rows.size());
         result.put("summary", contracts.summary(rows));
+        result.put("people",contracts.responsiblePeople());
         return result;
     }
 
@@ -68,7 +69,7 @@ public class CrmContractController {
             @ModuleActionRequirement(moduleId = 341205, action = "access"),
             @ModuleActionRequirement(moduleId = 341101, action = "access")
     })
-    public Map<String, Object> detail(@PathVariable long id) { return ApiResult.ok(contracts.detail(id)); }
+    @com.seal.oa.workflow.PendingWorkflowView({"contract"}) public Map<String, Object> detail(@PathVariable long id) { return ApiResult.ok(contracts.detail(id)); }
 
     @GetMapping("/{id}/approval-task")
     @RequiresModuleAction(moduleId = 341202, action = "approve")

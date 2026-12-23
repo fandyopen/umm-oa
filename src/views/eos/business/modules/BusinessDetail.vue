@@ -3,7 +3,7 @@
     <div class="opportunity-hero">
       <div>
         <h2>{{ data.name || '-' }}</h2>
-        <div class="hero-meta">
+        <pending-workflow :record="data" /><div class="hero-meta">
           <a-tag color="blue">{{ data.customerName || data.ownerUnit || '未关联客户' }}</a-tag>
           <a-tag :color="stageColor">{{ data.stage || data.businessState || '未设置阶段' }}</a-tag>
           <a-tag color="gold">{{ data.cooperationIntent || '意向待评估' }}</a-tag>

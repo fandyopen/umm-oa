@@ -75,6 +75,7 @@
       <div class="member-table">
         <!-- 数据表格 -->
         <s-table ref="table" size="default" rowKey="userId" :columns="visibleColumns" :data="loadData" :rowSelection="rowSelection" :customRow="customRow" :scroll="tableScroll">
+          <span slot="memberName" slot-scope="text, record">{{ text }}<pending-workflow :record="record" /></span>
           <span slot="memberAction" slot-scope="text, record" class="dept-action" @click.stop>
             <a-button v-if="canAssignRoles" type="link" @click.stop="openRoleAssignment(record)">修改角色</a-button>
             <template v-if="showDepartmentActions">
@@ -313,8 +314,8 @@ export default {
           title: '姓名',
           dataIndex: 'nickName',
           align: 'center',
-          width: 100,
-          ellipsis: true,
+          scopedSlots: { customRender: 'memberName' },
+          ellipsis: false,
         },
         {
           title: '手机',

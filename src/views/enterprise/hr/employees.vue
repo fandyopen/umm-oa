@@ -27,7 +27,7 @@
           ><template slot-scope="value">{{ dateText(value) }}</template></a-table-column
         ><a-table-column title="状态"
           ><template slot-scope="_, row"
-            ><a-tag>{{ statusNames[row.employmentStatus] }}</a-tag></template
+            ><a-tag>{{ statusNames[row.employmentStatus] }}</a-tag><pending-workflow :record="row" /></template
           ></a-table-column
         ><a-table-column v-if="canViewSalaryStatus" title="薪资状态" data-index="salaryStatus"
           ><template slot-scope="value"><a-tag v-if="value" :color="salaryStatusColor(value)">{{ statusNames[value] || value }}</a-tag><span v-else>未设置</span></template></a-table-column
@@ -44,7 +44,7 @@
             <h2>{{ employee.nickName }}</h2>
             <span>{{ employee.employeeNo }} · {{ employee.deptName }}</span>
           </div>
-          <a-tag>{{ statusNames[employee.employmentStatus] }}</a-tag>
+          <a-tag>{{ statusNames[employee.employmentStatus] }}</a-tag><pending-workflow :record="employee" />
         </div>
         <a-tabs v-model="tab"
           ><a-tab-pane key="projectAssignments" tab="项目关联"><a-table :data-source="employee.projectAssignments || []" row-key="id" :pagination="false"><a-table-column title="客户" data-index="customerName" /><a-table-column title="项目" data-index="projectName" /><a-table-column title="服务岗位" data-index="positionName" /><a-table-column title="开始日期" data-index="startDate" /><a-table-column title="结束日期" data-index="endDate" /></a-table></a-tab-pane><a-tab-pane key="profile" tab="基本与任职资料"
@@ -97,7 +97,7 @@
               ><a-table-column title="工资标准" data-index="baseAmount" /><a-table-column title="月固定补贴" data-index="allowance" /><a-table-column title="原因" data-index="reason" /><a-table-column
                 title="状态"
                 data-index="status"
-                ><template slot-scope="value, row">{{ statusNames[value] }}<div v-if="row.confirmedSalary" class="salary-correction-tip">更正未生效，仍按原标准 {{ row.confirmedSalary.baseAmount }} 元核算</div></template></a-table-column
+                ><template slot-scope="value, row">{{ statusNames[value] }}<pending-workflow :record="row" /><div v-if="row.confirmedSalary" class="salary-correction-tip">更正未生效，仍按原标准 {{ row.confirmedSalary.baseAmount }} 元核算</div></template></a-table-column
               ><a-table-column title="操作"
                 ><template slot-scope="_, row"
                   ><a-button v-if="['draft', 'rejected', 'confirmed'].includes(row.status) && showModuleAction('employees', 'salary_manage')" type="link" @click="editSalary(row)">修改</a-button
@@ -125,7 +125,7 @@
             ><a-timeline
               ><a-timeline-item v-for="event in employee.events" :key="event.id"
                 ><strong>{{ eventNames[event.eventType] || event.eventType }} · {{ dateText(event.effectiveDate) }}</strong>
-                <p>{{ event.reason }} · {{ statusNames[event.status] || event.status }}</p></a-timeline-item
+                <p>{{ event.reason }} · {{ statusNames[event.status] || event.status }}</p><pending-workflow :record="event" /></a-timeline-item
               ></a-timeline
             ><a-empty v-if="!employee.events.length" description="暂无异动记录"
           /></a-tab-pane>

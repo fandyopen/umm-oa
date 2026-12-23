@@ -24,7 +24,7 @@
         ><template slot-scope="v">{{ money(v) }}</template></a-table-column
       ><a-table-column title="审批状态" data-index="status"
         ><template slot-scope="v, r"
-          ><a-tag>{{ r.mergedIntoPayrollId ? '已并入常规工资 #' + r.mergedIntoPayrollId : statusNames[v] }}</a-tag></template
+          ><a-tag>{{ r.mergedIntoPayrollId ? '已并入常规工资 #' + r.mergedIntoPayrollId : statusNames[v] }}</a-tag><pending-workflow :record="r" /></template
         ></a-table-column
       ><a-table-column title="操作"
         ><template slot-scope="_, r"
@@ -38,7 +38,7 @@
         <div>
           <h3>{{ detail.period }} 工资表 · #{{ detail.id }} · 版本 {{ detail.revision }}</h3>
           <a-alert v-if="financeMode && detail.status==='approving'" type="info" show-icon message="工资审批中，金额已锁定。请在我的待办通过或退回，批准后才允许登记发放。" /><a-button v-if="financeMode && detail.status==='approving'" type="link" @click="$router.push('/todoItem/todo')">前往我的待办</a-button>
-          <span class="hr-note">{{ statusNames[detail.status] }}</span><a-tag :color="detail.published ? 'green' : 'default'">{{ detail.published ? '工资条已发布' : '工资条未发布' }}</a-tag>
+          <span class="hr-note">{{ statusNames[detail.status] }}</span><pending-workflow :record="detail" /><a-tag :color="detail.published ? 'green' : 'default'">{{ detail.published ? '工资条已发布' : '工资条未发布' }}</a-tag>
           <a-tag :color="allVerified ? 'green' : 'orange'" class="tw-ml-2">{{ allVerified ? '本期已核对' : '待核对' }} · {{ verifiedCount }}/{{ items.length }} 人</a-tag>
         </div>
         <a-space

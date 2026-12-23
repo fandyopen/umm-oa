@@ -55,7 +55,7 @@ public class HrController {
     }
 
     @GetMapping("/employees")
-    public Map<String, Object> employees(@RequestParam Map<String, String> q) {
+    @com.seal.oa.workflow.PendingWorkflowView({"employee"}) public Map<String, Object> employees(@RequestParam Map<String, String> q) {
         return ApiResult.ok(employees.list(q));
     }
 
@@ -93,7 +93,7 @@ public class HrController {
     }
 
     @GetMapping("/employees/{user}")
-    public Map<String, Object> employee(@PathVariable long user) {
+    @com.seal.oa.workflow.PendingWorkflowView({"employee","salary:salaries","event:events"}) public Map<String, Object> employee(@PathVariable long user) {
         return ApiResult.ok(employees.detail(user));
     }
 
@@ -131,7 +131,7 @@ public class HrController {
     }
 
     @GetMapping("/salaries/{id}")
-    public Map<String, Object> salaryDetail(@PathVariable long id) {
+    @com.seal.oa.workflow.PendingWorkflowView({"salary"}) public Map<String, Object> salaryDetail(@PathVariable long id) {
         if (!d.allowed(EMPLOYEES, "salary_view") && !d.allowed(EMPLOYEES, "salary_manage"))
             d.require(EMPLOYEES, "approve");
         var row =
@@ -147,7 +147,7 @@ public class HrController {
     }
 
     @GetMapping("/changes/{id}")
-    public Map<String, Object> changeDetail(@PathVariable long id) {
+    @com.seal.oa.workflow.PendingWorkflowView({"event"}) public Map<String, Object> changeDetail(@PathVariable long id) {
         d.require(CHANGES, "access");
         var row =
                 d.one(
@@ -184,7 +184,7 @@ public class HrController {
     }
 
     @GetMapping("/changes")
-    public Map<String, Object> changes() {
+    @com.seal.oa.workflow.PendingWorkflowView({"event"}) public Map<String, Object> changes() {
         return ApiResult.ok(employees.changes());
     }
 
@@ -288,12 +288,12 @@ public class HrController {
     }
 
     @GetMapping("/payroll")
-    public Map<String, Object> payroll(@RequestParam Map<String, String> q) {
+    @com.seal.oa.workflow.PendingWorkflowView({"payroll"}) public Map<String, Object> payroll(@RequestParam Map<String, String> q) {
         return ApiResult.ok(payroll.list(q, false));
     }
 
     @GetMapping("/payroll/{id}")
-    public Map<String, Object> payroll(@PathVariable long id) {
+    @com.seal.oa.workflow.PendingWorkflowView({"payroll"}) public Map<String, Object> payroll(@PathVariable long id) {
         return ApiResult.ok(payroll.detail(id, false));
     }
 
@@ -411,12 +411,12 @@ public class HrController {
     }
 
     @GetMapping("/finance/payroll")
-    public Map<String, Object> finance(@RequestParam Map<String, String> q) {
+    @com.seal.oa.workflow.PendingWorkflowView({"payroll"}) public Map<String, Object> finance(@RequestParam Map<String, String> q) {
         return ApiResult.ok(payroll.list(q, true));
     }
 
     @GetMapping("/finance/payroll/{id}")
-    public Map<String, Object> financeDetail(@PathVariable long id) {
+    @com.seal.oa.workflow.PendingWorkflowView({"payroll"}) public Map<String, Object> financeDetail(@PathVariable long id) {
         return ApiResult.ok(payroll.detail(id, true));
     }
 }

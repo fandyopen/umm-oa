@@ -6,6 +6,7 @@ import ProLayout, { PageHeaderWrapper } from '/src/components/layouts/ProLayout/
 import FooterToolBar from '/src/components/layouts/FooterToolbar/index.js'
 import NoData from '/src/components/exception/NoData.vue'
 import BusinessRecordDelete from '/src/components/BusinessRecordDelete.vue'
+import PendingWorkflow from '/src/components/PendingWorkflow.vue'
 import { IconFont } from '/src/components/IconFont/index.js'
 import { SDocList } from '/src/components/Office/index.js'
 
@@ -41,5 +42,6 @@ Vue.component('icon-font', IconFont)
 Vue.component('s-doc-list', SDocList)
 Vue.component('no-data', NoData)
 Vue.component('business-record-delete', BusinessRecordDelete)
+Vue.component('pending-workflow', PendingWorkflow)
 
 Vue.use(FormControls)

@@ -9,7 +9,7 @@
     </div>
     <a-table :data-source="filteredRows" row-key="id" :loading="loading" :pagination="{pageSize:10}" :scroll="{x:850}">
       <a-table-column title="履约月份" data-index="serviceMonth" :width="120" />
-      <a-table-column title="本月状态" :width="140"><template slot-scope="_,r"><a-tag :color="r.status==='completed'?'green':r.status==='approving'?'blue':'orange'">{{ states[r.status] }}</a-tag></template></a-table-column>
+      <a-table-column title="本月状态" :width="140"><template slot-scope="_,r"><a-tag :color="r.status==='completed'?'green':r.status==='approving'?'blue':'orange'">{{ states[r.status] }}</a-tag><pending-workflow :record="r" /></template></a-table-column>
       <a-table-column title="服务事项" :width="250"><template slot-scope="_,r"><div v-for="service in services(r.details.services)" :key="service.key">{{ service.label }}：{{ service.key==='payrollService' ? r.payrollProgress?.label || '待核对' : r.details.checks[service.key] ? '已办理' : '待办理' }}</div><span v-if="!services(r.details.services).length">按项目约定提供服务</span></template></a-table-column>
       <a-table-column title="完成确认" :width="180"><template slot-scope="_,r">{{ r.completedName || '—' }}<small>{{ r.completedTime || '' }}</small></template></a-table-column>
       <a-table-column title="操作" :width="180"><template slot-scope="_,r"><a-space><a @click="edit(r)">{{ info.canManage && editable(r) ? '修改' : '查看' }}</a><a v-if="info.canComplete && editable(r)" @click="complete(r)">确认本月完成</a><a v-if="r.workflowRequestId" @click="openApproval(r)">流程记录</a></a-space></template></a-table-column>

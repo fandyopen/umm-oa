@@ -45,7 +45,7 @@
         <template slot="nodeType" slot-scope="text"><a-tag :color="text === 'handling' ? 'orange' : 'blue'">{{ text === 'handling' ? '办理' : '审批' }}</a-tag></template>
         <template slot="time" slot-scope="text">{{ dateTime(text) }}</template>
         <template slot="state" slot-scope="text, row"
-          ><a-tag :color="state(row).color">{{ state(row).label }}</a-tag></template
+          ><a-tag :color="state(row).color">{{ state(row).label }}</a-tag><pending-workflow :record="row" /></template
         >
         <template slot="operation" slot-scope="text, row">
           <a @click="open(row, false)">查看</a><template v-if="row.canApprove"><a-divider type="vertical" /><a @click="open(row, true)">代审批</a></template>

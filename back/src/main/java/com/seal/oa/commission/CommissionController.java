@@ -13,7 +13,7 @@ public class CommissionController {
     @GetMapping("/department/plans") public Map<String,Object> departmentPlanCatalog(){return ApiResult.ok(service.departmentPlanCatalog());}
     @GetMapping("/department/plans/{type}/{id}") public Map<String,Object> departmentPlan(@PathVariable String type,@PathVariable long id){return ApiResult.ok(service.departmentPlan(type,id));}
     @PostMapping("/department/plans/{type}/{id}") public Map<String,Object> saveDepartmentPlan(@PathVariable String type,@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveDepartmentPlan(type,id,body));}
-    @GetMapping("/department/projects/{id}/statements") public Map<String,Object> departmentStatements(@PathVariable long id){return ApiResult.ok(service.departmentStatements(id));}
+    @GetMapping("/department/projects/{id}/statements") @com.seal.oa.workflow.PendingWorkflowView({"statement"}) public Map<String,Object> departmentStatements(@PathVariable long id){return ApiResult.ok(service.departmentStatements(id));}
     @GetMapping("/department/statements/{id}") public Map<String,Object> departmentBasis(@PathVariable long id){return ApiResult.ok(service.departmentBasis(id));}
     @PostMapping("/department/statements/{id}") public Map<String,Object> saveDepartmentBasis(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveDepartmentBasis(id,body));}
     @PostMapping("/batches/{id}/employees/adjust") public Map<String,Object> adjustEmployee(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(service.adjustEmployee(id,body));}
@@ -35,9 +35,9 @@ public class CommissionController {
     @PostMapping("/receipts/{id}/allocation") public Map<String,Object> allocate(@PathVariable long id,@RequestBody Map<String,Object>b){service.allocate(id,b);return ApiResult.ok();}
     @GetMapping("/overview") public Map<String,Object> overview(@RequestParam(required=false) String cutoff){return ApiResult.ok(service.overview(cutoff));}
     @GetMapping("/board/{side}") public Map<String,Object> board(@PathVariable String side,@RequestParam Map<String,String> query){return ApiResult.ok(service.board(side,query));}
-    @GetMapping("/batches") public Map<String,Object> batches(){return ApiResult.ok(service.batches());}
+    @GetMapping("/batches") @com.seal.oa.workflow.PendingWorkflowView({"commission"}) public Map<String,Object> batches(){return ApiResult.ok(service.batches());}
     @PostMapping("/batches") public Map<String,Object> generate(@RequestBody Map<String,Object>b){return ApiResult.ok(service.generate(0,b));}
-    @GetMapping("/batches/{id}") public Map<String,Object> detail(@PathVariable long id){return ApiResult.ok(service.detail(id));}
+    @GetMapping("/batches/{id}") @com.seal.oa.workflow.PendingWorkflowView({"commission","commission:batch"}) public Map<String,Object> detail(@PathVariable long id){return ApiResult.ok(service.detail(id));}
     @PostMapping("/batches/{id}/recalculate") public Map<String,Object> regenerate(@PathVariable long id,@RequestBody Map<String,Object>b){return ApiResult.ok(service.generate(id,b));}
     @PostMapping("/batches/{id}/void") public Map<String,Object> voidBatch(@PathVariable long id,@RequestBody Map<String,Object>b){service.voidBatch(id,b);return ApiResult.ok();}
     @PostMapping("/batches/{id}/payroll") public Map<String,Object> payroll(@PathVariable long id,@RequestBody Map<String,Object>b){return ApiResult.ok(service.toPayroll(id,b));}

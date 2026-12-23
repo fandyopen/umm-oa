@@ -231,6 +231,24 @@ class CustomerCleanupIntegrationTest {
         assertEquals(404,assertThrows(ApiException.class,() -> cleanup.preview(customer)).code());
         assertTrue(containsMenu(modules.routers(1L,true,Set.of(),Set.of()),341510));
     }
+
+    @Test void customerSearchAcceptsFullAndPartialSerialWithoutChangingIdNameOrTenantScope() throws Exception {
+        String serial="UMM-CUSTOMER-874963",name="编号查询测试-"+UUID.randomUUID();
+        jdbc.update("UPDATE oa_merchant SET serial=?,name=? WHERE id=?",serial,name,customer);
+        long foreign=customer("其他企业的同编号前缀客户");
+        jdbc.update("UPDATE oa_merchant SET tenant_id=2,serial=? WHERE id=?",serial+"-OTHER",foreign);
+        customer("未填写编号的客户");
+        for(String key:List.of(serial,"  umm-customer-874963  ","874963",String.valueOf(customer),name)) {
+            var rows=cleanup.search(key);
+            assertTrue(rows.stream().anyMatch(r->customer==((Number)r.get("id")).longValue()),key);
+            assertTrue(rows.stream().noneMatch(r->foreign==((Number)r.get("id")).longValue()),key);
+        }
+        assertTrue(cleanup.search("   ").isEmpty());
+        String token="Bearer "+jwt.createToken(1L,"13610316814");
+        mvc.perform(get("/system/customer-cleanup/customers").param("keyword",serial.toLowerCase(Locale.ROOT)).header("Authorization",token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].serial").value(serial));
+    }
     @Test void cleanedCustomerDoesNotRegenerateOldRiskTodosUntilEditedAgain() {
         jdbc.update("UPDATE oa_merchant SET create_time='2020-01-01',assigned_at='2020-01-01' WHERE id=?",customer);
         cleanup.execute(customer,body(customer,"cleanup"));

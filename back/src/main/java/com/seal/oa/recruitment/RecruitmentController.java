@@ -34,9 +34,9 @@ public class RecruitmentController {
     @RequiresAnyModuleAction({@ModuleActionRequirement(moduleId=341301,action="access"),@ModuleActionRequirement(moduleId=341303,action="access")})
     public Map<String,Object> warnings(){return ApiResult.ok(pipeline.warnings());}
     @GetMapping("/jobs") @RequiresModuleAction(moduleId=341301,action="access")
-    public Map<String,Object> jobs(@RequestParam Map<String,String>q){List<Map<String,Object>>r=s.jobs(q);Map<String,Object>result=s.page(r,q);result.put("summary",Map.of("jobs",r.size(),"hired",r.stream().mapToLong(x->num(x.get("hired"))).sum(),"vacancies",r.stream().mapToLong(x->num(x.get("vacancies"))).sum(),"recommendations",r.stream().mapToLong(x->num(x.get("recommendations"))).sum()));return result;}
+    @com.seal.oa.workflow.PendingWorkflowView({"job"}) public Map<String,Object> jobs(@RequestParam Map<String,String>q){List<Map<String,Object>>r=s.jobs(q);Map<String,Object>result=s.page(r,q);result.put("summary",Map.of("jobs",r.size(),"hired",r.stream().mapToLong(x->num(x.get("hired"))).sum(),"vacancies",r.stream().mapToLong(x->num(x.get("vacancies"))).sum(),"recommendations",r.stream().mapToLong(x->num(x.get("recommendations"))).sum()));return result;}
     @GetMapping("/jobs/{id}") @RequiresModuleAction(moduleId=341301,action="access")
-    public Map<String,Object> job(@PathVariable long id){return ApiResult.ok(s.jobDetail(id));}
+    @com.seal.oa.workflow.PendingWorkflowView({"job","recruit-approval:approvals"}) public Map<String,Object> job(@PathVariable long id){return ApiResult.ok(s.jobDetail(id));}
     @GetMapping("/jobs/duplicates") @RequiresModuleAction(moduleId=341301,action="access")
     public Map<String,Object> duplicateJobs(@RequestParam Map<String,String>q){return s.page(s.duplicateJobs(q),q);}
     @PostMapping("/jobs") @RequiresModuleAction(moduleId=341301,action="add")
@@ -56,11 +56,11 @@ public class RecruitmentController {
     @GetMapping("/jobs/export") @RequiresModuleAction(moduleId=341301,action="export")
     public Map<String,Object> exportJobs(@RequestParam Map<String,String>q){return ApiResult.ok(s.exportRows("jobs",q));}
     @GetMapping("/talents") @RequiresModuleAction(moduleId=341302,action="access")
-    public Map<String,Object> talents(@RequestParam Map<String,String>q){return s.page(s.talents(q),q);}
+    @com.seal.oa.workflow.PendingWorkflowView({"talent"}) public Map<String,Object> talents(@RequestParam Map<String,String>q){return s.page(s.talents(q),q);}
     @GetMapping("/talents/duplicates") @RequiresModuleAction(moduleId=341302,action="access")
     public Map<String,Object> duplicates(@RequestParam Map<String,String>q){return s.page(s.duplicates(q),q);}
     @GetMapping("/talents/{id}") @RequiresModuleAction(moduleId=341302,action="access")
-    public Map<String,Object> talent(@PathVariable long id){return ApiResult.ok(s.talentDetail(id));}
+    @com.seal.oa.workflow.PendingWorkflowView({"talent","recruit-approval:approvals"}) public Map<String,Object> talent(@PathVariable long id){return ApiResult.ok(s.talentDetail(id));}
     @PostMapping("/talents") @RequiresModuleAction(moduleId=341302,action="add")
     public Map<String,Object> createTalent(@RequestBody Map<String,Object>b){return ApiResult.ok(s.createTalent(b));}
     @PutMapping("/talents/{id}") @RequiresModuleAction(moduleId=341302,action="edit")
@@ -94,9 +94,9 @@ public class RecruitmentController {
     @GetMapping("/resumes/{id}/file") @RequiresModuleAction(moduleId=341302,action="access")
     public ResponseEntity<Resource> resume(@PathVariable long id,@RequestParam(defaultValue="false")boolean preview){return files.resume(id,preview);}
     @GetMapping("/applications") @RequiresModuleAction(moduleId=341303,action="access")
-    public Map<String,Object> applications(@RequestParam Map<String,String>q){return s.page(pipeline.list(q),q);}
+    @com.seal.oa.workflow.PendingWorkflowView({"application"}) public Map<String,Object> applications(@RequestParam Map<String,String>q){return s.page(pipeline.list(q),q);}
     @GetMapping("/applications/{id}") @RequiresModuleAction(moduleId=341303,action="access")
-    public Map<String,Object> application(@PathVariable long id){return ApiResult.ok(pipeline.detail(id));}
+    @com.seal.oa.workflow.PendingWorkflowView({"application","recruit-approval:approvals"}) public Map<String,Object> application(@PathVariable long id){return ApiResult.ok(pipeline.detail(id));}
     @PostMapping("/applications") @RequiresModuleAction(moduleId=341303,action="add")
     public Map<String,Object> createApplication(@RequestBody Map<String,Object>b){return ApiResult.ok(pipeline.create(b));}
     @PostMapping("/applications/{id}/replacement")

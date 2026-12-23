@@ -6,7 +6,7 @@
     <div>
       <div>
         <div class="search-bar">
-          <a-input-search v-model="keyword" :disabled="busy || previewing" placeholder="输入客户ID或客户名称，按回车查询" enter-button="查找客户" :loading="searching" @search="search" />
+          <a-input-search v-model="keyword" :disabled="busy || previewing" placeholder="输入客户编号、ID或客户名称，按回车查询" enter-button="查找客户" :loading="searching" @search="search" />
         </div>
         <a-table v-if="searched" :data-source="customers" :loading="searching" :pagination="false" row-key="id" size="small">
           <a-table-column title="客户ID" data-index="id" :width="90" />
@@ -92,7 +92,7 @@ export default {
     async search() {
       if (this.busy || this.previewing) return
       const key = this.keyword.trim()
-      if (!key) return this.$message.warning('请输入客户ID或名称')
+      if (!key) return this.$message.warning('请输入客户编号、ID或名称')
       const version = ++this.searchVersion
       this.searching = true
       this.preview = null

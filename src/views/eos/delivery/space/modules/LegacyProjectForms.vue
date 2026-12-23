@@ -5,7 +5,7 @@
       <a-table-column title="服务月份" data-index="serviceMonth" /><a-table-column title="版本"
         ><template slot-scope="_, r">V{{ r.documentVersion || 1 }}</template></a-table-column
       ><a-table-column title="状态"
-        ><template slot-scope="_, r">{{ states[r.status] || r.status }}</template></a-table-column
+        ><template slot-scope="_, r">{{ states[r.status] || r.status }}<pending-workflow :record="r" /></template></a-table-column
       ><a-table-column title="创建时间" data-index="createTime" /><a-table-column title="操作"
         ><template slot-scope="_, r"><a @click="detail = r">查看原始资料</a><business-record-delete kind="service-form" :record="r" @deleted="detail = null; load()" /></template></a-table-column
       >

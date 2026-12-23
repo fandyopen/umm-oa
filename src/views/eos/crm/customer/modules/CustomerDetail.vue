@@ -3,7 +3,7 @@
     <div class="customer-hero">
       <div>
         <div class="customer-name">{{ customer.name || '-' }}</div>
-        <div class="customer-meta">
+        <pending-workflow :record="customer" /><div class="customer-meta">
           <a-tag color="blue">{{ customer.industryLabel || customer.industry || '未设置行业' }}</a-tag>
           <a-tag :color="statusColor">{{ customer.cooperationStatus || '未设置状态' }}</a-tag>
           <span>{{ customer.companyScaleLabel || customer.companyScale || '规模未设置' }}</span>
@@ -57,8 +57,8 @@
         <a-table :loading="relatedLoading.contracts" :columns="contractColumns" :data-source="contracts" :pagination="false" row-key="id" size="small"
           ><span slot="contractName" slot-scope="text, record"
             ><a @click="openContract(record.id)">{{ text }}</a></span
-          ><span slot="contractStatus" slot-scope="text"
-            ><a-tag :color="contractColors[text]">{{ contractStatuses[text] }}</a-tag></span
+          ><span slot="contractStatus" slot-scope="text, record"
+            ><a-tag :color="contractColors[text]">{{ contractStatuses[text] }}</a-tag><pending-workflow :record="record" /></span
           ><span slot="money" slot-scope="text">{{ formatMoney(text) }}</span></a-table
         >
       </a-tab-pane>
@@ -75,7 +75,7 @@
         <div class="tab-toolbar"><span>职位名额与实际入职自动汇总至客户档案</span><a-button type="primary" @click="viewRecruitJobs">进入职位管理</a-button></div>
         <a-table :loading="relatedLoading.recruitJobs" :columns="recruitJobColumns" :data-source="recruitJobs" :pagination="false" row-key="id" size="small"
           ><span slot="recruitJob" slot-scope="text, row"
-            ><a @click="viewRecruitJobs(row.id)">{{ text }}</a></span
+            ><a @click="viewRecruitJobs(row.id)">{{ text }}</a><pending-workflow :record="row" /></span
           ></a-table
         >
       </a-tab-pane>
@@ -84,7 +84,7 @@
         <a-table :loading="relatedLoading.recruitApplications" :columns="recruitApplicationColumns" :data-source="recruitApplications" :pagination="false" row-key="id" size="small"
           ><span slot="recruitApplication" slot-scope="text, row"
             ><a @click="viewRecruitApplications(row.id)">{{ text }}</a></span
-          ><span slot="recruitStage" slot-scope="text">{{ recruitStages[text] || text }}</span></a-table
+          ><span slot="recruitStage" slot-scope="text, row">{{ recruitStages[text] || text }}<pending-workflow :record="row" /></span></a-table
         >
       </a-tab-pane>
       <a-tab-pane key="overview" tab="客户档案">

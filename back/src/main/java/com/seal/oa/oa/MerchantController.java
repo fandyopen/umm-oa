@@ -59,7 +59,7 @@ public class MerchantController {
 
     @GetMapping("/project/merchant/list")
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "access")
-    public Map<String, Object> list(@RequestParam Map<String, String> query) {
+    @com.seal.oa.workflow.PendingWorkflowView({"customer"}) public Map<String, Object> list(@RequestParam Map<String, String> query) {
         List<Map<String, Object>> rows = filteredCustomers(query);
         int pageSize = Math.min(Math.max(integer(query.get("pageSize"), 10), 1), 200);
         int pageNum = Math.max(integer(query.get("pageNum"), 1), 1);
@@ -255,7 +255,7 @@ public class MerchantController {
 
     @GetMapping("/project/merchant/{id:\\d+}")
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "access")
-    public Map<String, Object> detail(@PathVariable Long id) {
+    @com.seal.oa.workflow.PendingWorkflowView({"customer"}) public Map<String, Object> detail(@PathVariable Long id) {
         Map<String, Object> merchant = requireAccessibleMerchant(id);
         decorateCustomerLabels(List.of(merchant));
         decorateCustomer(merchant);

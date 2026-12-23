@@ -7,7 +7,7 @@
           <text class="h2">{{ row.name || row.title || row.talentName || row.period || info.title }}</text>
           <text class="tag" v-if="row.status || row.stage">{{ label(row.stage || row.status) }}</text>
         </view>
-        <view v-if="key === 'applications'" class="muted">{{ substate(row) }}</view>
+        <pending-workflow :record="row" /><view v-if="key === 'applications'" class="muted">{{ substate(row) }}</view>
         <view class="divider" />
         <read-only :value="summary" />
         <view class="actions">

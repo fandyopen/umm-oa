@@ -5,7 +5,7 @@
       <a-descriptions-item label="发起人">{{ summary.starterName || '—' }} / {{ summary.starterDeptName || '未分配部门' }}</a-descriptions-item>
       <a-descriptions-item label="发起时间">{{ dateTime(summary.startTime) }}</a-descriptions-item>
       <a-descriptions-item label="指定处理人">{{ summary.assigneeName || '—' }} / {{ summary.approverDeptName || '未分配部门' }}</a-descriptions-item>
-      <a-descriptions-item label="流程节点">{{ summary.taskName }}</a-descriptions-item>
+      <a-descriptions-item label="流程节点">{{ summary.taskName }}<pending-workflow :record="summary" /></a-descriptions-item>
       <a-descriptions-item label="实际处理人">{{ summary.operatorName || task.approvalAudit?.operatorName || (task.type === 'todo' ? task.nodeType === 'handling' ? '待办理' : '待审批' : '历史记录未记载') }}</a-descriptions-item>
       <a-descriptions-item label="处理时间">{{ dateTime(summary.completeTime) }}</a-descriptions-item>
     </a-descriptions>

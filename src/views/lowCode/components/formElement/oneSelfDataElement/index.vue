@@ -1,6 +1,7 @@
 <template>
   <!-- 数据表格 -->
   <s-table ref="table" size="default" rowKey="_id" :columns="columns" :data="loadData">
+    <template slot="pendingWorkflow" slot-scope="_, row"><pending-workflow :record="row" /></template>
     <span slot="action" slot-scope="text, record">
       <a-button type="link" class="tw-text-[red]" @click="deleteItem(text, record)">删除</a-button>
     </span>
@@ -22,6 +23,7 @@ export default {
   data() {
     return {
       columns: [
+        { title: '当前审批 / 办理', dataIndex: 'pendingWorkflows', scopedSlots: { customRender: 'pendingWorkflow' } },
         {
           title: '提交人',
           dataIndex: 'create_by',

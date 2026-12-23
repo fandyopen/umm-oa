@@ -18,7 +18,7 @@
       <a-table-column title="人员状态"
         ><template slot-scope="_, r"
           ><a-tag>{{ r.personnelStatus }}</a-tag
-          ><small v-if="r.onboardingStatus === 'running'">增员审批中</small></template
+          ><small v-if="r.onboardingStatus === 'running'">增员审批中</small><pending-workflow :record="r" /></template
         ></a-table-column
       >
       <a-table-column title="操作"

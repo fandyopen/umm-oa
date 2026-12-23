@@ -15,7 +15,7 @@ public class ApprovalInboxController {
     public ApprovalInboxController(ApprovalInboxService inbox) { this.inbox = inbox; }
 
     @GetMapping
-    public Map<String, Object> list(@RequestParam Map<String, String> query) {
+    @com.seal.oa.workflow.PendingWorkflowView({"task"}) public Map<String, Object> list(@RequestParam Map<String, String> query) {
         return ApiResult.ok(inbox.list(query));
     }
 
@@ -23,7 +23,7 @@ public class ApprovalInboxController {
     public Map<String, Object> options() { return ApiResult.ok(inbox.options()); }
 
     @GetMapping("/detail")
-    public Map<String, Object> detail(@RequestParam String taskId) {
+    @com.seal.oa.workflow.PendingWorkflowView({"task:summary"}) public Map<String, Object> detail(@RequestParam String taskId) {
         return ApiResult.ok(inbox.detail(taskId));
     }
 

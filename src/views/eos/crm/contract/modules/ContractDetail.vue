@@ -5,7 +5,7 @@
         <h2>{{ contract.name || '合同详情' }}<a-tooltip v-if="contract.canEditCustomer && showModuleAction('contract','edit')" title="修改合同名称"><a-button type="link" size="small" icon="edit" aria-label="修改合同名称" @click="renameVisible=true" /></a-tooltip></h2>
         <div class="detail-meta">
           <a-tag :color="displayContractStatus(contract).color">{{ displayContractStatus(contract).label }}</a-tag
-          ><span>{{ contract.code }}</span
+          ><pending-workflow :record="contract" /><span>{{ contract.code }}</span
           ><a v-if="showModuleAction('customer')" @click="openCustomer">{{ contract.customerName }}</a
           ><span v-else>{{ contract.customerName }}</span
           ><span>负责人：{{ contract.ownerUserName || '未分配' }}</span>

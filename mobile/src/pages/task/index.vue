@@ -7,7 +7,7 @@
           <text class="h2">{{ task.title || (task.form && task.form.title) || task.processName }}</text>
           <text class="tag">{{ task.taskName || '业务提醒' }}</text>
         </view>
-        <view class="muted">{{ task.applyUserName || '' }} · {{ task.createTime }}</view>
+        <pending-workflow :record="task" /><view class="muted">{{ task.applyUserName || '' }} · {{ task.createTime }}</view>
         <view class="divider" />
         <read-only :value="task.form || task.data || task" :schema="task.fields || []" />
         <button v-if="businessLink" class="secondary" @click="$go(businessLink.module === 'myProjects' ? 'project' : 'detail', businessLink)">打开关联业务</button>

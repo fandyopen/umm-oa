@@ -68,8 +68,8 @@
       </a-alert>
       <no-data v-show="noData" />
       <s-table v-show="!noData" ref="table" :customRow="rowClick" size="default" rowKey="id" :columns="columns" :data="loadData">
-        <span slot="status" slot-scope="text">
-          <a-tag :color="statusColor(text)">{{ text || '未设置' }}</a-tag>
+        <span slot="status" slot-scope="text, record">
+          <a-tag :color="statusColor(text)">{{ text || '未设置' }}</a-tag><pending-workflow :record="record" />
         </span>
         <span slot="owner" slot-scope="text">
           <div class="owner-cell">

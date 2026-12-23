@@ -20,7 +20,7 @@
           {{ label(row.stage || row.status || row.paymentStatus) }}
         </text>
       </view>
-      <view v-if="key === 'applications'" class="muted">{{ substate(row) }}</view>
+      <pending-workflow :record="row" /><view v-if="key === 'applications'" class="muted">{{ substate(row) }}</view>
       <view class="muted">{{ subtitle(row) }}</view>
       <view class="row">
         <text class="muted">{{ row.ownerUserName || row.consultantName || row.businessDate || row.createTime || '' }}</text>

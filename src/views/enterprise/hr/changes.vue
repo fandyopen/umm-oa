@@ -17,8 +17,8 @@
         ><a-table-column title="生效日期" data-index="effectiveDate"
           ><template slot-scope="v">{{ dateText(v) }}</template></a-table-column
         ><a-table-column title="原因" data-index="reason" /><a-table-column title="状态" data-index="status"
-          ><template slot-scope="v"
-            ><a-tag>{{ statusNames[v] || v }}</a-tag></template
+          ><template slot-scope="v, row"
+            ><a-tag>{{ statusNames[v] || v }}</a-tag><pending-workflow :record="row" /></template
           ></a-table-column
         ><a-table-column title="操作" :width="260"
           ><template slot-scope="_, r"

@@ -16,7 +16,7 @@ public class ProjectLifecycleController {
     @PostMapping("/handovers/{id}/remove") public Map<String,Object> removeHandover(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(records.remove(true,id,body));}
     @PostMapping("/handovers/{id}/cancel") public Map<String,Object> cancelHandover(@PathVariable long id,@RequestBody Map<String,Object> body){records.cancelHandover(id,body);return ApiResult.ok();}
     @PostMapping("/projects/drafts") public Map<String,Object> saveDraft(@RequestBody Map<String,Object> body){return ApiResult.ok(projects.saveDraft(body));}
-    @GetMapping("/projects/{id}/monthly-fulfillments") public Map<String,Object> monthly(@PathVariable long id){return ApiResult.ok(monthly.view(id));}
+    @GetMapping("/projects/{id}/monthly-fulfillments") @com.seal.oa.workflow.PendingWorkflowView({"monthly"}) public Map<String,Object> monthly(@PathVariable long id){return ApiResult.ok(monthly.view(id));}
     @PostMapping("/projects/{id}/monthly-fulfillments") public Map<String,Object> saveMonthly(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(monthly.save(id,body));}
     @GetMapping("/projects/{id}/monthly-fulfillments/{record}/task") public Map<String,Object> monthlyTask(@PathVariable long id,@PathVariable long record){return ApiResult.ok(monthly.task(id,record));}
 }

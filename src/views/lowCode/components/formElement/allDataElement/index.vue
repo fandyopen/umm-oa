@@ -1,6 +1,6 @@
 <template>
   <!-- 数据表格 -->
-  <s-table ref="table" size="default" rowKey="_id" :columns="columns" :data="loadData"> </s-table>
+  <s-table ref="table" size="default" rowKey="_id" :columns="columns" :data="loadData"><template slot="pendingWorkflow" slot-scope="_, row"><pending-workflow :record="row" /></template></s-table>
 </template>
 
 <script>
@@ -18,6 +18,7 @@ export default {
   data() {
     return {
       columns: [
+        { title: '当前审批 / 办理', dataIndex: 'pendingWorkflows', scopedSlots: { customRender: 'pendingWorkflow' } },
         {
           title: '提交人',
           dataIndex: 'create_by',

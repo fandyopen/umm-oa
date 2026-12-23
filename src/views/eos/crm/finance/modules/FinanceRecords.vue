@@ -36,8 +36,8 @@
         ></a-table-column
       >
       <a-table-column title="状态" data-index="status" width="110"
-        ><template slot-scope="v"
-          ><a-tag :color="statusColor[v]">{{ statusLabel[v] || v }}</a-tag></template
+        ><template slot-scope="v, row"
+          ><a-tag :color="statusColor[v]">{{ statusLabel[v] || v }}</a-tag><pending-workflow :record="row" /></template
         ></a-table-column
       >
       <a-table-column title="审批进度"

@@ -128,3 +128,11 @@ test('historical detail displays stored results while edits apply current pricin
 test('changing month drops the wage source and clears the previous cost review',()=>{
  const vm=estimates();vm.input.payrollSource={id:3};vm.input.costs.confirmed=true;vm.costReviewAcknowledged=true;vm.monthChanged();assert.equal(vm.input.payrollSource,undefined);assert.equal(vm.input.costs.confirmed,false);assert.equal(vm.costReviewAcknowledged,false);vm.$destroy()
 })
+
+test('a historical estimate only adds its own locked project for editing',async()=>{
+  const historical={id:17,projectId:8,projectName:'已结案项目',lifecycleStatus:'completed',serviceMonth:'2026-12',snapshot:{name:'旧名称',config:{}},input:{invoiceMode:'manual',invoiceAmount:100}}
+  const vm=estimates({getEstimate:async()=>({data:historical})});vm.projects=[{id:9,name:'履约项目'}]
+  await vm.open({id:17},false)
+  assert.deepEqual(vm.formProjects.map(p=>p.id),[9,8]);assert.equal(vm.formProjects[1].lifecycleStatus,'completed')
+  assert.deepEqual(vm.projects.map(p=>p.id),[9]);vm.form={projectId:8};assert.deepEqual(vm.formProjects.map(p=>p.id),[9]);vm.$destroy()
+})

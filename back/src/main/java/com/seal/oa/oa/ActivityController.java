@@ -45,7 +45,7 @@ public class ActivityController {
     }
 
     @GetMapping("/project/activity/taskWaitList")
-    public Map<String, Object> waitingTasks(@RequestParam(defaultValue = "1") int pageNum,
+    @com.seal.oa.workflow.PendingWorkflowView({"task"}) public Map<String, Object> waitingTasks(@RequestParam(defaultValue = "1") int pageNum,
                                             @RequestParam(defaultValue = "10") int pageSize,
                                             @RequestParam Map<String, String> query) {
         if ("contract".equals(query.get("businessCategory")) || !value(query.get("queryAll"), "").isBlank()) {
@@ -67,7 +67,7 @@ public class ActivityController {
     }
 
     @GetMapping("/project/activity/started")
-    public Map<String, Object> startedTasks() {
+    @com.seal.oa.workflow.PendingWorkflowView({"task"}) public Map<String, Object> startedTasks() {
         List<Map<String, Object>> rows = new ArrayList<>(JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT id, tenant_id, user_id, title, business_type, business_id,
                        process_instance_id, task_id, status, create_time

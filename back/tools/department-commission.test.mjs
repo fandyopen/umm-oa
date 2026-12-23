@@ -49,6 +49,14 @@ test('view-only finance users cannot save basis and authorized save keeps invoic
   vm.options={canAccount:false};vm.basisData=basis;vm.basisForm={wages:9000};await vm.saveBasis();assert.equal(calls.length,0)
   vm.options.canAccount=true;await vm.saveBasis();assert.equal(calls[0].path,'/department/statements/44');assert.equal(calls[0].body.revision,3);assert.equal(calls[0].body.invoicedAmount,10000);assert.equal(calls[0].body.wages,9000);vm.$destroy()
 })
+test('an authorized historical project can show its bills without becoming a new project choice',async()=>{
+  const calls=[];const old={id:8,name:'已结案项目',contractId:7}
+  const vm=component(base+'DepartmentCommission.vue',{initialProjectId:8},{commission:async path=>{calls.push(path);return {data:path==='/department/options'?{projects:[{id:9,name:'履约项目'}]}:path==='/department/plans/project/8'?{entity:old,plans:[]}:[{id:44}]}}})
+  await vm.reload();assert.equal(vm.projectId,8);assert.equal(vm.activeProject,false);assert.equal(vm.projectChoices.find(p=>p.id===8).historical,true)
+  assert.deepEqual(vm.options.projects.map(p=>p.id),[9]);assert.equal(vm.statements[0].id,44);assert(calls.includes('/department/plans/project/8'))
+  vm.projectId=9;await vm.projectChanged();assert.deepEqual(vm.projectChoices.map(p=>p.id),[9]);vm.$destroy()
+})
+
 test('contract default can be configured before creating a project',async()=>{
   const calls=[]
   const vm=component(base+'DepartmentCommission.vue',{canManage:true,initialContractId:7},{commission:async(path,method,body)=>{calls.push({path,method,body});return {data:path==='/department/options'?{projects:[],rules:[],people:[]}:{entity:{id:7},plans:[]}}}})

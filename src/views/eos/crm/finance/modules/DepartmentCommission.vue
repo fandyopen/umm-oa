@@ -74,7 +74,17 @@ export default {
       }catch(error){if(!error.notified)this.$message.warning(error.message||'方案读取失败，请刷新后重试')}
     },
     projectChanged(){this.historicalProject=null;this.planType='';this.planError='';this.basisData=null;return this.loadStatements()},
-    async reload(){const options=(await commission('/department/options')).data||{};options.projects=(options.projects||[]).filter(p=>!this.initialContractId||p.contractId===Number(this.initialContractId));this.options=options;if(!this.projectId&&this.initialProjectId){const id=Number(this.initialProjectId);if(!options.projects.some(p=>p.id===id)){const response=await commission('/department/plans/project/'+id);this.historicalProject=response.data.entity}this.projectId=id;}if(!this.projectId&&this.initialContractId)this.projectId=options.projects[0]?.id;if(this.projectId)await this.loadStatements()},
+    async reload(){
+      const version=++this.requestVersion
+      const options=(await commission('/department/options')).data||{}
+      options.projects=(options.projects||[]).filter(p=>!this.initialContractId||Number(p.contractId)===Number(this.initialContractId))
+      const id=Number(this.projectId||this.initialProjectId)||(this.initialContractId?options.projects[0]?.id:undefined)
+      let historical=null
+      if(id&&!options.projects.some(p=>Number(p.id)===Number(id))){const response=await commission('/department/plans/project/'+id);historical=response.data.entity}
+      if(version!==this.requestVersion)return
+      this.options=options;this.historicalProject=historical;this.projectId=id
+      if(id)await this.loadStatements()
+    },
     async loadStatements(){const version=++this.requestVersion;this.statements=[];if(!this.projectId){this.loading=false;return}this.loading=true;try{const r=await commission('/department/projects/'+this.projectId+'/statements');if(version===this.requestVersion)this.statements=r.data||[]}finally{if(version===this.requestVersion)this.loading=false}},
     async openPlan(type){const project=this.projectId,p=this.options.projects.find(p=>p.id===project);const id=type==='contract'?Number(this.initialContractId)||p?.contractId:p?.id;if(!id)return;const data=(await commission('/department/plans/'+type+'/'+id)).data;if(project!==this.projectId)return;this.planData=data;this.planEntityId=id;this.planVersion=undefined;this.planForm=blankPlan();this.planError='';this.planType=type},
     selectVersion(id){this.planVersion=id;this.planError='';const row=this.planData.plans.find(p=>p.id===id);if(!row){this.planForm=blankPlan();return}this.planForm={...blankPlan(),...row.plan.options,effectiveMonth:row.effectiveMonth,ruleCode:row.plan.rule.code,participants:JSON.parse(JSON.stringify(row.plan.participants)),revision:row.revision}},

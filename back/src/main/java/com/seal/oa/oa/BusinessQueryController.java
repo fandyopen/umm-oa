@@ -61,7 +61,7 @@ public class BusinessQueryController {
 
     @GetMapping("/list")
     @RequiresModuleAction(moduleId = 340590L, action = "access")
-    public Map<String, Object> list(@RequestParam Map<String, String> query) {
+    @com.seal.oa.workflow.PendingWorkflowView({"opportunity"}) public Map<String, Object> list(@RequestParam Map<String, String> query) {
         List<Map<String, Object>> rows = parityRecords.rows(MODULE).stream()
                 .filter(row -> contains(row, "name", query.get("name")))
                 .filter(row -> contains(row, "code", query.get("code")))
@@ -118,7 +118,7 @@ public class BusinessQueryController {
 
     @GetMapping("/{id}")
     @RequiresModuleAction(moduleId = 340590L, action = "access")
-    public Map<String, Object> detail(@PathVariable String id) {
+    @com.seal.oa.workflow.PendingWorkflowView({"opportunity"}) public Map<String, Object> detail(@PathVariable String id) {
         return ApiResult.ok(requireAccessibleOpportunity(id));
     }
 

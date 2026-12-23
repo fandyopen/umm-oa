@@ -23,6 +23,8 @@
         <a-select v-model="query.customerId" allow-clear show-search :filter-option="false" placeholder="全部客户" class="tw-w-[220px]" @search="searchCustomers" @change="refresh"
           ><a-select-option v-for="item in customers" :key="item.id" :value="item.id">{{ item.name }}</a-select-option></a-select
         >
+        <a-select v-model="query.ownerUserId" allow-clear show-search option-filter-prop="children" placeholder="全部负责人" aria-label="负责人" class="tw-w-[170px]" @change="ownerChanged"><a-select-option v-for="person in people" :key="person.id" :value="person.id">{{ person.name }}</a-select-option></a-select>
+        <a-select v-if="query.ownerUserId" v-model="query.contractRelation" aria-label="人员关联范围" class="tw-w-[190px]" @change="refresh"><a-select-option value="owner">仅当前负责</a-select-option><a-select-option value="owner_or_creator">负责或创建</a-select-option><a-select-option v-if="query.contractRelation==='portfolio'" value="portfolio">看板关联范围（含创建）</a-select-option></a-select>
         <a-select v-model="query.status" allow-clear placeholder="全部合同状态" class="tw-w-[150px]" @change="refresh"
           ><a-select-option v-for="(label, key) in statuses" :key="key">{{ label }}</a-select-option></a-select
         >
@@ -56,7 +58,7 @@
         </div>
         <span slot="status" slot-scope="value, record"
           ><a-tag :color="displayContractStatus(record).color">{{ displayContractStatus(record).label }}</a-tag
-          ><small v-if="record.effectiveVersion && !['active', 'completed', 'terminated'].includes(value)" class="subline">V{{ record.effectiveVersion }} 继续生效</small></span
+          ><pending-workflow :record="record" /><small v-if="record.effectiveVersion && !['active', 'completed', 'terminated'].includes(value)" class="subline">V{{ record.effectiveVersion }} 继续生效</small></span
         >
         <span slot="action" slot-scope="_, record">
           <business-record-delete kind="contract" :record="record" @deleted="load" />
@@ -116,7 +118,8 @@ export default {
       total: 0,
       summary: {},
       customers: [],
-      query: { keyword: '', customerId: normalizeContractId(this.$route.query.customerId) || undefined, status: undefined, includeDeleted: false },
+      people: [],
+      query: { keyword: '', customerId: normalizeContractId(this.$route.query.customerId) || undefined, status: undefined, includeDeleted: false,ownerUserId:undefined,contractRelation:'owner' },
       pageNum: 1,
       pageSize: 20,
       openedContract: '',
@@ -180,6 +183,11 @@ export default {
     },
     async readRoute() {
       this.query.customerId = normalizeContractId(this.$route.query.customerId) || undefined
+      this.query.ownerUserId=normalizeContractId(this.$route.query.ownerUserId)||undefined
+      this.query.contractRelation=['owner','owner_or_creator','portfolio'].includes(this.$route.query.contractRelation)?this.$route.query.contractRelation:'owner'
+      for(const key of ['portfolioPerspective','portfolioKeyword','portfolioCustomerId','portfolioRole','portfolioRecruitmentRequired']){this.$delete(this.query,key);if(this.$route.query[key]!==undefined)this.$set(this.query,key,this.$route.query[key])}
+      if(this.query.contractRelation==='portfolio'){this.query.status=undefined;this.query.includeDeleted=false;this.query.keyword=''}
+      this.pageNum=1
       this.load()
       const id = this.$route.query.contractId
       const entry = `${id}:${this.detailTab}`
@@ -203,6 +211,7 @@ export default {
       this.loading = true
       try {
         const response = await listContracts({ ...this.query, pageNum: this.pageNum, pageSize: this.pageSize })
+        this.people=response.people||[]
         this.rows = response.rows || []
         this.total = response.total || 0
         this.summary = response.summary || {}
@@ -215,12 +224,13 @@ export default {
         this.loading = false
       }
     },
+    ownerChanged() { this.query.contractRelation='owner';this.refresh() },
     refresh() {
       this.pageNum = 1
       this.load()
     },
     reset() {
-      this.query = { keyword: '', customerId: undefined, status: undefined, includeDeleted: false }
+      this.query = { keyword: '', customerId: undefined, status: undefined, includeDeleted: false,ownerUserId:undefined,contractRelation:'owner' }
       this.pageNum = 1
       if (Object.keys(this.$route.query).length) this.$router.replace({ path: this.$route.path, query: {} })
       else this.load()

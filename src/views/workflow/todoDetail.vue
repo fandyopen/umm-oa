@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <div><pending-workflow :record="todoItem" />
     <handover-workflow-fields v-if="row.standaloneHandover" :row="row" :task="todoItem" @approval-fields-change="$emit('approval-fields-change', $event)" @close="$emit('close')" />
     <template v-if="row.memberImport">
       <a-alert type="info" show-icon :message="'批量邀请 ' + (row.rows || []).length + ' 名成员。以下为申请时校验通过的名单与部门，审批通过后整批创建。'" class="tw-mb-4" />

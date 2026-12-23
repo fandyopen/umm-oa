@@ -6,6 +6,6 @@ import java.util.Map;
 public class ProjectRecruitmentController {
     private final ProjectRecruitmentService service;
     public ProjectRecruitmentController(ProjectRecruitmentService service){this.service=service;}
-    @GetMapping("/recruitment-roster") public Map<String,Object> roster(@PathVariable long project){return ApiResult.ok(service.roster(project));}
+    @GetMapping("/recruitment-roster") @com.seal.oa.workflow.PendingWorkflowView({"recruit-entry"}) public Map<String,Object> roster(@PathVariable long project){return ApiResult.ok(service.roster(project));}
     @GetMapping("/assignment-employees") public Map<String,Object> employees(@PathVariable long project,@RequestParam(defaultValue="") String keyword){return ApiResult.ok(service.existingEmployees(project,keyword));}
 }

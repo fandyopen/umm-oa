@@ -42,12 +42,12 @@ public class WorkflowManagementController {
     }
 
     @GetMapping("/orders")
-    public Map<String, Object> orders(@RequestParam Map<String, String> query) {
+    @com.seal.oa.workflow.PendingWorkflowView({"task"}) public Map<String, Object> orders(@RequestParam Map<String, String> query) {
         return ApiResult.ok(workOrders.list(system.requireCurrentUser(), query));
     }
 
     @GetMapping("/orders/detail")
-    public Map<String, Object> orderDetail(@RequestParam String instanceId) {
+    @com.seal.oa.workflow.PendingWorkflowView({"task"}) public Map<String, Object> orderDetail(@RequestParam String instanceId) {
         return ApiResult.ok(workOrders.detail(system.requireCurrentUser(), instanceId));
     }
 

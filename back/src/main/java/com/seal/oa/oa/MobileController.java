@@ -23,7 +23,7 @@ public class MobileController {
     }
 
     @GetMapping("/tasks/{kind}")
-    public Map<String,Object> tasks(@PathVariable String kind,
+    @com.seal.oa.workflow.PendingWorkflowView({"task"}) public Map<String,Object> tasks(@PathVariable String kind,
             @RequestParam(defaultValue="1") int pageNum, @RequestParam(defaultValue="20") int pageSize) {
         var user = system.requireCurrentUser();
         Map<String,Object> page = source(kind, Math.max(1,pageNum), Math.min(100,Math.max(1,pageSize)));
@@ -39,7 +39,7 @@ public class MobileController {
     }
 
     @GetMapping("/tasks/{kind}/{key}")
-    public Map<String,Object> detail(@PathVariable String kind, @PathVariable String key) {
+    @com.seal.oa.workflow.PendingWorkflowView({"task"}) public Map<String,Object> detail(@PathVariable String kind, @PathVariable String key) {
         system.requireCurrentUser();
         return ApiResult.ok(find(kind,key));
     }

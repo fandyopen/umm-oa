@@ -32,6 +32,8 @@ import java.util.UUID;
 
 @Service
 public class CrmContractService {
+    @org.springframework.beans.factory.annotation.Autowired private ContractRelationshipService contractRelationships;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<PersonalWorkspaceService> personalWorkspace;
     @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
     private com.seal.oa.system.BusinessRecordDeletionService recordDeletion;
     private final JdbcTemplate jdbc;
@@ -70,13 +72,30 @@ public class CrmContractService {
     }
 
     public List<Map<String, Object>> list(Map<String, String> query) {
+        String relation=text(query.getOrDefault("contractRelation","owner"));if(!Set.of("owner","owner_or_creator","portfolio").contains(relation))throw new ApiException(400,"合同关联范围无效");
+        long owner=number(query.get("ownerUserId"));if(query.containsKey("ownerUserId")&&!blank(query.get("ownerUserId"))&&owner<=0)throw new ApiException(400,"负责人编号无效");
+        String account=owner>0?contractRelationships.username(owner):"";
+        Set<Long> portfolio=Set.of();if(relation.equals("portfolio")){
+            if(owner!=AuthContext.userId())throw new ApiException(403,"我的看板仅支持本人关联合同范围");
+            var filters=new LinkedHashMap<String,String>();for(String key:List.of("keyword","customerId","role","recruitmentRequired")){String value=query.get("portfolio"+Character.toUpperCase(key.charAt(0))+key.substring(1));if(value!=null)filters.put(key,value);}
+            portfolio=personalWorkspace.getObject().contractScope(query.getOrDefault("portfolioPerspective","customer"),filters);
+        }
+        final Set<Long> linked=portfolio;
         return rows().stream().filter(this::visible)
+                .filter(row->relation.equals("portfolio")?linked.contains(number(row.get("id"))):owner==0||number(row.get("ownerUserId"))==owner||relation.equals("owner_or_creator")&&contractRelationships.createdBy(row,owner,account))
                 .filter(row -> "true".equalsIgnoreCase(query.get("includeDeleted")) || number(row.get("deleted"))==0)
                 .filter(row -> blank(query.get("customerId")) || text(row.get("customerId")).equals(query.get("customerId")))
                 .filter(row -> blank(query.get("status")) || text(row.get("status")).equals(query.get("status")))
                 .filter(row -> blank(query.get("keyword")) || (text(row.get("name")) + text(row.get("code"))
                         + text(row.get("customerName"))).toLowerCase().contains(query.get("keyword").trim().toLowerCase()))
                 .map(this::decorate).toList();
+    }
+    public List<Map<String,Object>> responsiblePeople(){return contractRelationships.people(rows().stream().filter(this::visible).toList());}
+    public Set<Long> readableContractIds(Set<Long> candidates){
+        if(candidates.isEmpty())return Set.of();
+        var result=new HashSet<Long>();
+        rows().stream().filter(row->candidates.contains(number(row.get("id")))).filter(this::visible).forEach(row->result.add(number(row.get("id"))));
+        return result;
     }
 
     public List<Map<String,Object>> settlementOptions() {
@@ -726,11 +745,14 @@ public class CrmContractService {
     }
 
     private boolean visible(Map<String, Object> row) {
+        var viewer=system.requireCurrentUser();
+        if(number(row.get("tenantId"))!=viewer.tenantId())return false;
         if(system.hasModuleAction(AuthContext.userId(),341202L,"approve") && jdbc.queryForList("SELECT r.payload_json FROM oa_workflow_request r JOIN oa_process_task t ON t.instance_id=r.process_instance_id WHERE r.module_id=341201 AND r.handler_key IN ('crm.contract.void','crm.contract.terminate') AND t.assignee_id=?",String.class,AuthContext.userId()).stream().anyMatch(payload -> number(readMap(payload).get("contractId"))==number(row.get("id"))))return true;
         boolean assigned = number(row.get("approvalUserId")) == AuthContext.userId()
                 && system.hasModuleAccess(AuthContext.userId(), 341202L);
         boolean customerRead = List.of(341201L, 341203L, 341204L, 341205L, 341101L).stream()
                 .anyMatch(moduleId -> system.hasModuleAccess(AuthContext.userId(), moduleId));
+        if(customerRead&&contractRelationships.createdBy(row,viewer.userId(),viewer.username()))return true;
         if ((customerRead && customerVisible(row)) || assigned) return true;
         if (!system.hasModuleAccess(AuthContext.userId(), 341202L)) return false;
         return jdbc.queryForList("SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id = ?", String.class, row.get("id"))

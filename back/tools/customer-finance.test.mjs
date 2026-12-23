@@ -80,6 +80,14 @@ const record = overrides => component(base + 'modules/FinanceRecords.vue', { rec
 const proof = () => ({ name: 'receipt.pdf', status: 'done', fileName: '/profile/receipt.pdf' })
 const textOf = node => node ? (node.text || '') + (node.children || []).map(textOf).join('') : ''
 
+test('historical statements display the fixed project and contract without offering them to new bills',()=>{
+  const {vm}=component(base+'statements.vue');vm.contracts=[{id:1}];vm.projects=[{id:10,contractId:1}]
+  vm.form={id:7,projectId:8,projectName:'结案项目',contractId:2,contractName:'原合同',settlementDetails:{id:999,name:'不能替代项目身份',serviceConfig:{payrollService:true}}}
+  assert.equal(vm.formContracts.find(c=>c.id===2).name,'原合同');assert.equal(vm.selectedServiceProject.name,'结案项目');assert.equal(vm.selectedServiceProject.id,8)
+  assert.equal(vm.serviceConfig.payrollService,true);assert.deepEqual(vm.projectsForContract.map(p=>p.id),[8]);assert.deepEqual(vm.projects.map(p=>p.id),[10])
+  vm.form={projectId:8,contractId:2,settlementDetails:{}};assert.deepEqual(vm.projectsForContract,[]);assert.deepEqual(vm.formContracts.map(c=>c.id),[1]);vm.$destroy()
+})
+
 test('reconciliation loads customer totals, aging and report basis on first entry', async () => {
   const calls = []
   const report = {

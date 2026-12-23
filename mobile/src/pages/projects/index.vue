@@ -5,7 +5,7 @@
     <view class="project-search"><picker :range="statuses" range-key="label" @change="changeStatus"><view class="status-picker">{{ statuses[statusIndex].label }} ▾</view></picker><input v-model="keyword" class="keyword" placeholder="项目、客户或合同名称" @confirm="search" /><button class="secondary" @click="search">搜索</button></view>
     <view v-if="error" class="error" @click="load">{{ error }} · 点击重试</view>
     <view v-for="project in rows" :key="project.id" class="card" @click="$go('project', { id: project.id })">
-      <view class="row"><text class="h3">{{ project.name }}</text><text class="tag">{{ statusInfo(projectLifecycleStatus(project)).label }}</text></view><view v-if="project.recruitmentStage" class="muted">招聘进度：{{ recruitmentStageInfo(project.recruitmentStage).label }}</view><view v-if="project.executionProgress?.label" class="muted">{{ project.executionProgress.label }}</view>
+      <view class="row"><text class="h3">{{ project.name }}</text><text class="tag">{{ statusInfo(projectLifecycleStatus(project)).label }}</text></view><pending-workflow :record="project" /><view v-if="project.recruitmentStage" class="muted">招聘进度：{{ recruitmentStageInfo(project.recruitmentStage).label }}</view><view v-if="project.executionProgress && project.executionProgress.label" class="muted">{{ project.executionProgress.label }}</view>
       <view class="muted">{{ project.customerName }} · {{ roles[project.myRole] }}</view>
       <view class="muted">交付期限：<text :class="{ late: project.overdue }">{{ project.targetDate }}{{ project.overdue ? '（逾期）' : '' }}</text></view>
       <view class="progress-row"><text>需求 {{ project.headcount }} 人</text><text>已入职 {{ project.hired }} 人</text><text>保证期通过 {{ project.guaranteed }} 人</text></view>

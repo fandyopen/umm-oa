@@ -14,6 +14,8 @@ import static com.seal.oa.recruitment.RecruitmentService.*;
 /** Personal workspaces share project identity and financial facts, with separate module grants. */
 @Service @Transactional(readOnly=true)
 public class PersonalWorkspaceService {
+    @org.springframework.beans.factory.annotation.Autowired private ContractRelationshipService contractRelationships;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<CrmContractService> contractReader;
     private final JdbcTemplate jdbc;
     private final SystemService system;
     private final ProjectParticipationService participation;
@@ -77,6 +79,15 @@ public class PersonalWorkspaceService {
             &&(recruitment.isBlank()||recruitment.equals(Boolean.TRUE.equals(p.get("recruitmentRequired"))?"1":"0"));
     }
     private Map<Long,Map<String,Object>> filtered(Map<Long,Map<String,Object>> projects,Map<String,String> q){var result=new LinkedHashMap<Long,Map<String,Object>>();projects.forEach((id,p)->{if(common(p,q))result.put(id,p);});return result;}
+    public Set<Long> contractScope(String perspective,Map<String,String> query){
+        var area=Area.parse(perspective);access(area);var q=new LinkedHashMap<>(query);if(area==Area.RECRUITMENT)q.putIfAbsent("recruitmentRequired","1");
+        return contractScope(area,filtered(projects(),q).values(),q);
+    }
+    private Set<Long> contractScope(Area area,Collection<Map<String,Object>> projects,Map<String,String> query){
+        var ids=contractRelationships.scope(projects,query,area==Area.CUSTOMER&&text(query.get("role")).isBlank()&&text(query.get("recruitmentRequired")).isBlank());
+        // A clickable count must use the contract list's existing read permissions as well.
+        return system.hasModuleAccess(AuthContext.userId(),341201)?contractReader.getObject().readableContractIds(ids):ids;
+    }
     public Map<String,Object> view(String perspective,Map<String,String> query){
         var area=Area.parse(perspective);access(area);
         query=new LinkedHashMap<>(query);if(area==Area.RECRUITMENT)query.putIfAbsent("recruitmentRequired","1");
@@ -86,6 +97,11 @@ public class PersonalWorkspaceService {
         Map<String,Object> result=money?financials.personalPortfolio(area.code,selected,q,false,0):new LinkedHashMap<>();
         var cards=new LinkedHashMap<String,Object>(contracts.object(result.get("summary")));cards.put("projectCount",selected.size());
         if(!money){cards.put("customerCount",selected.values().stream().map(p->p.get("customerId")).distinct().count());cards.put("contractCount",selected.values().stream().map(p->p.get("contractId")).distinct().count());}
+        var contractIds=contractScope(area,selected.values(),q);
+        cards.put("contractCount",contractIds.size());
+        var contractQuery=new LinkedHashMap<String,Object>();contractQuery.put("ownerUserId",AuthContext.userId());contractQuery.put("contractRelation","portfolio");contractQuery.put("portfolioPerspective",area.code);
+        for(String key:List.of("keyword","customerId","role","recruitmentRequired"))if(query.containsKey(key))contractQuery.put("portfolio"+Character.toUpperCase(key.charAt(0))+key.substring(1),query.get(key));
+        result.put("contractQuery",contractQuery);result.put("canViewContracts",system.hasModuleAccess(AuthContext.userId(),341201));
         var list=new ArrayList<Map<String,Object>>();
         if(money)for(Object row:(List<?>)result.get("rows"))list.add(new LinkedHashMap<>(contracts.object(row)));else selected.values().forEach(p->list.add(new LinkedHashMap<>(p)));
         String state=query.getOrDefault("listStatus",query.getOrDefault("status","active"));if(state.isBlank())state="active";

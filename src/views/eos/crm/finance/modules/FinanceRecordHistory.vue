@@ -1,6 +1,6 @@
 <template>
   <div class="finance-record-history">
-    <div class="record-summary">
+    <pending-workflow :record="record" /><div class="record-summary">
       <div><div class="record-type">{{ recordTypes[record.recordType] || '财务记录' }}<a-tag :color="statusColors[record.status]">{{ statuses[record.status] || '未记录状态' }}</a-tag></div><strong>￥{{ money(record.amount) }}</strong></div>
       <span>记录编号 #{{ record.id }}</span>
     </div>

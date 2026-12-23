@@ -159,7 +159,7 @@ export function approvalGroups(value, schema = []) {
     const seen = new Set(rows.map((row) => row.key))
     Object.entries(item).forEach(([field, data]) => {
       if (configured.length) return
-      if (seen.has(field) || field.startsWith('_') || /password|token|secret/i.test(field) || nested[field]) return
+      if (field === 'pendingWorkflows' || seen.has(field) || field.startsWith('_') || /password|token|secret/i.test(field) || nested[field]) return
       if ((labels[field] && Array.isArray(data) && data.every((v) => typeof v !== 'object')) || item._workflowApi)
         rows.push({
           key: field,

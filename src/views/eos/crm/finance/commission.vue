@@ -88,7 +88,7 @@
         <a-table :data-source="batches" row-key="id" :pagination="{ pageSize: 10 }" class="tw-mt-4">
           <a-table-column title="编号" data-index="id" /><a-table-column title="月份" data-index="period" /><a-table-column title="截止日" data-index="cutoffDate" />
           <a-table-column title="本期差额"><template slot-scope="_, r">{{ money(r.amount) }}</template></a-table-column>
-          <a-table-column title="状态"><template slot-scope="_, r"><a-tag>{{ statusName(r.status) }}</a-tag></template></a-table-column>
+          <a-table-column title="状态"><template slot-scope="_, r"><a-tag>{{ statusName(r.status) }}</a-tag><pending-workflow :record="r" /></template></a-table-column>
           <a-table-column title="工资批次" data-index="payrollId" /><a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作"><template slot-scope="_, r"><a-button type="link" @click="openBatch(r.id)">详情</a-button><business-record-delete kind="commission" :record="r" @deleted="batchDeleted" /></template></a-table-column>
         </a-table>
       </a-tab-pane>
@@ -156,7 +156,7 @@
     </a-modal>
     <a-drawer :visible="!!detail" title="提成核算明细" width="90%" @close="detail = null">
       <template v-if="detail">
-        <h3>{{ detail.period }} · 核算 #{{ detail.id }} · {{ statusName(detail.status) }}</h3>
+        <h3>{{ detail.period }} · 核算 #{{ detail.id }} · {{ statusName(detail.status) }}</h3><pending-workflow :record="detail" />
         <a-space class="tw-mb-4">
           <a-button v-if="['draft', 'rejected'].includes(detail.status) && allowed('generate')" @click="openGenerate(detail)">重新核算</a-button>
           <a-button v-if="['draft', 'rejected'].includes(detail.status) && allowed('submit')" type="primary" :loading="busy" @click="submitBatch">提交核算</a-button>

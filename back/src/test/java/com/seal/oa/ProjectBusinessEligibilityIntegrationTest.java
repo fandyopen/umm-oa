@@ -37,10 +37,10 @@ class ProjectBusinessEligibilityIntegrationTest {
     @BeforeEach void setup(){
         AuthContext.set(new AuthContext.CurrentUser(1L,"13610316814"));
         customer=db.insert("INSERT INTO oa_merchant(tenant_id,name,owner_user_id,status,public_pool) VALUES(1,'项目候选测试客户',1,'0','0')");
-        contract=db.insert("INSERT INTO oa_crm_contract(tenant_id,customer_id,code,name,status,effective_version,billing_mode,start_date,end_date,terms_json) VALUES(1,?,?,'候选测试合同','active',1,'monthly','2026-01-01','2027-12-31','[]')",customer,UUID.randomUUID().toString());
+        contract=db.insert("INSERT INTO oa_crm_contract(tenant_id,customer_id,code,name,service_type,status,effective_version,billing_mode,start_date,end_date,terms_json) VALUES(1,?,?,'候选测试合同','','active',1,'monthly','2026-01-01','2027-12-31','[]')",customer,UUID.randomUUID().toString());
         db.jdbc().update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'active',1,1)",contract,db.json(Map.of("billingMode","monthly","serviceConfig",Map.of("recruitmentRequired",true))));
         project=project("active");
-        handover=db.insert("INSERT INTO oa_project_handover(tenant_id,contract_id,title,status,data_json,create_by) VALUES(1,?,'已生效交接单','confirmed','{}',1)",contract);
+        handover=db.insert("INSERT INTO oa_project_handover(tenant_id,contract_id,version_no,title,status,data_json,create_by) VALUES(1,?,1,'已生效交接单','confirmed','{}',1)",contract);
     }
     @AfterEach void clear(){AuthContext.clear();}
     long project(String status){return db.insert("INSERT INTO oa_delivery_project(tenant_id,customer_id,contract_id,code,name,manager_user_id,status,target_date,create_by,service_settings_json,service_settings_version) VALUES(1,?,?,?,'候选测试项目',1,?,'2027-12-31',1,?,1)",customer,contract,UUID.randomUUID().toString(),status,db.json(Map.of("serviceConfig",Map.of("recruitmentRequired",true,"payrollService",true))));}

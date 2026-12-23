@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const compiler = require('vue-template-compiler')
+const transpileTemplate = require('vue-template-es2015-compiler')
 
 function projects(grants) {
   const calls = []
@@ -18,7 +19,12 @@ function projects(grants) {
 test('mobile project pages compile and catalog routes to dedicated card and detail pages', () => {
   for (const name of ['projects', 'project']) {
     const page = compiler.parseComponent(fs.readFileSync(path.join(__dirname, '../src/pages', name, 'index.vue'), 'utf8'))
-    assert.deepEqual(compiler.compile(page.template.content).errors, [])
+    const result = compiler.compile(page.template.content)
+    assert.deepEqual(result.errors, [])
+    // Match the H5 render compiler: parsing with the current Node alone accepts unsupported optional chains.
+    for (const render of [result.render, ...result.staticRenderFns]) {
+      assert.doesNotThrow(() => transpileTemplate('function render(){' + render + '}'), name)
+    }
   }
   const source = fs.readFileSync(path.join(__dirname, '../src/services/catalog.js'), 'utf8')
   const catalog = new Function(source.replace(/export /g, '') + '\nreturn catalog')()

@@ -25,7 +25,7 @@
       <no-data v-show="noData" />
       <s-table v-show="!noData" :customRow="rowClick" ref="table" size="default" rowKey="id" :columns="columns" :data="loadData">
         <span slot="stage" slot-scope="text, record">
-          <a-tag :color="stageColor(text || record.businessState)">{{ text || record.businessState || '未设置' }}</a-tag>
+          <a-tag :color="stageColor(text || record.businessState)">{{ text || record.businessState || '未设置' }}</a-tag><pending-workflow :record="record" />
         </span>
         <span slot="amount" slot-scope="text">
           {{ formatMoney(text || 0) }}

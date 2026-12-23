@@ -49,7 +49,7 @@
         <code slot="code" slot-scope="text">{{ text }}</code>
         <span slot="source" slot-scope="text">{{ sourceLabel(text) }}</span>
         <span slot="state" slot-scope="text, row">
-          <a-tag :color="stateColors[row.state]">{{ row.stateLabel }}</a-tag>
+          <a-tag :color="stateColors[row.state]">{{ row.stateLabel }}</a-tag><pending-workflow :record="row" />
           <a-tag v-if="row.hasDraft" color="orange">{{ row.published ? '有未发布修改' : '草稿' }}</a-tag>
         </span>
         <span slot="time" slot-scope="text">{{ dateTime(text) }}</span>

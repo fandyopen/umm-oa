@@ -22,11 +22,11 @@ public class CustomerFinanceController {
 
     @GetMapping("/{type}")
     @RequiresModuleAction(moduleId = 341400, action = "access")
-    public Map<String,Object> records(@PathVariable String type, @RequestParam Map<String,String> query) { return ApiResult.ok(finance.records(type, query)); }
+    @com.seal.oa.workflow.PendingWorkflowView({"record"}) public Map<String,Object> records(@PathVariable String type, @RequestParam Map<String,String> query) { return ApiResult.ok(finance.records(type, query)); }
 
     @GetMapping("/records/{id}")
     @RequiresModuleAction(moduleId = 341400, action = "access")
-    public Map<String,Object> detail(@PathVariable long id) { return ApiResult.ok(finance.detail(id)); }
+    @com.seal.oa.workflow.PendingWorkflowView({"record"}) public Map<String,Object> detail(@PathVariable long id) { return ApiResult.ok(finance.detail(id)); }
 
     @PostMapping("/{type}")
     @RequiresModuleAction(moduleId = 341400, action = "add")
@@ -57,9 +57,9 @@ public class CustomerFinanceController {
     public Map<String,Object> saveMonthlySettlement(@RequestBody Map<String,Object> body) { return ApiResult.ok(finance.saveMonthlySettlement(body)); }
 
     @GetMapping("/monthly-settlements") @RequiresModuleAction(moduleId=341400,action="access")
-    public Map<String,Object> monthlyStatements(@RequestParam Map<String,String> query) { return ApiResult.ok(finance.monthlyStatements(query)); }
+    @com.seal.oa.workflow.PendingWorkflowView({"statement"}) public Map<String,Object> monthlyStatements(@RequestParam Map<String,String> query) { return ApiResult.ok(finance.monthlyStatements(query)); }
     @GetMapping("/monthly-settlements/{id}") @RequiresModuleAction(moduleId=341400,action="access")
-    public Map<String,Object> monthlyStatement(@PathVariable long id) { return ApiResult.ok(finance.monthlyStatementDetail(id)); }
+    @com.seal.oa.workflow.PendingWorkflowView({"statement"}) public Map<String,Object> monthlyStatement(@PathVariable long id) { return ApiResult.ok(finance.monthlyStatementDetail(id)); }
     @PutMapping("/monthly-settlements/{id}") @RequiresModuleAction(moduleId=341400,action="edit")
     public Map<String,Object> updateMonthlyStatement(@PathVariable long id,@RequestBody Map<String,Object> body) { return ApiResult.ok(finance.saveMonthlyStatement(id,body)); }
     @PutMapping("/monthly-settlements/{id}/accounting") @RequiresModuleAction(moduleId=341400,action="statement_accounting")
@@ -90,7 +90,7 @@ public class CustomerFinanceController {
 
     @GetMapping("/receipts")
     @RequiresModuleAction(moduleId = 341400, action = "access")
-    public Map<String,Object> receipts(@RequestParam Map<String,String> query) { return ApiResult.ok(finance.receipts(query)); }
+    @com.seal.oa.workflow.PendingWorkflowView({"record"}) public Map<String,Object> receipts(@RequestParam Map<String,String> query) { return ApiResult.ok(finance.receipts(query)); }
 
     @GetMapping("/collections")
     @RequiresModuleAction(moduleId = 341400, action = "access")

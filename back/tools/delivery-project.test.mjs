@@ -8,6 +8,13 @@ import { jobAssignmentInfo, projectLifecycleStatus, projectStatuses, statusInfo,
 const read = name => compiler.parseComponent(fs.readFileSync(new URL('../../src/views/eos/delivery/components/' + name + '.vue', import.meta.url), 'utf8'))
 const workspace = read('DeliveryWorkspace')
 const people = read('DeliveryPeople')
+
+test('staffing loads the dedicated complete project choices without overview pagination',async()=>{
+  const calls=[];const options=Array.from({length:230},(_,i)=>({id:i+1,name:'履约项目'+i}))
+  const {vm}=component(workspace,{deliveryRequest:async path=>{calls.push(path);return {data:options}}})
+  const person={id:77};await vm.chooseProject(person)
+  assert.deepEqual(calls,['/assignable-projects']);assert.equal(vm.assignableProjects.length,230);assert.equal(vm.assignPerson.id,77);vm.$destroy()
+})
 test('project list and project creation show the service dates of the selected signed contract',()=>{
   const {vm}=component(workspace);vm.options={contracts:[{id:7,projectStartDate:'2026-01-01',projectEndDate:'2026-12-31'},{id:8,projectStartDate:'2027-01-01',projectEndDate:'2027-12-31'}]};vm.form={contractId:7}
   assert.deepEqual(vm.projectFormPeriod,{start:'2026-01-01',end:'2026-12-31'});vm.form.contractId=8;assert.equal(vm.projectFormPeriod.start,'2027-01-01');assert(vm.projectColumns.some(c=>c.key==='projectPeriod'));vm.$destroy()

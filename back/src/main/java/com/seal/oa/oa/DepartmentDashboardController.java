@@ -15,9 +15,9 @@ public class DepartmentDashboardController {
     @GetMapping("/delivery") @RequiresModuleAction(moduleId=341802,action="view_department")
     public Map<String,Object> delivery(@RequestParam Map<String,String> query){return ApiResult.ok(service.department(false,query));}
     @GetMapping("/customer/people/{user}") @RequiresModuleAction(moduleId=341112,action="access")
-    public Map<String,Object> customerPerson(@PathVariable long user,@RequestParam Map<String,String> query){return ApiResult.ok(service.departmentPerson(true,user,query));}
+    @com.seal.oa.workflow.PendingWorkflowView({"project"}) public Map<String,Object> customerPerson(@PathVariable long user,@RequestParam Map<String,String> query){return ApiResult.ok(service.departmentPerson(true,user,query));}
     @GetMapping("/delivery/people/{user}") @RequiresModuleAction(moduleId=341802,action="view_department")
-    public Map<String,Object> deliveryPerson(@PathVariable long user,@RequestParam Map<String,String> query){return ApiResult.ok(service.departmentPerson(false,user,query));}
+    @com.seal.oa.workflow.PendingWorkflowView({"project"}) public Map<String,Object> deliveryPerson(@PathVariable long user,@RequestParam Map<String,String> query){return ApiResult.ok(service.departmentPerson(false,user,query));}
     @GetMapping("/customer/people/{user}/projects/{project}") @RequiresModuleAction(moduleId=341112,action="access")
     public Map<String,Object> customerProject(@PathVariable long user,@PathVariable long project,@RequestParam Map<String,String> query){return ApiResult.ok(service.departmentProject(true,user,project,query));}
     @GetMapping("/delivery/people/{user}/projects/{project}") @RequiresModuleAction(moduleId=341802,action="view_department")
@@ -25,7 +25,7 @@ public class DepartmentDashboardController {
     @GetMapping("/recruitment") @RequiresModuleAction(moduleId=341304,action="access")
     public Map<String,Object> recruitment(@RequestParam Map<String,String> query){return ApiResult.ok(service.department("recruitment",query));}
     @GetMapping("/recruitment/people/{user}") @RequiresModuleAction(moduleId=341304,action="access")
-    public Map<String,Object> recruitmentPerson(@PathVariable long user,@RequestParam Map<String,String> query){return ApiResult.ok(service.departmentPerson("recruitment",user,query));}
+    @com.seal.oa.workflow.PendingWorkflowView({"project"}) public Map<String,Object> recruitmentPerson(@PathVariable long user,@RequestParam Map<String,String> query){return ApiResult.ok(service.departmentPerson("recruitment",user,query));}
     @GetMapping("/recruitment/people/{user}/projects/{project}") @RequiresModuleAction(moduleId=341304,action="access")
     public Map<String,Object> recruitmentProject(@PathVariable long user,@PathVariable long project,@RequestParam Map<String,String> query){return ApiResult.ok(service.departmentProject("recruitment",user,project,query));}
 }

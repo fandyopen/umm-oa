@@ -107,7 +107,7 @@ export default {
           align: 'left',
           width: this.simple ? 96 : 150,
           customRender: (text, record) => {
-            return <span class={['todo-cell', this.isReadTask(record)]} title={text}>{text || '—'}</span>
+            return <div><span class={['todo-cell', this.isReadTask(record)]} title={text}>{text || '—'}</span><pending-workflow record={record} /></div>
           }
         },
         {

@@ -91,15 +91,15 @@
           ><a-tag :color="row.recruitmentLocked ? 'orange' : row.canRecommend ? 'green' : undefined">{{ row.canRecommend ? '可推荐' : row.recruitmentAvailabilityLabel }}</a-tag
           ><small v-if="row.recruitmentLocked" class="subline"
             >{{ row.recruitmentStageLabel }}<template v-if="row.recruitmentLockCount > 1"> · {{ row.recruitmentLockCount }} 条流程</template></small
-          ><a v-if="row.recruitmentLocked && showModuleAction('applications')" class="subline" @click="viewTalentPipeline(row)">查看招聘流程</a></span
+          ><pending-workflow :record="row" /><a v-if="row.recruitmentLocked && showModuleAction('applications')" class="subline" @click="viewTalentPipeline(row)">查看招聘流程</a></span
         >
         <span slot="applicationStage" slot-scope="value, row"
           ><a-tag color="blue">{{ stateLabel(value) }}</a-tag
-          ><small v-if="stageSubstatus(row)" class="subline">{{ stageSubstatus(row) }}</small></span
+          ><pending-workflow :record="row" /><small v-if="stageSubstatus(row)" class="subline">{{ stageSubstatus(row) }}</small></span
         >
         <span slot="project" slot-scope="_, row"><strong v-if="row.projectName">{{ row.projectName }}</strong><a-tag v-else color="orange">未关联项目</a-tag><small v-if="row.projectCode" class="subline">{{ row.projectCode }}</small></span>
-        <span slot="demand" slot-scope="value"
-          ><a-tag>{{ approvalStates[value] || value }}</a-tag></span
+        <span slot="demand" slot-scope="value, row"
+          ><a-tag>{{ approvalStates[value] || value }}</a-tag><pending-workflow :record="row" /></span
         >
         <span slot="tags" slot-scope="value"
           ><a-tag v-for="t in value || []" :key="t">{{ t }}</a-tag></span
@@ -138,7 +138,7 @@
 
     <a-drawer :visible="detailVisible" :title="detail.title || detail.name || (detail.talentName ? detail.talentName + ' · ' + detail.jobTitle : '业务详情')" :width="drawerWidth" @close="detailVisible = false">
       <a-spin :spinning="detailLoading">
-        <template v-if="detail.id">
+        <template v-if="detail.id"><pending-workflow :record="detail" />
           <a-alert v-if="kind === 'jobs' && detail.status === 'deleted'" type="info" show-icon message="职位已删除，当前仅供查阅历史资料。招聘流程和财务历史仍保留。" class="tw-mb-4" />
           <a-alert v-if="kind === 'applications' && detail.jobStatus === 'deleted'" type="info" show-icon message="原职位已删除，本条招聘流程仍可继续办理入职、保证期及历史事项，不能向原职位新增推荐。" class="tw-mb-4" />
           <a-alert type="info" show-icon :message="guidance(detail).title" :description="guidance(detail).description" class="tw-mb-4" />

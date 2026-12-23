@@ -63,7 +63,7 @@ public class SystemController {
             @ModuleActionRequirement(moduleId = 340782L, action = "access"),
             @ModuleActionRequirement(moduleId = 341001L, action = "access")
     })
-    public Map<String, Object> users(@RequestParam Map<String, String> query) {
+    @com.seal.oa.workflow.PendingWorkflowView({"member"}) public Map<String, Object> users(@RequestParam Map<String, String> query) {
         String where = "WHERE u.del_flag = '0' AND " + MemberIdentity.condition("u");
         List<Object> arguments = new ArrayList<>();
         if (StringUtils.hasText(query.get("userName"))) {

@@ -4,8 +4,8 @@
     <template v-if="project">
       <view class="card">
         <view class="row"><text class="h2">{{ project.name }}</text><text class="tag">{{ roles[project.myRole] }}</text></view>
-        <view class="muted">{{ project.code }}</view><view class="project-field">项目状态：{{ statusInfo(projectLifecycleStatus(project)).label }}</view><view v-if="project.recruitmentStage" class="project-field">招聘进度：{{ recruitmentStageInfo(project.recruitmentStage).label }}</view><view v-if="project.executionProgress?.label" class="project-field">本次执行：{{ project.executionProgress.label }}</view><view v-if="project.monthlyProgress" class="project-field">{{ project.monthlyProgress.month }}履约：{{ project.monthlyProgress.label }}</view>
-        <view class="notice">{{ guidance }}</view>
+        <view class="muted">{{ project.code }}</view><view class="project-field">项目状态：{{ statusInfo(projectLifecycleStatus(project)).label }}</view><view v-if="project.recruitmentStage" class="project-field">招聘进度：{{ recruitmentStageInfo(project.recruitmentStage).label }}</view><view v-if="project.executionProgress && project.executionProgress.label" class="project-field">本次执行：{{ project.executionProgress.label }}</view><view v-if="project.monthlyProgress" class="project-field">{{ project.monthlyProgress.month }}履约：{{ project.monthlyProgress.label }}</view>
+        <pending-workflow :record="project" /><view class="notice">{{ guidance }}</view>
         <view class="project-field">客户：{{ project.customerName }}</view>
         <view class="project-field">合同：{{ project.contractName }}</view>
         <view class="project-field">销售负责人：{{ project.salesName || '—' }}</view>

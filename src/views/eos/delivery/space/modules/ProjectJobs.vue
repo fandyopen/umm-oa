@@ -17,7 +17,7 @@
       >
       <a-table-column title="需求人数" data-index="headcount" /><a-table-column title="需求确认"
         ><template slot-scope="_, j"
-          ><a-tag :color="j.demandStatus === 'approved' ? 'green' : 'orange'">{{ demandStates[j.demandStatus] || j.demandStatus }}</a-tag></template
+          ><a-tag :color="j.demandStatus === 'approved' ? 'green' : 'orange'">{{ demandStates[j.demandStatus] || j.demandStatus }}</a-tag><pending-workflow :record="j" /></template
         ></a-table-column
       >
       <a-table-column title="执行负责人"

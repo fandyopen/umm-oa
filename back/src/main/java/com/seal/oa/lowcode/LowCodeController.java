@@ -193,7 +193,7 @@ public class LowCodeController {
     }
 
     @PostMapping("/data/find")
-    public Map<String, Object> findData(@RequestBody Map<String, Object> body) {
+    @com.seal.oa.workflow.PendingWorkflowView({"lowcode"}) public Map<String, Object> findData(@RequestBody Map<String, Object> body) {
         String formKey = value(body.get("formId"), "");
         int pageSize = Math.min(Math.max((int) number(body.get("pageSize"), 10L), 1), 200);
         int pageNum = Math.max((int) number(body.get("pageNum"), 1L), 1);
@@ -223,7 +223,7 @@ public class LowCodeController {
     }
 
     @PostMapping("/data/detail")
-    public Map<String, Object> dataDetail(@RequestBody Map<String, Object> body) {
+    @com.seal.oa.workflow.PendingWorkflowView({"lowcode"}) public Map<String, Object> dataDetail(@RequestBody Map<String, Object> body) {
         long dataId = number(body.get("dataId"), number(body.get("id"), 0L));
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList(
                 "SELECT id, data_json, create_by, create_time FROM oa_form_submission WHERE id = ?",
@@ -426,7 +426,7 @@ public class LowCodeController {
 
     @GetMapping({"/activiti/mongoWorkflow/taskWaitList", "/activiti/mongoWorkflow/taskStartList",
             "/activiti/mongoWorkflow/taskDoneList", "/activiti/mongoWorkflow/taskCopyList"})
-    public Map<String, Object> workflowTasks(HttpServletRequest request) {
+    @com.seal.oa.workflow.PendingWorkflowView({"task"}) public Map<String, Object> workflowTasks(HttpServletRequest request) {
         String uri = request.getRequestURI();
         String kind = uri.endsWith("taskStartList")
                 ? "start"

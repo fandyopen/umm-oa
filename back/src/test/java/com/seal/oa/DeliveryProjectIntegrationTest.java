@@ -650,7 +650,7 @@ class DeliveryProjectIntegrationTest {
         payload.put("jobId",serviceJob);payload.put("jobRevision",0);
         payload.putAll(Map.of("deliveryProjectFollowup",true,"socialInsurance","按合同购买五险","housingFund","按城市基数缴纳","commercialInsurance","购买意外险","handlerUserId",outsider));
         jdbc.update("UPDATE oa_delivery_project SET status='paused' WHERE id=?",project);
-        assertTrue(assertThrows(ApiException.class,()->command("service_followup",payload)).getMessage().contains("请先恢复项目"));
+        assertEquals(409,assertThrows(ApiException.class,()->command("service_followup",payload)).code());
         jdbc.update("UPDATE oa_delivery_project SET status='unassigned' WHERE id=?",project);
         Map<String,Object> response=command("service_followup",payload);
         assertEquals("pendingApproval",response.get("status"));
