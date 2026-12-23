@@ -59,6 +59,7 @@
           ><small v-if="record.effectiveVersion && !['active', 'completed', 'terminated'].includes(value)" class="subline">V{{ record.effectiveVersion }} 继续生效</small></span
         >
         <span slot="action" slot-scope="_, record">
+          <business-record-delete kind="contract" :record="record" @deleted="load" />
           <contract-approval-button :record="record" @changed="load" />
           <a-button type="link" size="small" @click="openDetail(record.id, detailTab)">查看详情</a-button>
           <a-button v-if="canEditDraft(record) && showModuleAction('contract','edit')" type="link" size="small" :loading="!!moduleActionBusy.openForm" @click="openForm({}, record.id)">修改</a-button>
@@ -269,8 +270,7 @@ export default {
       return [
         { flag: 'canVoid', action: 'void', label: '作废合同' },
         { flag: 'canTerminate', action: 'terminate', label: '终止合同' },
-        { flag: 'canWithdraw', action: 'withdraw', label: '撤回审批' },
-        { flag: 'canDelete', action: 'remove', label: '删除合同' }
+        { flag: 'canWithdraw', action: 'withdraw', label: '撤回审批' }
       ].filter(item => record[item.flag] && this.showModuleAction('contract', item.action))
     },
     openRename(record) { this.renameRecord={...record} },

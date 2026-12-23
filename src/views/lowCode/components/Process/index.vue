@@ -2,15 +2,14 @@
   <div class="process-designer">
     <div class="process-toolbar">
       <button type="button" @click="addNode('approval')">+ 审批节点</button>
-      <button v-if="handoverMode && handoverAction === 'assign'" type="button" @click="addNode('handling')">+ 办理节点</button>
-      <button v-if="handoverMode && handoverAction === 'assign'" type="button" @click="addNode('notify')">+ 业务提醒</button>
+      <button type="button" @click="addNode('handling')">+ 办理节点</button>
       <button v-if="!handoverMode" type="button" @click="addNode('condition')">+ 条件分支</button>
       <span class="toolbar-divider"></span>
       <button type="button" :disabled="!canMove(-1)" @click="moveNode(-1)">上移</button>
       <button type="button" :disabled="!canMove(1)" @click="moveNode(1)">下移</button>
       <button type="button" class="danger" :disabled="!canDelete" @click="removeNode">删除节点</button>
     </div>
-    <p v-if="handoverMode" class="property-hint">{{ handoverAction === 'assign' ? '流程二由项目经理确认分配后启动：指定负责人确认 → 中后台办理并指定执行人 → 业务提醒。办理打开业务表单，提醒只读且不阻塞。' : '流程一仅审批交接单：销售提交 → 项目经理审批 → 待分配。审批通过后不会自动启动流程二。' }}</p>
+    <p class="property-hint">审批节点用于审批决定；办理节点打开业务表单，保存办理结果后继续流转。</p>
     <div class="process-body">
       <div class="process-canvas">
         <div class="canvas-title">审批流程</div>
@@ -73,27 +72,13 @@
             <textarea v-model="selectedNode.condition" rows="4" placeholder="例如：amount > 10000"></textarea>
           </template>
           <template v-if="selectedNode.type === 'handling'">
-            <label>业务办理页面</label><a-select v-model="selectedNode.businessPage" style="width:100%" placeholder="请选择已接入的业务页面"><a-select-option value="project_handover">项目交接表单</a-select-option></a-select>
-            <label>办理事项</label><a-select :value="selectedNode.handlingAction" style="width:100%" @change="selectHandlingAction"><a-select-option value="confirm_project">项目负责人确认并提交中后台</a-select-option><a-select-option value="assign_executor">中后台指定执行人并提交</a-select-option></a-select>
-            <label>办理人来源</label><a-select v-model="selectedNode.assigneeSource" style="width:100%"><a-select-option value="field">交接表单中的具体人员</a-select-option><a-select-option value="role">指定办理角色</a-select-option></a-select>
-            <template v-if="selectedNode.assigneeSource === 'role'"><label>办理角色</label><a-select :value="approverValue" :loading="rolesLoading" show-search :filter-option="filterRole" style="width:100%" placeholder="请选择办理角色，例如中后台" @change="selectRole"><a-select-option v-for="role in roleOptions" :key="role.value" :value="role.value">{{ role.label }}</a-select-option></a-select></template>
-            <template v-else><label>人员字段</label><a-select v-model="selectedNode.assigneeField" style="width:100%"><a-select-option value="projectOperatorUserId">项目负责人（项目经理分配的人）</a-select-option></a-select></template>
-            <p class="property-hint">项目负责人确认环节读取表单中的具体人选；中后台环节选择办理角色。提交业务表单后才继续，不记录为审批同意。</p>
+            <label>办理角色</label>
+            <a-select :value="approverValue" :loading="rolesLoading" show-search allow-clear :filter-option="filterRole" style="width:100%" placeholder="请选择办理角色，例如中后台" @change="selectRole"><a-select-option v-if="legacyApprover" :value="legacyApprover" disabled>{{ legacyApprover }}（原配置）</a-select-option><a-select-option v-for="role in roleOptions" :key="role.value" :value="role.value">{{ role.label }}</a-select-option></a-select>
+            <div v-if="rolesError" class="roles-error">角色加载失败，<a @click="loadRoles">点击重试</a></div>
+            <div class="handling-permission"><a-checkbox v-model="selectedNode.assignExecutor">办理时指定执行人</a-checkbox></div>
+            <p class="property-hint">角色成员共享待办，任一人提交后完成本节点。勾选后，办理人须选择具体执行人；整个流程通过后生效。</p>
           </template>
-          <template v-if="selectedNode.type === 'notify'">
-            <label>提醒接收人</label
-            ><a-checkbox-group
-              v-model="selectedNode.recipientFields"
-              :options="[
-                { label: '对应销售人员', value: 'salesUserId' },
-                { label: '申请提交人', value: 'submitterId' },
-                { label: '最终办事人员', value: 'handlerUserId' },
-                { label: '项目承办人员', value: 'projectOperatorUserId' }
-              ]"
-            />
-            <p class="property-hint">到达节点自动发送，不等待已读，不要求审批。同一节点的同一接收人仅提醒一次。</p>
-          </template>
-          <template v-if="handoverMode && ['approval', 'handling'].includes(selectedNode.type)">
+          <template v-if="['approval', 'handling'].includes(selectedNode.type)">
             <label>退回到</label
             ><a-select style="width: 100%" v-model="selectedNode.rejectTo" allow-clear placeholder="退回销售修改，重新提交"
               ><a-select-option v-for="node in nodes.filter(n => n.id !== selectedNode.id && ['approval', 'handling'].includes(n.type))" :key="node.id" :value="node.id">{{ node.name }}</a-select-option></a-select
@@ -183,10 +168,22 @@ export default {
     selectRole(value) {
       if (['approval','handling'].includes(this.selectedNode?.type)) this.$set(this.selectedNode, 'approver', value || '')
     },
-    selectHandlingAction(value) { const n=this.selectedNode; this.$set(n,'handlingAction',value); this.$set(n,'businessPage','project_handover'); this.$set(n,'assigneeSource',value==='confirm_project'?'field':'role'); this.$set(n,'assigneeField',value==='confirm_project'?'projectOperatorUserId':'') },
     normalize(conf) {
       if (Array.isArray(conf?.nodes) && conf.nodes.length >= 2) {
-        return conf.nodes.map(node => ({ ...node, ...(node.type === 'approval' ? { editableFields: Array.isArray(node.editableFields) ? [...node.editableFields] : [] } : {}) }))
+        return conf.nodes.filter(node => node.type !== 'notify').map(node => {
+          const copy = { ...node, editableFields: Array.isArray(node.editableFields) ? [...node.editableFields] : [] }
+          if (node.type === 'handling') {
+            copy.businessPage = 'business_form'
+            copy.assigneeSource = 'role'
+            copy.handlingConfigVersion = 2
+            copy.assignExecutor = node.assignExecutor === true || (!Object.prototype.hasOwnProperty.call(node, 'assignExecutor') && (node.editableFields || []).includes('handlerUserId'))
+            copy.editableFields = []
+            delete copy.assigneeField
+            delete copy.handlingAction
+            delete copy.handlingFields
+          }
+          return copy
+        })
       }
       return [
         { id: 'start', type: 'start', name: '发起人' },
@@ -205,15 +202,13 @@ export default {
       }
       if (type === 'approval') this.$set(node, 'editableFields', [])
       if (type === 'handling') {
-        node.name = '项目人员办理'
-        node.assigneeField = 'projectOperatorUserId'
-        node.assigneeSource = 'field'
-        node.businessPage = 'project_handover'
-        node.handlingAction = 'confirm_project'
-      }
-      if (type === 'notify') {
-        node.name = '业务提醒'
-        node.recipientFields = ['handlerUserId', 'salesUserId']
+        node.name = '业务办理'
+        node.assigneeSource = 'role'
+        node.approver = ''
+        node.businessPage = 'business_form'
+        node.editableFields = []
+        node.handlingConfigVersion = 2
+        node.assignExecutor = false
       }
       const endIndex = this.nodes.findIndex(item => item.type === 'end')
       this.nodes.splice(endIndex < 0 ? this.nodes.length : endIndex, 0, node)
@@ -238,10 +233,10 @@ export default {
       this.nodes.splice(index + direction, 0, node)
     },
     nodeIcon(type) {
-      return { start: '发', approval: '审', handling: '办', notify: '铃', condition: '判', end: '结' }[type] || '流'
+      return { start: '发', approval: '审', handling: '办', condition: '判', end: '结' }[type] || '流'
     },
     nodeTypeName(type) {
-      return { start: '发起节点', approval: '审批节点', handling: '办理节点', notify: '业务提醒', condition: '条件分支', end: '结束节点' }[type] || type
+      return { start: '发起节点', approval: '审批节点', handling: '办理节点', condition: '条件分支', end: '结束节点' }[type] || type
     },
     getData() {
       const nodes = this.nodes.map(node => ({ ...node }))
@@ -256,6 +251,8 @@ export default {
 </script>
 
 <style lang="less" scoped>
+.handling-permission { margin-top: 18px; }
+
 .process-designer {
   height: 100%;
   background: #f4f6f8;

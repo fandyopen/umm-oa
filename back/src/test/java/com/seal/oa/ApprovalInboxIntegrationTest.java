@@ -116,6 +116,50 @@ class ApprovalInboxIntegrationTest {
         assertFalse(WorkflowApprovalContext.active(DELEGATE));
     }
 
+    private void handlingTask() throws Exception {
+        String definition=json.writeValueAsString(Map.of("nodes",List.of(
+                Map.of("id","review1","name","中后台办理","type","handling","businessPage","business_form","assigneeSource","role","approver","inbox_test","handlingConfigVersion",2,"handlingFields",List.of(Map.of("key","note","label","核对结果","type","textarea"))),
+                Map.of("id","review2","name","最终审核","type","approval","approver","inbox"+REVIEWER))));
+        jdbc.update("UPDATE oa_form_definition SET process_data=? WHERE form_key='inbox-test'",definition);
+        jdbc.update("UPDATE oa_process_task SET task_name='中后台办理',task_kind='handling' WHERE id=?",TASK);
+        jdbc.update("INSERT INTO oa_todo(tenant_id,user_id,title,business_type,business_id,process_instance_id,task_id,status) VALUES(1,?,'业务办理：测试审批事项','lowcode',99031,?,?,'todo')",DELEGATE,INSTANCE,TASK);
+    }
+
+    @Test void superAdminSeesHandlingNodesAndReadOnlyBusinessFormsWithoutApprovalControls() throws Exception {
+        handlingTask();Long admin=jdbc.queryForObject("SELECT user_id FROM sys_user WHERE user_name='13610316814'",Long.class);
+        JsonNode list=call(admin,get("/project/approvals").param("keyword","测试审批事项"),null,200).path("data");
+        assertEquals(1,list.path("total").asInt());var row=list.path("rows").get(0);
+        assertEquals("handling",row.path("nodeType").asText());assertEquals("中后台办理",row.path("taskName").asText());assertEquals(2,row.path("handlingCandidates").size());
+        assertFalse(row.path("canApprove").asBoolean());assertFalse(row.path("canHandle").asBoolean());
+        var detail=call(admin,get("/project/approvals/detail").param("taskId",TASK),null,200).path("data");
+        assertEquals("handling",detail.path("nodeType").asText());assertEquals("business_form",detail.path("businessPage").asText());
+        assertFalse(detail.path("canApprove").asBoolean());assertFalse(detail.path("canHandle").asBoolean());
+        assertEquals(0,detail.path("approvalEditableFields").size());assertEquals(0,detail.path("handlingEditableFields").size());
+        assertEquals("handling",detail.path("approvalRecords").get(0).path("nodeType").asText());
+        call(admin,post("/project/approvals/decision"),decision(TASK,true,"不能将办理误当审批"),409);
+        assertEquals("todo",taskStatus());assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_approval_decision WHERE task_id=?",Integer.class,TASK));
+    }
+
+    @Test void handlingTasksCanBeLocatedByAnyCandidateDepartmentNameAndNodeTypeWithoutDuplicateRows() throws Exception {
+        handlingTask();grant();jdbc.update("UPDATE sys_user SET dept_id=99032 WHERE user_id=?",DELEGATE);
+        var list=call(DELEGATE,get("/project/approvals").param("assigneeId",""+DELEGATE).param("deptId","99032").param("keyword","实际代审批员").param("nodeType","handling"),null,200).path("data");
+        assertEquals(1,list.path("total").asInt());assertEquals(1,list.path("rows").size());
+        assertTrue(list.path("rows").get(0).path("assigneeName").asText().contains("实际代审批员"));
+        assertEquals(0,call(DELEGATE,get("/project/approvals").param("keyword","测试审批事项").param("nodeType","approval"),null,200).path("data").path("total").asInt());
+        call(DELEGATE,get("/project/approvals").param("nodeType","unknown"),null,400);
+        assertFalse(call(DELEGATE,get("/project/approvals/detail").param("taskId",TASK),null,200).path("data").path("canApprove").asBoolean());
+        call(DELEGATE,post("/project/approvals/decision"),decision(TASK,true,"错误接口"),409);
+    }
+
+    @Test void completedHandlingListsTheActualHandlerAndIsIsolatedByTenant() throws Exception {
+        handlingTask();pageGrant();jdbc.update("UPDATE oa_process_task SET status='done',assignee_id=?,assignee_name='实际办理员',complete_time=CURRENT_TIMESTAMP WHERE id=?",DELEGATE,TASK);
+        var row=call(DELEGATE,get("/project/approvals").param("tab","done").param("keyword","测试审批事项"),null,200).path("data").path("rows").get(0);
+        assertEquals("handling",row.path("nodeType").asText());assertEquals(DELEGATE,row.path("operatorId").asLong());assertEquals("实际办理员",row.path("operatorName").asText());
+        jdbc.update("UPDATE oa_process_instance SET tenant_id=2 WHERE id=?",INSTANCE);
+        assertEquals(0,call(DELEGATE,get("/project/approvals").param("tab","all").param("keyword","测试审批事项"),null,200).path("data").path("total").asInt());
+        call(DELEGATE,get("/project/approvals/detail").param("taskId",TASK),null,404);
+    }
+
     @Test void rejectionRequiresReasonAndTerminatesOriginalFlow() throws Exception {
         grant();
         call(DELEGATE, post("/project/approvals/decision"), decision(TASK, false, ""), 400);

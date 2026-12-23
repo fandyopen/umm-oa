@@ -154,6 +154,8 @@ public class SystemService {
     public boolean hasModuleAction(Long userId, long moduleId, String actionCode) {
         // 页面访问由勾选模块授权，不能按按钮权限或 manage 的兜底规则判断。
         if ("access".equals(actionCode)) return hasModuleAccess(userId, moduleId);
+        if(moduleId==341802 && java.util.Set.of("view_projects","view_department","view_business","view_profit","view_commission").contains(actionCode))
+            return !moduleActionService.isActionDisabled(moduleId,actionCode) && (isUnrestricted(userId)||moduleActionService.hasAction(userId,moduleId,actionCode));
         if (moduleActionService.isActionDisabled(moduleId, actionCode)) return false;
         if ((moduleId==341802 && "service_void".equals(actionCode))
                 || (moduleId==341400 && java.util.Set.of("void","statement_void").contains(actionCode))

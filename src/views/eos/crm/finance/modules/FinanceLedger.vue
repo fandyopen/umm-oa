@@ -41,6 +41,7 @@
       </a-table-column>
       <a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作" fixed="right" width="230"
         ><template slot-scope="r">
+          <business-record-delete v-if="r.manual" kind="receivable" :record="r" :record-id="r.receivableId" @deleted="load" />
           <a-button v-if="r.monthlySettlement" type="link" size="small" @click="viewMonthlyStatement(r)">账单</a-button>
           <a-tooltip v-if="canRegisterReceipt(r) && showModuleAction('finance', 'add') && showModuleAction('receipt')" :title="r.pendingReceiptId ? '已有待处理回款申请，请继续办理或作废后再登记' : receiptAvailable(r) <= 0 ? '待审申请已占用全部待收金额，请先处理已有申请' : '登记本次实际到账，可分次收款'">
             <a-button type="link" size="small" :disabled="receiptAvailable(r) <= 0 || !!r.pendingReceiptId" @click="openReceipt(r)">登记回款</a-button>

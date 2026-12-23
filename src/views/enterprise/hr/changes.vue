@@ -25,7 +25,7 @@
             ><a-button v-if="['draft', 'rejected'].includes(r.status) && showModuleAction('changes', 'edit')" type="link" @click="edit(r)">编辑</a-button
             ><a-button v-if="['draft', 'rejected'].includes(r.status) && showModuleAction('changes', 'submit')" type="link" @click="submit(r)">提交审批</a-button
             ><a-button v-if="r.status === 'scheduled' && showModuleAction('changes', 'edit')" type="link" @click="cancel(r)">取消待生效</a-button
-            ><a-button v-if="r.eventType === 'dismiss' && r.status === 'effective'" type="link" @click="showHandover(r)">办理交接</a-button></template
+            ><a-button v-if="r.eventType === 'dismiss' && r.status === 'effective'" type="link" @click="showHandover(r)">办理交接</a-button><business-record-delete kind="hr-change" :record="r" @deleted="load" /></template
           ></a-table-column
         ></a-table
       >

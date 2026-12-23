@@ -86,7 +86,7 @@ export default {
   data: () => ({
     metrics: monitorMetrics, rankingMetrics, personMetrics, cards: ['active', 'feedback', 'interview', 'entry', 'guarantee', 'overdue'],
     query: { ...dates('month'), deptId: undefined, userId: undefined, customerId: undefined, jobId: undefined }, appliedQuery: {}, period: 'month',
-    loading: false, error: '', people: [], options: {}, summary: {}, threshold: 3, asOf: '', tab: 'people', rankingMetric: 'recommended',
+    loading: false, error: '', people: [], options: {}, summary: {}, threshold: 3, asOf: '', tab: 'profit', rankingMetric: 'recommended',
     canViewCommission: false, commissionRows: [], commissionLoading: false, commissionError: '',
     riskMetric: 'stagnant', risks: [], riskLoading: false, riskPage: 1, riskSize: 10, riskTotal: 0,
     detailVisible: false, detailLoading: false, detailError: '', detailRows: [], detailTitle: '', detailQuery: {}, detailPeriod: '', detailPage: 1, detailSize: 10, detailTotal: 0

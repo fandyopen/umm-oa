@@ -44,7 +44,7 @@ public class BusinessCleanupService {
     private String hash(Object value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json(value).getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
     private Map<String,Object> object(Object value){if(!(value instanceof Map<?,?> m))throw new ApiException(400,"清理参数格式错误");var out=new LinkedHashMap<String,Object>();m.forEach((k,v)->out.put(k.toString(),v));return out;}
     private String identity(String table,Map<String,Object> row){return table+":"+s(row.get(BusinessCleanupSql.key(table)));}
-    private boolean deleted(String table,Object id){return jdbc.queryForObject("SELECT COUNT(*) FROM sys_business_deleted_record WHERE table_name=? AND record_id=? AND tenant_id=?",Integer.class,table,s(id),tenant())>0;}
+    private boolean deleted(String table,Object id){return jdbc.queryForObject("SELECT COUNT(*) FROM sys_business_deleted_record WHERE table_name=? AND record_id=? AND tenant_id=?",Integer.class,table,s(id),tenant())>0||BusinessRecordRegistry.TABLES.contains(table)&&jdbc.queryForObject("SELECT COUNT(*) FROM sys_business_record_archive WHERE table_name=? AND record_id=? AND tenant_id=?",Integer.class,table,s(id),tenant())>0;}
     private boolean matches(BusinessCleanupRegistry.Page page,Map<String,Object> row){
         for(var f:page.filters()){boolean hit=f.values().contains(s(row.get(f.field())));if(f.op().equals("ne")?hit:!hit)return false;}
         if(page.table().equals("oa_hr_employee")){long user=Long.parseLong(s(row.get("user_id")));if(user==1||system.isSuperAdminIdentity(user))return false;}
@@ -64,6 +64,7 @@ public class BusinessCleanupService {
             if(row.get(ref[0])!=null){var found=jdbc.queryForList("SELECT `"+ref[3]+"` AS label FROM `"+ref[1]+"` WHERE `"+ref[2]+"`=?",row.get(ref[0]));if(!found.isEmpty())out.put(ref[4],found.get(0).get("label"));}
         }return out;
     }
+    public void invalidateCatalog(long tenant){catalogCache.remove(tenant);}
     public List<Map<String,Object>> catalog(){return raw(()->{
         var user=admin();long tenant=user.tenantId();var cached=catalogCache.get(tenant);if(cached!=null&&System.currentTimeMillis()-cached.created()<15000)return cached.pages();
         var registered=data.pages();var out=new ArrayList<Map<String,Object>>();var existing=data.cleanupExistingTables();

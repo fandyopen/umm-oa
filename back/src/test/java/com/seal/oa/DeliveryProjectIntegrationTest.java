@@ -7,6 +7,8 @@ import com.seal.oa.delivery.DeliveryProjectService;
 import com.seal.oa.system.CustomerCleanupService;
 import com.seal.oa.workflow.WorkflowActionService;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -41,10 +43,15 @@ class DeliveryProjectIntegrationTest {
     @Autowired com.seal.oa.delivery.DeliveryWorkspaceMigration workspaceMigration;
     @Autowired com.seal.oa.delivery.ProjectPersonalMenusMigration projectPersonalMenusMigration;
     @Autowired com.seal.oa.delivery.ProjectSpaceService projectSpace;
+    @Autowired com.seal.oa.delivery.ProjectHandoverLinks handoverLinks;
     @Autowired com.seal.oa.system.SystemService system;
+    @Autowired com.seal.oa.delivery.ProjectManagerAssignmentMigration managerAssignmentMigration;
+    @Autowired com.seal.oa.delivery.ProjectCreationWorkflowMigration creationWorkflowMigration;
     final long manager=99770, recruiter=99771, free=99772, outsider=99773, outsideDepartment=99774, role=99770, deliveryRole=99771;
     long customer, contract, job;
     @BeforeEach void setup() {
+        // Restore the retired action only in this fixture to keep testing frozen legacy requests.
+        jdbc.update("UPDATE sys_module_action SET status='0',flow_design_enabled=1 WHERE module_id=341802 AND action_code='assign_manager'");
         jdbc.update("INSERT INTO sys_dept(dept_id,dept_name) VALUES (99770,'项目测试部'),(99771,'其他测试部')");
         jdbc.update("UPDATE sys_dept SET parent_id=330,ancestors='0,330' WHERE dept_id=99770");
         jdbc.update("MERGE INTO sys_dept(dept_id,dept_name,dept_type) KEY(dept_id) VALUES (335,'招聘交付部','internal')");
@@ -59,9 +66,9 @@ class DeliveryProjectIntegrationTest {
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES (?,341303),(?,341305),(?,341802)",deliveryRole,deliveryRole,deliveryRole);
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES (?,341301)",role);
         for(String action:List.of("add","edit","demand","change"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341301,?)",role,action);
-        for (String action : List.of("add","edit","assign","accept","jobs","unlink_job","assign_job","status")) jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,341802,?)",role,action);
+        for (String action : List.of("view_projects","add","edit","assign_manager","assign","accept","jobs","unlink_job","assign_job","status")) jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,341802,?)",role,action);
         jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,341802,'service_followup')",role);
-        for (String action : List.of("accept")) jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,341802,?)",deliveryRole,action);
+        for (String action : List.of("view_projects","accept")) jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,341802,?)",deliveryRole,action);
         jdbc.update("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES ('项目测试客户',?,'0','0')",manager);
         customer=jdbc.queryForObject("SELECT MAX(id) FROM oa_merchant",Long.class);
         jdbc.update("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,start_date,end_date,status,effective_version,terms_json) VALUES (?,'DELIVERY-CONTRACT','交付合同','recruitment',CURRENT_DATE,DATEADD('DAY',365,CURRENT_DATE),'active',1,'[]')",customer);
@@ -82,9 +89,343 @@ class DeliveryProjectIntegrationTest {
     void assign(long project,long owner) { if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_job WHERE project_id=?",Integer.class,project)==0)link(project); Map<String,Object> b=body(project); b.putAll(Map.of("ownerUserId",owner,"collaborators",List.of(free),"reason","查看现有负荷后分配")); command("assign",b); }
     Map<String,Object> person(long id) { return projects.people(Map.of()).stream().filter(p -> ((Number)p.get("id")).longValue()==id).findFirst().orElseThrow(); }
 
+    void managerApprovalFlow() throws Exception {
+        var definition=Map.of("nodes",List.of(Map.of("id","start","type","start","name","提交分配"),
+                Map.of("id","review","type","approval","name","负责人分配审批","approver","delivery"+free),
+                Map.of("id","end","type","end","name","结束")),"edges",List.of(Map.of("source","start","target","review"),Map.of("source","review","target","end")));
+        jdbc.update("INSERT INTO oa_process_design(id,tenant_id,tenant_app_id,menu_id,menu_name,process_data,status) VALUES('manager-assignment-test',1,1,341802,'负责人分配审批',?,'published')",json.writeValueAsString(definition));
+        jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1 WHERE module_id=341802 AND action_code='assign_manager'");
+        flowBindings.saveBinding(1,341802,"assign_manager","manager-assignment-test",true,"test");
+    }
+    Map<String,Object> managerAssignment(long project,long selected) {
+        var payload=body(project);payload.put("managerUserId",selected);return command("assign_manager",payload);
+    }
+    @Test void assigningProjectManagerRequiresApprovalAndDoesNotRequireRecruitmentJobs() throws Exception {
+        long project=create();jdbc.update("UPDATE oa_delivery_project SET manager_user_id=NULL WHERE id=?",project);
+        assertEquals(409,assertThrows(ApiException.class,()->managerAssignment(project,manager)).code());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_workflow_request WHERE module_id=341802 AND action_code='assign_manager'",Integer.class));
+        managerApprovalFlow();
+        assertThrows(ApiException.class,()->managerAssignment(project,recruiter));
+        var submitted=managerAssignment(project,manager);
+        assertEquals("pendingApproval",submitted.get("status"));
+        assertNull(jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertThrows(ApiException.class,()->managerAssignment(project,manager));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE task_id=? AND user_id=? AND status='todo'",Integer.class,submitted.get("taskId"),free));
+        login(free);
+        workflow.complete(Map.of("taskId",submitted.get("taskId"),"instanceId",submitted.get("instanceId"),"variables",Map.of("pass",true,"comment","同意")),free);
+        assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_event WHERE project_id=? AND event_type='assign_manager'",Integer.class,project));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_member WHERE project_id=?",Integer.class,project));
+    }
+    @Test void rejectedManagerAssignmentKeepsPreviousManagerAndChecksPermission() throws Exception {
+        long project=create();jdbc.update("UPDATE sys_user SET dept_id=330 WHERE user_id=?",recruiter);
+        managerApprovalFlow();
+        login(free);assertEquals(403,assertThrows(ApiException.class,()->managerAssignment(project,recruiter)).code());
+        login(manager);var submitted=managerAssignment(project,recruiter);
+        assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        login(free);workflow.complete(Map.of("taskId",submitted.get("taskId"),"instanceId",submitted.get("instanceId"),"variables",Map.of("pass",false,"comment","请重新分配")),free);
+        assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        login(manager);assertEquals("pendingApproval",managerAssignment(project,recruiter).get("status"));
+    }
+    @Test void editingProjectCannotBypassManagerAssignmentApproval() {
+        long project=create();jdbc.update("UPDATE sys_user SET dept_id=330 WHERE user_id=?",free);var edit=body(project);
+        edit.putAll(Map.of("name","项目信息修改","targetDate",LocalDate.now().plusDays(30).toString(),"managerUserId",free));
+        assertTrue(assertThrows(ApiException.class,()->command("edit",edit)).getMessage().contains("创建时确定"));
+        assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+    }
+    @Test void assignmentMigrationRemovesOnlyGeneratedHandoverFlowAndKeepsCustomProjectApproval() throws Exception {
+        managerApprovalFlow();
+        jdbc.update("INSERT INTO oa_process_design(id,tenant_id,tenant_app_id,menu_id,menu_name,process_data,status,create_by) VALUES('old-generated-assignment',1,1,341807,'旧预设办理','{}','published','handover-split-migration')");
+        flowBindings.saveBinding(1,341807,"assign","old-generated-assignment",true,"test");
+        jdbc.update("DELETE FROM sys_permission_migration WHERE migration_key='project_manager_assignment_from_project_list_v1'");
+        managerAssignmentMigration.run(null);managerAssignmentMigration.run(null);
+        assertTrue(flowBindings.binding(1,341807,"assign").isEmpty());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_process_design WHERE id='old-generated-assignment'",Integer.class));
+        assertEquals("manager-assignment-test",flowBindings.binding(1,341802,"assign_manager").get("processDesignId"));
+    }
+    @Test void businessHandlingFormSavesResultsAndFlowsThroughApprovalWithoutRecordingHandlingAsApproval() throws Exception {
+        long project=create();jdbc.update("UPDATE oa_delivery_project SET manager_user_id=NULL WHERE id=?",project);
+        managerApprovalFlow();
+        var fields=List.of(Map.of("key","checkNote","label","资料核对","type","textarea","required",true));
+        var nodes=List.of(Map.of("id","start","type","start"),
+                Map.of("id","handle","type","handling","name","核对业务资料","businessPage","business_form","assigneeSource","field","assigneeField","submitterId","handlingFields",fields),
+                Map.of("id","review","type","approval","name","分配审批","approver","delivery"+free),Map.of("id","end","type","end"));
+        jdbc.update("UPDATE oa_process_design SET process_data=? WHERE id='manager-assignment-test'",json.writeValueAsString(Map.of("nodes",nodes,"edges",List.of(Map.of("source","start","target","handle"),Map.of("source","handle","target","review"),Map.of("source","review","target","end")))));
+        var submitted=managerAssignment(project,manager);
+        var task=workflow.pendingTask(String.valueOf(submitted.get("taskId")),manager);
+        assertEquals(true,task.get("canHandle"));assertEquals(false,task.get("canApprove"));assertEquals("business_form",task.get("businessPage"));assertEquals(1,((List<?>)task.get("handlingFields")).size());
+        var completion=new LinkedHashMap<String,Object>(Map.of("taskId",task.get("taskId"),"instanceId",task.get("instanceId"),"variables",Map.of("pass",true)));
+        assertThrows(ApiException.class,()->workflow.complete(completion,manager));
+        completion.put("variables",Map.of("pass",true,"handlingData",Map.of("managerUserId",free)));assertThrows(ApiException.class,()->workflow.complete(completion,manager));
+        assertThrows(ApiException.class,()->workflow.complete(completion,outsider));
+        completion.put("variables",Map.of("pass",true,"handlingData",Map.of("checkNote","已核对合同和项目资料")));
+        var review=workflow.complete(completion,manager);
+        assertNull(jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_approval_decision WHERE task_id=?",Integer.class,task.get("taskId")));
+        assertEquals("已核对合同和项目资料",json.readTree(jdbc.queryForObject("SELECT handling_data_json FROM oa_process_task WHERE id=?",String.class,task.get("taskId"))).path("checkNote").asText());
+        login(free);assertTrue(json.writeValueAsString(workflow.pendingTask(String.valueOf(review.get("taskId")),free).get("handlingHistory")).contains("已核对合同和项目资料"));
+        workflow.complete(Map.of("taskId",review.get("taskId"),"instanceId",review.get("instanceId"),"variables",Map.of("pass",true)),free);
+        assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_approval_decision d JOIN oa_process_task t ON t.id=d.task_id WHERE t.instance_id=?",Integer.class,task.get("instanceId")));
+    }
+
     private void projectRuleDictionaries() {
         for(String code:List.of("Fee1","Fee5","Fee6"))jdbc.update("INSERT INTO sys_dict_data(dict_type,dict_value,dict_label,status) SELECT 'ServiceFeeRules',?,?,'0' WHERE NOT EXISTS(SELECT 1 FROM sys_dict_data WHERE dict_type='ServiceFeeRules' AND dict_value=?)",code,code,code);
         jdbc.update("INSERT INTO sys_dict_data(dict_type,dict_value,dict_label,status) SELECT 'FeeJldw','m','元/人/月','0' WHERE NOT EXISTS(SELECT 1 FROM sys_dict_data WHERE dict_type='FeeJldw' AND dict_value='m')");
+    }
+
+    Map<String,Object> creationPayload(String name) {
+        return new LinkedHashMap<>(Map.of("name",name,"contractId",contract,"managerUserId",manager,"targetDate",LocalDate.now().plusDays(30).toString()));
+    }
+    void migrateCreationWorkflow() {
+        jdbc.update("DELETE FROM sys_permission_migration WHERE migration_key=?",com.seal.oa.delivery.ProjectCreationWorkflowMigration.KEY);
+        creationWorkflowMigration.run(null);
+    }
+    long unlinkedHandover(String status) {
+        return recruitment.insert("INSERT INTO oa_project_handover(tenant_id,contract_id,title,version_no,data_json,status,create_by) VALUES(1,?,'建项关联交接资料',0,?,?,?)",contract,recruitment.json(Map.of("requirements","审批确认的需求","positions",List.of(Map.of("name","工程师","headcount",2)))),status,manager);
+    }
+    Map<String,Object> creationWithHandover(long handover) {
+        var payload=creationPayload("关联交接的项目");payload.put("handoverId",handover);return payload;
+    }
+    @Test void projectHandoverOptionsExposeReusableApprovedRecordsForTheSameContractAndTenant() throws Exception {
+        long approved=unlinkedHandover("approved"),confirmed=unlinkedHandover("confirmed");
+        for(String status:List.of("draft","submitted","approving","handling","backoffice","rejected","withdrawn","assign_rejected","assignment_withdrawn"))unlinkedHandover(status);
+        long linked=unlinkedHandover("approved");jdbc.update("UPDATE oa_project_handover SET project_id=?,version_no=1 WHERE id=?",create(),linked);
+        long otherTenant=unlinkedHandover("approved");jdbc.update("UPDATE oa_project_handover SET tenant_id=2 WHERE id=?",otherTenant);
+        long otherContract=recruitment.insert("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,start_date,end_date,status,effective_version,terms_json) SELECT customer_id,'OTHER-HANDOVER-CONTRACT','其他合同',service_type,start_date,end_date,status,effective_version,terms_json FROM oa_crm_contract WHERE id=?",contract);
+        long unrelated=unlinkedHandover("approved");jdbc.update("UPDATE oa_project_handover SET contract_id=? WHERE id=?",otherContract,unrelated);
+        var options=projectSpace.availableHandovers(contract);
+        assertEquals(Set.of(approved,confirmed,linked),options.stream().map(h->((Number)h.get("id")).longValue()).collect(java.util.stream.Collectors.toSet()));
+        assertEquals("审批确认的需求",((Map<?,?>)options.get(0).get("data")).get("requirements"));
+        assertEquals("交付测试"+manager,options.get(0).get("submitName"));
+        mvc.perform(get("/project/delivery/contracts/"+contract+"/handovers/available").header("Authorization","Bearer "+jwt.createToken(manager,"delivery"+manager)))
+                .andExpect(jsonPath("$.code").value(200)).andExpect(jsonPath("$.data.length()").value(3));
+        login(free);assertEquals(403,assertThrows(ApiException.class,()->projectSpace.availableHandovers(contract)).code());
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,'add')",deliveryRole);
+        assertEquals(403,assertThrows(ApiException.class,()->projectSpace.availableHandovers(contract)).code());
+    }
+    @ParameterizedTest
+    @ValueSource(strings={"draft","submitted","approving","handling","backoffice","rejected","withdrawn","assign_rejected","assignment_withdrawn"})
+    void projectCreationCannotLinkAnUnapprovedHandoverEvenBySubmittingItsId(String status) {
+        long handover=unlinkedHandover(status);
+        var failure=assertThrows(ApiException.class,()->command("add",creationWithHandover(handover)));
+        assertEquals(409,failure.code());assertTrue(failure.getMessage().contains("审批通过"));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));
+        assertNull(jdbc.queryForObject("SELECT project_id FROM oa_project_handover WHERE id=?",Long.class,handover));
+    }
+    @ParameterizedTest
+    @ValueSource(strings={"approved","confirmed"})
+    void linkingApprovedHandoverPreservesItsStatusContentAndApprovalHistory(String status) {
+        long handover=unlinkedHandover(status);
+        long review=recruitment.insert("INSERT INTO oa_workflow_request(module_id,action_code,title,handler_key,status,payload_json) VALUES(341807,'submit','交接审批记录','delivery.handover.submit','approved','{}')");
+        jdbc.update("UPDATE oa_project_handover SET workflow_request_id=?,review_request_id=?,submit_by=?,submit_time=CURRENT_TIMESTAMP,confirmed_by=?,confirmed_time=CURRENT_TIMESTAMP,handler_user_id=? WHERE id=?",review,review,manager,free,recruiter,handover);
+        var before=jdbc.queryForMap("SELECT * FROM oa_project_handover WHERE id=?",handover);
+        long project=((Number)((Map<?,?>)command("add",creationWithHandover(handover)).get("result")).get("id")).longValue();
+        var after=jdbc.queryForMap("SELECT * FROM oa_project_handover WHERE id=?",handover);
+        assertEquals(before.get("project_id"),after.get("project_id"));assertEquals(before.get("version_no"),after.get("version_no"));
+        assertEquals(handover,((Number)handoverLinks.link(project).get("handoverId")).longValue());
+        for(String key:List.of("status","title","data_json","workflow_request_id","review_request_id","submit_by","submit_time","confirmed_by","confirmed_time","handler_user_id","create_by"))assertEquals(before.get(key),after.get(key),key);
+        assertEquals(1,projectSpace.availableHandovers(contract).size());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_event WHERE project_id=? AND event_type='handover_link'",Integer.class,project));
+    }
+    @Test void approvedHandoverSupportsConcurrentProjectApplicationsAndLinksEachAfterFinalApproval() throws Exception {
+        long handover=unlinkedHandover("approved");managerApprovalFlow();migrateCreationWorkflow();
+        var submitted=command("add",creationWithHandover(handover));
+        assertEquals("pendingApproval",submitted.get("status"));
+        assertNull(jdbc.queryForObject("SELECT project_id FROM oa_project_handover WHERE id=?",Long.class,handover));
+        assertEquals(1,projectSpace.availableHandovers(contract).size());
+        var another=creationWithHandover(handover);another.put("name","同一交接单的第二个项目");var second=command("add",another);
+        assertEquals("pendingApproval",second.get("status"));
+        var display=(List<?>)requests.payload(((Number)submitted.get("requestId")).longValue()).get("_workflowDisplay");
+        assertTrue(display.stream().anyMatch(raw->"关联交接单".equals(((Map<?,?>)raw).get("label"))&&"建项关联交接资料".equals(((Map<?,?>)raw).get("value"))));
+        // Approval progress may change the handover status without changing the reviewed content.
+        jdbc.update("UPDATE oa_project_handover SET status='confirmed',revision=revision+1 WHERE id=?",handover);
+        login(free);workflow.complete(Map.of("taskId",submitted.get("taskId"),"instanceId",submitted.get("instanceId"),"variables",Map.of("pass",true)),free);
+        long created=((Number)requests.payload(((Number)submitted.get("requestId")).longValue()).get("projectId")).longValue();
+        assertEquals(handover,((Number)handoverLinks.link(created).get("handoverId")).longValue());
+        workflow.complete(Map.of("taskId",second.get("taskId"),"instanceId",second.get("instanceId"),"variables",Map.of("pass",true)),free);
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover_link WHERE handover_id=?",Integer.class,handover));
+        assertEquals("confirmed",jdbc.queryForObject("SELECT status FROM oa_project_handover WHERE id=?",String.class,handover));
+    }
+    @Test void rejectingCreationReleasesTheApprovedHandoverForAnotherApplication() throws Exception {
+        long handover=unlinkedHandover("approved");managerApprovalFlow();migrateCreationWorkflow();
+        var submitted=command("add",creationWithHandover(handover));
+        login(free);workflow.complete(Map.of("taskId",submitted.get("taskId"),"instanceId",submitted.get("instanceId"),"variables",Map.of("pass",false)),free);
+        login(manager);assertEquals(1,projectSpace.availableHandovers(contract).size());
+        assertEquals("approved",jdbc.queryForObject("SELECT status FROM oa_project_handover WHERE id=?",String.class,handover));
+        assertNull(jdbc.queryForObject("SELECT project_id FROM oa_project_handover WHERE id=?",Long.class,handover));
+        assertEquals("pendingApproval",command("add",creationWithHandover(handover)).get("status"));
+    }
+    @Test void handoverContentChangesDuringCreationRequireResubmissionAndDoNotCreateAnOrphanProject() throws Exception {
+        long handover=unlinkedHandover("approved");managerApprovalFlow();migrateCreationWorkflow();
+        var submitted=command("add",creationWithHandover(handover));
+        jdbc.update("UPDATE oa_project_handover SET data_json=?,revision=revision+1 WHERE id=?",recruitment.json(Map.of("requirements","其他需求")),handover);
+        login(free);var failure=assertThrows(ApiException.class,()->workflow.complete(Map.of("taskId",submitted.get("taskId"),"instanceId",submitted.get("instanceId"),"variables",Map.of("pass",true)),free));
+        assertEquals(409,failure.code());assertTrue(failure.getMessage().contains("资料已修改"));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));
+    }
+    @Test void handoverLinkValidationRejectsOtherTenantsContractsAndMultipleSourcesForOneProject() {
+        long handover=unlinkedHandover("approved");
+        jdbc.update("UPDATE oa_project_handover SET tenant_id=2 WHERE id=?",handover);
+        assertEquals(409,assertThrows(ApiException.class,()->command("add",creationWithHandover(handover))).code());
+        long otherContract=recruitment.insert("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,start_date,end_date,status,effective_version,terms_json) SELECT customer_id,'WRONG-LINK-CONTRACT','不匹配合同',service_type,start_date,end_date,status,effective_version,terms_json FROM oa_crm_contract WHERE id=?",contract);
+        jdbc.update("UPDATE oa_project_handover SET tenant_id=1,contract_id=? WHERE id=?",otherContract,handover);
+        assertEquals(409,assertThrows(ApiException.class,()->command("add",creationWithHandover(handover))).code());
+        jdbc.update("UPDATE oa_project_handover SET contract_id=? WHERE id=?",contract,handover);
+        long project=create();projectSpace.associateSubmittedHandover(project,handover,contract,manager);
+        long second=((Number)((Map<?,?>)command("add",creationWithHandover(handover)).get("result")).get("id")).longValue();
+        assertNotEquals(project,second);
+        long otherHandover=unlinkedHandover("approved");
+        assertEquals(409,assertThrows(ApiException.class,()->projectSpace.associateSubmittedHandover(project,otherHandover,contract,manager)).code());
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover_link WHERE handover_id=?",Integer.class,handover));
+    }
+    @Test void adoptedHandoverCanBeReusedAfterProjectCancellationOrClosureWithoutChangingHistoricalSnapshots() {
+        long handover=unlinkedHandover("approved");
+        var one=creationWithHandover(handover);one.put("name","原项目");long first=((Number)((Map<?,?>)command("add",one).get("result")).get("id")).longValue();
+        String frozen=String.valueOf(handoverLinks.link(first).get("snapshotJson"));
+        jdbc.update("UPDATE oa_delivery_project SET handler_user_id=? WHERE id=?",free,first);
+        var firstLink=((List<Map<String,Object>>)projectSpace.availableHandovers(contract).get(0).get("linkedProjects")).get(0);
+        assertEquals("交付测试"+manager,firstLink.get("managerName"));assertEquals("交付测试"+free,firstLink.get("handlerName"));
+        jdbc.update("UPDATE oa_delivery_project SET status='cancelled' WHERE id=?",first);
+        long second=((Number)((Map<?,?>)command("add",creationWithHandover(handover)).get("result")).get("id")).longValue();
+        jdbc.update("UPDATE oa_delivery_project SET status='completed' WHERE id=?",second);
+        var available=projectSpace.availableHandovers(contract);assertEquals(1,available.size());
+        assertEquals(0,((Number)available.get(0).get("projectCount")).intValue());
+        assertTrue(projects.projects(Map.of()).isEmpty());assertTrue(projects.myProjects(Map.of()).isEmpty());
+        assertEquals(2,projects.projects(Map.of("status","all")).size());assertEquals(1,projects.myProjects(Map.of("status","cancelled")).size());
+        assertEquals(1,projects.projects(Map.of("status","completed")).size());
+        assertEquals(frozen,handoverLinks.link(first).get("snapshotJson"));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_employee WHERE project_id IN (?,?)",Integer.class,first,second));
+    }
+    @Test void newApprovedSourceVersionsAreAvailableForNewProjectsAndDoNotOverwriteExistingProjectContent() {
+        long handover=unlinkedHandover("approved");long first=((Number)((Map<?,?>)command("add",creationWithHandover(handover)).get("result")).get("id")).longValue();
+        long newer=recruitment.insert("INSERT INTO oa_project_handover(tenant_id,contract_id,title,version_no,data_json,status,create_by,source_id,source_version_no) VALUES(1,?,'交接新版本',0,?,'approved',?,?,2)",contract,recruitment.json(Map.of("requirements","新版本资料")),manager,handover);
+        var available=projectSpace.availableHandovers(contract);assertEquals(1,available.size());assertEquals(newer,((Number)available.get(0).get("id")).longValue());
+        long second=((Number)((Map<?,?>)command("add",creationWithHandover(newer)).get("result")).get("id")).longValue();
+        assertEquals("审批确认的需求",recruitment.object(handoverLinks.rows(first).get(0).get("dataJson")).get("requirements"));
+        assertEquals("新版本资料",recruitment.object(handoverLinks.rows(second).get(0).get("dataJson")).get("requirements"));
+        assertEquals(1,((Number)handoverLinks.link(first).get("versionNo")).intValue());assertEquals(2,((Number)handoverLinks.link(second).get("versionNo")).intValue());
+        assertEquals(2,((Number)projectSpace.availableHandovers(contract).get(0).get("projectCount")).intValue());
+    }
+    @Test void newProjectsRequireManagerAndMigratedCreationFlowReusesPublishedDesign() throws Exception {
+        managerApprovalFlow();Object design=flowBindings.binding(1,341802,"assign_manager").get("processDesignId");
+        migrateCreationWorkflow();creationWorkflowMigration.run(null);
+        assertEquals(design,flowBindings.binding(1,341802,"add").get("processDesignId"));
+        assertTrue(flowBindings.binding(1,341802,"assign_manager").isEmpty());
+        assertTrue(moduleActions.action(341802,"assign_manager").isEmpty());
+        var missing=creationPayload("缺少负责人");missing.remove("managerUserId");
+        assertThrows(ApiException.class,()->command("add",missing));
+        var request=creationPayload("创建时指定负责人并审批");
+        var submitted=command("add",request);assertEquals("pendingApproval",submitted.get("status"));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));
+        assertEquals("business:341802:add",jdbc.queryForObject("SELECT process_key FROM oa_process_instance WHERE id=?",String.class,submitted.get("instanceId")));
+        login(free);workflow.complete(Map.of("taskId",submitted.get("taskId"),"instanceId",submitted.get("instanceId"),"variables",Map.of("pass",true)),free);
+        long created=((Number)requests.payload(((Number)submitted.get("requestId")).longValue()).get("projectId")).longValue();
+        assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,created));
+        assertEquals(((Number)submitted.get("requestId")).longValue(),jdbc.queryForObject("SELECT workflow_request_id FROM oa_delivery_project WHERE id=?",Long.class,created));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));
+    }
+    @Test void creationHandlingAssignsExecutorToTheNewProjectAfterFinalApproval() throws Exception {
+        roleHandlingFlow(true,true);migrateCreationWorkflow();
+        var submitted=command("add",creationPayload("新项目办理及执行人"));
+        var review=finishHandling(submitted,outsider,Map.of("handlerUserId",outsideDepartment));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='workflowExecution'",Integer.class));
+        login(free);workflow.complete(Map.of("taskId",review.get("taskId"),"instanceId",review.get("instanceId"),"variables",Map.of("pass",true)),free);
+        long created=((Number)requests.payload(((Number)submitted.get("requestId")).longValue()).get("projectId")).longValue();
+        assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,created));
+        assertEquals(outsideDepartment,jdbc.queryForObject("SELECT handler_user_id FROM oa_delivery_project WHERE id=?",Long.class,created));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='workflowExecution' AND user_id=? AND status='todo'",Integer.class,outsideDepartment));
+    }
+    @Test void rejectedProjectCreationDoesNotCreateAnOrphanProject() throws Exception {
+        roleHandlingFlow(true,true);migrateCreationWorkflow();
+        var submitted=command("add",creationPayload("退回不创建项目"));
+        var review=finishHandling(submitted,outsider,Map.of("handlerUserId",outsideDepartment));
+        login(free);workflow.complete(Map.of("taskId",review.get("taskId"),"instanceId",review.get("instanceId"),"variables",Map.of("pass",false,"comment","补充资料")),free);
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='workflowExecution'",Integer.class));
+    }
+    @Test void existingAssignmentRequestCanFinishAfterItsButtonIsRetired() throws Exception {
+        long project=create();jdbc.update("UPDATE oa_delivery_project SET manager_user_id=NULL WHERE id=?",project);
+        managerApprovalFlow();var oldRequest=managerAssignment(project,manager);
+        migrateCreationWorkflow();
+        assertTrue(moduleActions.action(341802,"assign_manager").isEmpty());
+        login(free);workflow.complete(Map.of("taskId",oldRequest.get("taskId"),"instanceId",oldRequest.get("instanceId"),"variables",Map.of("pass",true)),free);
+        assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+    }
+
+    void roleHandlingFlow(boolean assignExecutor, boolean approvalAfter) throws Exception {
+        managerApprovalFlow();
+        var nodes=new ArrayList<Map<String,Object>>();nodes.add(Map.of("id","start","type","start"));
+        nodes.add(Map.of("id","handle","type","handling","name","中后台办理","businessPage","business_form","assigneeSource","role","approver","delivery_test","assignExecutor",assignExecutor,"handlingConfigVersion",2));
+        if(approvalAfter)nodes.add(Map.of("id","review","type","approval","name","最终审核","approver","delivery"+free));
+        nodes.add(Map.of("id","end","type","end"));
+        var edges=new ArrayList<Map<String,Object>>();for(int i=0;i<nodes.size()-1;i++)edges.add(Map.of("source",nodes.get(i).get("id"),"target",nodes.get(i+1).get("id")));
+        jdbc.update("UPDATE oa_process_design SET process_data=? WHERE id='manager-assignment-test'",json.writeValueAsString(Map.of("nodes",nodes,"edges",edges)));
+    }
+    Map<String,Object> finishHandling(Map<String,Object> task,long actor,Map<String,Object> fields) {
+        login(actor);return workflow.complete(Map.of("taskId",task.get("taskId"),"instanceId",task.get("instanceId"),"variables",Map.of("pass",true,"approvalFields",fields)),actor);
+    }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void roleMembersShareHandlingAndExecutorBecomesEffectiveOnlyAfterWholeFlow(boolean approvalAfter) throws Exception {
+        long project=create();jdbc.update("UPDATE oa_delivery_project SET manager_user_id=NULL WHERE id=?",project);
+        roleHandlingFlow(true,approvalAfter);var task=managerAssignment(project,manager);
+        for(long user:List.of(recruiter,free,outsider,outsideDepartment)) {
+            assertEquals(true,workflow.pendingTask(String.valueOf(task.get("taskId")),user).get("canHandle"));
+            assertTrue(workflow.tasks("todo",user).stream().anyMatch(t->task.get("taskId").equals(t.get("taskId"))));
+        }
+        assertThrows(ApiException.class,()->finishHandling(task,manager,Map.of("handlerUserId",outsideDepartment)));
+        assertThrows(ApiException.class,()->finishHandling(task,outsider,Map.of()));
+        assertThrows(ApiException.class,()->finishHandling(task,outsider,Map.of("handlerUserId",1)));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='workflowExecution'",Integer.class));
+        var result=finishHandling(task,outsider,Map.of("handlerUserId",outsideDepartment));
+        assertEquals(outsider,jdbc.queryForObject("SELECT assignee_id FROM oa_process_task WHERE id=?",Long.class,task.get("taskId")));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE task_id=? AND status='todo'",Integer.class,task.get("taskId")));
+        assertEquals(3,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE task_id=? AND status='cancelled'",Integer.class,task.get("taskId")));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_approval_decision WHERE task_id=?",Integer.class,task.get("taskId")));
+        if(approvalAfter) {
+            assertNull(jdbc.queryForObject("SELECT handler_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+            assertNull(jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+            assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='workflowExecution'",Integer.class));
+            login(free);workflow.complete(Map.of("taskId",result.get("taskId"),"instanceId",result.get("instanceId"),"variables",Map.of("pass",true)),free);
+        }
+        assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertEquals(outsideDepartment,jdbc.queryForObject("SELECT handler_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='workflowExecution' AND user_id=? AND status='todo'",Integer.class,outsideDepartment));
+        finishHandling(task,recruiter,Map.of("handlerUserId",recruiter));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_event WHERE project_id=? AND event_type='executor_assign'",Integer.class,project));
+        long todo=jdbc.queryForObject("SELECT id FROM oa_todo WHERE business_type='workflowExecution' AND user_id=?",Long.class,outsideDepartment);
+        mvc.perform(get("/workflow/executions/"+todo).header("Authorization","Bearer "+jwt.createToken(outsider,"delivery"+outsider))).andExpect(jsonPath("$.code").value(403));
+        mvc.perform(get("/workflow/executions/"+todo).header("Authorization","Bearer "+jwt.createToken(outsideDepartment,"delivery"+outsideDepartment))).andExpect(jsonPath("$.code").value(200)).andExpect(jsonPath("$.data.canCompleteExecution").value(true));
+        assertEquals("pending",((Map<?,?>)projects.detail(project).get("executionProgress")).get("status"));
+        String executorToken=jwt.createToken(outsideDepartment,"delivery"+outsideDepartment);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/activiti/process/listHistory").header("Authorization","Bearer "+executorToken)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("processInstanceId",task.get("instanceId")))))
+                .andExpect(jsonPath("$.code").value(200));
+        mvc.perform(get("/activiti/process/listFlowElementsValid").header("Authorization","Bearer "+executorToken).param("pProcessInstanceId",String.valueOf(task.get("instanceId"))))
+                .andExpect(jsonPath("$.code").value(200));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/workflow/executions/"+todo+"/complete").header("Authorization","Bearer "+jwt.createToken(outsideDepartment,"delivery"+outsideDepartment))).andExpect(jsonPath("$.code").value(200));
+        assertEquals("done",jdbc.queryForObject("SELECT status FROM oa_todo WHERE id=?",String.class,todo));
+        assertEquals("done",((Map<?,?>)projects.detail(project).get("executionProgress")).get("status"));
+    }
+    @Test void uncheckedNodeCannotChangeExecutorAndRevokedRoleCannotCompleteSharedTask() throws Exception {
+        long project=create();jdbc.update("UPDATE oa_delivery_project SET manager_user_id=NULL,handler_user_id=? WHERE id=?",outsideDepartment,project);
+        roleHandlingFlow(false,false);var task=managerAssignment(project,manager);
+        assertThrows(ApiException.class,()->finishHandling(task,outsider,Map.of("handlerUserId",recruiter)));
+        jdbc.update("DELETE FROM sys_user_role WHERE user_id=?",outsider);
+        assertThrows(ApiException.class,()->finishHandling(task,outsider,Map.of()));
+        finishHandling(task,recruiter,Map.of());
+        assertEquals(outsideDepartment,jdbc.queryForObject("SELECT handler_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='workflowExecution'",Integer.class));
+    }
+    @Test void rejectingAfterHandlingPreservesPreviousExecutorAndCreatesNoExecutionTask() throws Exception {
+        long project=create();jdbc.update("UPDATE oa_delivery_project SET manager_user_id=NULL,handler_user_id=? WHERE id=?",outsideDepartment,project);
+        roleHandlingFlow(true,true);var task=managerAssignment(project,manager);
+        var review=finishHandling(task,outsider,Map.of("handlerUserId",recruiter));
+        login(free);workflow.complete(Map.of("taskId",review.get("taskId"),"instanceId",review.get("instanceId"),"variables",Map.of("pass",false,"comment","重新分配")),free);
+        assertEquals(outsideDepartment,jdbc.queryForObject("SELECT handler_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='workflowExecution'",Integer.class));
     }
     @Test void standaloneHandoverOptionsExposeCurrentServiceDictionaryWithoutLedgerPermission() throws Exception {
         jdbc.update("DELETE FROM sys_role_module WHERE role_id=? AND module_id=341802",deliveryRole);
@@ -177,7 +518,7 @@ class DeliveryProjectIntegrationTest {
         var summary=(Map<?,?>)page.get("summary");
         assertEquals(11,((Number)summary.get("total")).intValue());
         assertEquals(11,((Number)summary.get("unassigned")).intValue());
-        assertEquals("unassigned",rows.get(0).get("lifecycleStatus"));
+        assertEquals("active",rows.get(0).get("lifecycleStatus"));assertEquals("unassigned",rows.get(0).get("recruitmentStage"));
         jdbc.update("UPDATE oa_delivery_project SET name='唯一筛选客户项目' WHERE id=?",rows.get(0).get("id"));
         var filtered=projects.workspace(Map.of("keyword","唯一筛选","status","unassigned"));
         assertEquals(1,((Number)filtered.get("total")).intValue());
@@ -203,17 +544,18 @@ class DeliveryProjectIntegrationTest {
             jdbc.update("INSERT INTO oa_project_service_form(project_id,service_month,settlement_template,contract_version,details_json,status,create_by) VALUES(?,?,'unit_price_quantity',1,'{}',?,?)",service,form.get("month"),form.get("state"),manager);
         var page=projects.workspace(Map.of("serviceType","position_outsourcing","recruitmentRequired","0","status","active"));
         var rows=(List<Map<String,Object>>)page.get("rows");
-        assertEquals(List.of(service),rows.stream().map(p->((Number)p.get("id")).longValue()).toList());
-        var row=rows.get(0);assertEquals("unassigned",row.get("status"));assertEquals("active",row.get("lifecycleStatus"));
+        assertEquals(List.of(unmanaged,service),rows.stream().map(p->((Number)p.get("id")).longValue()).toList());
+        var row=rows.stream().filter(p->((Number)p.get("id")).longValue()==service).findFirst().orElseThrow();assertEquals("unassigned",row.get("status"));assertEquals("active",row.get("lifecycleStatus"));
         assertEquals(2,((Number)row.get("serviceFormCount")).intValue());
         var progress=(Map<?,?>)row.get("serviceProgress");assertEquals("2026-12",progress.get("month"));assertEquals("待提交",progress.get("label"));
         var summary=(Map<?,?>)page.get("summary");
         assertEquals(4,((Number)summary.get("total")).intValue());
-        for(String key:List.of("active","managerUnassigned","paused","completed"))assertEquals(1,((Number)summary.get(key)).intValue());
+        assertEquals(1,((Number)summary.get("completed")).intValue());
+        assertEquals(2,((Number)summary.get("active")).intValue());for(String key:List.of("managerUnassigned","paused"))assertEquals(1,((Number)summary.get(key)).intValue());
         assertEquals(0,((Number)summary.get("unassigned")).intValue());
         assertEquals(0,((Number)projects.workspace(Map.of("serviceType","position_outsourcing","recruitmentRequired","1")).get("total")).intValue());
         assertEquals(1,((Number)projects.workspace(Map.of("status","manager_unassigned")).get("total")).intValue());
-        assertEquals("unassigned",projects.detail(recruitmentProject).get("lifecycleStatus"));
+        assertEquals("active",projects.detail(recruitmentProject).get("lifecycleStatus"));assertEquals("unassigned",projects.detail(recruitmentProject).get("recruitmentStage"));
         var state=body(service);state.put("status","paused");command("status",state);
         assertEquals("paused",projects.detail(service).get("lifecycleStatus"));
     }
@@ -612,7 +954,7 @@ class DeliveryProjectIntegrationTest {
     @Test void salesAndDeliveryStaffShareMyProjectsMenuWhilePersonalBoardStaysSeparate() {
         var myProjectsMenu=jdbc.queryForMap("SELECT parent_id,module_name,route_name,path FROM sys_module WHERE module_id=341305");
         assertEquals(341800L,((Number)myProjectsMenu.get("parent_id")).longValue());assertEquals("我的项目",myProjectsMenu.get("module_name"));assertEquals("DeliveryMyProjects",myProjectsMenu.get("route_name"));
-        assertEquals("个人经营看板",jdbc.queryForObject("SELECT module_name FROM sys_module WHERE module_id=341804",String.class));
+        assertEquals("经营看板",jdbc.queryForObject("SELECT module_name FROM sys_module WHERE module_id=341804",String.class));
         long project=create();jdbc.update("UPDATE oa_merchant SET owner_user_id=? WHERE id=?",outsider,customer);login(outsider);
         var rows=projects.myProjects(Map.of());assertEquals(1,rows.size());assertEquals(project,((Number)rows.get(0).get("id")).longValue());assertEquals("sales",rows.get(0).get("myRole"));
         var detail=projects.myDetail(project);assertEquals("项目测试客户",detail.get("customerName"));assertEquals("sales",detail.get("myRole"));
@@ -756,35 +1098,22 @@ class DeliveryProjectIntegrationTest {
         assertEquals(recruiter,jdbc.queryForObject("SELECT owner_user_id FROM oa_recruit_job WHERE id=?",Long.class,job));
     }
 
-    @Test void signedContractAutomaticallyBecomesAnEditableAssignableProjectWithoutDuplicates() {
-        assertEquals(0L, ((Map<?,?>) projects.overview().get("summary")).get("unassigned"));
+    @Test void signingCreatesSetupReminderAndManualProjectKeepsItsSelectedManager() {
         contractProjects.reconcileSignedContracts();
-        long project = contractProjects.ensureProject(contract, manager);
-        var detail = projects.detail(project);
-        assertEquals("unassigned", detail.get("status"));
-        assertEquals("交付合同", detail.get("name"));
-        assertNull(detail.get("managerUserId"));
-        assertNull(detail.get("managerName"));
-        assertEquals(manager,detail.get("salesUserId"));
-        assertEquals("交付测试"+manager,detail.get("salesName"));
-        assertEquals(jdbc.queryForObject("SELECT end_date FROM oa_crm_contract WHERE id=?",java.sql.Date.class,contract), detail.get("targetDate"));
-        assertEquals(1L, ((Map<?,?>) projects.overview().get("summary")).get("unassigned"));
-        var edit = body(project);
-        jdbc.update("UPDATE sys_user SET dept_id=99770 WHERE user_id=?",free);
-        edit.putAll(Map.of("name","调整后的交付项目","managerUserId",free,"targetDate",LocalDate.now().plusDays(20).toString(),"requirements","先交付首批人员"));
-        command("edit",edit);
-        contractProjects.reconcileSignedContracts();
-        assertEquals(project, contractProjects.ensureProject(contract, manager));
-        assertEquals("调整后的交付项目", projects.detail(project).get("name"));
-        assertEquals(free, projects.detail(project).get("managerUserId"));
-        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));
-        link(project);
-        var assignment=body(project);assignment.putAll(Map.of("ownerUserId",recruiter,"collaborators",List.of(),"reason","指定交付部执行人"));command("assign",assignment);
-        assertEquals("pending", projects.detail(project).get("status"));
-        login(outsider);
-        assertTrue(projects.projects(Map.of()).isEmpty());
-        login(manager);
-        assertNotEquals(project, create(), "one signed contract may still have multiple delivery projects");
+        assertEquals(0L,contractProjects.ensureProject(contract,manager));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='deliveryProjectSetup' AND business_id=?",Integer.class,contract));
+        long project=create();
+        assertEquals(manager,projects.detail(project).get("managerUserId"));
+        var edit=body(project);edit.putAll(Map.of("name","调整后的交付项目","targetDate",LocalDate.now().plusDays(20).toString(),"requirements","先交付首批人员"));
+        command("edit",edit);contractProjects.reconcileSignedContracts();
+        assertEquals(project,contractProjects.ensureProject(contract,manager));
+        assertEquals(manager,projects.detail(project).get("managerUserId"));
+        assertEquals("调整后的交付项目",projects.detail(project).get("name"));
+        link(project);var assignment=body(project);assignment.putAll(Map.of("ownerUserId",recruiter,"collaborators",List.of(),"reason","指定交付部执行人"));command("assign",assignment);
+        assertEquals("pending",projects.detail(project).get("status"));
+        login(outsider);assertTrue(projects.projects(Map.of()).isEmpty());login(manager);
+        assertNotEquals(project,create(),"one signed contract may have multiple explicitly created projects");
     }
 
     @Test void autoCreationSkipsUnsignedDeletedAndFinishedContractsAndStaysWithinTheirTenant() {
@@ -799,19 +1128,19 @@ class DeliveryProjectIntegrationTest {
         jdbc.update("UPDATE oa_crm_contract SET deleted=0 WHERE id=?", contract);
         jdbc.update("UPDATE sys_user SET tenant_id=2 WHERE user_id=?",manager);
         jdbc.update("UPDATE oa_crm_contract SET tenant_id=2 WHERE id=?",contract);
-        long project = contractProjects.ensureProject(contract, manager);
-        assertEquals(2L,jdbc.queryForObject("SELECT tenant_id FROM oa_delivery_project WHERE id=?",Long.class,project));
-        assertNull(jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertEquals(0L,contractProjects.ensureProject(contract,manager));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));
+        assertEquals(2L,jdbc.queryForObject("SELECT tenant_id FROM oa_todo WHERE business_type='deliveryProjectSetup' AND business_id=?",Long.class,contract));
     }
 
     @Test void autoCreationLeavesManagerEmptyEvenWhenCustomerOwnerHasDeparted() {
         jdbc.update("UPDATE oa_hr_employee SET employment_status='departed' WHERE user_id=?",manager);
-        long project = contractProjects.ensureProject(contract, manager);
-        assertNull(jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertEquals(0L,contractProjects.ensureProject(contract,manager));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));
     }
 
-    @Test void automaticManagerCorrectionPreservesExplicitManagersAndDeliveryAssignments() {
-        long project=contractProjects.ensureProject(contract,manager);
+    @Test void automaticManagerCorrectionPreservesExplicitManagersAndDeliveryAssignments() throws Exception {
+        long project=create();
         String oldMessage="合同签署生效，自动建立待分配项目；项目经理默认客户负责人，交付期限沿用合同结束日期，可在修改项目中调整";
         jdbc.update("UPDATE oa_delivery_project SET manager_user_id=? WHERE id=?",manager,project);
         jdbc.update("UPDATE oa_delivery_project_event SET content=? WHERE project_id=? AND event_type='add'",oldMessage,project);
@@ -821,14 +1150,16 @@ class DeliveryProjectIntegrationTest {
         assertEquals(recruiter,projects.detail(project).get("ownerUserId"));
         assertEquals("pending",projects.detail(project).get("status"));
         jdbc.update("UPDATE sys_user SET dept_id=99770 WHERE user_id=?",free);
-        var edit=body(project); edit.putAll(Map.of("name","明确指定负责人","managerUserId",free,"targetDate",LocalDate.now().plusDays(5).toString())); command("edit",edit);
+        var edit=body(project); edit.putAll(Map.of("name","明确指定负责人","targetDate",LocalDate.now().plusDays(5).toString())); command("edit",edit);
+        managerApprovalFlow();var assignedManager=managerAssignment(project,free);login(free);
+        workflow.complete(Map.of("taskId",assignedManager.get("taskId"),"instanceId",assignedManager.get("instanceId"),"variables",Map.of("pass",true)),free);login(manager);
         contractProjects.clearLegacyAutomaticManagers();
         assertEquals(free,projects.detail(project).get("managerUserId"));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_event WHERE project_id=? AND event_type='manager_reset'",Integer.class,project));
     }
 
     @Test void projectCanBeEditedWithoutAssigningManagerAndSalesReflectsCurrentCustomerOwner() {
-        long project=contractProjects.ensureProject(contract,manager);
+        long project=create();jdbc.update("UPDATE oa_delivery_project SET manager_user_id=NULL WHERE id=?",project);
         var edit=body(project); edit.putAll(Map.of("name","暂不指定项目负责人","targetDate",LocalDate.now().plusDays(5).toString())); command("edit",edit);
         assertNull(projects.detail(project).get("managerUserId"));
         jdbc.update("UPDATE oa_merchant SET owner_user_id=? WHERE id=?",free,customer);

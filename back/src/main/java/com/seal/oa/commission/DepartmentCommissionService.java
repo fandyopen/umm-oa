@@ -11,6 +11,7 @@ import static com.seal.oa.commission.DepartmentCommissionCalculator.*;
 /** Dictionary-driven monthly plans. Finance facts and plan/rule snapshots are frozen per bill. */
 @Service
 public class DepartmentCommissionService {
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectBusinessEligibility businessProjects;
     private final CommissionDictionary dictionary;
     public DepartmentCommissionService(CommissionDictionary dictionary){this.dictionary=dictionary;}
     private Map<String,Object> project(CommissionService s,long id){var p=s.one("SELECT p.*,m.name AS customer_name,m.owner_user_id,c.name AS contract_name FROM oa_delivery_project p JOIN oa_merchant m ON m.id=p.customer_id JOIN oa_crm_contract c ON c.id=p.contract_id WHERE p.id=? AND p.tenant_id=?",id,s.tenant());s.checkCustomer(number(p.get("customerId")));return p;}
@@ -47,6 +48,7 @@ public class DepartmentCommissionService {
         var snapshot=new LinkedHashMap<String,Object>();snapshot.put("rule",rule);snapshot.put("options",options);snapshot.put("participants",participants);
         var old=s.rows("SELECT * FROM oa_commission_plan WHERE tenant_id=? AND entity_type=? AND entity_id=? AND effective_month=? FOR UPDATE",s.tenant(),type,id,month);
         long planId;
+        if(old.isEmpty()&&type.equals("project"))businessProjects.require(id,s.tenant());
         if(old.isEmpty())planId=s.insert("INSERT INTO oa_commission_plan(tenant_id,entity_type,entity_id,effective_month,rule_code,snapshot_json,create_by) VALUES(?,?,?,?,?,?,?)",s.tenant(),type,id,month,rule.get("code"),s.json(snapshot),s.actor());
         else {s.version(old.get(0),body);planId=number(old.get(0).get("id"));s.jdbc().update("UPDATE oa_commission_plan SET rule_code=?,snapshot_json=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",rule.get("code"),s.json(snapshot),planId);}
         s.history("plan",planId,"保存项目／合同默认提成方案",Map.of("type",type,"entityId",id,"effectiveMonth",month,"snapshot",snapshot));return plan(s,type,id);
@@ -69,7 +71,7 @@ public class DepartmentCommissionService {
     }
     private void requireNoLegacy(CommissionService s,long contract){if(s.count("SELECT COUNT(*) FROM oa_commission_attribution WHERE tenant_id=? AND contract_id=? AND source_type<>'department' AND status='confirmed'",s.tenant(),contract)>0)throw new ApiException(409,"该合同已有原方式确认归属，请继续沿用原规则，避免两套规则重复计提；新方案用于未确认原归属的合同项目");}
     public Map<String,Object> options(CommissionService s){
-        s.require("access");var projects=s.rows("SELECT p.id,p.name,p.code,p.contract_id,p.customer_id,c.name AS contract_name FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id WHERE p.tenant_id=? AND c.deleted=0 ORDER BY p.id DESC",s.tenant()).stream().filter(p->{try{s.checkCustomer(number(p.get("customerId")));return true;}catch(ApiException e){if(e.code()==403)return false;throw e;}}).toList();
+        s.require("access");var eligibleProjectIds=businessProjects.ids(s.tenant());var projects=s.rows("SELECT p.id,p.name,p.code,p.contract_id,p.customer_id,c.name AS contract_name FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id WHERE p.tenant_id=? AND c.deleted=0 ORDER BY p.id DESC",s.tenant()).stream().filter(p->eligibleProjectIds.contains(number(p.get("id")))).filter(p->{try{s.checkCustomer(number(p.get("customerId")));return true;}catch(ApiException e){if(e.code()==403)return false;throw e;}}).toList();
         return Map.of("projects",projects,"rules",dictionary.options(),"people",s.people(),"canAccount",s.system().hasModuleAction(s.actor(),341400,"statement_accounting"));
     }
     public Map<String,Object> catalog(CommissionService s){

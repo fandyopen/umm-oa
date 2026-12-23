@@ -23,7 +23,7 @@
     </div>
     <template v-if="detail"
       ><div class="hr-toolbar">
-        <a-tag>{{ statusNames[detail.status] }}</a-tag
+        <business-record-delete v-if="!selfMode" kind="attendance" :record="detail" @deleted="attendanceDeleted" /><a-tag>{{ statusNames[detail.status] }}</a-tag
         ><span class="hr-note">批次 #{{ detail.id }} · 版本 {{ detail.revision }} · {{ detail.rows.length }} 条记录</span
         ><a-button v-if="!selfMode && detail.status === 'draft' && showModuleAction('attendance', 'confirm')" type="primary" @click="confirm">确认本期考勤</a-button
         ><a-button v-if="!selfMode && showModuleAction('attendance', 'export')" icon="export" @click="exportRows">导出考勤报表</a-button
@@ -177,6 +177,7 @@ export default {
     this.load()
   },
   methods: {
+    async attendanceDeleted() { this.detail = null; this.batchId = undefined; await this.load() },
     async load(preferredId) {
       if (!this.period) {
         this.batches = []

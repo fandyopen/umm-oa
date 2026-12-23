@@ -25,6 +25,9 @@ import java.util.*;
 /** Signed contract terms are the source of contract receivables. Only confirmed records affect balances. */
 @Service
 public class CustomerFinanceService {
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectBusinessEligibility businessProjects;
+    @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
+    private com.seal.oa.system.BusinessRecordDeletionService recordDeletion;
     public static final long MODULE = 341400L;
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final Set<String> TYPES = Set.of("invoice", "receipt", "refund", "cost", "writeoff", "reversal");
@@ -70,13 +73,14 @@ public class CustomerFinanceService {
                 }).toList();
         List<Map<String,Object>> monthlyContracts = linkedContracts.stream().filter(c ->
                 "monthly".equals(text(c.get("billingMode")))).toList();
+        var eligibleProjectIds=businessProjects.ids(system.requireCurrentUser().tenantId());
         List<Map<String,Object>> projects=JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT p.id,p.tenant_id,p.contract_id,p.customer_id,p.name,p.status,c.name AS contract_name,c.code AS contract_code,m.name AS customer_name,m.owner_user_id
                 FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id AND c.tenant_id=p.tenant_id
                 JOIN oa_merchant m ON m.id=p.customer_id
                 WHERE p.tenant_id=? AND p.status<>'cancelled' AND c.effective_version>0 AND c.status='active' AND c.deleted=0
                 ORDER BY p.create_time DESC,p.id DESC
-                """,system.requireCurrentUser().tenantId())).stream().filter(this::visible).peek(p -> {
+                """,system.requireCurrentUser().tenantId())).stream().filter(this::visible).filter(p->eligibleProjectIds.contains(id(p.get("id")))).peek(p -> {
                     var live=projectConfiguration.snapshot(id(p.get("id")),Map.of());
                     p.putAll(live);
                 }).toList();
@@ -271,6 +275,7 @@ public class CustomerFinanceService {
         long projectId=body.containsKey("projectId")?id(body.get("projectId")):statementId>0?id(old.get("projectId")):0;
         if(body.containsKey("settlementDetails") && projectId<=0) throw new ApiException(400,"请为本次项目结算选择服务项目");
         if(projectId>0) {
+            if(statementId==0)businessProjects.require(projectId,system.requireCurrentUser().tenantId());
             Map<String,Object> project=one("SELECT id,contract_id,customer_id,tenant_id FROM oa_delivery_project WHERE id=?",projectId);
             if(id(project.get("contractId"))!=contractId || id(project.get("customerId"))!=id(c.get("customerId")) || id(project.get("tenantId"))!=system.requireCurrentUser().tenantId()) throw new ApiException(400,"所选项目不属于当前客户和合同");
             if(statementId>0 && id(old.get("projectId"))!=projectId) throw new ApiException(400,"账单所属项目不能修改");
@@ -1195,7 +1200,10 @@ public class CustomerFinanceService {
     private long insert(String sql, Object... args) {
         GeneratedKeyHolder key = new GeneratedKeyHolder();
         jdbc.update(c -> { PreparedStatement s = c.prepareStatement(sql, new String[]{"id"}); for (int i=0;i<args.length;i++) s.setObject(i+1,args[i]); return s; }, key);
-        return JdbcGeneratedKeys.requireLong(key, "id", "财务记录保存失败：未返回记录编号");
+        long createdId=JdbcGeneratedKeys.requireLong(key, "id", "财务记录保存失败：未返回记录编号");
+        var target=java.util.regex.Pattern.compile("(?is)\\s*INSERT\\s+INTO\\s+([a-z_]+)").matcher(sql);
+        if(target.find())recordDeletion.captureCreator(target.group(1).toLowerCase(java.util.Locale.ROOT),createdId,AuthContext.userId());
+        return createdId;
     }
     private void history(String type, long id, String action, Object content) {
         try { jdbc.update("INSERT INTO oa_finance_history(entity_type,entity_id,action,content,create_by) VALUES(?,?,?,?,?)", type, id, action, mapper.writeValueAsString(content), AuthContext.username()); }

@@ -16,16 +16,18 @@ import static com.seal.oa.recruitment.RecruitmentService.num;
 /** Project personnel submit wages independently from customer statements. */
 @Service
 public class ProjectPayrollSourceService {
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectBusinessEligibility businessProjects;
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectHandoverLinks handoverLinks;
     private final HrData d;private final DeliveryProjectService projects;
     public ProjectPayrollSourceService(HrData d,DeliveryProjectService projects){this.d=d;this.projects=projects;}
     private Map<String,Object> project(long id,boolean write){
         var p=projects.workforceProject(id);d.require(341802,write?"payroll_source":"access");
         if(Boolean.TRUE.equals(p.get("recruitmentRequired"))&&!"company".equals(d.object(p.get("serviceConfig")).get("employmentEmployer")))throw new ApiException(409,"客户聘用人员不纳入本公司项目工资");
-        if(write&&(num(p.get("managerUserId"))==0||Set.of("paused","completed","cancelled").contains(text(p.get("status")))))throw new ApiException(409,"请先指定项目负责人并恢复项目履约");return p;
+        if(write&&(num(p.get("managerUserId"))==0||Set.of("draft","paused","completed","cancelled").contains(text(p.get("status")))))throw new ApiException(409,"请先指定项目负责人并恢复项目履约");return p;
     }
     private Map<String,Object> source(long project,long id,boolean lock){return d.one("SELECT * FROM oa_project_payroll_source WHERE id=? AND project_id=?"+(lock?" FOR UPDATE":""),id,project);}
     public List<Map<String,Object>> list(long project){project(project,false);if(!d.allowed(341802,"payroll_source")&&!d.allowed(PAYROLL,"generate"))throw new ApiException(403,"没有项目工资资料查看权限");var rows=d.rows("SELECT s.*,p.status AS payroll_status,p.published FROM oa_project_payroll_source s LEFT JOIN oa_hr_payroll p ON p.id=s.payroll_id WHERE s.project_id=? ORDER BY s.create_time DESC,s.id DESC",project);rows.forEach(r->r.put("details",d.object(r.remove("detailsJson"))));return rows;}
-    private Map<String,Object> config(long project,Map<String,Object> fallback){var rows=d.rows("SELECT data_json FROM oa_project_handover WHERE project_id=? AND status='confirmed' ORDER BY version_no DESC LIMIT 1",project);return rows.isEmpty()?d.object(fallback.get("serviceConfig")):d.object(d.object(rows.get(0).get("dataJson")).get("serviceConfig"));}
+    private Map<String,Object> config(long project,Map<String,Object> fallback){var h=handoverLinks.effective(project);return h.isEmpty()||num(h.get("projectId"))!=project?d.object(fallback.get("serviceConfig")):d.object(d.object(h.get("dataJson")).get("serviceConfig"));}
     private void validateSourceStaff(long project,Map<String,Object> source){
         YearMonth month=YearMonth.parse(text(source.get("serviceMonth")));
         for(var row:d.records(d.object(source.get("detailsJson")).get("rows"))){
@@ -35,7 +37,7 @@ public class ProjectPayrollSourceService {
         }
     }
     @Transactional public Map<String,Object> save(long project,Map<String,Object> body){
-        var p=project(project,true);d.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",project);long id=optionalId(body.get("id"));
+        var p=project(project,true);d.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",project);long id=optionalId(body.get("id"));if(id==0)businessProjects.require(project,d.system.requireCurrentUser().tenantId());
         String month=required(body.get("serviceMonth"),"工资月份",7);YearMonth period;try{period=YearMonth.parse(month);}catch(Exception e){throw new ApiException(400,"工资月份格式应为YYYY-MM");}
         LocalDate first=period.atDay(1),last=period.atEndOfMonth();
         if(first.isBefore(date(p.get("projectStartDate")).withDayOfMonth(1))||first.isAfter(date(p.get("projectEndDate")).withDayOfMonth(1)))throw new ApiException(400,"工资月份超出项目服务期限");
@@ -56,7 +58,7 @@ public class ProjectPayrollSourceService {
     }
     @Transactional public void submit(long project,long id,Map<String,Object> body){
         var p=project(project,true);d.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",project);var s=source(project,id,true);d.revision(s,body);d.expect(s,"draft","rejected");
-        if(d.jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover WHERE project_id=? AND status='confirmed'",Integer.class,project)==0)throw new ApiException(409,"请先完成项目交接确认，再提交工资核对");
+        if(handoverLinks.effective(project).isEmpty())throw new ApiException(409,"请先完成项目交接确认，再提交工资核对");
         if(!Boolean.TRUE.equals(config(project,p).get("payrollService")))throw new ApiException(409,"当前项目未包含代发工资服务");
         validateSourceStaff(project,s);
         d.jdbc.update("UPDATE oa_project_payroll_source SET status='submitted',submit_time=CURRENT_TIMESTAMP,revision=revision+1 WHERE id=?",id);

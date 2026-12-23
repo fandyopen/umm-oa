@@ -7,7 +7,7 @@ export const deliveryGuide = {
   audience: '项目管理人员、交付负责人、协作人员、管理层',
   prerequisites: ['客户合同已有生效签署版本且可继续履约。', '交付人员为在职业务成员，角色已授权我的项目或招聘流程；超级管理员不作为交付人员。', '主管配置项目总览、交付人员；销售角色拥有客户／合同权限后可进入我的项目查看本人负责客户下的项目，招聘与交付人员按本人项目及职位关系查看，无需项目总览页面权限。'],
   flow: ['生效合同交接', '建立项目并指定项目负责人', '是否需要招聘', '招聘：JD 与人员分配／非招聘：项目空间与交接表', '招聘交付或交接审批与接收确认', '客户账单与项目工资独立办理', '回款／工资条发布', '验收结案'],
-  pages: ['个人经营看板', '我的项目', '项目总览', '交付人员', '职位管理'],
+  pages: ['经营看板（含我的项目）', '项目总览（项目列表／人员统计）', '交付人员', '职位管理'],
   permissions: ['recruit:myproject:list', 'delivery:project:list', 'delivery:people:list'],
   backend: ['DeliveryProjectController', 'DeliveryProjectService', 'DeliveryProjectActionHandler'],
   data: ['oa_project_employee', 'oa_project_service_form', 'oa_delivery_project', 'oa_delivery_project_member', 'oa_delivery_project_job', 'oa_delivery_project_event', 'oa_recruit_job', 'oa_recruit_application'],

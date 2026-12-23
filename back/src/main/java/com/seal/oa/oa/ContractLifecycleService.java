@@ -14,6 +14,9 @@ import java.util.*;
 /** Contract business retirement preserves financial facts and the original signed versions. */
 @Service
 public class ContractLifecycleService {
+    @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
+    private com.seal.oa.system.BusinessRecordDeletionService recordDeletion;
+
     private final JdbcTemplate jdbc;
     private final CrmContractService contracts;
     private final SystemService system;
@@ -162,6 +165,7 @@ public class ContractLifecycleService {
     }
     @Transactional
     public Map<String,Object> delete(long id,Map<String,Object> body) {
+        recordDeletion.requireCreator("contract",id);
         var row=owned(id,body); idle(row);
         if(!Set.of("draft","completed","void").contains(text(row.get("status"))))throw new ApiException(409,"仅草稿、已结案和已作废合同可删除");
         if(num(row.get("effectiveVersion"))>0&&!"completed".equals(row.get("status")))throw new ApiException(409,"合同仍有生效版本，请终止并结案后删除");

@@ -1,7 +1,7 @@
 <template>
   <component :is="departmentUserId ? 'div' : 'page-header-wrapper'" :breadcrumb="$store.getters.breadcrumb">
     <a-card :bordered="false" class="personal-dashboard">
-      <div class="board-heading"><div><h2>{{ departmentUserId ? subjectName + '的关联项目' : '个人经营看板' }}</h2><p>{{ perspective === 'customer' ? '查看本人负责客户的合同、项目收益和回款。' : perspective === 'recruitment' ? '查看本人关联招聘项目的结算、回款、成本、毛利及交付提成。' : '查看本人负责或参与项目的结算、成本和回款。' }}同一项目兼任多个角色只统计一次。</p></div><a-button icon="reload" :loading="loading" @click="refresh">刷新</a-button></div>
+      <div class="board-heading"><div><h2>{{ departmentUserId ? subjectName + '的关联项目' : '经营看板' }}</h2><p>{{ perspective === 'customer' ? '查看本人负责客户的合同、项目收益和回款。' : perspective === 'recruitment' ? '查看本人关联招聘项目的结算、回款、成本、毛利及交付提成。' : '查看本人负责或参与项目的结算、成本和回款。' }}同一项目兼任多个角色只统计一次。</p></div><a-button icon="reload" :loading="loading" @click="refresh">刷新</a-button></div>
       <a-form layout="inline" class="board-filters" @submit.prevent="search">
         <a-form-item><a-input v-model="query.keyword" allow-clear placeholder="项目 / 客户 / 合同名称或编号" @pressEnter="search" /></a-form-item>
         <a-form-item><a-select v-model="query.customerId" allow-clear show-search option-filter-prop="children" placeholder="全部客户" @change="search"><a-select-option v-for="c in customers" :key="c.id" :value="c.id">{{ c.name }}</a-select-option></a-select></a-form-item>
@@ -25,7 +25,7 @@
           <template slot="cash" slot-scope="_, row"><div>净回款 {{ money(row.netReceivedAmount) }}</div><div :class="{ loss: Number(row.overdueAmount) > 0 }">待收 {{ money(row.outstandingAmount) }}</div></template>
           <template slot="profit" slot-scope="_, row"><strong :class="{ loss: Number(row.grossMargin) < 0 }">{{ money(row.grossMargin) }}</strong><div class="muted">成本 {{ money(row.costAmount) }} · {{ percent(row.grossMarginRate) }}</div><a-tag :color="row.costPending ? 'orange' : 'green'">{{ row.costStatus }}</a-tag></template>
           <template slot="time" slot-scope="value">{{ formatTime(value) }}</template>
-          <template slot="action" slot-scope="_, row"><a @click="openDetail(row)">金额明细</a></template>
+          <template slot="action" slot-scope="_, row"><a @click="openSpace(row)">项目空间</a><a-divider type="vertical" /><a @click="openDetail(row)">金额明细</a></template>
         </a-table></div>
         <a-collapse v-if="perspective === 'customer' && unassigned.length" class="notice"><a-collapse-panel key="unassigned" :header="`合同／客户层面待分配项目的金额（${unassigned.length} 项）`"><p class="muted">以下金额计入客户汇总，尚未计入任何项目。财务明确关联项目后才计入项目，避免一份合同的金额重复分配。</p><div v-for="c in unassigned" :key="c.sourceKey" class="unassigned-row"><div><strong>{{ c.customerName }}</strong> · {{ c.contractName || '手工应收' }}<div class="muted">{{ c.title }} · {{ c.serviceMonth || '月份未维护' }}</div></div><div>结算 {{ money(c.settlementAmount) }}<div>净回款 {{ money(c.netReceivedAmount) }} · 待收 {{ money(c.outstandingAmount) }}</div></div></div></a-collapse-panel></a-collapse>
         <a-alert v-else-if="perspective !== 'customer' && summary.unassignedCount" type="info" show-icon class="notice" :message="`关联合同有 ${summary.unassignedCount} 项金额尚未明确所属项目，未计入本看板项目金额，请联系财务核对归属。`" />
@@ -38,6 +38,7 @@
 </template>
 
 <script>
+import { projectSpaceLocation } from '/src/utils/projectPortfolio.js'
 import dayjs from 'dayjs'
 import { getPersonalDashboard, getPersonalProject, getDepartmentPerson, getDepartmentProject } from '/src/api/personalDashboard.js'
 import { projectStatuses, statusInfo, formatTime } from '/src/views/eos/delivery/shared.js'
@@ -66,6 +67,7 @@ export default {
     customPeriod() { this.period='custom'; if(this.query.startMonth && this.query.endMonth && this.query.startMonth > this.query.endMonth){this.error='开始月份不能晚于结束月份';return} this.search() },
     changePage(page) { this.query.pageNum=page.current; this.query.pageSize=page.pageSize; this.refresh() },
     closeDetail() { this.detailVisible=false; this._detailRequest=(this._detailRequest || 0)+1 },
+    openSpace(row) { return this.$router.push(projectSpaceLocation(row.id, this.perspective + (this.departmentUserId ? '-board' : '-dashboard'))) },
     async openDetail(row) { const token=this._detailRequest=(this._detailRequest || 0)+1; this.detail={}; this.detailError=''; this.detailVisible=true; this.detailLoading=true; try { const params={startMonth:this.query.startMonth,endMonth:this.query.endMonth}; const response=await (this.departmentUserId ? getDepartmentProject(this.perspective,this.departmentUserId,row.id,params) : getPersonalProject(this.perspective,row.id,params)); if(token===this._detailRequest)this.detail=response.data } catch(error) { if(token===this._detailRequest)this.detailError=error.message || '明细加载失败' } finally { if(token===this._detailRequest)this.detailLoading=false } }
   }
 }

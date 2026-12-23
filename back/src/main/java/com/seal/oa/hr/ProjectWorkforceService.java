@@ -21,6 +21,7 @@ import java.util.*;
 /** Project assignment is independent of the company's employment relationship and payroll history. */
 @Service
 public class ProjectWorkforceService {
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectBusinessEligibility businessProjects;
     private final HrData d;
     private final DeliveryProjectService projects;
     private final HrMemberService members;
@@ -43,7 +44,7 @@ public class ProjectWorkforceService {
         return p;
     }
     private void mutableProject(Map<String,Object> p) {
-        if(Set.of("completed","cancelled","paused").contains(text(p.get("status"))))
+        if(Set.of("draft","completed","cancelled","paused").contains(text(p.get("status"))))
             throw new ApiException(409,"项目已暂停或结束，仅可查看历史资料");
         if(optionalId(p.get("managerUserId"))==0) throw new ApiException(409,"请先指定项目负责人");
     }
@@ -69,6 +70,7 @@ public class ProjectWorkforceService {
     private Map<String,Object> associateInternal(long project,Map<String,Object> body,boolean verifiedRecruitment,long request) {
         var p=request>0?projects.recruitmentWorkflowProject(project,request):project(project,true);
         if(request>0)mutableProject(p);
+        businessProjects.require(project,tenant());
         if(Boolean.TRUE.equals(p.get("recruitmentRequired"))&&!verifiedRecruitment)throw new ApiException(409,"招聘项目新增人员请从已确认入职记录或已有员工派驻流程办理");
         d.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",project);
         var rows=d.records(body.get("rows"));
@@ -167,6 +169,7 @@ public class ProjectWorkforceService {
     @Transactional
     public Map<String,Object> saveForm(long project,long form,Map<String,Object> body) {
         var p=project(project,false);d.require(341802,"service_followup");mutableProject(p);
+        if(form==0)businessProjects.require(project,tenant());
         if(Boolean.TRUE.equals(p.get("recruitmentRequired"))) throw new ApiException(409,"需要招聘的项目请先按职位推进招聘流程");
         d.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",project);
         var old=form>0?rawForm(project,form,true):Map.<String,Object>of();

@@ -83,7 +83,7 @@ export default {
       this.$createAntdDrawer({
         stopPropagation: true,
         drawerProps: {
-          title: this.todoItem.nodeType === 'handling' ? '项目交接办理' : '审批',
+          title: this.todoItem.nodeType === 'handling' ? '业务办理' : '审批',
           width: detailCompName ? '80%' : '50%',
           maskClosable: true
         },

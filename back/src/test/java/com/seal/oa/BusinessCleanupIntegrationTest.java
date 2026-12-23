@@ -31,6 +31,16 @@ class BusinessCleanupIntegrationTest {
         jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,'{}','draft',1,1)",contract);
         var result=execute("contracts",selection("contracts",contract),"auto");assertEquals(2,result.get("physicalDeleted"));assertEquals(0,result.get("softDeleted"));assertEquals(0,rawCount("oa_crm_contract",contract));assertEquals(1,rawCount("oa_merchant",customer));
     }
+    @Test void cleaningTheOriginalProjectKeepsTheApprovedSourceAndOtherProjectsAdoption(){
+        long first=db.insert("INSERT INTO oa_delivery_project(tenant_id,customer_id,contract_id,name,code,target_date,status,create_by) VALUES(1,?,?,'取消的原项目',?,'2027-12-31','cancelled',1)",customer,contract,"BC-P-"+UUID.randomUUID());
+        long second=db.insert("INSERT INTO oa_delivery_project(tenant_id,customer_id,contract_id,name,code,target_date,status,create_by) VALUES(1,?,?,'复用交接的新项目',?,'2027-12-31','active',1)",customer,contract,"BC-P-"+UUID.randomUUID());
+        long handover=db.insert("INSERT INTO oa_project_handover(tenant_id,project_id,contract_id,title,version_no,data_json,status,create_by) VALUES(1,?,?,'共享交接',1,'{}','approved',1)",first,contract);
+        for(long project:List.of(first,second))jdbc.update("INSERT INTO oa_project_handover_link(project_id,tenant_id,handover_id,handover_source_id,version_no,snapshot_json) VALUES(?,1,?,?,1,'{}')",project,handover,handover);
+        execute("delivery-projects",selection("delivery-projects",first),"cascade");
+        assertEquals(0,rawCount("oa_delivery_project",first));assertEquals(1,rawCount("oa_delivery_project",second));assertEquals(1,rawCount("oa_project_handover",handover));
+        assertNull(jdbc.queryForObject("SELECT project_id FROM oa_project_handover WHERE id=?",Long.class,handover));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover_link WHERE project_id=? AND handover_id=?",Integer.class,second,handover));
+    }
     @Test void linkedCustomerSoftDeletesWholeScopeFromJoinsAggregatesAndWritesButKeepsRowsAndRestores(){
         var body=selection("customers",customer);var p=cleanup.preview("customers",body);assertEquals(1L,p.get("softCount"));var result=execute("customers",body,"auto");assertEquals(2,result.get("softDeleted"));assertEquals(1,rawCount("oa_merchant",customer));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant WHERE id=?",Integer.class,customer));

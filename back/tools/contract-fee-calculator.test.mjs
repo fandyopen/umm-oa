@@ -20,7 +20,7 @@ test('dictionary codes retain calculations after option labels are edited', () =
 test('new plans use project settings and start without a fabricated invoice or confirmed costs', () => {
   const input = newEstimateInput({ serviceFeeRule: 'fee6', managementFeeUnit: 'h', config: { serviceFeePercent: 3, pricingMode: 'bundled' } })
   assert.equal(input.serviceFeePercent, 3)
-  assert.equal(input.pricingMode, 'bundled')
+  assert.equal(input.pricingMode, 'separate')
   assert.equal(input.invoiceAmount, undefined)
   assert.equal(input.costs.confirmed, false)
 })

@@ -38,12 +38,24 @@ public class DataTableService {
         if(column!=null){var c=t.columns.get(column);if(c==null)return List.of();where+=" AND d."+q(column)+"=?";args.add(convert(c,value));}
         return jdbc.queryForList("SELECT "+select(t)+" FROM "+q(name)+" d WHERE "+where+" ORDER BY "+t.keys.stream().map(k->"d."+q(k)).collect(Collectors.joining(","))+" LIMIT 5001"+(lock?" FOR UPDATE":""),args.toArray());
     }
+    List<Map<String,Object>> businessRowsByIds(String name,List<Long> ids,long tenant){
+        if(ids.isEmpty())return List.of();var t=cleanupTableDefinition(name);String where=scope(t,"d",new HashSet<>(),tenant);
+        if(where==null)throw new ApiException(403,"此表的企业归属尚未登记");
+        String sql="SELECT "+select(t)+" FROM "+q(name)+" d WHERE "+where+" AND NOT "+deletionMarker(name,"d")+" AND d.id IN ("+String.join(",",Collections.nCopies(ids.size(),"?"))+")";
+        return BusinessCleanupScope.raw(()->jdbc.queryForList(sql,ids.toArray()));
+    }
     Map<String,Object> cleanupSnapshot(String name,Map<String,Object> row){return snapshot(cleanupTableDefinition(name),row);}
-    void cleanupDelete(String name,Map<String,Object> row){var t=cleanupTableDefinition(name);var args=new ArrayList<Object>();var key=new LinkedHashMap<String,Object>();for(String k:t.keys)key.put(k,row.get(k));String where=keyWhere(t,key,args).replace("d.","");jdbc.update("DELETE FROM "+q(name)+" WHERE "+where,args.toArray());}
+    void cleanupDelete(String name,Map<String,Object> row){var t=cleanupTableDefinition(name);var args=new ArrayList<Object>();var key=new LinkedHashMap<String,Object>();for(String k:t.keys)key.put(k,row.get(k));String where=keyWhere(t,key,args).replace("d.","");jdbc.update("DELETE FROM "+q(name)+" WHERE "+where,args.toArray());if(BusinessRecordRegistry.TABLES.contains(name)){jdbc.update("DELETE FROM sys_business_record_archive WHERE table_name=? AND record_id=?",name,String.valueOf(row.get("id")));jdbc.update("DELETE FROM sys_business_record_creator WHERE table_name=? AND record_id=?",name,row.get("id"));}}
     Set<String> cleanupExistingTables(){return Set.copyOf(catalog().tables.keySet());}
+    private String deletionMarker(String table,String alias){
+        String key=alias+"."+q(BusinessCleanupSql.key(table));
+        String marker="EXISTS (SELECT 1 FROM sys_business_deleted_record z WHERE z.table_name='"+table+"' AND "+BusinessCleanupSql.idEquals("z.record_id",key)+")";
+        if(BusinessRecordRegistry.TABLES.contains(table))marker="("+marker+" OR EXISTS (SELECT 1 FROM sys_business_record_archive z WHERE z.table_name='"+table+"' AND "+BusinessCleanupSql.idEquals("z.record_id",key)+"))";
+        return marker;
+    }
     long cleanupCount(String name,List<DataPageRegistry.Filter> filters,boolean deleted){
         var t=cleanupTableDefinition(name);var args=new ArrayList<Object>();String where=requiredScope(t)+fixedFilters(t,filters,args);
-        where+=" AND "+(deleted?"":"NOT ")+"EXISTS (SELECT 1 FROM sys_business_deleted_record z WHERE z.table_name='"+name+"' AND "+BusinessCleanupSql.idEquals("z.record_id","d."+q(BusinessCleanupSql.key(name)))+")";
+        where+=" AND "+(deleted?"":"NOT ")+deletionMarker(name,"d");
         if(name.equals("oa_hr_employee"))where+=" AND EXISTS (SELECT 1 FROM sys_user member WHERE member.user_id=d.user_id AND "+MemberIdentity.condition("member")+")";
         return jdbc.queryForObject("SELECT COUNT(*) FROM "+q(name)+" d WHERE "+where,Long.class,args.toArray());
     }
@@ -51,13 +63,13 @@ public class DataTableService {
     CleanupCounts cleanupCounts(String name,List<DataPageRegistry.Filter> filters,long tenant){
         var t=cleanupTableDefinition(name);var args=new ArrayList<Object>();String where=scope(t,"d",new HashSet<>(),tenant)+fixedFilters(t,filters,args);
         if(name.equals("oa_hr_employee"))where+=" AND EXISTS (SELECT 1 FROM sys_user member WHERE member.user_id=d.user_id AND "+MemberIdentity.condition("member")+")";
-        String tombstone="EXISTS (SELECT 1 FROM sys_business_deleted_record z WHERE z.table_name='"+name+"' AND "+BusinessCleanupSql.idEquals("z.record_id","d."+q(BusinessCleanupSql.key(name)))+")";
+        String tombstone=deletionMarker(name,"d");
         Map<String,Object> row=jdbc.queryForMap("SELECT COALESCE(SUM(CASE WHEN "+tombstone+" THEN 0 ELSE 1 END),0) AS normal_count,COALESCE(SUM(CASE WHEN "+tombstone+" THEN 1 ELSE 0 END),0) AS deleted_count FROM "+q(name)+" d WHERE "+where,args.toArray());
         return new CleanupCounts(((Number)row.get("normalCount")!=null?(Number)row.get("normalCount"):((Number)row.get("normal_count"))).longValue(),((Number)row.get("deletedCount")!=null?(Number)row.get("deletedCount"):((Number)row.get("deleted_count"))).longValue());
     }
     List<Map<String,Object>> cleanupQueryRows(String name,List<DataPageRegistry.Filter> filters,String state,String keyword){
         var t=cleanupTableDefinition(name);var args=new ArrayList<Object>();String where=requiredScope(t)+fixedFilters(t,filters,args);
-        if(!state.equals("all"))where+=" AND "+(state.equals("deleted")?"":"NOT ")+"EXISTS (SELECT 1 FROM sys_business_deleted_record z WHERE z.table_name='"+name+"' AND "+BusinessCleanupSql.idEquals("z.record_id","d."+q(BusinessCleanupSql.key(name)))+")";
+        if(!state.equals("all"))where+=" AND "+(state.equals("deleted")?"":"NOT ")+deletionMarker(name,"d");
         if(!keyword.isBlank()){
             String value="%"+keyword.replace("!","!!").replace("%","!%").replace("_","!_")+"%";var terms=new ArrayList<String>();
             for(var c:t.columns.values())if(!hidden(t,c)&&Set.of("string","text","number").contains(kind(c))){terms.add("LOWER(CAST(d."+q(c.name)+" AS CHAR(2000))) LIKE ? ESCAPE '!'");args.add(value.toLowerCase(Locale.ROOT));}
@@ -127,8 +139,13 @@ public class DataTableService {
                 }
                 table.keys.addAll(keys.values());
                 try (var rs = meta.getImportedKeys(db, schema, table.name)) {
-                    while (rs.next()) relations.add(new DataTableRegistry.Relation(table.name, rs.getString("FKCOLUMN_NAME").toLowerCase(Locale.ROOT),
-                        rs.getString("PKTABLE_NAME").toLowerCase(Locale.ROOT), rs.getString("PKCOLUMN_NAME").toLowerCase(Locale.ROOT)));
+                    while (rs.next()) {
+                        // This nullable origin serves old workflows. Project ownership is the unique adoption row;
+                        // cleaning an old project must preserve a source used by other projects.
+                        if(table.name.equals("oa_project_handover")&&rs.getString("FKCOLUMN_NAME").equalsIgnoreCase("project_id")&&rs.getShort("DELETE_RULE")==DatabaseMetaData.importedKeySetNull)continue;
+                        relations.add(new DataTableRegistry.Relation(table.name, rs.getString("FKCOLUMN_NAME").toLowerCase(Locale.ROOT),
+                            rs.getString("PKTABLE_NAME").toLowerCase(Locale.ROOT), rs.getString("PKCOLUMN_NAME").toLowerCase(Locale.ROOT)));
+                    }
                 }
             }
             for (var r : DataTableRegistry.RELATIONS) {
@@ -206,7 +223,7 @@ public class DataTableService {
         return !t.keys.isEmpty() && (full || DataTableRegistry.CRUD.contains(t.name)) && !t.keys.contains("tenant_id");
     }
     private boolean canDelete(Table t, boolean full) {
-        if(Set.of("sys_business_cleanup_history","sys_business_deleted_record").contains(t.name))return false;
+        if(Set.of("sys_business_cleanup_history","sys_business_deleted_record","sys_business_record_creator","sys_business_record_archive","sys_business_record_deletion_history").contains(t.name))return false;
         return !t.keys.isEmpty() && (full || DataTableRegistry.CRUD.contains(t.name));
     }
     public List<Map<String,Object>> list() {

@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import { deliveryCompatibilityRoutes } from '../../src/utils/deliveryNavigation.js'
+import { crmWorkspaceCompatibilityRoutes, personalWorkspaceCompatibilityRoutes } from '../../src/utils/projectPortfolio.js'
 
 const read = file => fs.readFileSync(new URL(file, import.meta.url), 'utf8')
 const { docsLocation } = await import('data:text/javascript;base64,' + Buffer.from(read('../../src/utils/docsNavigation.js')).toString('base64'))
@@ -29,8 +30,8 @@ test('generated menus resolve root and legacy links without restoring unauthoriz
   const source = read('../../src/router/generator-routers.js').replace(/^import .*$/gm, '')
     .replace("const modules = import.meta.glob('../views/**/*.vue')", 'const modules = {}').replace(/export const /g, 'const ')
   const stub = { render: h => h('div') }
-  const generate = new Function('deliveryCompatibilityRoutes', 'docsLocation', 'indexRouterMap', 'personalTaskRouterMap', 'UserLayout', 'BasicLayout', 'BlankLayout', 'PageView', 'RouteView', 'validURL', source + '\nreturn generatorDynamicRouter')(
-    deliveryCompatibilityRoutes, docsLocation, [{ path: '/docs/access-denied', name: 'Denied', component: 'RouteView', hidden: true }], [], stub, stub, stub, stub, stub, () => false)
+  const generate = new Function('personalWorkspaceCompatibilityRoutes', 'crmWorkspaceCompatibilityRoutes', 'deliveryCompatibilityRoutes', 'docsLocation', 'indexRouterMap', 'personalTaskRouterMap', 'UserLayout', 'BasicLayout', 'BlankLayout', 'PageView', 'RouteView', 'validURL', source + '\nreturn generatorDynamicRouter')(
+    personalWorkspaceCompatibilityRoutes, crmWorkspaceCompatibilityRoutes, deliveryCompatibilityRoutes, docsLocation, [{ path: '/docs/access-denied', name: 'Denied', component: 'RouteView', hidden: true }], [], stub, stub, stub, stub, stub, () => false)
   const routes = await generate(root([page('guide', 'ModuleDocs'), page('pay-rules', 'CommissionRules')]))
   const require = createRequire(import.meta.url)
   const Vue = require('vue'), Router = require('vue-router')

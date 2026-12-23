@@ -71,6 +71,7 @@ export const handleMerchantEdit = (name, merchantList, callBackFunc) => {
  */
 export const busFlowMap = {
   workflowNotice: { processName: '业务提醒', processColor: 'cyan', busFieldProp: 'title' },
+  workflowExecution: { processName: '业务执行', processColor: 'green', busFieldProp: 'title' },
   deliveryProject: { processName: '项目交付接单', processColor: 'cyan', busFieldProp: 'title' },
   deliveryProjectFollowup: { processName: '项目跟进办理', processColor: 'green', busFieldProp: 'title' },
   hrPayroll:{processName:'工资发放',processColor:'blue',busFieldProp:'title'},

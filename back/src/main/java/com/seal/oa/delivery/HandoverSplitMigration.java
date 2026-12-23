@@ -24,10 +24,8 @@ public class HandoverSplitMigration implements ApplicationRunner {
             var approvals=HandoverSplitDefinition.nodes(object(previous.get("process_data"))).stream().filter(n->"approval".equals(n.get("type"))).toList();
             if(!approvals.isEmpty()){manager=String.valueOf(approvals.get(0).get("approver"));firstId=String.valueOf(approvals.get(0).get("id"));backoffice=String.valueOf(approvals.get(approvals.size()-1).get("approver"));}
         }
-        jdbc.update("INSERT INTO sys_module_action(module_id,action_code,action_name,permission_code,handler_key,builtin,status,flow_design_enabled) SELECT 341807,'assign','分配项目负责人','delivery:handover:assign','delivery.handover.assign',0,'0',1 WHERE NOT EXISTS(SELECT 1 FROM sys_module_action WHERE module_id=341807 AND action_code='assign')");
         jdbc.update("UPDATE sys_module_action SET action_name='提交交接审批',handler_key='delivery.handover.review',flow_design_enabled=1 WHERE module_id=341807 AND action_code='submit'");
-        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) SELECT DISTINCT a.role_id,341807,'assign' FROM sys_role_module_action a WHERE a.module_id=341807 AND a.action_code IN ('submit','edit') AND NOT EXISTS(SELECT 1 FROM sys_role_module_action x WHERE x.role_id=a.role_id AND x.module_id=341807 AND x.action_code='assign')");
-        publish("submit","项目交接",HandoverSplitDefinition.review(manager,firstId));publish("assign","项目分配与办理",HandoverSplitDefinition.assignment(backoffice));
+        publish("submit","项目交接",HandoverSplitDefinition.review(manager,firstId));
         // Untouched submissions can adopt the corrected first flow; partly handled history keeps its original semantics.
         for(var candidate:jdbc.queryForList("SELECT id,process_task_id,process_instance_id FROM oa_workflow_request WHERE handler_key='delivery.handover.submit' AND status='running'")){
             var tasks=jdbc.queryForList("SELECT id,status FROM oa_process_task WHERE id=? AND instance_id=? FOR UPDATE",candidate.get("process_task_id"),candidate.get("process_instance_id"));

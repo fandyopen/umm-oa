@@ -9,8 +9,11 @@ import java.util.Map;
 @RequestMapping("/project/my-dashboard")
 public class PersonalDashboardController {
     private final PersonalDashboardService service;
+    @org.springframework.beans.factory.annotation.Autowired private PersonalWorkspaceService workspace;
     public PersonalDashboardController(PersonalDashboardService service) { this.service = service; }
 
+    @GetMapping("/{perspective}/workspace") public Map<String,Object> workspace(@PathVariable String perspective,@RequestParam Map<String,String> query){return ApiResult.ok(workspace.view(perspective,query));}
+    @GetMapping("/{perspective}/workspace/projects/{id}") public Map<String,Object> workspaceProject(@PathVariable String perspective,@PathVariable long id,@RequestParam Map<String,String> query){return ApiResult.ok(workspace.detail(perspective,id,query));}
     @GetMapping("/customer") @RequiresModuleAction(moduleId=341207, action="access")
     public Map<String,Object> customer(@RequestParam Map<String,String> query) { return ApiResult.ok(service.dashboard(true, query)); }
     @GetMapping("/delivery") @RequiresModuleAction(moduleId=341804, action="access")

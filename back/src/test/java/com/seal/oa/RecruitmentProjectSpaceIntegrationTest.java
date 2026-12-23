@@ -23,6 +23,8 @@ class RecruitmentProjectSpaceIntegrationTest {
     @Autowired com.seal.oa.hr.ProjectPayrollSourceService wages;
     long customer,contract,project,job,talent,application,evidence,dept;LocalDate today=LocalDate.now();
     @BeforeEach void setup(){
+        // This suite exercises legacy handover-backed payroll sources retained for historical projects.
+        db.jdbc().update("UPDATE sys_module_action SET status='0' WHERE module_id=341802 AND action_code IN ('handover_save','handover_submit','handover_confirm')");
         login(1);dept=db.jdbc().queryForObject("SELECT MIN(dept_id) FROM sys_dept WHERE dept_type='outsourced' AND status='0'",Long.class);
         customer=db.insert("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES('招聘空间客户',4,'0','0')");
         contract=db.insert("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,status,effective_version,billing_mode,start_date,end_date,terms_json) VALUES(?,?,'招聘合同','recruitment','active',1,'fixed',?,?,'[]')",customer,"RS-"+UUID.randomUUID(),today.minusDays(20),today.plusYears(1));

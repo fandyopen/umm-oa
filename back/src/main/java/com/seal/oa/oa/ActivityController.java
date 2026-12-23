@@ -107,6 +107,7 @@ public class ActivityController {
             throw new ApiException(409, "请进入客户列表新增跟进，跟进保存成功后待办自动完成");
         }
         if (protectedTypes.contains("deliveryProject")) throw new ApiException(409,"请进入项目台账确认接单，接单成功后待办自动完成");
+        if (protectedTypes.contains("workflowExecution")) throw new ApiException(409,"请进入执行待办确认办理完成");
         if (protectedTypes.contains(BusinessFollowupReminderService.BUSINESS_TYPE)) {
             throw new ApiException(409, "请进入商机推进阶段，保存成功后待办自动完成");
         }

@@ -78,7 +78,7 @@ public class ProjectRecruitmentService {
     public void validate(WorkflowActionContext c){
         var p=workflowProject(c);var b=c.payload();long project=num(p.get("id"));db.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",project);
         if(!Boolean.TRUE.equals(db.object(p.get("serviceConfig")).get("recruitmentRequired"))||!"company".equals(employer(p)))throw new ApiException(409,"仅为本公司聘用的招聘项目办理外包增员");
-        if(num(p.get("managerUserId"))==0||Set.of("paused","completed","cancelled").contains(text(p.get("status"))))throw new ApiException(409,"请先指定项目负责人，并确认项目可履约");
+        if(num(p.get("managerUserId"))==0||Set.of("draft","paused","completed","cancelled").contains(text(p.get("status"))))throw new ApiException(409,"请先指定项目负责人，并确认项目可履约");
         db.one("SELECT dept_id FROM sys_dept WHERE dept_id=? AND tenant_id=? AND dept_type='outsourced' AND status='0' AND del_flag='0'",num(b.get("deptId")),tenant());
         b.remove("initialPassword");
         long entry=num(b.get("entryId"));var person=new LinkedHashMap<String,Object>();

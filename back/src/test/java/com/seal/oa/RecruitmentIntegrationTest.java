@@ -378,7 +378,8 @@ class RecruitmentIntegrationTest {
         jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(991,341301,'remove')");
         call(reviewer,delete(base+"/jobs/"+id),null,403);
         jdbc.update("UPDATE oa_recruit_job SET owner_user_id=901 WHERE id=?",id);
-        call(reviewer,delete(base+"/jobs/"+id),null,200);
+        call(reviewer,delete(base+"/jobs/"+id),null,403); // Assignment does not transfer document creation rights.
+        call(admin,delete(base+"/jobs/"+id),null,200);
         assertEquals("deleted",call(reviewer,get(base+"/jobs/"+id),null,200).path("data").path("status").asText());
         long other=job().path("id").asLong();closeJob(other);call(admin,delete(base+"/jobs/"+other),null,200);
         call(reviewer,get(base+"/jobs/"+other),null,403);

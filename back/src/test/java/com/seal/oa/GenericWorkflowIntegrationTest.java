@@ -224,17 +224,71 @@ class GenericWorkflowIntegrationTest {
                 .andExpect(jsonPath("$.code").value(401));
     }
 
+    private String executionRecipient() throws Exception {
+        jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,phonenumber,password,status,del_flag) SELECT 9922,1,dept_id,'17600000002','最终执行人','17600000002',password,'0','0' FROM sys_user WHERE user_id=4");
+        return login("17600000002");
+    }
+
+    private void executionHistory(String actor,String instance,int expected) throws Exception {
+        mvc.perform(post("/activiti/process/listHistory").header("Authorization","Bearer "+actor)
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("processInstanceId",instance))))
+                .andExpect(jsonPath("$.code").value(expected));
+        mvc.perform(get("/activiti/process/listFlowElementsValid").header("Authorization","Bearer "+actor).param("pProcessInstanceId",instance))
+                .andExpect(jsonPath("$.code").value(expected));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"todo","done"})
+    void executionRecipientCanReadOnlyTheAssignedFlowsHistoryWithoutApprovalModuleAccess(String state) throws Exception {
+        publish("track",true);var submitted=submit("track",followupPayload("执行人查看流程"),"execution_history_01",200);
+        complete(submitted,true,200);String instance=submitted.path("instanceId").asText();
+        String executor=executionRecipient();executionHistory(executor,instance,403);
+        jdbc.update("INSERT INTO oa_todo(tenant_id,user_id,title,business_type,business_id,task_id,status) VALUES(1,9922,'业务待执行','workflowExecution',?,?,?)",submitted.path("requestId").asLong(),"workflow-execution:"+instance,state);
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_process_task WHERE instance_id=? AND assignee_id=9922",Integer.class,instance));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module rm JOIN sys_user_role ur ON ur.role_id=rm.role_id WHERE ur.user_id=9922 AND rm.module_id=341600",Integer.class));
+        executionHistory(executor,instance,200);
+        var other=submit("track",followupPayload("其他流程"),"execution_history_02",200);complete(other,true,200);
+        executionHistory(executor,other.path("instanceId").asText(),403);
+        jdbc.update("UPDATE oa_todo SET status='cancelled' WHERE user_id=9922 AND business_type='workflowExecution'");
+        executionHistory(executor,instance,403);
+    }
+
+    @Test void executionHistoryChecksTheExactTaskTypeTenantAndBusinessIdentity() throws Exception {
+        publish("track",true);var submitted=submit("track",followupPayload("执行权限校验"),"execution_scope_01",200);complete(submitted,true,200);
+        String instance=submitted.path("instanceId").asText(),executor=executionRecipient();long request=submitted.path("requestId").asLong();
+        jdbc.update("INSERT INTO oa_todo(tenant_id,user_id,title,business_type,business_id,task_id,status) VALUES(1,9922,'业务待执行','workflowExecution',?,?,'todo')",request,"workflow-execution:"+instance+"-other");
+        executionHistory(executor,instance,403);
+        jdbc.update("UPDATE oa_todo SET task_id=?,business_type='workflowNotice' WHERE user_id=9922","workflow-execution:"+instance);
+        executionHistory(executor,instance,403);
+        jdbc.update("UPDATE oa_todo SET business_type='workflowExecution',tenant_id=2 WHERE user_id=9922");
+        executionHistory(executor,instance,403);
+        jdbc.update("UPDATE oa_todo SET tenant_id=1,business_id=? WHERE user_id=9922",request+1000);
+        executionHistory(executor,instance,403);
+        jdbc.update("UPDATE oa_todo SET business_id=? WHERE user_id=9922",request);
+        executionHistory(executor,instance,200);
+        jdbc.update("UPDATE sys_user SET tenant_id=2 WHERE user_id=9922");
+        executionHistory(executor,instance,404);
+    }
+
+    @Test void executionRecipientCannotReadAnUnfinishedFlowThroughAnExecutionTodo() throws Exception {
+        publish("track",true);var submitted=submit("track",followupPayload("待审批的执行记录"),"execution_running_01",200);
+        String executor=executionRecipient(),instance=submitted.path("instanceId").asText();
+        jdbc.update("INSERT INTO oa_todo(tenant_id,user_id,title,business_type,business_id,task_id,status) VALUES(1,9922,'业务待执行','workflowExecution',?,?,'todo')",submitted.path("requestId").asLong(),"workflow-execution:"+instance);
+        executionHistory(executor,instance,403);
+    }
+
     @Test void anotherBusinessInterfaceUsesNestedParameterMappingsWithoutANewExecutor() throws Exception {
         actions.createAction(340352, Map.of("actionCode", "new_customer_review", "actionName", "客户建档审批",
                 "handlerKey", WorkflowApiRegistry.HANDLER, "configJson", Map.of("endpoint", endpoint("create"), "pathMapping", Map.of(),
                         "bodyMapping", Map.of("name", "form.company", "industry", "form.industry", "ownerUserId", "form.ownerUserId"), "titleTemplate", "客户建档：{form.company}")));
         publish("new_customer_review", true);
         long owner = jdbc.queryForObject("SELECT user_id FROM sys_user WHERE user_name='17600000001'", Long.class);
-        JsonNode submitted = submit("new_customer_review", Map.of("form", Map.of("company", "通用配置新客户", "industry", "软件", "ownerUserId", owner)), "another_api_0001", 200);
+        String industry=jdbc.queryForObject("SELECT dict_value FROM sys_dict_data WHERE dict_type='crm_customer_industry' AND status='0' ORDER BY dict_sort,dict_code LIMIT 1",String.class);
+        JsonNode submitted = submit("new_customer_review", Map.of("form", Map.of("company", "通用配置新客户", "industry", industry, "ownerUserId", owner)), "another_api_0001", 200);
         assertEquals("客户建档：通用配置新客户", submitted.path("title").asText());
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant WHERE name='通用配置新客户'", Integer.class));
         complete(submitted, true, 200);
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant WHERE name='通用配置新客户' AND industry='软件'", Integer.class));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant WHERE name='通用配置新客户' AND industry=?", Integer.class,industry));
         mvc.perform(post("/project/merchant/import").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("rows", List.of(Map.of("name", "批量绕过", "industry", "软件"))))))
                 .andExpect(jsonPath("$.code").value(409));

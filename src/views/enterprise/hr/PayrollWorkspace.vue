@@ -28,7 +28,7 @@
         ></a-table-column
       ><a-table-column title="操作"
         ><template slot-scope="_, r"
-          ><a-button type="link" @click="open(r.id)">{{ financeMode ? '办理发放' : r.mergedIntoPayrollId ? '查看合并前提成' : '查看工资表' }}</a-button><a-button v-if="!financeMode && r.batchType === 'commission' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && Number(r.linkedCommissionBatchCount) === 1 && showModuleAction('commission', 'payroll')" type="link" :loading="busy" @click="consolidateLegacyCommission(r)">并入常规工资</a-button><a-button v-if="!financeMode && r.batchType === 'regular' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && allowed('generate') && (!Number(r.linkedCommissionBatchCount) || showModuleAction('commission', 'payroll'))" type="link" @click="voidPayrollDraft(r)">作废草稿</a-button></template
+          ><a-button type="link" @click="open(r.id)">{{ financeMode ? '办理发放' : r.mergedIntoPayrollId ? '查看合并前提成' : '查看工资表' }}</a-button><a-button v-if="!financeMode && r.batchType === 'commission' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && Number(r.linkedCommissionBatchCount) === 1 && showModuleAction('commission', 'payroll')" type="link" :loading="busy" @click="consolidateLegacyCommission(r)">并入常规工资</a-button><a-button v-if="!financeMode && r.batchType === 'regular' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && allowed('generate') && (!Number(r.linkedCommissionBatchCount) || showModuleAction('commission', 'payroll'))" type="link" @click="voidPayrollDraft(r)">作废草稿</a-button><business-record-delete kind="payroll" :record="r" @deleted="payrollDeleted" /></template
         ></a-table-column
       ></a-table
     >
@@ -469,6 +469,7 @@ export default {
     async guard(action, label) {
       return this.checkModuleAction({ module: this.contextKey, action, label })
     },
+    async payrollDeleted({ id }) { if (this.detail?.id === id) { this.detail = null; this.selectedPaymentIds = []; this.selectedVerifyIds = [] } await this.load() },
     async projectGenerated(id) { await this.load(); await this.open(id) },
     async load() {
       this.loading = true

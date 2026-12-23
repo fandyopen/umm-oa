@@ -47,7 +47,7 @@ function component(file, props = {}, overrides = {}) {
     updateFinanceRecord: async (...args) => { requests.push(args) },
     financeRecordAction: async (...args) => { requests.push(args) },
     createCollection: async data => { requests.push(data) },
-    SDescriptions: {}, HrApprovalDetail: {}, ContractDetail: {}, ProjectServiceFollowupForm: {}, ProjectServiceFormDetails: {}, serviceFormSnapshot, normalizeContractId: value => Number(value) || null,
+    SDescriptions: {}, HrApprovalDetail: {}, ContractDetail: {}, ProjectServiceFollowupForm: {}, ProjectServiceFormDetails: {}, HandoverWorkflowFields: {}, serviceFormSnapshot, normalizeContractId: value => Number(value) || null,
     followupDisplayFields, formatApprovalValue,
     getFinanceReport: async () => ({ data: {} }), exportFinanceRows: async () => ({ data: [] }),
     XLSX: { utils: { book_new: () => ({}), json_to_sheet: rows => rows, book_append_sheet: () => {} }, write: () => [] },

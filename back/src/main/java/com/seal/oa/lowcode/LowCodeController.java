@@ -116,6 +116,7 @@ public class LowCodeController {
 
     @PostMapping("/form/create")
     public Map<String, Object> createForm(@RequestBody Map<String, Object> body) {
+        com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(object(body.get("processData")));
         String formKey = UUID.randomUUID().toString().replace("-", "");
         Map<String, Object> basicSetting = object(body.get("basicSetting"));
         String flowName = value(basicSetting.get("flowName"), value(body.get("name"), "未命名表单"));
@@ -149,6 +150,7 @@ public class LowCodeController {
 
     @PostMapping("/form/update")
     public Map<String, Object> updateForm(@RequestBody Map<String, Object> body) {
+        com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(object(body.get("processData")));
         String formKey = String.valueOf(body.get("formId"));
         requireForm(formKey);
         Map<String, Object> basicSetting = object(body.get("basicSetting"));
@@ -289,6 +291,7 @@ public class LowCodeController {
             return ApiResult.message("流程草稿已保存，已发布流程不受影响");
         }
         if (approvalEnabled) moduleActionService.requireWorkflowExecution(menuId, actionCode);
+        com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(object(body.get("processData")));
         if(menuId==341807&&java.util.Set.of("submit","assign").contains(actionCode))com.seal.oa.delivery.HandoverSplitDefinition.validate(object(body.get("processData")),actionCode);
         String requestedId = value(body.get("_id"), "");
         Map<String, Object> currentBinding = flowBindingService.binding(tenantAppId, menuId, actionCode);
@@ -465,7 +468,7 @@ public class LowCodeController {
         if (id.isBlank()) throw new ApiException(400, "流程实例不能为空");
         SystemService.UserAccount user = systemService.requireCurrentUser();
         List<Map<String, Object>> rows = jdbc.queryForList("""
-                SELECT tenant_id, starter_id FROM oa_process_instance WHERE id = ?
+                SELECT tenant_id, starter_id, status, business_id FROM oa_process_instance WHERE id = ?
                   AND (process_key LIKE 'form:%' OR process_key LIKE 'business:%')
                 """, id);
         if (rows.isEmpty() || number(rows.get(0).get("tenant_id"), 0L) != user.tenantId()) {
@@ -475,6 +478,16 @@ public class LowCodeController {
                 || jdbc.queryForObject("""
                     SELECT COUNT(*) FROM oa_process_task WHERE instance_id = ? AND assignee_id = ?
                     """, Long.class, id, user.userId()) > 0;
+        // Execution recipients may never have been an approval/handling assignee.
+        // Authorize only their exact, non-revoked execution task for this completed flow.
+        if (!participant && "approved".equals(rows.get(0).get("status"))) {
+            participant = jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM oa_todo
+                    WHERE tenant_id=? AND user_id=? AND business_type='workflowExecution'
+                      AND business_id=? AND task_id=? AND status IN ('todo','done')
+                    """, Long.class, user.tenantId(), user.userId(), rows.get(0).get("business_id"),
+                    "workflow-execution:" + id) > 0;
+        }
         if (!participant && !systemService.hasModuleAccess(user.userId(), com.seal.oa.workflow.ApprovalInboxService.MODULE)) {
             throw new ApiException(403, "无权查看该流程");
         }

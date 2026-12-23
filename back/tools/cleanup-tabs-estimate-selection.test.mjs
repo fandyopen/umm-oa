@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import test from 'node:test'
 import Vue from 'vue'
 import compiler from 'vue-template-compiler'
-import { newEstimateInput, newEstimateLine, newEstimateCosts, calculateProjectEstimate, estimateLineAmount } from '../../src/views/eos/delivery/costEstimates/calculator.js'
+import { newEstimateInput, newEstimateLine, newEstimateCosts, calculateProjectEstimate, estimateLineAmount, canBundleEstimate, estimatePeriod } from '../../src/views/eos/delivery/costEstimates/calculator.js'
 import { serviceFeeRuleDefinition, feeUnitQuantityLabel } from '../../src/views/eos/crm/contract/serviceFeeRules.js'
 
 const read = path => fs.readFileSync(new URL('../../src/' + path, import.meta.url), 'utf8')
@@ -74,7 +74,7 @@ test('late previous-tab response cannot replace the current source rows', async 
 })
 function estimates(overrides = {}) {
   const vm = component('views/eos/delivery/costEstimates/index.vue', {
-    newEstimateInput, newEstimateLine, newEstimateCosts, calculateProjectEstimate, estimateLineAmount, serviceFeeRuleDefinition, feeUnitQuantityLabel,
+    newEstimateInput, newEstimateLine, newEstimateCosts, calculateProjectEstimate, estimateLineAmount, canBundleEstimate, estimatePeriod, serviceFeeRuleDefinition, feeUnitQuantityLabel,
     estimateProject: async id => ({ data: { id, serviceFeeRule: 'Fee5', config: { serviceFeePercent: 2 } } }),
     ...overrides
   })
@@ -113,4 +113,18 @@ test('refresh and payroll import use the same registered confirmation without si
   await vm.importPayroll(); assert.equal(vm.input.costs.grossWages, 999)
   dialog.onOk(); assert.equal(vm.input.costs.grossWages, 0); assert.equal(vm.input.payrollSource.id, 7)
   vm.$destroy()
+})
+
+test('copying a saved plan uses current config and requires a fresh cost review',async()=>{
+ const original={id:5,projectId:8,serviceMonth:'2026-12',name:'旧方案',revision:2,snapshot:{serviceFeeRule:'fee7',config:{}},input:{invoiceMode:'manual',invoiceAmount:6000,costs:{grossWages:5000,confirmed:true}},grossMargin:1000,configChanged:true}
+ const vm=estimates({getEstimate:async()=>({data:original}),estimateProject:async()=>({data:{id:8,serviceFeeRule:'Fee1',managementFeeUnit:'m',config:{payrollService:true},positions:[]}})});await vm.copy({id:5});assert.equal(vm.form.copyOf,5);assert.equal(vm.form.id,undefined);assert.equal(vm.input.invoiceAmount,6000);assert.equal(vm.input.costs.grossWages,5000);assert.equal(vm.input.costs.confirmed,false);assert.equal(vm.input.serviceFeeRule,'Fee1');assert.equal(vm.costReviewAcknowledged,false);vm.confirmCosts({target:{checked:true}});assert.equal(vm.costReviewAcknowledged,true);assert.equal(vm.input.costs.confirmed,true);vm.$destroy()
+})
+
+test('historical detail displays stored results while edits apply current pricing validation',async()=>{
+ const data={id:7,projectId:8,serviceMonth:'2026-12',name:'历史综合报价',revision:0,snapshot:{config:{payrollService:true}},input:{invoiceMode:'detail',serviceFeeRule:'fee7',pricingMode:'bundled',lines:[{fixedFeeAmount:100}],costs:{grossWages:50,confirmed:true}},invoiceAmount:100,directCostAmount:50,projectTaxAmount:0,totalCostAmount:50,grossMargin:50,grossMarginRate:50}
+ const vm=estimates({getEstimate:async()=>({data})});await vm.open({id:7},true);assert.equal(vm.preview.error,undefined);assert.equal(vm.preview.grossMargin,50);await vm.open({id:7},false);assert.match(vm.preview.error,/综合含税报价/);vm.pricingRuleChanged();assert.equal(vm.input.pricingMode,'separate');assert.equal(vm.preview.error,undefined);vm.$destroy()
+})
+
+test('changing month drops the wage source and clears the previous cost review',()=>{
+ const vm=estimates();vm.input.payrollSource={id:3};vm.input.costs.confirmed=true;vm.costReviewAcknowledged=true;vm.monthChanged();assert.equal(vm.input.payrollSource,undefined);assert.equal(vm.input.costs.confirmed,false);assert.equal(vm.costReviewAcknowledged,false);vm.$destroy()
 })

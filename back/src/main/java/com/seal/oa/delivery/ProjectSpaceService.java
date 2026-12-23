@@ -13,11 +13,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.*;
 import static com.seal.oa.recruitment.RecruitmentService.*;
 
-/** Versioned handover belongs to a project; employee payroll and customer billing are independent. */
+/** Projects adopt an approved handover version; payroll and customer billing remain project-specific. */
 @Service
 public class ProjectSpaceService {
     public static final long MODULE=341802;
     public static final long HANDOVER_MODULE=341807;
+    @org.springframework.beans.factory.annotation.Autowired private ProjectHandoverLinks handoverLinks;
     private final RecruitmentService db;
     private final DeliveryProjectService projects;
     private final SystemService system;
@@ -39,14 +40,18 @@ public class ProjectSpaceService {
             db.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",id);
             p=request>0?projects.handoverWorkflowProject(id,request):projects.spaceProject(id);
             if("running".equals(p.get("workflowStatus")))throw new ApiException(409,"项目设置正在审批，请先完成当前操作");
-            if(Set.of("completed","cancelled","paused").contains(text(p.get("status"))))throw new ApiException(409,"项目已暂停或结束，仅可查看");
+            if(Set.of("draft","completed","cancelled","paused").contains(text(p.get("status"))))throw new ApiException(409,"项目已暂停或结束，仅可查看");
             var contract=db.one("SELECT status,deleted FROM oa_crm_contract WHERE id=?",p.get("contractId"));
             if(num(contract.get("deleted"))!=0||Set.of("completed","terminated","void").contains(text(contract.get("status"))))throw new ApiException(409,"合同已结束，仅可查看项目历史资料");
         }
         return p;
     }
     private boolean manages(Map<String,Object> p){long user=AuthContext.userId();return system.isUnrestricted(user)||num(p.get("managerUserId"))==user;}
-    private Map<String,Object> handover(long project,long id,boolean lock){return db.one("SELECT h.* FROM oa_project_handover h WHERE h.id=? AND h.project_id=?"+(lock?" FOR UPDATE":""),id,project);}
+    private Map<String,Object> handover(long project,long id,boolean lock){
+        if(!lock){var adopted=handoverLinks.rows(project).stream().filter(h->num(h.get("id"))==id).findFirst();if(adopted.isPresent())return adopted.get();}
+        if(lock&&!handoverLinks.link(project).isEmpty()&&num(handoverLinks.link(project).get("handoverId"))==id)throw new ApiException(409,"项目采用的交接版本已锁定，请在项目交接管理中发起新版本审批");
+        return db.one("SELECT h.* FROM oa_project_handover h WHERE h.id=? AND h.project_id=?"+(lock?" FOR UPDATE":""),id,project);
+    }
     private Map<String,Object> contractContext(long contractId){
         long tenant=system.requireCurrentUser().tenantId();var contract=db.one("SELECT c.id,c.tenant_id,c.name,c.code,c.customer_id,c.status,c.deleted,c.effective_version,c.start_date,c.end_date,c.service_type,v.snapshot_json,m.name AS customer_name,m.owner_user_id,sales.nick_name AS sales_name,sales.dept_id AS sales_dept_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN sys_user sales ON sales.user_id=m.owner_user_id AND sales.tenant_id=m.tenant_id LEFT JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version WHERE c.id=? AND c.tenant_id=?",contractId,tenant);
         var scope=scopes.resolve(AuthContext.userId());long user=AuthContext.userId();boolean allowed=scope.all()||num(contract.get("ownerUserId"))==user||(!scope.selfOnly()&&scope.deptIds().contains(num(contract.get("salesDeptId"))))||db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_handover WHERE contract_id=? AND tenant_id=? AND (operator_user_id=? OR manager_approver_id=? OR create_by=?)",Integer.class,contractId,tenant,user,user,user)>0;if(!allowed)throw new ApiException(403,"该合同不在你的项目交接数据范围内");
@@ -64,12 +69,48 @@ public class ProjectSpaceService {
     private List<Map<String,Object>> serviceTypes(){
         return db.rows("SELECT dict_value AS `value`,dict_label AS label FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND status='0' ORDER BY dict_sort,dict_code");
     }
-    public List<Map<String,Object>> handoverManagementList(){
-        if(!system.hasModuleAccess(AuthContext.userId(),HANDOVER_MODULE))throw new ApiException(403,"没有项目交接管理权限");var tenant=system.requireCurrentUser().tenantId();
-        return db.rows("SELECT h.*,c.name AS contract_name,c.code AS contract_code,m.name AS customer_name,m.owner_user_id,owner.dept_id AS sales_dept_id,p.name AS project_name,s.nick_name AS submit_name,op.nick_name AS operator_name,handler.nick_name AS handler_name FROM oa_project_handover h JOIN oa_crm_contract c ON c.id=h.contract_id AND c.tenant_id=? JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN sys_user owner ON owner.user_id=m.owner_user_id LEFT JOIN oa_delivery_project p ON p.id=h.project_id AND p.tenant_id=h.tenant_id LEFT JOIN sys_user s ON s.user_id=h.submit_by LEFT JOIN sys_user op ON op.user_id=h.operator_user_id LEFT JOIN sys_user handler ON handler.user_id=h.handler_user_id WHERE h.tenant_id=? ORDER BY h.create_time DESC,h.id DESC",tenant,tenant).stream().filter(r->handoverWorkflows.getObject().related(r)).peek(r->{r.put("data",db.object(r.remove("dataJson")));r.put("canAssign",splitHandovers.getObject().canAssign(r));}).toList();
+    public List<Map<String,Object>> handoverManagementList(){return handoverManagementList(Map.of());}
+    public List<Map<String,Object>> handoverManagementList(Map<String,String> query){
+        if(!system.hasModuleAccess(AuthContext.userId(),HANDOVER_MODULE))throw new ApiException(403,"没有项目交接管理权限");long tenant=system.requireCurrentUser().tenantId();
+        var types=new HashMap<String,String>();
+        db.rows("SELECT dict_value,dict_label FROM sys_dict_data WHERE dict_type='crm_contract_service_type' ORDER BY dict_sort,dict_code").forEach(t->types.putIfAbsent(text(t.get("dictValue")),text(t.get("dictLabel"))));
+        var out=new ArrayList<Map<String,Object>>();
+        for(var h:db.rows("SELECT h.*,c.name AS contract_name,c.code AS contract_code,m.name AS customer_name,m.owner_user_id,owner.dept_id AS sales_dept_id,s.nick_name AS submit_name,creator.nick_name AS create_by_name,op.nick_name AS operator_name,handler.nick_name AS handler_name FROM oa_project_handover h JOIN oa_crm_contract c ON c.id=h.contract_id AND c.tenant_id=h.tenant_id JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN sys_user owner ON owner.user_id=m.owner_user_id AND owner.tenant_id=h.tenant_id LEFT JOIN sys_user s ON s.user_id=h.submit_by AND s.tenant_id=h.tenant_id LEFT JOIN sys_user creator ON creator.user_id=h.create_by AND creator.tenant_id=h.tenant_id LEFT JOIN sys_user op ON op.user_id=h.operator_user_id AND op.tenant_id=h.tenant_id LEFT JOIN sys_user handler ON handler.user_id=h.handler_user_id AND handler.tenant_id=h.tenant_id WHERE h.tenant_id=? AND h.deleted=0 ORDER BY h.create_time DESC,h.id DESC",tenant)){
+            if(!handoverWorkflows.getObject().related(h))continue;
+            h.put("data",db.object(h.remove("dataJson")));handoverLinks.decorate(h);
+            String normalized=ProjectStatus.handover(text(h.get("status")));h.put("displayStatus",normalized);
+            if(!text(query.get("status")).isBlank()&&!"all".equals(query.get("status"))&&!normalized.equals(query.get("status")))continue;
+            var requests=db.rows("SELECT w.status,t.task_kind FROM oa_workflow_request w LEFT JOIN oa_process_task t ON t.id=w.process_task_id AND t.instance_id=w.process_instance_id WHERE w.id=? AND w.tenant_id=?",h.get("workflowRequestId"),tenant);
+            boolean running=!requests.isEmpty()&&"running".equals(requests.get(0).get("status"));
+            h.put("flowProgress",running?("handling".equals(requests.get(0).get("taskKind"))?"待办理":"待审批"):"");
+            boolean own=num(h.get("createBy"))==AuthContext.userId()||system.isSuperAdminIdentity(AuthContext.userId());
+            h.put("canDelete",own&&Set.of("draft","cancelled").contains(text(h.get("status")))&&!running&&system.hasModuleAction(AuthContext.userId(),HANDOVER_MODULE,"remove"));
+            h.put("canCancel",own&&Set.of("draft","rejected","withdrawn").contains(text(h.get("status")))&&!running&&system.hasModuleAction(AuthContext.userId(),HANDOVER_MODULE,"cancel"));
+            h.put("linkedProjects",handoverLinks.visibleProjects(h,true));
+            boolean added=false;
+            for(var p:db.array(h.get("linkedProjects")).stream().map(db::object).filter(p->num(p.get("handoverId"))==num(h.get("id"))).toList()){
+                String selected=query.getOrDefault("projectStatus","active");
+                if(!"all".equals(selected)&&!selected.equals(ProjectStatus.lifecycle(p)))continue;
+                var row=new LinkedHashMap<String,Object>(h);long project=num(p.get("id"));var adopted=handoverLinks.link(project);
+                if(!adopted.isEmpty()){
+                    var snapshot=db.object(adopted.get("snapshotJson"));row.put("data",db.object(snapshot.get("dataJson")));
+                    row.put("title",snapshot.getOrDefault("title",h.get("title")));row.put("sourceVersionNo",adopted.get("versionNo"));
+                }
+                row.put("rowKey",h.get("id")+":"+project);row.put("projectId",project);row.put("projectName",p.get("name"));row.put("projectCode",p.get("code"));row.put("projectStatus",ProjectStatus.lifecycle(p));
+                row.put("operatorName",text(p.get("managerName")));row.put("handlerName",text(p.get("handlerName")));
+                row.put("projectServiceType",text(p.get("serviceType")));row.put("projectServiceTypeLabel",types.getOrDefault(text(p.get("serviceType")),text(p.get("serviceType"))));
+                row.put("executionProgress",p.getOrDefault("executionProgress",Map.of()));row.put("linkedProjects",List.of(p));out.add(row);added=true;
+            }
+            boolean associated=db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_handover_link WHERE handover_id=? AND tenant_id=?",Integer.class,h.get("id"),tenant)>0||num(h.get("projectId"))>0;
+            if(!added&&!associated){h.put("rowKey","handover:"+h.get("id"));h.put("projectId",null);h.put("linkedProjects",List.of());out.add(h);}
+        }
+        return out.stream().filter(r->num(query.get("contractId"))==0||num(query.get("contractId"))==num(r.get("contractId")))
+                .filter(r->num(query.get("projectId"))==0||num(query.get("projectId"))==num(r.get("projectId")))
+                .filter(r->text(query.get("executionStatus")).isBlank()||text(query.get("executionStatus")).equals(db.object(r.get("executionProgress")).get("status")))
+                .filter(r->{String keyword=text(query.get("keyword")).toLowerCase(Locale.ROOT);return List.of("title","projectName","projectCode","customerName","contractName").stream().anyMatch(k->text(r.get(k)).toLowerCase(Locale.ROOT).contains(keyword));}).toList();
     }
     @Transactional public Map<String,Object> saveStandaloneHandover(long contractId,Map<String,Object> body){
-        long id=num(body.get("id"));String action=id==0?"add":"edit";if(!system.hasModuleAction(AuthContext.userId(),HANDOVER_MODULE,action))throw new ApiException(403,"没有项目交接新建／修改权限");var context=contractContext(contractId);if(id>0){var old=db.one("SELECT * FROM oa_project_handover WHERE id=? AND contract_id=? AND tenant_id=? FOR UPDATE",id,contractId,system.requireCurrentUser().tenantId());db.revision(old,body);if(!Set.of("draft","rejected","withdrawn").contains(text(old.get("status"))))throw new ApiException(409,"已提交的交接单不能直接修改，请按流程退回或发起新版本");}
+        long id=num(body.get("id"));String action=id==0?"add":"edit";if(!system.hasModuleAction(AuthContext.userId(),HANDOVER_MODULE,action))throw new ApiException(403,"没有项目交接新建／修改权限");var context=contractContext(contractId);if(id>0){var old=db.one("SELECT * FROM oa_project_handover WHERE id=? AND contract_id=? AND tenant_id=? AND deleted=0 FOR UPDATE",id,contractId,system.requireCurrentUser().tenantId());db.revision(old,body);if(!Set.of("draft","rejected","withdrawn").contains(text(old.get("status"))))throw new ApiException(409,"已提交的交接单不能直接修改，请按流程退回或发起新版本");}
         String title=required(body.get("title"),200,"交接主题／项目范围");var data=cleanData(db.object(body.get("data")),context);long rowId=id;
         if(id==0)rowId=db.insert("INSERT INTO oa_project_handover(tenant_id,project_id,contract_id,title,version_no,data_json,create_by) VALUES(?,NULL,?,?,0,?,?)",system.requireCurrentUser().tenantId(),contractId,title,db.json(data),AuthContext.userId());
         else db.jdbc().update("UPDATE oa_project_handover SET title=?,data_json=?,status='draft',revision=revision+1 WHERE id=?",title,db.json(data),id);
@@ -79,23 +120,36 @@ public class ProjectSpaceService {
         return handoverWorkflows.getObject().submit(id,body);
     }
     public List<Map<String,Object>> availableHandovers(long contractId){
-        if(!system.hasModuleAction(AuthContext.userId(),DeliveryProjectService.LEDGER,"add"))throw new ApiException(403,"没有建立项目权限");contractContext(contractId);return db.rows("SELECT h.id,h.contract_id,h.title,h.version_no,h.revision,h.data_json,h.status,h.create_by,h.create_time,s.nick_name AS submit_name FROM oa_project_handover h LEFT JOIN sys_user s ON s.user_id=h.create_by WHERE h.tenant_id=? AND h.contract_id=? AND h.project_id IS NULL AND h.status IN ('draft','submitted') ORDER BY h.create_time DESC,h.id DESC",system.requireCurrentUser().tenantId(),contractId).stream().peek(h->h.put("data",db.object(h.remove("dataJson")))).toList();
+        if(!system.hasModuleAction(AuthContext.userId(),DeliveryProjectService.LEDGER,"add"))throw new ApiException(403,"没有建立项目权限");
+        contractContext(contractId);long tenant=system.requireCurrentUser().tenantId();
+        var latest=new LinkedHashMap<Long,Map<String,Object>>();
+        for(var h:db.rows("SELECT h.*,COALESCE(s.nick_name,creator.nick_name) AS submit_name FROM oa_project_handover h LEFT JOIN sys_user s ON s.user_id=h.submit_by AND s.tenant_id=h.tenant_id LEFT JOIN sys_user creator ON creator.user_id=h.create_by AND creator.tenant_id=h.tenant_id WHERE h.tenant_id=? AND h.contract_id=? AND h.deleted=0 AND h.status IN ('approved','confirmed') ORDER BY h.source_version_no DESC,h.create_time DESC,h.id DESC",tenant,contractId))latest.putIfAbsent(handoverLinks.root(h),h);
+        return latest.values().stream().peek(h->{h.put("data",db.object(h.remove("dataJson")));handoverLinks.decorate(h);}).toList();
+    }
+
+    public Map<String,Object> validateProjectHandover(long handoverId,long contractId,long tenant,long currentRequest){
+        return handoverLinks.approved(handoverId,contractId,tenant);
     }
     @Transactional public void associateSubmittedHandover(long projectId,long handoverId,long contractId,long managerId){
-        var h=db.rows("SELECT * FROM oa_project_handover WHERE id=? AND contract_id=? AND tenant_id=? AND project_id IS NULL FOR UPDATE",handoverId,contractId,system.requireCurrentUser().tenantId());if(h.isEmpty()||!Set.of("draft","submitted").contains(text(h.get(0).get("status"))))throw new ApiException(409,"请选择同一合同下未关联的项目交接单");if(db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_handover WHERE project_id=?",Integer.class,projectId)>0)throw new ApiException(409,"项目已有交接单，请进入项目空间办理项目变更");
-        int changed=db.jdbc().update("UPDATE oa_project_handover SET project_id=?,version_no=1,status='draft',revision=revision+1 WHERE id=? AND tenant_id=? AND project_id IS NULL AND status IN ('draft','submitted')",projectId,handoverId,system.requireCurrentUser().tenantId());if(changed!=1)throw new ApiException(409,"交接单已被其他项目关联，请刷新后重试");
-        db.jdbc().update("INSERT INTO oa_delivery_project_event(project_id,event_type,content,payload_json,operator_id) VALUES(?,'handover_link','关联销售项目交接单',?,?)",projectId,db.json(Map.of("handoverId",handoverId,"contractId",contractId)),AuthContext.userId());
+        handoverLinks.attach(projectId,handoverId,contractId,managerId);
+        db.jdbc().update("INSERT INTO oa_delivery_project_event(project_id,event_type,content,payload_json,operator_id) VALUES(?,'handover_link','关联已审批的项目交接单',?,?)",projectId,db.json(Map.of("handoverId",handoverId,"contractId",contractId)),AuthContext.userId());
     }
     private List<Map<String,Object>> versions(long project,Map<String,Object> p){
-        var rows=db.rows("SELECT h.*,s.nick_name AS submit_name,u.nick_name AS confirmed_name,w.status AS workflow_status,w.process_instance_id FROM oa_project_handover h LEFT JOIN sys_user s ON s.user_id=h.submit_by LEFT JOIN sys_user u ON u.user_id=h.confirmed_by LEFT JOIN oa_workflow_request w ON w.id=h.workflow_request_id WHERE h.project_id=? ORDER BY h.version_no DESC",project);
+        var rows=handoverLinks.rows(project);
+        for(var row:rows){
+            var users=db.rows("SELECT user_id,nick_name FROM sys_user WHERE tenant_id=? AND user_id IN (?,?)",p.get("tenantId"),row.get("submitBy"),row.get("confirmedBy"));
+            users.forEach(u->{if(num(u.get("userId"))==num(row.get("submitBy")))row.put("submitName",u.get("nickName"));if(num(u.get("userId"))==num(row.get("confirmedBy")))row.put("confirmedName",u.get("nickName"));});
+            var workflow=db.rows("SELECT status,process_instance_id FROM oa_workflow_request WHERE id=? AND tenant_id=?",row.get("workflowRequestId"),p.get("tenantId"));
+            if(!workflow.isEmpty()){row.put("workflowStatus",workflow.get(0).get("status"));row.put("processInstanceId",workflow.get(0).get("processInstanceId"));}
+        }
         rows.forEach(row->{
             var data=db.object(row.remove("dataJson"));row.put("data",data);
             row.put("canConfirm",allowed("handover_confirm")&&"submitted".equals(row.get("status")));
-            row.put("projectManagerName",data.getOrDefault("projectManagerName",p.getOrDefault("managerName","")));
+            row.put("projectManagerName",p.getOrDefault("managerName",""));
             var tasks=db.rows("SELECT t.id AS task_id,t.task_name,t.assignee_id,t.assignee_name,t.status,t.complete_time,t.create_time FROM oa_process_task t JOIN oa_process_instance i ON i.id=t.instance_id WHERE i.id=? AND i.business_id=? AND i.tenant_id=? ORDER BY t.create_time,t.id",row.get("processInstanceId"),row.get("workflowRequestId"),p.get("tenantId"));
-            var request=db.rows("SELECT payload_json FROM oa_workflow_request WHERE id=? AND tenant_id=? AND handler_key IN ('delivery.space.handover','delivery.handover.submit','delivery.handover.assign')",row.get("workflowRequestId"),p.get("tenantId"));
+            var request=db.rows("SELECT payload_json FROM oa_workflow_request WHERE id=? AND tenant_id=? AND handler_key IN ('delivery.space.handover','delivery.handover.submit','delivery.handover.assign','delivery.handover.review')",row.get("workflowRequestId"),p.get("tenantId"));
             var payload=request.isEmpty()?Map.<String,Object>of():db.object(request.get(0).get("payloadJson"));
-            if(Boolean.TRUE.equals(payload.get("standaloneHandover"))){
+            if(Boolean.TRUE.equals(payload.get("standaloneHandover"))&&!"review".equals(payload.get("handoverPhase"))){
                 var reviewNodes=db.array(db.object(db.object(payload.get("_workflowDefinition")).get("processData")).get("nodes")).stream().map(db::object)
                         .filter(n->("approval".equals(n.get("type"))&&db.array(n.get("editableFields")).contains("handlerUserId"))||HandoverSplitDefinition.EXECUTOR.equals(n.get("handlingAction"))).map(n->"::"+text(n.get("id"))+"::").toList();
                 tasks=tasks.stream().filter(t->reviewNodes.stream().anyMatch(node->text(t.get("taskId")).contains(node))).toList();
@@ -105,6 +159,7 @@ public class ProjectSpaceService {
             if(handler==0){var assigned=db.rows("SELECT user_id FROM oa_todo WHERE tenant_id=? AND business_type='deliveryProjectFollowup' AND business_id=? AND task_id=? ORDER BY id DESC LIMIT 1",p.get("tenantId"),project,"project-handover-handler-"+row.get("id"));if(!assigned.isEmpty())handler=num(assigned.get(0).get("userId"));}
             var executor=handler>0?db.rows("SELECT nick_name FROM sys_user WHERE user_id=? AND tenant_id=?",handler,p.get("tenantId")):List.<Map<String,Object>>of();
             row.put("executorUserId",handler);row.put("executorName",executor.isEmpty()?"":executor.get(0).get("nickName"));
+            if(Boolean.TRUE.equals(row.get("adopted"))&&(num(row.get("projectId"))!=project||num(p.get("handlerUserId"))>0)){row.put("executorUserId",p.get("handlerUserId"));row.put("executorName",p.getOrDefault("handlerName",""));}
         });return rows;
     }
     public Map<String,Object> view(long id){
@@ -127,13 +182,13 @@ public class ProjectSpaceService {
         defaults.put("contractVersion",contract.get("effectiveVersion"));defaults.put("serviceConfig",signed.getOrDefault("serviceConfig",Map.of()));defaults.put("projectServiceVersion",signed.getOrDefault("projectServiceVersion",0));defaults.put("startDate",signed.getOrDefault("startDate",p.get("projectStartDate")));defaults.put("endDate",signed.getOrDefault("endDate",p.get("projectEndDate")));out.put("defaults",defaults);
         out.put("serviceTypes",serviceTypes());
         var liveContract=db.one("SELECT status,deleted FROM oa_crm_contract WHERE id=?",p.get("contractId"));
-        boolean writable=!Set.of("paused","completed","cancelled").contains(text(p.get("status")))
+        boolean writable=!Set.of("draft","paused","completed","cancelled").contains(text(p.get("status")))
                 && num(liveContract.get("deleted"))==0 && !Set.of("completed","terminated","void").contains(text(liveContract.get("status")))
                 && !"running".equals(p.get("workflowStatus"));
         boolean workforceAccess=false;
         try{projects.workforceProject(id);workforceAccess=true;}catch(ApiException ex){if(ex.code()!=403)throw ex;}
         out.put("writable",writable);out.put("readOnlyReason",writable?"":"项目已暂停、结束，或合同／项目操作正在办理，仅可查看已有资料。");
-        out.put("canEditProject",allowed("edit")&&!Set.of("completed","cancelled").contains(text(p.get("status")))&&!"running".equals(p.get("workflowStatus")));
+        out.put("canEditProject",allowed("edit")&&!Set.of("draft","completed","cancelled").contains(text(p.get("status")))&&!"running".equals(p.get("workflowStatus")));
         out.put("canEditHandover",false);out.put("canSubmitHandover",false);out.put("canConfirmHandover",false);out.put("canManageMembers",writable&&allowed("space_members")&&manages(p));out.put("canManageFiles",writable&&allowed("space_files"));
         out.put("canViewPeople",workforceAccess&&allowed("workforce"));out.put("canManagePeople",writable&&workforceAccess&&allowed("workforce"));
         out.put("payrollEnabled",Boolean.TRUE.equals(db.object(signed.get("serviceConfig")).get("payrollService")));
@@ -147,7 +202,7 @@ public class ProjectSpaceService {
     }
     public Map<String,Object> approval(long project,long record){
         var p=project(project,false);var h=handover(project,record,false);
-        var tasks=db.rows("SELECT t.id,t.assignee_id,t.status,i.status AS instance_status FROM oa_workflow_request w JOIN oa_process_instance i ON i.id=w.process_instance_id AND i.business_id=w.id AND i.tenant_id=w.tenant_id JOIN oa_process_task t ON t.instance_id=i.id WHERE w.id=? AND w.tenant_id=? AND w.handler_key='delivery.space.handover' ORDER BY CASE WHEN t.status='todo' AND i.status='running' THEN 0 ELSE 1 END,t.create_time DESC,t.id DESC",h.get("workflowRequestId"),p.get("tenantId"));
+        var tasks=db.rows("SELECT t.id,t.assignee_id,t.status,i.status AS instance_status FROM oa_workflow_request w JOIN oa_process_instance i ON i.id=w.process_instance_id AND i.business_id=w.id AND i.tenant_id=w.tenant_id JOIN oa_process_task t ON t.instance_id=i.id WHERE w.id=? AND w.tenant_id=? AND w.handler_key IN ('delivery.space.handover','delivery.handover.review','delivery.handover.submit','delivery.handover.assign') ORDER BY CASE WHEN t.status='todo' AND i.status='running' THEN 0 ELSE 1 END,t.create_time DESC,t.id DESC",h.get("workflowRequestId"),p.get("tenantId"));
         if(tasks.isEmpty())throw new ApiException(409,"该交接版本没有可查看的审批流程，请刷新后重试");
         var task=tasks.get(0);
         if(num(task.get("assigneeId"))==AuthContext.userId()&&"todo".equals(task.get("status"))&&"running".equals(task.get("instanceStatus")))return approvals.getObject().pendingTask(text(task.get("id")),AuthContext.userId());
@@ -161,6 +216,7 @@ public class ProjectSpaceService {
         var roles=new LinkedHashMap<Long,LinkedHashSet<String>>();
         addMemberRole(roles,p.get("salesUserId"),"销售负责人");
         addMemberRole(roles,p.get("managerUserId"),"项目负责人");
+        addMemberRole(roles,p.get("handlerUserId"),"办事负责人");
         for(Object value:db.array(p.get("members"))){
             var member=db.object(value);
             addMemberRole(roles,member.get("userId"),"owner".equals(member.get("memberRole"))?"交付负责人":"内部协作");
@@ -178,7 +234,7 @@ public class ProjectSpaceService {
                        w.handler_key,w.payload_json,t.id AS task_id,t.task_kind,t.assignee_id,a.operator_id
                 FROM oa_project_handover h
                 JOIN oa_delivery_project p ON p.id=h.project_id
-                LEFT JOIN oa_workflow_request w ON w.id=h.workflow_request_id AND w.tenant_id=p.tenant_id AND w.handler_key IN ('delivery.space.handover','delivery.handover.submit','delivery.handover.assign')
+                LEFT JOIN oa_workflow_request w ON w.id=h.workflow_request_id AND w.tenant_id=p.tenant_id AND w.handler_key IN ('delivery.space.handover','delivery.handover.submit','delivery.handover.assign','delivery.handover.review')
                 LEFT JOIN oa_process_instance i ON i.id=w.process_instance_id AND i.business_id=w.id AND i.tenant_id=w.tenant_id
                 LEFT JOIN oa_process_task t ON t.instance_id=i.id
                 LEFT JOIN oa_approval_decision a ON a.task_id=t.id AND a.tenant_id=p.tenant_id
@@ -255,6 +311,8 @@ public class ProjectSpaceService {
             int version=db.jdbc().queryForObject("SELECT COALESCE(MAX(version_no),0)+1 FROM oa_project_handover WHERE project_id=?",Integer.class,project);
             id=db.insert("INSERT INTO oa_project_handover(tenant_id,project_id,contract_id,version_no,data_json,create_by) VALUES(?,?,?, ?,?,?)",p.get("tenantId"),project,p.get("contractId"),version,db.json(data),AuthContext.userId());
         }
+        var adopted=handoverLinks.link(project);long root=adopted.isEmpty()?db.jdbc().queryForObject("SELECT MIN(COALESCE(source_id,id)) FROM oa_project_handover WHERE project_id=?",Long.class,project):num(adopted.get("handoverSourceId"));
+        db.jdbc().update("UPDATE oa_project_handover SET source_id=?,source_version_no=CASE WHEN version_no>0 THEN version_no ELSE 1 END WHERE id=? AND source_id IS NULL",root,id);
         event(project,"handover_draft","保存项目交接／变更草稿",Map.of("handoverId",id));return handover(project,id,false);
     }
     private String schedule(Map<String,Object> data,String key){
@@ -294,7 +352,7 @@ public class ProjectSpaceService {
     }
     private void confirm(long project,long id,long handler,boolean workflow){
         var h=handover(project,id,true);if(!(workflow?"approving":"submitted").equals(h.get("status")))throw new ApiException(409,"交接已处理");var data=db.object(h.get("dataJson"));
-        db.jdbc().update("UPDATE oa_project_handover SET status='confirmed',confirmed_by=?,confirmed_time=CURRENT_TIMESTAMP,revision=revision+1 WHERE id=?",AuthContext.userId(),id);
+        db.jdbc().update("UPDATE oa_project_handover SET status='confirmed',confirmed_by=?,confirmed_time=CURRENT_TIMESTAMP,revision=revision+1 WHERE id=?",AuthContext.userId(),id);handoverLinks.freezeLegacy(project,id);
         db.jdbc().update("UPDATE oa_delivery_project SET service_type=?,status=CASE WHEN status='unassigned' AND ?=0 THEN 'active' ELSE status END,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",data.get("serviceType"),Boolean.TRUE.equals(db.object(data.get("serviceConfig")).get("recruitmentRequired"))?1:0,project);
         db.jdbc().update("UPDATE oa_todo SET status='done' WHERE business_type='deliveryProjectFollowup' AND business_id=? AND task_id=?",project,"project-handover-"+id);
         if(handler>0){internal(handler,num(db.one("SELECT tenant_id FROM oa_delivery_project WHERE id=?",project).get("tenantId")));todo(handler,project,"项目交接服务事项待办理","project-handover-handler-"+id);}

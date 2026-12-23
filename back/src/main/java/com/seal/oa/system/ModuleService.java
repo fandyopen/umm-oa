@@ -166,7 +166,7 @@ public class ModuleService {
                 SELECT module_id, tenant_id, parent_id, module_name, route_name, path, component, icon,
                        module_sort, hidden, perms, has_flow, flow_conditions, no_cache,
                        is_app, is_frame, query, redirect, status, create_time
-                FROM sys_module WHERE tenant_id = ?
+                FROM sys_module WHERE tenant_id = ? AND module_id<>341805
                 ORDER BY parent_id, module_sort, module_id
                 """, tenantId));
         rows.forEach(row -> row.put("flowConditions", normalizeFlowConditions(row.get("flowConditions"))));

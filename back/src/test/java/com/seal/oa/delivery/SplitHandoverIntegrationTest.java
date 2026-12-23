@@ -18,6 +18,9 @@ class SplitHandoverIntegrationTest {
     @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired RecruitmentService db;@Autowired ProjectSpaceService space;@Autowired HandoverWorkflowService legacy;@Autowired SplitHandoverService split;@Autowired LowCodeWorkflowService engine;@Autowired ModuleFlowBindingService bindings;@Autowired HandoverSplitMigration migration;
     long sales=97101,manager=97102,owner=97103,backoffice=97104,executor=97105,stranger=97106,id,project;
     @BeforeEach void setup()throws Exception{
+        // Legacy fixtures explicitly restore the retired action to verify already-started flow semantics.
+        jdbc.update("INSERT INTO sys_module_action(module_id,action_code,action_name,handler_key,status,flow_design_enabled) SELECT 341807,'assign','旧交接分配','delivery.handover.assign','0',1 WHERE NOT EXISTS(SELECT 1 FROM sys_module_action WHERE module_id=341807 AND action_code='assign')");
+        jdbc.update("UPDATE sys_module_action SET status='0',flow_design_enabled=1 WHERE module_id=341807 AND action_code='assign'");
         for(long u:List.of(sales,manager,owner,backoffice,executor,stranger)){
             jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,password,status,del_flag) VALUES(?,1,330,?,?,?,'0','0')",u,"split"+u,"分流成员"+u,"unused");
             jdbc.update("INSERT INTO sys_role(role_id,tenant_id,role_name,role_key,data_scope,status,del_flag) VALUES(?,1,?,?,'5','0','0')",u,"分流角色"+u,"split_role"+u);jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,?)",u,u);jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341807)",u);
@@ -61,6 +64,39 @@ class SplitHandoverIntegrationTest {
         long reviewId=jdbc.queryForObject("SELECT review_request_id FROM oa_project_handover WHERE id=?",Long.class,id);assign();assertEquals("handling",status());assertEquals(reviewId,jdbc.queryForObject("SELECT review_request_id FROM oa_project_handover WHERE id=?",Long.class,id));
     }
     @Test void rejectionOfFlowOneDoesNotPermitAssignment(){review(false);assertEquals("rejected",status());assertThrows(ApiException.class,this::assign);}
+    @Test void approvedHandoverServesTwoProjectSpacesWithIndependentSnapshotsAndScopedApprovalAccess(){
+        review(true);long original=id;long contract=jdbc.queryForObject("SELECT contract_id FROM oa_project_handover WHERE id=?",Long.class,id);
+        login(1);space.associateSubmittedHandover(project,original,contract,0);
+        long second=db.insert("INSERT INTO oa_delivery_project(tenant_id,customer_id,contract_id,code,name,target_date,create_by,status,service_type,manager_user_id) SELECT tenant_id,customer_id,contract_id,?,'共用交接的第二项目',target_date,create_by,'active',service_type,? FROM oa_delivery_project WHERE id=?","SHARED-"+UUID.randomUUID(),owner,project);
+        space.associateSubmittedHandover(second,original,contract,owner);
+        jdbc.update("UPDATE oa_delivery_project SET manager_user_id=?,handler_user_id=?,service_type='full_risk_transfer' WHERE id=?",manager,executor,project);
+        jdbc.update("UPDATE oa_delivery_project SET handler_user_id=?,service_type='position_outsourcing' WHERE id=?",backoffice,second);
+        var list=space.handoverManagementList().stream().filter(h->((Number)h.get("id")).longValue()==original).toList();
+        assertEquals(2,list.size());assertNotEquals(list.get(0).get("rowKey"),list.get(1).get("rowKey"));
+        var firstRow=list.stream().filter(h->((Number)h.get("projectId")).longValue()==project).findFirst().orElseThrow();
+        var secondRow=list.stream().filter(h->((Number)h.get("projectId")).longValue()==second).findFirst().orElseThrow();
+        assertEquals("分流成员"+manager,firstRow.get("operatorName"));assertEquals("分流成员"+executor,firstRow.get("handlerName"));
+        assertEquals("分流成员"+owner,secondRow.get("operatorName"));assertEquals("分流成员"+backoffice,secondRow.get("handlerName"));
+        assertEquals("full_risk_transfer",firstRow.get("projectServiceType"));assertEquals("position_outsourcing",secondRow.get("projectServiceType"));
+        assertEquals(false,space.approval(second,original).get("canApprove"));
+        login(sales);long revision=((Number)legacy.change(original).get("id")).longValue();
+        var next=db.one("SELECT * FROM oa_project_handover WHERE id=?",revision);
+        assertNull(next.get("projectId"));assertEquals(original,((Number)next.get("sourceId")).longValue());assertEquals(2,((Number)next.get("sourceVersionNo")).intValue());
+        space.saveStandaloneHandover(contract,Map.of("id",revision,"revision",next.get("revision"),"title","交接第二版","data",Map.of("partyBName","乙方","requirements","审批后的第二版资料")));
+        id=revision;review(true);login(1);
+        var available=space.availableHandovers(contract);assertEquals(1,available.size());assertEquals(revision,((Number)available.get(0).get("id")).longValue());assertEquals(2,((Number)available.get(0).get("projectCount")).intValue());
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341802),(?,341802)",owner,stranger);
+        login(owner);var view=space.view(second);var handover=(Map<?,?>)((List<?>)view.get("handovers")).get(0);
+        assertEquals(original,((Number)handover.get("id")).longValue());assertEquals("交接内容",((Map<?,?>)handover.get("data")).get("requirements"));
+        assertEquals(1,((List<?>)handover.get("backofficeApprovals")).size());
+        assertEquals(false,space.approval(second,original).get("canApprove"));assertEquals(true,legacy.related(db.one("SELECT * FROM oa_project_handover WHERE id=?",original)));
+        login(stranger);assertEquals(403,assertThrows(ApiException.class,()->space.view(second)).code());
+        login(1);jdbc.update("UPDATE oa_delivery_project SET status='cancelled' WHERE id=?",project);
+        assertEquals(List.of(second),space.handoverManagementList().stream().filter(h->((Number)h.get("id")).longValue()==original).map(h->((Number)h.get("projectId")).longValue()).toList());
+        jdbc.update("UPDATE oa_delivery_project SET status='completed' WHERE id=?",second);
+        assertTrue(space.handoverManagementList().stream().noneMatch(h->((Number)h.get("id")).longValue()==original));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover_link WHERE handover_id=?",Integer.class,original));
+    }
     @Test void invalidDefinitionsCannotMixFlowsOrAssignWholeRoleInsteadOfSelectedOwner(){
         assertThrows(ApiException.class,()->HandoverSplitDefinition.validate(HandoverSplitDefinition.assignment("role"),"submit"));
         var definition=new LinkedHashMap<>(HandoverSplitDefinition.assignment("role"));var nodes=HandoverSplitDefinition.nodes(definition);nodes.get(1).put("assigneeSource","role");definition.put("nodes",nodes);assertThrows(ApiException.class,()->HandoverSplitDefinition.validate(definition,"assign"));

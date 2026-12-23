@@ -18,6 +18,7 @@ public final class ProjectEstimateCalculator {
         }catch(Exception e){throw new ApiException(400,label+"须为非负数，最多两位小数");}
     }
     private static BigDecimal n(Map<String,Object> row,String key){return number(row.get(key),key);}
+    private static BigDecimal entered(Map<String,Object> row,String key){if(row.get(key)==null||row.get(key).toString().isBlank())throw new ApiException(400,"请补充收费明细的数量、单价、计费基数或费用金额");return n(row,key);}
     @SuppressWarnings("unchecked") public static Map<String,Object> object(Object value){return value instanceof Map<?,?>?(Map<String,Object>)value:Map.of();}
     private static BigDecimal amount(BigDecimal n){if(n.abs().compareTo(MAX)>0)throw new ApiException(400,"测算合计超出金额上限");return n.setScale(2,RoundingMode.HALF_UP);}
     public static Map<String,Object> calculate(Map<String,Object> input,Map<String,Object> config) {
@@ -31,12 +32,15 @@ public final class ProjectEstimateCalculator {
         BigDecimal percent=number(input.get("serviceFeePercent"),"服务费比例");
         if(percent.compareTo(new BigDecimal("100"))>0)throw new ApiException(400,"服务费比例不能超过100%");
         if(mode.equals("detail")&&ContractServiceFeeRule.management(rule)&&ContractServiceFeeRule.unit(rule,input).isBlank())throw new ApiException(400,"请选择管理费计量单位");
-        for(Object value:lines) {
+        String pricing=String.valueOf(input.getOrDefault("pricingMode","separate"));
+        if(mode.equals("detail")&&(!Set.of("separate","bundled").contains(pricing)||pricing.equals("bundled")&&(!ContractServiceFeeRule.management(rule)||ContractServiceFeeRule.percentage(rule))))throw new ApiException(400,"综合含税报价仅适用于管理费单价乘工作量规则");
+        if(mode.equals("detail")&&lines.isEmpty())throw new ApiException(400,"请添加至少一条收费明细");
+        if(mode.equals("detail"))for(Object value:lines) {
             if(!(value instanceof Map<?,?>))throw new ApiException(400,"测算明细格式错误");
             var row=object(value);BigDecimal fee=ZERO;
-            if(ContractServiceFeeRule.management(rule))fee=fee.add(amount(n(row,"quantity").multiply(n(row,"unitPrice"))));
-            if(ContractServiceFeeRule.percentage(rule))fee=fee.add(n(row,"baseAmount").multiply(percent).divide(new BigDecimal("100"),2,RoundingMode.HALF_UP));
-            if(ContractServiceFeeRule.fixed(rule)||!ContractServiceFeeRule.supported(rule))fee=fee.add(n(row,"fixedFeeAmount"));
+            if(ContractServiceFeeRule.management(rule))fee=fee.add(amount(entered(row,"quantity").multiply(entered(row,"unitPrice"))));
+            if(ContractServiceFeeRule.percentage(rule))fee=fee.add(entered(row,"baseAmount").multiply(percent).divide(new BigDecimal("100"),2,RoundingMode.HALF_UP));
+            if(ContractServiceFeeRule.fixed(rule)||!ContractServiceFeeRule.supported(rule))fee=fee.add(entered(row,"fixedFeeAmount"));
             service=amount(service.add(fee));
         }
         String[][] charges={{"customerPayrollAmount","payrollService"},{"customerSocialAmount","socialInsuranceService"},{"customerFundAmount","housingFundService"},{"customerInsuranceAmount","commercialInsuranceService"}};

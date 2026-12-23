@@ -402,7 +402,8 @@ class CustomerContractIntegrationTest {
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?", Integer.class,id));
         JsonNode active = action(admin, id, "sign", Map.of("revision", 2, "signedDate", today.toString()));
         assertEquals(1, active.path("effectiveVersion").asInt());
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=? AND status='unassigned'", Integer.class,id));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?", Integer.class,id));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='deliveryProjectSetup' AND business_id=?",Integer.class,id));
         assertEquals(new BigDecimal("1000.00"), jdbc.queryForObject("SELECT contract_amount FROM oa_merchant WHERE id = ?", BigDecimal.class, customerId));
         call(admin, post("/project/merchant/" + customerId + "/release"), null, 409);
         call(admin, put("/project/merchant"), Map.of("id", customerId, "publicPool", "1"), 409);
@@ -440,7 +441,7 @@ class CustomerContractIntegrationTest {
         assertEquals(1500, signed.path("effectiveAmount").asInt());
         assertEquals(1100, signed.path("outstandingAmount").asInt());
         assertEquals(2, signed.path("versions").size());
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?", Integer.class,id));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?", Integer.class,id));
     }
 
     @Test
@@ -472,6 +473,8 @@ class CustomerContractIntegrationTest {
         assertEquals(1, call(admin, get("/project/crm/risk/list").param("customerId", String.valueOf(customer)), null, 200).path("rows").size());
         assertEquals(1, call(admin, get(base + "/" + id), null, 200).path("data").path("reminders").size());
         assertEquals("done", jdbc.queryForObject("SELECT status FROM oa_todo WHERE task_id = ?", String.class, reminderId));
+        // An explicitly created, unfinished project still blocks contract closure.
+        createLinkedProject(id);
         call(admin,post(base+"/"+id+"/finish"),Map.of("revision",active.path("revision").asInt()),409);
         cancelDeliveryProjects(id);
         action(admin, id, "finish", Map.of("revision", active.path("revision").asInt()));
@@ -894,7 +897,8 @@ class CustomerContractIntegrationTest {
         JsonNode active = call(admin, get(base + "/" + id), null, 200).path("data");
         assertEquals("active", active.path("status").asText());
         assertEquals("rejected", active.path("versions").get(0).path("signingHistory").get(0).path("status").asText());
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=? AND status='unassigned'", Integer.class,id));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?", Integer.class,id));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='deliveryProjectSetup' AND business_id=?",Integer.class,id));
     }
 
     @Test
@@ -1252,7 +1256,7 @@ class CustomerContractIntegrationTest {
         assertFalse(found.path("serviceConfig").has("billingBasis"));
         assertEquals("payroll_service_fee_percentage",found.path("settlementTemplate").asText());
         call(reviewer,get(base+"/settlement-options"),null,403);
-        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(991,341206)");
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(991,341201)");
         JsonNode scoped=call(reviewer,get(base+"/settlement-options"),null,200).path("data");
         assertTrue(scoped.isArray());
     }
@@ -1261,7 +1265,7 @@ class CustomerContractIntegrationTest {
     void contractNameCanChangeOnActiveContractsWithoutChangingIdentityAmountsOrSignedSnapshots() throws Exception {
         JsonNode active=activate(createDraft(createCustomer("合同改名关联测试")));long id=active.path("id").asLong();
         String snapshot=jdbc.queryForObject("SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id=? AND version_no=?",String.class,id,active.path("effectiveVersion").asInt());
-        long project=jdbc.queryForObject("SELECT id FROM oa_delivery_project WHERE contract_id=?",Long.class,id);
+        long project=createLinkedProject(id);
         String projectName=jdbc.queryForObject("SELECT name FROM oa_delivery_project WHERE id=?",String.class,project);
         jdbc.update("INSERT INTO oa_crm_contract_receipt(contract_id,term_key,amount,receipt_date) VALUES(?,'first',250,CURRENT_DATE)",id);
         JsonNode renamed=call(admin,put(base+"/"+id+"/name"),Map.of("name","  新合同展示名称  ","originalName",active.path("name").asText(),"revision",active.path("revision").asInt(),"code","试图更换编号","amount",9999),200).path("data");
@@ -1362,6 +1366,11 @@ class CustomerContractIntegrationTest {
         assertFalse(customerAccess.canAccessOwner(901L,902L));
         var rows=List.<Map<String,Object>>of(Map.of("tenantId",1L,"ownerUserId",999999L),Map.of("tenantId",2L,"ownerUserId",901L));
         assertEquals(List.of(rows.get(0)),customerAccess.filterRows(901L,rows,"ownerUserId"));
+    }
+
+    private long createLinkedProject(long contract) {
+        jdbc.update("INSERT INTO oa_delivery_project(tenant_id,customer_id,contract_id,code,name,manager_user_id,target_date,status,create_by) SELECT tenant_id,customer_id,id,CONCAT('CONTRACT-TEST-',id),'显式创建的合同测试项目',4,end_date,'active',1 FROM oa_crm_contract WHERE id=?",contract);
+        return jdbc.queryForObject("SELECT MAX(id) FROM oa_delivery_project WHERE contract_id=?",Long.class,contract);
     }
 
     private void cancelDeliveryProjects(long contract) throws Exception {

@@ -3,9 +3,10 @@
     <div v-if="project.id" class="project-space">
       <div class="heading">
         <div>
-          <a @click="$router.push(info.personalView ? '/delivery/my-projects' : '/delivery/projects')"><a-icon type="left" /> {{ info.personalView ? '我的项目' : '项目总览' }}</a>
+          <a @click="$router.push({ path: returnEntry.path, hash: returnEntry.hash, query: returnEntry.query })"><a-icon type="left" /> {{ returnEntry.label }}</a>
           <h1>
-            {{ project.name }} <a-tag :color="project.status === 'active' ? 'green' : 'orange'">{{ statusLabel }}</a-tag
+            <a-tag v-if="project.executionProgress?.label" :color="project.executionProgress.status === 'done' ? 'green' : 'orange'">{{ project.executionProgress.label }}</a-tag>
+            {{ project.name }} <a-tag v-if="project.recruitmentStage" :color="recruitmentStageInfo(project.recruitmentStage).color">{{ recruitmentStageInfo(project.recruitmentStage).label }}</a-tag><a-tag :color="statusInfo(projectLifecycleStatus(project)).color">{{ statusLabel }}</a-tag
             ><a-tag color="blue">{{ project.serviceTypeLabel || '待选择项目服务类型' }}</a-tag>
           </h1>
           <p>{{ project.customerName }} · {{ project.code }}　销售负责人：{{ project.salesName || '未指定' }}　项目负责人：{{ project.managerName || '未指定' }}</p>
@@ -17,7 +18,7 @@
       </div>
       <div class="metrics">
         <div>
-          <span>首次交接</span><strong>{{ confirmed ? '已确认并锁定' : states[latest?.status] || '待填写交接表' }}</strong>
+          <span>首次交接</span><strong>{{ confirmed ? '已生效并采用' : states[latest?.status] || '待填写交接表' }}</strong>
         </div>
         <div>
           <span>项目期限</span><strong>{{ project.projectStartDate }} ～ {{ project.projectEndDate }}</strong>
@@ -84,6 +85,7 @@
             :can-manage="info.canManagePayroll"
             class="notice"
         /></a-tab-pane>
+        <a-tab-pane v-if="project.billingMode === 'monthly'" key="monthly" tab="月度履约"><project-monthly-fulfillment v-if="tab === 'monthly'" :project="project" @changed="load" /></a-tab-pane>
         <a-tab-pane v-if="info.financeVisible" key="finance" tab="项目收支"
           ><a-alert type="info" show-icon message="客户结算由财务自行核算后登记总额，确认后形成应收。开票、回款和工资均保留各自的正式单据。" /><finance-statements
             v-if="tab === 'finance'"
@@ -162,6 +164,7 @@
   </a-spin>
 </template>
 <script>
+import { projectSpaceReturn } from '/src/utils/projectPortfolio.js'
 import storage from 'store'
 import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import { Timeline, Empty } from 'ant-design-vue'
@@ -180,10 +183,13 @@ import RecruitmentRoster from './modules/RecruitmentRoster.vue'
 import RecruitmentWorkspace from '../../recruitment/components/RecruitmentWorkspace.vue'
 import ProjectSettingsDialog from './modules/ProjectSettingsDialog.vue'
 import LegacyProjectForms from './modules/LegacyProjectForms.vue'
+import ProjectMonthlyFulfillment from '../components/ProjectMonthlyFulfillment.vue'
+import { statusInfo, projectLifecycleStatus, handoverStatusLabels, recruitmentStageInfo } from '../shared.js'
 import { projectSpaceTab, projectSpaceStep } from '/src/utils/projectSpace.js'
 export default {
   name: 'DeliveryProjectSpace',
   components: {
+    ProjectMonthlyFulfillment,
     ProjectJobs,
     RecruitmentRoster,
     RecruitmentWorkspace,
@@ -212,9 +218,10 @@ export default {
     selectedId: null,
     editing: null,
     memberIds: [],
-    states: { draft: '草稿', submitted: '待发起审批', approving: '待项目经理审批', approved: '待分配负责人', assign_rejected: '待重新分配', assignment_withdrawn: '办理已撤回', handling: '待项目人员办理', backoffice: '待中后台办理', rejected: '已退回', withdrawn: '已撤回', confirmed: '已确认并锁定' }
+    states: handoverStatusLabels
   }),
   computed: {
+    returnEntry() { return projectSpaceReturn(this.$route.query.from, this.info.personalView, this.$route.query) },
     isRecruitment() {
       return this.project.recruitmentRequired === true
     },
@@ -228,10 +235,10 @@ export default {
       return this.handovers[0]
     },
     confirmed() {
-      return this.handovers.find(h => h.status === 'confirmed')
+      return this.handovers.find(h => h.status === 'confirmed' || h.adopted && h.status === 'approved')
     },
     pending() {
-      return this.latest && this.latest.status !== 'confirmed'
+      return this.latest && this.latest !== this.confirmed
     },
     selected() {
       return this.handovers.find(h => h.id === this.selectedId)
@@ -242,7 +249,7 @@ export default {
       return list
     },
     statusLabel() {
-      return { active: '履约中', unassigned: '待分配', paused: '已暂停', completed: '已结案', cancelled: '已取消' }[this.project.status] || this.project.status
+      return statusInfo(projectLifecycleStatus(this.project)).label
     },
     nextStep() {
       return projectSpaceStep(this.info)
@@ -277,6 +284,7 @@ export default {
     this.load()
   },
   methods: {
+    statusInfo, projectLifecycleStatus, recruitmentStageInfo,
     async openCommission(){if(await this.checkModuleAction('commission'))this.$router.push({path:'/finance/commission',query:{projectId:String(this.project.id),tab:'departments'}})},
     viewPipeline(jobId) {
       this.progressJobId = Number(jobId) || 0

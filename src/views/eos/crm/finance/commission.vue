@@ -89,7 +89,7 @@
           <a-table-column title="编号" data-index="id" /><a-table-column title="月份" data-index="period" /><a-table-column title="截止日" data-index="cutoffDate" />
           <a-table-column title="本期差额"><template slot-scope="_, r">{{ money(r.amount) }}</template></a-table-column>
           <a-table-column title="状态"><template slot-scope="_, r"><a-tag>{{ statusName(r.status) }}</a-tag></template></a-table-column>
-          <a-table-column title="工资批次" data-index="payrollId" /><a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作"><template slot-scope="_, r"><a-button type="link" @click="openBatch(r.id)">详情</a-button></template></a-table-column>
+          <a-table-column title="工资批次" data-index="payrollId" /><a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作"><template slot-scope="_, r"><a-button type="link" @click="openBatch(r.id)">详情</a-button><business-record-delete kind="commission" :record="r" @deleted="batchDeleted" /></template></a-table-column>
         </a-table>
       </a-tab-pane>
     </a-tabs>
@@ -253,6 +253,7 @@ export default {
     guaranteeName(v) { return { active: '保证期中', completed: '已完成', refund: '退费事项', replacement: '替换中', exit: '已退出' }[v] || '未确认入职' },
     statusName(v) { return { draft: '草稿', approving: '审批中', approved: '已批准待纳入工资', rejected: '已退回', linked: '已并入常规工资', void: '已作废' }[v] || v },
     matches(a) { return !this.keyword || [a.customerName, a.jobTitle, a.talentName, a.contractName].some(v => String(v || '').toLowerCase().includes(this.keyword.trim().toLowerCase())) },
+    async batchDeleted({ id }) { if (this.detail?.id === id) this.detail = null; await this.load() },
     async load() {
       this.loading = true
       try {

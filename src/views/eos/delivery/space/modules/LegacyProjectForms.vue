@@ -7,7 +7,7 @@
       ><a-table-column title="状态"
         ><template slot-scope="_, r">{{ states[r.status] || r.status }}</template></a-table-column
       ><a-table-column title="创建时间" data-index="createTime" /><a-table-column title="操作"
-        ><template slot-scope="_, r"><a @click="detail = r">查看原始资料</a></template></a-table-column
+        ><template slot-scope="_, r"><a @click="detail = r">查看原始资料</a><business-record-delete kind="service-form" :record="r" @deleted="detail = null; load()" /></template></a-table-column
       >
     </a-table>
     <a-modal :visible="!!detail" title="历史服务表单（只读）" width="min(1100px,96vw)" :body-style="{ maxHeight: '70vh', overflow: 'auto' }" :footer="null" @cancel="detail = null"

@@ -21,7 +21,7 @@
       <a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作"
         ><template slot-scope="r"
           ><a-button v-if="r.status === 'open' && showModuleAction('finance', 'collect')" type="link" @click="updatePlan(r)">更新计划</a-button
-          ><a-button v-if="r.status === 'open' && showModuleAction('finance', 'collect')" type="link" @click="closePlan(r)">关闭任务</a-button><a-button type="link" @click="historyPlan = r">历史</a-button></template
+          ><a-button v-if="r.status === 'open' && showModuleAction('finance', 'collect')" type="link" @click="closePlan(r)">关闭任务</a-button><a-button type="link" @click="historyPlan = r">历史</a-button><business-record-delete kind="collection" :record="r" @deleted="load" /></template
         ></a-table-column
       >
     </a-table>

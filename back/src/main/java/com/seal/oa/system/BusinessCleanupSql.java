@@ -8,7 +8,7 @@ public final class BusinessCleanupSql {
     public static final Set<String> TABLES=Set.of(
         "biz_record","oa_merchant","oa_merchant_contact","oa_merchant_account","oa_merchant_collaborator","oa_customer_followup",
         "oa_crm_contract","oa_crm_contract_version","oa_crm_contract_receipt","oa_crm_contract_monthly_settlement","oa_crm_contract_reminder_log","oa_crm_contract_history",
-        "oa_delivery_project","oa_delivery_project_member","oa_delivery_project_job","oa_delivery_project_event","oa_project_employee","oa_project_handover","oa_project_space_file","oa_project_payroll_source","oa_project_service_form","oa_project_form_employee","oa_project_recruit_entry","oa_project_cost_estimate",
+        "oa_delivery_project","oa_delivery_project_member","oa_delivery_project_job","oa_delivery_project_event","oa_project_employee","oa_project_handover","oa_project_handover_link","oa_project_space_file","oa_project_payroll_source","oa_project_monthly_fulfillment","oa_project_service_form","oa_project_form_employee","oa_project_recruit_entry","oa_project_cost_estimate",
         "oa_recruit_job","oa_recruit_talent","oa_recruit_resume","oa_recruit_version","oa_recruit_application","oa_recruit_interview","oa_recruit_exception","oa_recruit_dispute","oa_recruit_replacement","oa_recruit_guarantee_handling","oa_recruit_attachment","oa_recruit_task","oa_recruit_approval","oa_recruit_event",
         "oa_hr_employee","oa_hr_salary","oa_hr_salary_effective","oa_hr_employment_period","oa_hr_event","oa_hr_attendance_batch","oa_hr_attendance_row","oa_hr_payroll","oa_hr_payroll_item","oa_hr_payment","oa_hr_handover","oa_hr_attachment","oa_hr_history",
         "oa_finance_receivable","oa_finance_record","oa_finance_collection","oa_finance_history",

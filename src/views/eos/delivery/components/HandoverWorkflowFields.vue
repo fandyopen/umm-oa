@@ -5,16 +5,16 @@
         <a-descriptions-item label="项目负责人（项目部）">
           <template v-if="editable.includes('projectOperatorUserId')">
             <a-select v-model="form.projectOperatorUserId" :loading="loading" show-search option-filter-prop="children" style="width:100%" placeholder="请选择项目部人员" @change="emit"><a-select-option v-for="p in projectPeople" :key="p.id" :value="p.id">{{ p.name }} · {{ p.deptName }}</a-select-option></a-select>
-            <small>项目经理审批通过后，由此人进入办理页面建立或关联项目。</small>
+            <small>流程流转到对应办理节点后，由指定人员进入业务表单办理。</small>
           </template>
-          <span v-else>{{ row.projectOperatorName || '待项目经理分配' }}</span>
+          <span v-else>{{ row.projectOperatorName || '尚未指定' }}</span>
         </a-descriptions-item>
         <a-descriptions-item label="执行人">
           <template v-if="editable.includes('handlerUserId')">
             <a-select v-model="form.handlerUserId" :loading="loading" show-search option-filter-prop="children" style="width:100%" placeholder="请选择后续执行人" @change="emit"><a-select-option v-for="p in handlerPeople" :key="p.id" :value="p.id">{{ p.name }} · {{ p.deptName }}</a-select-option></a-select>
-            <small>中后台确认提交后通知此人和销售；此提醒不要求审批或提交结果。</small>
+            <small>由获授权的流程节点指定，全部流程通过后生效并生成对应待办。</small>
           </template>
-          <span v-else>{{ row.handlerName || '待中后台指定' }}</span>
+          <span v-else>{{ row.handlerName || '待流程指定' }}</span>
         </a-descriptions-item>
       </template>
     </handover-view>
@@ -22,8 +22,8 @@
       <a-descriptions-item v-if="row.projectName" label="关联项目">{{ row.projectName }}</a-descriptions-item>
       <a-descriptions-item v-if="row.completionNote" label="办理意见">{{ row.completionNote }}</a-descriptions-item>
     </a-descriptions>
-    <a-alert v-if="showHandlingEntry && task.canHandle" type="info" show-icon class="tw-my-4" message="当前是办理环节，请进入交接办理页面操作，提交后才流转给中后台。" />
-    <a-button v-if="showHandlingEntry && task.canHandle" type="primary" @click="enterHandling">进入办理页面</a-button>
+    <a-alert v-if="showHandlingEntry && task.canHandle && task.businessPage !== 'business_form'" type="info" show-icon class="tw-my-4" message="当前是办理环节，请进入交接办理页面操作，提交后按已配置流程继续流转。" />
+    <a-button v-if="showHandlingEntry && task.canHandle && task.businessPage !== 'business_form'" type="primary" @click="enterHandling">进入办理页面</a-button>
   </div>
 </template>
 <script>

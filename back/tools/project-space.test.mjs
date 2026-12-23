@@ -1,6 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { statusInfo, projectLifecycleStatus, handoverStatusLabels, recruitmentStageInfo } from '../../src/views/eos/delivery/shared.js'
 import { projectSpaceTab, projectSpaceStep, projectPayrollMonth } from '../../src/utils/projectSpace.js'
+
+test('shared effective handover shows the current project executor and actual execution result', async () => {
+  const fs=await import('node:fs'), compiler=(await import('vue-template-compiler')).default
+  const source=compiler.parseComponent(fs.readFileSync(new URL('../../src/views/eos/delivery/space/modules/HandoverParticipants.vue',import.meta.url),'utf8'))
+  assert.deepEqual(compiler.compile(source.template.content).errors,[])
+  const options=new Function(source.script.content.replace(/^import .*$/gm,'').replace('export default','return'))()
+  const ctx={handover:{status:'approved',backofficeApprovals:[],executorName:'旧执行人'},project:{handlerName:'本项目执行人',executionProgress:{status:'done',label:'本次办理完成'}}}
+  const executor=options.computed.responsibilities.call(ctx).find(role=>role.key==='execute').people[0]
+  assert.equal(executor.name,'本项目执行人');assert.deepEqual(executor.notes,['本次办理完成'])
+})
 
 test('project-space staffing retains independent permissions and individual JD assignments', async () => {
   const fs = await import('node:fs')
@@ -139,7 +150,7 @@ async function navigationContext() {
   Vue.use(VueRouter)
   const source = fs.readFileSync(new URL('../../src/views/eos/delivery/space/index.vue', import.meta.url), 'utf8')
   const parsed = require('vue-template-compiler').parseComponent(source)
-  const deps = { ProjectJobs:{},RecruitmentRoster:{},RecruitmentWorkspace:{},storage: {}, Timeline: { Item: {} }, Empty: {}, ACCESS_TOKEN: '', withModuleContexts: () => ({}), workforceRequest: async () => ({}), withdrawStartedProcess: async () => {}, cancelWorkflowOrder: async () => {}, ProjectWorkforce: {}, ProjectMonthlyPayroll: {}, HandoverView: {}, HandoverEditor: {}, HandoverParticipants: {}, HandoverApprovalDetail: {}, FinanceStatements: {}, ProjectSettingsDialog: {}, LegacyProjectForms: {}, projectSpaceTab, projectSpaceStep, isNavigationFailure: VueRouter.isNavigationFailure, NavigationFailureType: VueRouter.NavigationFailureType }
+  const deps = { ProjectMonthlyFulfillment:{},statusInfo, projectLifecycleStatus, handoverStatusLabels, recruitmentStageInfo,ProjectJobs:{},RecruitmentRoster:{},RecruitmentWorkspace:{},storage: {}, Timeline: { Item: {} }, Empty: {}, ACCESS_TOKEN: '', withModuleContexts: () => ({}), workforceRequest: async () => ({}), withdrawStartedProcess: async () => {}, cancelWorkflowOrder: async () => {}, ProjectWorkforce: {}, ProjectMonthlyPayroll: {}, HandoverView: {}, HandoverEditor: {}, HandoverParticipants: {}, HandoverApprovalDetail: {}, FinanceStatements: {}, ProjectSettingsDialog: {}, LegacyProjectForms: {}, projectSpaceTab, projectSpaceStep, isNavigationFailure: VueRouter.isNavigationFailure, NavigationFailureType: VueRouter.NavigationFailureType }
   const options = new Function(...Object.keys(deps), parsed.script.content.replace(/^import .*$/gm, '').replace(/import\.meta\.env/g, '({})').replace('export default', 'return'))(...Object.values(deps))
   const router = new VueRouter({ mode: 'abstract', routes: [{ path: '/delivery/projects/:id/space', component: {} }] })
   await router.push('/delivery/projects/19/space?tab=handover&keep=1#sheet')

@@ -1,7 +1,7 @@
 // A project space has one top-level tab; its query selects the inner page.
 // Other pages retain their full URL identity (for example separate form designers).
 export function routeTabKey(route) {
-  if (route.meta?.reuseTab || ['DeliveryProjectSpace', 'ProjectCostEstimates'].includes(route.name) || /^\/delivery\/projects\/[^/]+\/space\/?$/.test(route.path || '') || route.path === '/delivery/cost-estimates') return route.path
+  if (route.meta?.reuseTab || ['DeliveryProjectSpace', 'ProjectCostEstimates'].includes(route.name) || /^\/delivery\/projects\/[^/]+\/space\/?$/.test(route.path || '') || route.path === '/delivery/cost-estimates' || ['/crm/my-dashboard','/delivery/my-dashboard','/recruitment/my-dashboard','/delivery/projects'].includes(route.path)) return route.path
   return route.fullPath || route.path
 }
 

@@ -12,15 +12,15 @@ public class DepartmentDashboardController {
     public DepartmentDashboardController(PersonalDashboardService service){this.service=service;}
     @GetMapping("/customer") @RequiresModuleAction(moduleId=341112,action="access")
     public Map<String,Object> customer(@RequestParam Map<String,String> query){return ApiResult.ok(service.department(true,query));}
-    @GetMapping("/delivery") @RequiresModuleAction(moduleId=341805,action="access")
+    @GetMapping("/delivery") @RequiresModuleAction(moduleId=341802,action="view_department")
     public Map<String,Object> delivery(@RequestParam Map<String,String> query){return ApiResult.ok(service.department(false,query));}
     @GetMapping("/customer/people/{user}") @RequiresModuleAction(moduleId=341112,action="access")
     public Map<String,Object> customerPerson(@PathVariable long user,@RequestParam Map<String,String> query){return ApiResult.ok(service.departmentPerson(true,user,query));}
-    @GetMapping("/delivery/people/{user}") @RequiresModuleAction(moduleId=341805,action="access")
+    @GetMapping("/delivery/people/{user}") @RequiresModuleAction(moduleId=341802,action="view_department")
     public Map<String,Object> deliveryPerson(@PathVariable long user,@RequestParam Map<String,String> query){return ApiResult.ok(service.departmentPerson(false,user,query));}
     @GetMapping("/customer/people/{user}/projects/{project}") @RequiresModuleAction(moduleId=341112,action="access")
     public Map<String,Object> customerProject(@PathVariable long user,@PathVariable long project,@RequestParam Map<String,String> query){return ApiResult.ok(service.departmentProject(true,user,project,query));}
-    @GetMapping("/delivery/people/{user}/projects/{project}") @RequiresModuleAction(moduleId=341805,action="access")
+    @GetMapping("/delivery/people/{user}/projects/{project}") @RequiresModuleAction(moduleId=341802,action="view_department")
     public Map<String,Object> deliveryProject(@PathVariable long user,@PathVariable long project,@RequestParam Map<String,String> query){return ApiResult.ok(service.departmentProject(false,user,project,query));}
     @GetMapping("/recruitment") @RequiresModuleAction(moduleId=341304,action="access")
     public Map<String,Object> recruitment(@RequestParam Map<String,String> query){return ApiResult.ok(service.department("recruitment",query));}

@@ -1,5 +1,5 @@
-<template><personal-dashboard perspective="customer" /></template>
+<template><crm-personal-workspace /></template>
 <script>
-import PersonalDashboard from '/src/views/eos/components/PersonalDashboard.vue'
-export default { name: 'CrmMyDashboard', components: { PersonalDashboard } }
+import CrmPersonalWorkspace from '/src/views/eos/crm/myDashboard/CrmPersonalWorkspace.vue'
+export default { name: 'CrmMyDashboard', components: { CrmPersonalWorkspace } }
 </script>

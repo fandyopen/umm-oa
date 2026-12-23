@@ -25,17 +25,20 @@ public class WorkflowActionRequestService {
     private final ObjectMapper objectMapper;
     private final ModuleActionService moduleActionService;
     private final List<WorkflowActionHandler> handlers;
+    private final WorkflowHandlingService handlingService;
 
     public WorkflowActionRequestService(
             JdbcTemplate jdbc,
             ObjectMapper objectMapper,
             ModuleActionService moduleActionService,
-            List<WorkflowActionHandler> handlers
+            List<WorkflowActionHandler> handlers,
+            WorkflowHandlingService handlingService
     ) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.moduleActionService = moduleActionService;
         this.handlers = handlers;
+        this.handlingService = handlingService;
     }
 
     @Transactional
@@ -220,13 +223,24 @@ public class WorkflowActionRequestService {
         Map<String, Object> request = request(requests.get(0));
         if (request.isEmpty()) throw new ApiException(404, "审批申请不存在");
         WorkflowActionContext context = context(request);
+        var node=com.seal.oa.delivery.HandoverSplitDefinition.nodes(object(object(context.payload().get("_workflowDefinition")).get("processData"))).stream()
+                .filter(n->taskId.contains("::"+n.get("id")+"::")).findFirst().orElse(Map.of());
         if (!approvalFields.isEmpty()) {
-            handler(context.handlerKey()).validateApprovalFields(context, approvalFields, operatorId);
+            var businessFields=new LinkedHashMap<>(approvalFields);
+            if(WorkflowHandlingForm.assignsExecutor(node) && businessFields.containsKey("handlerUserId")) {
+                var person=handlingService.requireExecutor(businessFields.remove("handlerUserId"),number(request.get("tenant_id"),1));
+                context.payload().put("handlerUserName",person.get("name"));
+            }
+            if(!businessFields.isEmpty())handler(context.handlerKey()).validateApprovalFields(context,businessFields,operatorId);
             context.payload().putAll(approvalFields);
             jdbc.update("UPDATE oa_workflow_request SET payload_json=?,update_time=CURRENT_TIMESTAMP WHERE id=?",
                     json(context.payload()), context.requestId());
         }
-        handler(context.handlerKey()).validateCompletion(context, instanceId, taskId, pass, comment, operatorId);
+        var handling=jdbc.queryForList("SELECT task_kind FROM oa_process_task WHERE id=? AND instance_id=?",taskId,instanceId);
+        if(!handling.isEmpty() && "handling".equals(handling.get(0).get("task_kind"))
+                && WorkflowHandlingForm.generic(node))
+            handler(context.handlerKey()).validate(context);
+        else handler(context.handlerKey()).validateCompletion(context, instanceId, taskId, pass, comment, operatorId);
     }
 
     private void notifyWorkflowState(Map<String, Object> request, String instanceId,
@@ -283,6 +297,13 @@ public class WorkflowActionRequestService {
         WorkflowActionHandler handler = handler(handlerKey);
         handler.validate(context);
         Object executionResult = handler.execute(context);
+        if(moduleId==341802 && "add".equals(actionCode) && executionResult instanceof Map<?,?> created) {
+            Object project=created.containsKey("projectId")?created.get("projectId"):created.get("id");
+            if(project!=null) {
+                context.payload().put("projectId",project);
+                jdbc.update("UPDATE oa_workflow_request SET payload_json=? WHERE id=?",json(context.payload()),requestId);
+            }
+        }
         Timestamp completedAt = Timestamp.valueOf(LocalDateTime.now());
         jdbc.update("""
                 UPDATE oa_workflow_request

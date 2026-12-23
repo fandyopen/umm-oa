@@ -8,13 +8,13 @@ public class ProjectSpaceController {
     private final HandoverWorkflowService handovers;
     private final SplitHandoverService split;
     public ProjectSpaceController(ProjectSpaceService space,HandoverWorkflowService handovers,SplitHandoverService split){this.space=space;this.handovers=handovers;this.split=split;}
-    @GetMapping("/handovers") public Map<String,Object> handovers(){return ApiResult.ok(space.handoverManagementList());}
+    @GetMapping("/handovers") public Map<String,Object> handovers(@RequestParam Map<String,String> query){return ApiResult.ok(space.handoverManagementList(query));}
     @GetMapping("/handovers/options") public Map<String,Object> handoverOptions(){return ApiResult.ok(space.handoverManagementOptions());}
     @PostMapping("/handovers/contracts/{contractId}") public Map<String,Object> saveStandalone(@PathVariable long contractId,@RequestBody Map<String,Object> b){return ApiResult.ok(space.saveStandaloneHandover(contractId,b));}
     @PostMapping("/handovers/{id}/submit") public Map<String,Object> submitStandalone(@PathVariable long id,@RequestBody Map<String,Object> b){return ApiResult.ok(handovers.submit(id,b));}
     @GetMapping("/handovers/{id}/task") public Map<String,Object> handoverTask(@PathVariable long id,@RequestParam(defaultValue="current") String phase){return ApiResult.ok(handovers.task(id,phase));}
-    @GetMapping("/handovers/{id}/assignment-options") public Map<String,Object> assignmentOptions(@PathVariable long id){return ApiResult.ok(split.assignmentPeople(id));}
-    @PostMapping("/handovers/{id}/assign") public Map<String,Object> assignHandover(@PathVariable long id,@RequestBody Map<String,Object> b){return ApiResult.ok(split.assign(id,b));}
+    @GetMapping("/handovers/{id}/assignment-options") public Map<String,Object> assignmentOptions(@PathVariable long id){throw new com.seal.oa.common.ApiException(409,"请在项目列表中分配项目负责人并提交审批");}
+    @PostMapping("/handovers/{id}/assign") public Map<String,Object> assignHandover(@PathVariable long id,@RequestBody Map<String,Object> b){throw new com.seal.oa.common.ApiException(409,"请在项目列表中分配项目负责人并提交审批");}
     @PostMapping("/handovers/{id}/handle") public Map<String,Object> handleHandover(@PathVariable long id,@RequestBody Map<String,Object> b){return ApiResult.ok(handovers.handle(id,b));}
     @GetMapping("/handovers/{id}/projects") public Map<String,Object> handlingProjects(@PathVariable long id){return ApiResult.ok(handovers.handlingProjects(id));}
     @PostMapping("/handovers/{id}/change") public Map<String,Object> changeHandover(@PathVariable long id){return ApiResult.ok(handovers.change(id));}

@@ -20,17 +20,23 @@ import static com.seal.oa.recruitment.RecruitmentService.*;
 
 @Service
 public class DeliveryProjectService {
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectBusinessEligibility businessProjects;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<com.seal.oa.oa.ProjectManagementWorkspaceService> managementWorkspace;
+    @org.springframework.beans.factory.annotation.Autowired private ProjectParticipationService participation;
     public static final long OVERVIEW = 341801, LEDGER = 341802, PEOPLE = 341803, MY_PROJECTS = 341305;
     public static final long DELIVERY_DEPARTMENT_ID = 335L;
     public static final long PROJECT_DEPARTMENT_ID = 330L;
     private static final Set<String> FINISHED = Set.of("completed", "cancelled");
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<ProjectRecruitmentService> recruitmentRoster;
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<ProjectSpaceService> projectSpace;
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.lowcode.ModuleFlowBindingService flowBindings;
     private final RecruitmentService s;
     private final DataScopeService scopes;
     private final SystemService system;
     private final com.seal.oa.oa.ContractServiceConfiguration serviceConfiguration;
     private final ProjectServiceConfiguration projectConfiguration;
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.workflow.WorkflowHandlingService handling;
+    @org.springframework.beans.factory.annotation.Autowired private ProjectRecordLifecycleService recordLifecycle;
     private final org.springframework.beans.factory.ObjectProvider<com.seal.oa.hr.ProjectWorkforceService> workforce;
 
     public DeliveryProjectService(RecruitmentService s, DataScopeService scopes, SystemService system,
@@ -74,31 +80,29 @@ public class DeliveryProjectService {
         if(projectManagers(tenant).stream().noneMatch(u -> num(u.get("id"))==user))
             throw new ApiException(400,"项目负责人须选择项目部及其下属部门的内部在职人员，请重新选择");
     }
+    @org.springframework.beans.factory.annotation.Autowired private ProjectHandoverLinks handoverLinks;
+    boolean canReadHandoverProject(long id){
+        try{long actor=AuthContext.userId();return system.hasModuleAccess(actor,LEDGER)&&managementCanSee(raw(id,tenant(),false),actor)||participation.personalAccess(actor)&&participation.related(id,tenant(),actor)||participation.departmentAccess(id,tenant(),actor);}catch(ApiException ex){if(ex.code()==403||ex.code()==404)return false;throw ex;}
+    }
     private boolean canSee(Map<String,Object> p, long user) {
-        if(num(p.get("salesUserId"))==user)return true;
+        if(system.hasModuleAccess(user,LEDGER)&&!system.hasModuleAction(user,LEDGER,"view_projects")&&system.hasModuleAction(user,LEDGER,"view_department"))return participation.projectDepartmentAccess(num(p.get("id")),tenant(),user);
+        if(participation.related(num(p.get("id")),tenant(),user))return true;
         if(!recruitmentProject(p) && (num(p.get("salesUserId"))==user || com.seal.oa.workflow.WorkflowApprovalContext.active(user)))return true;
         DataScopeService.Scope scope = scopes.resolve(user);
-        if (scope.all() || num(p.get("managerUserId")) == user || num(p.get("createBy")) == user) return true;
+        if (scope.all() || num(p.get("managerUserId")) == user || num(p.get("handlerUserId")) == user || num(p.get("createBy")) == user) return true;
         if (!scope.selfOnly() && scope.deptIds().contains(num(p.get("managerDeptId")))) return true;
         if (s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_delivery_project_member WHERE project_id=? AND user_id=?", Long.class, p.get("id"), user) > 0) return true;
         if (s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='deliveryProjectFollowup' AND business_id=? AND user_id=?", Long.class, p.get("id"), user) > 0) return true;
         return jobs(num(p.get("id"))).stream().anyMatch(j -> num(j.get("ownerUserId")) == user || s.array(j.get("collaboratorsJson")).stream().anyMatch(v -> num(v) == user));
     }
-    private boolean participates(Map<String,Object> p, long user) {
-        // Sales owners need the same personal project entry as project and delivery owners.
-        if (num(p.get("salesUserId")) == user || s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_merchant WHERE id=? AND tenant_id=? AND owner_user_id=?",Long.class,p.get("customerId"),tenant(),user)>0) return true;
-        if (num(p.get("managerUserId")) == user) return true;
-        if (members(num(p.get("id"))).stream().anyMatch(m -> num(m.get("userId")) == user)) return true;
-        return jobs(num(p.get("id"))).stream().anyMatch(j -> num(j.get("ownerUserId")) == user
-                || s.array(j.get("collaboratorsJson")).stream().anyMatch(v -> num(v) == user));
-    }
+    private boolean participates(Map<String,Object> p,long user){return participation.related(num(p.get("id")),tenant(),user);}
     private boolean leadsProject(Map<String,Object> p, long user) {
         return num(p.get("managerUserId")) == user || members(num(p.get("id"))).stream()
                 .anyMatch(m -> "owner".equals(m.get("memberRole")) && num(m.get("userId")) == user);
     }
     private boolean visibleJob(Map<String,Object> j, long user) {
         boolean involved=num(j.get("ownerUserId"))==user || s.array(j.get("collaboratorsJson")).stream().anyMatch(v -> num(v)==user);
-        return involved || (system.hasModuleAccess(user, RecruitmentService.JOB) && scopes.canAccess(user,j.get("ownerDeptId"),j.get("ownerUserId")));
+        return involved || s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_recruit_application WHERE job_id=? AND tenant_id=? AND consultant_id=?",Long.class,j.get("id"),tenant(),user)>0 || (system.hasModuleAccess(user, RecruitmentService.JOB) && scopes.canAccess(user,j.get("ownerDeptId"),j.get("ownerUserId")));
     }
     private boolean riskService(Map<String,Object> project) {
         return Boolean.TRUE.equals(project.get("serviceJdRequired"));
@@ -114,7 +118,7 @@ public class DeliveryProjectService {
                 JOIN oa_crm_contract c ON c.id=p.contract_id LEFT JOIN sys_user u ON u.user_id=p.manager_user_id
                 LEFT JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version
                 LEFT JOIN sys_user sales ON sales.user_id=m.owner_user_id AND sales.tenant_id=p.tenant_id
-                LEFT JOIN oa_workflow_request w ON w.id=p.workflow_request_id WHERE p.id=? AND p.tenant_id=?
+                LEFT JOIN oa_workflow_request w ON w.id=p.workflow_request_id WHERE p.id=? AND p.tenant_id=? AND p.deleted=0
                 """, id, tenant);
         Map<String,Object> effective=serviceConfiguration.snapshot(num(result.get("contractId")),num(result.get("contractVersion")),s.object(result.remove("effectiveContractJson")));
         effective=projectConfiguration.snapshot(id,effective);
@@ -215,16 +219,25 @@ public class DeliveryProjectService {
     }
     private Map<String,Object> decorate(Map<String,Object> p) {
         long id = num(p.get("id"));
+        p.put("canDelete",recordLifecycle.canRemove(false,p)&&!"running".equals(p.get("workflowStatus")));
+        p.put("canEditDraft","draft".equals(p.get("status"))&&!"running".equals(p.get("workflowStatus"))&&system.hasModuleAction(AuthContext.userId(),LEDGER,"add")&&(num(p.get("createBy"))==AuthContext.userId()||system.isUnrestricted(AuthContext.userId())));
+        if("draft".equals(p.get("status")))p.put("draftPayload",s.object(p.get("draftPayloadJson")));
+        p.remove("draftPayloadJson");
+        p.put("executionProgress",handling.projectProgress(id,num(p.get("tenantId"))));
+        if(num(p.get("handlerUserId"))>0) {
+            var handler=s.rows("SELECT nick_name FROM sys_user WHERE user_id=? AND tenant_id=?",p.get("handlerUserId"),p.get("tenantId"));
+            p.put("handlerName",handler.isEmpty()?"":handler.get(0).get("nickName"));
+        }
         List<Map<String,Object>> jobs = jobs(id), members = members(id);
         p.put("members", members); p.put("jobs", jobs); p.put("jobCount", jobs.size());
         p.put("projectEmployeeCount",s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_employee WHERE project_id=? AND end_date IS NULL",Long.class,id));
         var forms=s.rows("SELECT id,service_month,status FROM oa_project_service_form WHERE project_id=? AND status<>'void' ORDER BY service_month DESC,id DESC",id);
         p.put("serviceFormCount",forms.size());
         if(!recruitmentProject(p)){
-            var handovers=s.rows("SELECT id,version_no,status,submit_by,confirmed_by,confirmed_time FROM oa_project_handover WHERE project_id=? ORDER BY version_no DESC",id);
+            var handovers=handoverLinks.rows(id);
             p.put("handoverStatus",handovers.isEmpty()?"missing":handovers.get(0).get("status"));
             p.put("handoverVersion",handovers.isEmpty()?0:handovers.get(0).get("versionNo"));
-            p.put("confirmedHandoverVersion",handovers.stream().filter(h->"confirmed".equals(h.get("status"))).map(h->h.get("versionNo")).findFirst().orElse(0));
+            p.put("confirmedHandoverVersion",handovers.stream().filter(h->ProjectHandoverLinks.APPROVED.contains(text(h.get("status")))).map(h->h.get("versionNo")).findFirst().orElse(0));
         }
         p.put("serviceFormPendingCount",forms.stream().filter(f->"approving".equals(f.get("status"))).count());
         p.put("serviceFormActiveCount",forms.stream().filter(f->Set.of("active","completed").contains(text(f.get("status")))).count());
@@ -233,6 +246,12 @@ public class DeliveryProjectService {
         progress.put("status",forms.isEmpty()?"missing":forms.get(0).get("status"));
         progress.put("label",switch(text(progress.get("status"))){case "draft"->"待提交";case "rejected"->"已退回，待调整";case "approving"->"审批中";case "active"->"待办理";case "completed"->"已办结";default->"待填服务表单";});
         p.put("serviceProgress",progress);
+        if("monthly".equals(p.get("billingMode"))){
+            String month=java.time.YearMonth.now().toString();
+            var monthly=s.rows("SELECT status FROM oa_project_monthly_fulfillment WHERE project_id=? AND service_month=?",id,month);
+            String state=monthly.isEmpty()?"missing":text(monthly.get(0).get("status"));
+            p.put("monthlyProgress",Map.of("month",month,"status",state,"label",switch(state){case "completed"->"本月已完成";case "approving"->"本月确认中";case "missing"->"本月待登记";default->"本月待办理";}));
+        }
         jobs.forEach(j -> j.put("serviceDetails",s.object(j.remove("serviceDetailsJson"))));
         p.put("servicePendingCount",jobs.stream().filter(j -> "running".equals(j.get("serviceWorkflowStatus"))).count());
         p.put("serviceApprovedCount",jobs.stream().filter(j -> "service".equals(j.get("jobKind")) && Set.of("active","completed").contains(text(j.get("status")))).count());
@@ -241,7 +260,7 @@ public class DeliveryProjectService {
         p.put("ownerName", members.stream().filter(m -> "owner".equals(m.get("memberRole"))).map(m -> text(m.get("userName"))).findFirst().orElse(""));
         for (String key : List.of("headcount", "recommended", "hired", "guaranteed", "activeCandidates", "openExceptions")) p.put(key, jobs.stream().mapToLong(j -> num(j.get(key))).sum());
         p.put("vacancies", jobs.stream().filter(j -> !Set.of("closed","deleted").contains(text(j.get("status")))).mapToLong(j -> Math.max(0, num(j.get("headcount")) - num(j.get("hired")))).sum());
-        boolean overdue = !FINISHED.contains(text(p.get("status"))) && !Set.of("paused","guarantee").contains(text(p.get("status"))) && p.get("targetDate") != null && today().isAfter(LocalDate.parse(text(p.get("targetDate"))));
+        boolean overdue = !FINISHED.contains(text(p.get("status"))) && !Set.of("draft","paused","guarantee").contains(text(p.get("status"))) && p.get("targetDate") != null && today().isAfter(LocalDate.parse(text(p.get("targetDate"))));
         p.put("overdue", overdue);
         List<Map<String,Object>> followups = s.rows("SELECT create_time,content,payload_json FROM oa_delivery_project_event WHERE project_id=? AND event_type='followup' ORDER BY create_time DESC,id DESC LIMIT 1", id);
         p.put("lastFollowupTime", followups.isEmpty() ? null : followups.get(0).get("createTime"));
@@ -257,16 +276,17 @@ public class DeliveryProjectService {
         p.put("myRole", num(p.get("salesUserId")) == AuthContext.userId() ? "sales" : num(p.get("ownerUserId")) == AuthContext.userId() ? "owner" : num(p.get("managerUserId")) == AuthContext.userId() ? "manager"
                 : members.stream().anyMatch(m -> num(m.get("userId")) == AuthContext.userId()) ? "collaborator" : "jobOwner");
         p.put("lifecycleStatus",lifecycleStatus(p));
+        p.put("recruitmentStage",ProjectStatus.recruitment(p));
         return p;
     }
     private String lifecycleStatus(Map<String,Object> p) {
-        String state=text(p.get("status"));
-        if(FINISHED.contains(state)||"paused".equals(state)) return state;
-        if(num(p.get("managerUserId"))==0) return "manager_unassigned";
-        return recruitmentProject(p)?state:"active";
+        return ProjectStatus.lifecycle(p);
     }
     private Map<String,Object> personal(Map<String,Object> project) {
         Map<String,Object> p = decorate(project);
+        var roles=project.containsKey("myRoleCodes")?new LinkedHashSet<>((Collection<String>)project.get("myRoleCodes")):participation.roles(num(p.get("id")),tenant(),AuthContext.userId());
+        p.put("myRoleCodes",roles);p.put("myRoles",roles.stream().map(role->Map.of("code",role,"label",ProjectParticipationService.LABELS.getOrDefault(role,role))).toList());
+        p.put("myRole",roles.stream().findFirst().orElse(""));
         boolean projectMember=leadsProject(p,AuthContext.userId()) || members(num(p.get("id"))).stream().anyMatch(m -> num(m.get("userId"))==AuthContext.userId());
         p.put("jobs", ((List<Map<String,Object>>) p.get("jobs")).stream().filter(j -> projectMember || visibleJob(j,AuthContext.userId())).toList());
         p.put("canManageJobs",false);
@@ -275,10 +295,16 @@ public class DeliveryProjectService {
     }
     public List<Map<String,Object>> myProjects(Map<String,String> query) {
         Map<String,String> q = new LinkedHashMap<>(query);
-        q.remove("mine"); q.remove("userId"); // The caller cannot expand the personal boundary.
-        return s.rows("SELECT * FROM oa_delivery_project WHERE tenant_id=? ORDER BY create_time DESC,id DESC",tenant()).stream()
-                .filter(p -> participates(p,AuthContext.userId())).map(p -> personal(raw(num(p.get("id")),tenant(),false)))
-                .filter(p -> matches(p,q)).toList();
+        q.remove("mine"); q.remove("userId"); q.putIfAbsent("status","active"); // The caller cannot expand the personal boundary.
+        String states=Set.of("all","completed","cancelled").contains(text(q.get("status")))?"":" AND status NOT IN ('completed','cancelled')";
+        if(!participation.personalAccess(AuthContext.userId()))throw new ApiException(403,"没有我的项目访问权限");
+        var projects=s.rows("SELECT id FROM oa_delivery_project WHERE tenant_id=? AND deleted=0"+states+" ORDER BY create_time DESC,id DESC",tenant());
+        var relations=participation.relations(projects.stream().map(p->num(p.get("id"))).toList(),tenant(),Set.of(AuthContext.userId()));
+        var out=new ArrayList<Map<String,Object>>();
+        for(var selected:projects){long id=num(selected.get("id"));var roles=relations.getOrDefault(id,Map.of()).getOrDefault(AuthContext.userId(),Set.of());if(roles.isEmpty())continue;
+            if(!text(q.get("myRole")).isBlank()&&!roles.contains(q.get("myRole")))continue;
+            var p=raw(id,tenant(),false);p.put("myRoleCodes",roles);var row=personal(p);if(matches(row,q))out.add(row);
+        }return out;
     }
     private Map<String,Object> personalProject(long id) {
         var p = raw(id,tenant(),false);
@@ -308,9 +334,14 @@ public class DeliveryProjectService {
     private void requireReadyJob(long project) {
         if(!hasReadyJob(project))throw new ApiException(409,"请由 PM 先创建并关联至少一个已确认需求、可招聘的职位，再分配交付人员");
     }
+    private boolean managementCanSee(Map<String,Object> p,long actor){
+        return system.hasModuleAction(actor,LEDGER,"view_projects")&&canSee(p,actor)
+            ||system.hasModuleAction(actor,LEDGER,"view_department")&&participation.projectDepartmentAccess(num(p.get("id")),tenant(),actor);
+    }
     public List<Map<String,Object>> projects(Map<String,String> q) {
-        List<Map<String,Object>> all = s.rows("SELECT p.*,u.dept_id AS manager_dept_id FROM oa_delivery_project p LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.tenant_id=? ORDER BY p.create_time DESC,p.id DESC", tenant());
-        return all.stream().filter(p -> canSee(p, AuthContext.userId())).map(p -> decorate(raw(num(p.get("id")), tenant(), false)))
+        String states=Set.of("all","completed","cancelled").contains(text(q.get("status")))?"":" AND p.status NOT IN ('completed','cancelled')";
+        List<Map<String,Object>> all = s.rows("SELECT p.*,u.dept_id AS manager_dept_id FROM oa_delivery_project p LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.tenant_id=? AND p.deleted=0"+states+" ORDER BY p.create_time DESC,p.id DESC", tenant());
+        return all.stream().filter(p -> managementCanSee(p, AuthContext.userId())).map(p -> decorate(raw(num(p.get("id")), tenant(), false)))
                 .filter(p -> matches(p, q)).toList();
     }
     private boolean matches(Map<String,Object> p, Map<String,String> q) {
@@ -320,32 +351,46 @@ public class DeliveryProjectService {
         boolean mine = !"1".equals(q.get("mine")) || num(p.get("managerUserId")) == AuthContext.userId()
                 || ((List<?>) p.get("members")).stream().anyMatch(v -> num(s.object(v).get("userId")) == AuthContext.userId())
                 || ((List<?>) p.get("jobs")).stream().anyMatch(v -> num(s.object(v).get("ownerUserId")) == AuthContext.userId() || s.array(s.object(v).get("collaboratorsJson")).stream().anyMatch(x -> num(x) == AuthContext.userId()));
-        boolean managerUnassigned = !"1".equals(q.get("managerUnassigned")) || "manager_unassigned".equals(p.get("lifecycleStatus"));
+        boolean managerUnassigned = !"1".equals(q.get("managerUnassigned")) || num(p.get("managerUserId"))==0&&"active".equals(p.get("lifecycleStatus"));
+        String selected=text(q.get("status"));
+        boolean legacyStage=Set.of("manager_unassigned","unassigned","pending","guarantee").contains(selected);
+        boolean stageMatch=text(q.get("recruitmentStage")).isBlank()||text(q.get("recruitmentStage")).equals(p.get("recruitmentStage"));
         String recruitment=text(q.get("recruitmentRequired"));
         boolean recruitmentMatch=recruitment.isBlank() || (Set.of("1","true").contains(recruitment)==recruitmentProject(p));
-        return hit && mine && managerUnassigned && recruitmentMatch
+        return hit && mine && managerUnassigned && recruitmentMatch && stageMatch
                 && (num(q.get("contractId"))==0 || num(q.get("contractId"))==num(p.get("contractId")))
                 && (text(q.get("serviceType")).isBlank()||text(q.get("serviceType")).equals(p.get("serviceType")))
-                && (text(q.get("status")).isBlank() || text(q.get("status")).equals(p.get("lifecycleStatus")))
+                && ("all".equals(selected) || (selected.isBlank() ? !FINISHED.contains(text(p.get("status"))) : legacyStage ? ("manager_unassigned".equals(selected)?num(p.get("managerUserId"))==0&&"active".equals(p.get("lifecycleStatus")):selected.equals(p.get("recruitmentStage"))) : selected.equals(p.get("lifecycleStatus"))))
                 && (!"1".equals(q.get("overdue")) || Boolean.TRUE.equals(p.get("overdue")))
                 && (user == 0 || ((List<?>) p.get("members")).stream().anyMatch(v -> num(s.object(v).get("userId")) == user)
                     || ((List<?>) p.get("jobs")).stream().anyMatch(v -> num(s.object(v).get("ownerUserId")) == user || s.array(s.object(v).get("collaboratorsJson")).stream().anyMatch(x -> num(x) == user)));
     }
     public Map<String,Object> detail(long id) {
-        Map<String,Object> p = decorate(accessible(id));
+        Map<String,Object> raw=raw(id,tenant(),false);if(!managementCanSee(raw,AuthContext.userId()))throw new ApiException(403,"没有此项目的查看权限");
+        Map<String,Object> p = decorate(raw);
         p.put("events", s.rows("SELECT e.*,u.nick_name AS operator_name FROM oa_delivery_project_event e LEFT JOIN sys_user u ON u.user_id=e.operator_id WHERE project_id=? ORDER BY e.create_time DESC,e.id DESC", id));
         return p;
     }
     public Map<String,Object> spaceProject(long id){
-        if(system.hasModuleAccess(AuthContext.userId(),LEDGER))return detail(id);
-        if(system.hasModuleAccess(AuthContext.userId(),MY_PROJECTS))return myDetail(id);
-        throw new ApiException(403,"没有项目空间访问权限");
+        long actor=AuthContext.userId();var p=raw(id,tenant(),false);
+        if(system.hasModuleAccess(actor,LEDGER)&&managementCanSee(p,actor))return detail(id);
+        if(participation.personalAccess(actor)&&participates(p,actor))return myDetail(id);
+        if(participation.departmentAccess(id,tenant(),actor)){
+            p=decorate(p);p.put("events",s.rows("SELECT e.id,e.event_type,e.content,e.create_time,u.nick_name AS operator_name FROM oa_delivery_project_event e LEFT JOIN sys_user u ON u.user_id=e.operator_id WHERE e.project_id=? ORDER BY e.create_time DESC,e.id DESC",id));return p;
+        }
+        throw new ApiException(403,"仅可访问本人关联或部门看板授权范围内的项目");
     }
-    // The estimate module has its own access permission; project data boundaries still apply.
-    Map<String,Object> estimationProject(long id){return accessible(id);}
+    // Estimates retain independent module access and share the management project boundary when granted.
+    private boolean estimationCanSee(Map<String,Object> project,long actor){
+        return system.hasModuleAccess(actor,LEDGER)?managementCanSee(project,actor):canSee(project,actor);
+    }
+    Map<String,Object> estimationProject(long id){var project=raw(id,tenant(),false);if(!estimationCanSee(project,AuthContext.userId()))throw new ApiException(403,"无权测算此项目");return project;}
     List<Map<String,Object>> estimationProjects(){
-        return s.rows("SELECT id FROM oa_delivery_project WHERE tenant_id=? ORDER BY create_time DESC,id DESC",tenant()).stream()
-                .map(r->raw(num(r.get("id")),tenant(),false)).filter(p->canSee(p,AuthContext.userId())).toList();
+        return s.rows("SELECT id FROM oa_delivery_project WHERE tenant_id=? AND deleted=0 ORDER BY create_time DESC,id DESC",tenant()).stream()
+                .map(r->raw(num(r.get("id")),tenant(),false)).filter(p->estimationCanSee(p,AuthContext.userId())).toList();
+    }
+    public List<Map<String,Object>> assignableProjectOptions(){
+        var eligible=businessProjects.ids(tenant());return projects(Map.of("status","active")).stream().filter(p->eligible.contains(num(p.get("id")))&&Boolean.TRUE.equals(p.get("recruitmentRequired"))&&!"running".equals(p.get("workflowStatus"))).map(p->{Map<String,Object> option=new LinkedHashMap<>();for(String key:List.of("id","name","code","customerName","status"))option.put(key,p.get(key));return option;}).toList();
     }
     public Map<String,Object> overview() {
         List<Map<String,Object>> all = projects(Map.of());
@@ -354,36 +399,48 @@ public class DeliveryProjectService {
         counts.put("unassigned",counts.get("managerUnassigned"));
         return Map.of("summary", counts, "recent", all.stream().limit(8).toList());
     }
-    private Map<String,Object> summarize(List<Map<String,Object>> all) {
+    public Map<String,Object> summarize(List<Map<String,Object>> all) {
         Map<String,Object> counts=new LinkedHashMap<>();
-        for(String state:List.of("unassigned","pending","active","paused","guarantee","completed","cancelled"))
+        for(String state:List.of("draft","active","paused","completed","cancelled"))
             counts.put(state,all.stream().filter(p->state.equals(p.get("lifecycleStatus"))).count());
-        counts.put("managerUnassigned",all.stream().filter(p->"manager_unassigned".equals(p.get("lifecycleStatus"))).count());
+        for(String stage:List.of("unassigned","pending","guarantee"))counts.put(stage,all.stream().filter(p->"active".equals(p.get("lifecycleStatus"))&&stage.equals(p.get("recruitmentStage"))).count());
+        counts.put("managerUnassigned",all.stream().filter(p->num(p.get("managerUserId"))==0&&"active".equals(p.get("lifecycleStatus"))).count());
         counts.put("overdue", all.stream().filter(p -> Boolean.TRUE.equals(p.get("overdue"))).count());
         counts.put("total", all.size());
         return counts;
     }
-    public Map<String,Object> workspace(Map<String,String> query) {
-        var baseQuery=new LinkedHashMap<>(query);
-        // Cards follow the business filters, while state/overdue only select the table rows.
-        for(String key:List.of("status","overdue","managerUnassigned"))baseQuery.remove(key);
-        var all=projects(baseQuery);
-        var result=new LinkedHashMap<>(s.page(all.stream().filter(p->matches(p,query)).toList(),query));
-        result.put("summary",summarize(all));
+    public Map<String,Object> workspace(Map<String,String> query){return managementWorkspace.getObject().view(query);}
+    public List<Map<String,Object>> pendingContracts(){return system.hasModuleAction(AuthContext.userId(),LEDGER,"add")?eligibleContracts().stream().filter(c->num(c.get("projectCount"))==0).toList():List.of();}
+    public List<Map<String,Object>> workspaceServiceTypes(List<Map<String,Object>> projects){
         var types=new LinkedHashMap<String,Map<String,Object>>();
-        for(var type:s.rows("SELECT dict_value,dict_label FROM sys_dict_data WHERE dict_type=? AND status='0' ORDER BY dict_sort,dict_code",ContractServiceType.DICT_TYPE))
-            types.put(text(type.get("dictValue")),Map.of("value",type.get("dictValue"),"label",type.get("dictLabel")));
-        for(var p:all){String code=text(p.get("serviceType"));if(!code.isBlank())types.putIfAbsent(code,Map.of("value",code,"label",p.get("serviceTypeLabel")));}
-        result.put("serviceTypes",new ArrayList<>(types.values()));
-        result.put("pendingContracts",system.hasModuleAction(AuthContext.userId(),LEDGER,"add")
-                ? eligibleContracts().stream().filter(c -> !Boolean.TRUE.equals(c.get("recruitmentRequired")) && num(c.get("projectCount"))==0).toList()
-                : List.of());
-        return result;
+        for(var type:s.rows("SELECT dict_value,dict_label FROM sys_dict_data WHERE dict_type=? AND status='0' ORDER BY dict_sort,dict_code",ContractServiceType.DICT_TYPE))types.put(text(type.get("dictValue")),Map.of("value",type.get("dictValue"),"label",type.get("dictLabel")));
+        for(var p:projects){String code=text(p.get("serviceType"));if(!code.isBlank())types.putIfAbsent(code,Map.of("value",code,"label",text(p.get("serviceTypeLabel"))));}
+        return new ArrayList<>(types.values());
     }
+    public boolean listMatches(Map<String,Object> project,Map<String,String> query){return matches(project,query);}
     public Map<String,Object> options() {
+        if(!system.hasModuleAction(AuthContext.userId(),LEDGER,"view_projects")&&!system.hasModuleAction(AuthContext.userId(),LEDGER,"add"))throw new ApiException(403,"没有项目业务配置查看权限");
         long tenant = tenant(), actor = AuthContext.userId();
         List<Map<String,Object>> managers = projectManagers(tenant);
         return Map.of("managers", managers, "contracts", eligibleContracts(), "currentUserId", actor,"serviceFeeRules",s.rows("SELECT dict_value AS `value`,dict_label AS label FROM sys_dict_data WHERE dict_type='ServiceFeeRules' AND status='0' ORDER BY dict_sort,dict_code"),"feeUnits",s.rows("SELECT dict_value AS `value`,dict_label AS label FROM sys_dict_data WHERE dict_type='FeeJldw' AND status='0' ORDER BY dict_sort,dict_code"),"serviceTypes",s.rows("SELECT dict_value AS `value`,dict_label AS label FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND status='0' ORDER BY dict_sort,dict_code"));
+    }
+    @Transactional public Map<String,Object> saveDraft(Map<String,Object> body){
+        long actor=AuthContext.userId(),tenant=tenant(),id=num(body.get("draftProjectId"));
+        if(!system.hasModuleAction(actor,LEDGER,"add"))throw new ApiException(403,"没有新建项目权限");
+        Map<String,Object> old=null;
+        if(id>0){old=raw(id,tenant,true);if(!canSee(old,actor))throw new ApiException(403,"无权修改该草稿");s.revision(old,body);if(!"draft".equals(old.get("status"))||"running".equals(old.get("workflowStatus")))throw new ApiException(409,"只有未在审批中的项目草稿可保存");if(num(old.get("createBy"))!=actor&&!system.isUnrestricted(actor))throw new ApiException(403,"只能修改本人创建的项目草稿");}
+        long contract=num(body.get("contractId"));deliverable(contract,tenant);
+        if(eligibleContracts().stream().noneMatch(c->num(c.get("id"))==contract))throw new ApiException(403,"无权使用该合同保存项目");
+        if(old!=null&&num(old.get("contractId"))!=contract)throw new ApiException(409,"已保存草稿不能更换合同，请另建草稿");
+        String name=required(body.get("name"),200,"项目名称");long manager=num(body.get("managerUserId"));if(manager>0)requireProjectManager(manager,tenant);
+        var c=s.one("SELECT customer_id,end_date FROM oa_crm_contract WHERE id=? AND tenant_id=?",contract,tenant);
+        Object target=text(body.get("targetDate")).isBlank()?c.get("endDate"):body.get("targetDate");String targetDate=date(target,"交付期限").toString();
+        var payload=new LinkedHashMap<String,Object>();for(String key:List.of("name","contractId","managerUserId","targetDate","requirements","serviceType","serviceConfig","serviceFeeRule","handoverId"))if(body.containsKey(key))payload.put(key,body.get(key));payload.put("targetDate",targetDate);
+        String requirements=limited(body.get("requirements"),4000,"交付要求");
+        if(id==0)id=s.insert("INSERT INTO oa_delivery_project(tenant_id,customer_id,contract_id,code,name,manager_user_id,target_date,requirements,create_by,service_type,status,draft_payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,'draft',?)",tenant,c.get("customerId"),contract,"PRJ-"+UUID.randomUUID().toString().substring(0,12).toUpperCase(Locale.ROOT),name,manager>0?manager:null,targetDate,requirements,actor,body.get("serviceType"),s.json(payload));
+        else s.jdbc().update("UPDATE oa_delivery_project SET name=?,manager_user_id=?,target_date=?,requirements=?,service_type=?,draft_payload_json=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",name,manager>0?manager:null,targetDate,requirements,body.get("serviceType"),s.json(payload),id);
+        if(body.containsKey("serviceConfig"))projectConfiguration.save(id,projectConfiguration.normalize(body,old==null?"":text(old.get("serviceFeeRule"))));
+        return detail(id);
     }
     public List<Map<String,Object>> followupAssignees(String instanceId, String taskId) {
         SystemService.UserAccount user = system.requireCurrentUser();
@@ -418,7 +475,7 @@ public class DeliveryProjectService {
         long actor = AuthContext.userId();
         return s.rows("""
                 SELECT c.id,c.name,c.code,c.customer_id,c.effective_version,c.start_date,c.end_date,v.snapshot_json AS effective_contract_json,m.name AS customer_name,u.dept_id,m.owner_user_id,
-                    (SELECT COUNT(*) FROM oa_delivery_project p WHERE p.contract_id=c.id) AS project_count
+                    (SELECT COUNT(*) FROM oa_delivery_project p WHERE p.contract_id=c.id AND p.deleted=0 AND p.status NOT IN ('draft','completed','cancelled')) AS project_count
                 FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id LEFT JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version LEFT JOIN sys_user u ON u.user_id=m.owner_user_id
                 WHERE c.tenant_id=? AND c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','cancelled','void','terminated')
                     AND NOT EXISTS(SELECT 1 FROM oa_workflow_request w WHERE w.id=c.lifecycle_request_id AND w.status='running')
@@ -486,7 +543,8 @@ public class DeliveryProjectService {
         DataScopeService.Scope scope = scopes.resolve(viewer);
         List<Map<String,Object>> people = s.rows("SELECT u.user_id AS id,u.create_time,u.nick_name AS name,u.phonenumber AS phone,COALESCE(e.employee_no,CONCAT('EMP',u.user_id)) AS employee_no,u.dept_id,d.dept_name FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.tenant_id=? AND u.dept_id=? AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND " + MemberIdentity.internalCondition("u") + " ORDER BY u.create_time DESC,u.user_id DESC", tenant, DELIVERY_DEPARTMENT_ID)
                 .stream().filter(u -> eligible(num(u.get("id")))).filter(u -> staffing || scope.all() || num(u.get("id")) == viewer || !scope.selfOnly() && scope.deptIds().contains(num(u.get("deptId")))).toList();
-        List<Map<String,Object>> projects = s.rows("SELECT p.*,u.dept_id AS manager_dept_id FROM oa_delivery_project p LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.tenant_id=? AND p.status NOT IN ('completed','cancelled') ORDER BY p.create_time DESC,p.id DESC", tenant);
+        var eligibleProjectIds=businessProjects.ids(tenant);
+        List<Map<String,Object>> projects = s.rows("SELECT p.*,u.dept_id AS manager_dept_id FROM oa_delivery_project p LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.tenant_id=? AND p.deleted=0 AND p.status NOT IN ('draft','completed','cancelled') ORDER BY p.create_time DESC,p.id DESC", tenant).stream().filter(p->eligibleProjectIds.contains(num(p.get("id")))).toList();
         List<Map<String,Object>> allMembers = s.rows("SELECT pm.* FROM oa_delivery_project_member pm JOIN oa_delivery_project p ON p.id=pm.project_id WHERE p.tenant_id=?", tenant);
         List<Map<String,Object>> allJobs = s.rows("""
                 SELECT j.id,j.title,j.owner_user_id,j.collaborators_json,j.status,j.headcount,pj.project_id,
@@ -511,7 +569,7 @@ public class DeliveryProjectService {
                 boolean visible = canSee(p, viewer);
                 Map<String,Object> workload = new LinkedHashMap<>();
                 workload.put("id", visible ? p.get("id") : null); workload.put("name", visible ? p.get("name") : "权限范围外项目");
-                workload.put("role", owner ? "主负责" : "协作 / 职位负责"); workload.put("status", p.get("status"));
+                workload.put("role", owner ? "主负责" : "协作 / 职位负责"); workload.put("status", ProjectStatus.lifecycle(p));
                 workload.put("targetDate", p.get("targetDate")); workload.put("visible", visible);
                 List<Map<String,Object>> projectJobs = ownedJobs.stream().filter(j -> num(j.get("projectId")) == num(p.get("id"))).toList();
                 workload.put("jobCount",projectJobs.size());
@@ -535,6 +593,24 @@ public class DeliveryProjectService {
         return out;
     }
 
+    private void validateClosure(Map<String,Object> p,long currentRequest){
+        long project=num(p.get("id"));
+        if(s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_monthly_fulfillment WHERE project_id=? AND status<>'completed'",Integer.class,project)>0)
+            throw new ApiException(409,"仍有未完成的月度履约，请先处理后再结束整个项目");
+        for(var event:s.rows("SELECT payload_json FROM oa_delivery_project_event WHERE project_id=? AND event_type='executor_assign'",project)){
+            String instance=text(s.object(event.get("payloadJson")).get("instanceId"));
+            if(s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_todo WHERE tenant_id=? AND business_type='workflowExecution' AND task_id=? AND status='todo'",Integer.class,p.get("tenantId"),"workflow-execution:"+instance)>0)
+                throw new ApiException(409,"仍有待执行事项，请先完成或撤销相关事项");
+        }
+        if(s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_payroll_source s LEFT JOIN oa_hr_payroll b ON b.id=s.payroll_id WHERE s.project_id=? AND (s.status<>'generated' OR b.status<>'approved')",Integer.class,project)>0)
+            throw new ApiException(409,"仍有未完成人事核对或审批的项目工资");
+        if(s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_payroll_source s JOIN oa_hr_payroll_item i ON i.payroll_id=s.payroll_id WHERE s.project_id=? AND i.net_amount>COALESCE((SELECT SUM(pay.amount) FROM oa_hr_payment pay WHERE pay.item_id=i.id AND pay.status='paid'),0)",Integer.class,project)>0)
+            throw new ApiException(409,"仍有尚未发放完毕的项目工资，请先处理");
+        if(s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_employee WHERE project_id=? AND end_date IS NULL",Integer.class,project)>0)
+            throw new ApiException(409,"项目仍有在岗外包人员，请先登记离场或安排转派后再结束项目");
+        if(s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_recruit_entry e JOIN oa_workflow_request w ON w.id=e.onboarding_request_id WHERE e.project_id=? AND w.status='running'",Integer.class,project)>0)
+            throw new ApiException(409,"项目仍有增员审批，请先处理");
+    }
     /** Validation runs before both direct execution and published workflow submission. */
     @Transactional
     public void validate(WorkflowActionContext c) {
@@ -550,6 +626,14 @@ public class DeliveryProjectService {
         if (c.requestId() == 0) b.put("submitterId", actor);
         if(personal && c.requestId()==0 && Set.of("jobs","unlink_job","assign_job").contains(c.actionCode()))throw new ApiException(403,"职位由项目部 PM 准备，请从项目管理维护 JD");
         Map<String,Object> p = null;
+        if("add".equals(action)&&num(b.get("draftProjectId"))>0){
+            var draft=raw(num(b.get("draftProjectId")),tenant,true);
+            if(!"draft".equals(draft.get("status"))||num(draft.get("createBy"))!=actor&&!system.isUnrestricted(actor))throw new ApiException(403,"只能提交本人创建的项目草稿");
+            if(c.requestId()==0){s.revision(draft,b);if("running".equals(draft.get("workflowStatus")))throw new ApiException(409,"草稿已提交审批，请勿重复提交");}
+            else if(num(draft.get("workflowRequestId"))!=c.requestId())throw new ApiException(409,"项目草稿的审批记录已变化");
+            if(num(draft.get("contractId"))!=num(b.get("contractId")))throw new ApiException(409,"草稿关联合同已变化");
+            b.put("projectId",draft.get("id"));
+        }
         if (!"add".equals(action)) {
             p = raw(num(b.get("projectId")), tenant, true);
             if (!canSee(p, actor)) throw new ApiException(403, "无权操作该项目");
@@ -560,8 +644,10 @@ public class DeliveryProjectService {
             if(!serviceJd) s.revision(p,b);
             if ("running".equals(p.get("workflowStatus")) && num(p.get("workflowRequestId")) != c.requestId()) throw new ApiException(409, "该项目有待审批操作，请先完成审批");
             if (FINISHED.contains(text(p.get("status")))) throw new ApiException(409, "项目已结案或取消，仅可查看历史");
+            if("draft".equals(p.get("status")))throw new ApiException(409,"请先保存或提交项目草稿，生效后再办理项目业务");
             b.put("customerId",p.get("customerId")); b.put("contractId",p.get("contractId"));
         }
+        if(p!=null&&Set.of("assign","accept","jobs","assign_job","service_followup").contains(action))businessProjects.require(num(p.get("id")),tenant);
         switch (action) {
             case "add", "edit" -> {
                 b.remove("_projectServices");
@@ -574,9 +660,22 @@ public class DeliveryProjectService {
                     DataScopeService.Scope scope = scopes.resolve(actor);
                     if (!scope.all() && num(contractRow.get("ownerUserId")) != actor && (scope.selfOnly() || !scope.deptIds().contains(num(contractRow.get("deptId"))))&&!assignedHandoverContract(contract,actor)) throw new ApiException(403, "无权使用该客户合同建项目");
                     b.put("customerId",contractRow.get("customerId"));
+                    if(num(b.get("handoverId"))>0){
+                        var selected=projectSpace.getObject().validateProjectHandover(num(b.get("handoverId")),contract,tenant,c.requestId());
+                        var snapshot=Map.<String,Object>of("id",selected.get("id"),"title",text(selected.get("title")),"data",s.object(selected.get("dataJson")));
+                        if(c.requestId()>0 && b.containsKey("handoverSnapshot")){
+                            var saved=s.object(b.get("handoverSnapshot"));
+                            if(num(saved.get("id"))!=num(snapshot.get("id")) || !text(saved.get("title")).equals(snapshot.get("title")) || !s.object(saved.get("data")).equals(snapshot.get("data")))
+                                throw new ApiException(409,"关联交接单的资料已修改，请退回项目创建申请后重新选择并提交");
+                        }
+                        b.put("handoverSnapshot",snapshot);
+                    }else b.remove("handoverSnapshot");
                 }
-                long manager = num(b.get("managerUserId"));
+                long manager = num(b.getOrDefault("managerUserId",p==null?0:p.get("managerUserId")));
+                if("add".equals(action) && manager<=0)throw new ApiException(400,"创建项目时必须指定项目负责人");
                 if(manager>0) requireProjectManager(manager,tenant);
+                if ("edit".equals(action) && c.requestId()==0 && num(p.get("managerUserId"))>0 && manager!=num(p.get("managerUserId")))
+                    throw new ApiException(409,"项目负责人在创建时确定，暂不支持通过修改项目调整负责人");
                 b.put("managerUserId",manager>0?manager:null);
                 var versions=s.rows("SELECT c.effective_version,v.snapshot_json FROM oa_crm_contract c LEFT JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version WHERE c.id=?",contract);
                 var basis=serviceConfiguration.snapshot(contract,num(versions.get(0).get("effectiveVersion")),s.object(versions.get(0).get("snapshotJson")));
@@ -598,6 +697,24 @@ public class DeliveryProjectService {
                     if(!type.equals(previousType)&&s.jdbc().queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='crm_contract_service_type' AND dict_value=? AND status='0'",Integer.class,type)!=1)throw new ApiException(400,"请选择启用的项目服务类型");
                     b.put("serviceType",type);
                 }
+            }
+            case "assign_manager" -> {
+                if (c.requestId()==0) {
+                    var design=flowBindings.activeDesign(1,LEDGER,"assign_manager");
+                    if(design.isEmpty() || !(s.object(design.get("process_data")).get("nodes") instanceof List<?> nodes)
+                            || nodes.stream().map(s::object).noneMatch(n->Set.of("approval","handling").contains(text(n.get("type")))))
+                        throw new ApiException(409,"请先在审批流程中配置并启用“项目总览－分配项目负责人”的审批流程");
+                }
+                deliverable(num(p.get("contractId")),tenant);
+                if ("paused".equals(p.get("status"))) throw new ApiException(409,"请先恢复项目再分配负责人");
+                long manager=num(b.get("managerUserId"));
+                if(manager<=0)throw new ApiException(400,"请选择项目负责人");
+                requireProjectManager(manager,tenant);
+                if(manager==num(p.get("managerUserId")))throw new ApiException(409,"所选人员已是当前项目负责人");
+                if(s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_handover WHERE project_id=? AND status IN ('handling','backoffice')",Long.class,p.get("id"))>0)
+                    throw new ApiException(409,"该项目仍有交接办理中的历史分配，请先处理完成再调整负责人");
+                b.put("managerUserId",manager);
+                b.put("reason",limited(b.get("reason"),2000,"分配说明"));
             }
             case "assign" -> {
                 if (!recruitmentProject(p)) throw new ApiException(409,"该项目未启用招聘交付，无需分配招聘交付人员");
@@ -680,14 +797,15 @@ public class DeliveryProjectService {
                 if (num(b.get("handlerUserId")) > 0) member(num(b.get("handlerUserId")),tenant,false);
             }
             case "status" -> {
-                String next = text(b.get("status")), current = lifecycleStatus(p);
+                String next = text(b.get("status")), current = text(p.get("status"));
+                if(FINISHED.contains(next))validateClosure(p,c.requestId());
                 if(FINISHED.contains(next) && s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_service_form WHERE project_id=? AND status IN ('draft','approving','rejected','active')",Long.class,p.get("id"))>0)
                     throw new ApiException(409,"本项目仍有未完成的服务表单，请先处理审批和服务办理再结案");
                 b.put("reason",limited(b.get("reason"),2000,"状态变更说明"));
-                boolean valid = "paused".equals(next) && Set.of("pending","active","guarantee").contains(current)
+                boolean valid = "paused".equals(next) && Set.of("unassigned","pending","active","guarantee").contains(current)
                         || "resume".equals(next) && "paused".equals(current)
                         || "guarantee".equals(next) && "active".equals(current)
-                        || "completed".equals(next) && Set.of("active","guarantee").contains(current)
+                        || "completed".equals(next) && "active".equals(lifecycleStatus(p))
                         || "cancelled".equals(next);
                 if (!valid) throw new ApiException(409,"当前状态不允许此操作");
                 List<Map<String,Object>> jobs = jobs(num(p.get("id")));
@@ -717,7 +835,8 @@ public class DeliveryProjectService {
             display.add(Map.of("label","招聘保证期（天）","value",config.getOrDefault("guaranteeDays",0)));
         }
         if (b.get("targetDate") != null) display.add(Map.of("label","交付期限","value",b.get("targetDate")));
-        if (b.get("managerUserId") != null) display.add(Map.of("label","项目经理","value",member(num(b.get("managerUserId")),tenant,false).get("nickName")));
+        if(b.containsKey("handoverSnapshot"))display.add(Map.of("label","关联交接单","value",s.object(b.get("handoverSnapshot")).get("title")));
+        if (b.get("managerUserId") != null) display.add(Map.of("label","项目负责人","value",member(num(b.get("managerUserId")),tenant,false).get("nickName")));
         if (b.get("ownerUserId") != null) display.add(Map.of("label","jobs".equals(action)?"职位负责人":"交付负责人","value",member(num(b.get("ownerUserId")),tenant,true).get("nickName")));
         if ("jobs".equals(action) && "assign".equals(text(b.get("operation")))) display.add(Map.of("label","分配方式","value","project".equals(b.get("assignmentMode"))?"恢复跟随项目":"单独指定负责人"));
         if ("assign".equals(action)) display.add(Map.of("label","协作人员","value",s.array(b.get("collaborators")).stream().map(user -> text(member(num(user),tenant,true).get("nickName"))).collect(Collectors.joining("、"))));
@@ -760,7 +879,7 @@ public class DeliveryProjectService {
         if ("service_followup".equals(action(c)) && num(c.payload().get("formId"))>0) {workforce.getObject().formSubmitted(c);return;}
         if("service_followup".equals(action(c)) && num(c.payload().get("jobId"))>0) {
             s.jdbc().update("UPDATE oa_recruit_job SET service_workflow_request_id=?,demand_status='pending' WHERE id=?",c.requestId(),num(c.payload().get("jobId")));
-        } else if (!"add".equals(action(c))) s.jdbc().update("UPDATE oa_delivery_project SET workflow_request_id=? WHERE id=?",c.requestId(),num(c.payload().get("projectId")));
+        } else if (!"add".equals(action(c))||num(c.payload().get("draftProjectId"))>0) s.jdbc().update("UPDATE oa_delivery_project SET workflow_request_id=? WHERE id=?",c.requestId(),num(c.payload().get("projectId")));
     }
     @Transactional
     public void withdrawn(WorkflowActionContext c,String reason) {
@@ -783,7 +902,9 @@ public class DeliveryProjectService {
         Map<String,Object> b = c.payload(); long actor = actor(c), tenant = actorTenant(actor), id = num(b.get("projectId"));
         String action = action(c);
         if ("add".equals(action)) {
-            id = s.insert("INSERT INTO oa_delivery_project(tenant_id,customer_id,contract_id,code,name,manager_user_id,target_date,requirements,create_by,service_type) VALUES(?,?,?,?,?,?,?,?,?,?)",tenant,b.get("customerId"),b.get("contractId"),"PRJ-"+UUID.randomUUID().toString().substring(0,12).toUpperCase(Locale.ROOT),b.get("name"),b.get("managerUserId"),b.get("targetDate"),b.get("requirements"),actor,b.get("serviceType"));
+            if(num(b.get("draftProjectId"))>0){id=num(b.get("draftProjectId"));s.jdbc().update("UPDATE oa_delivery_project SET name=?,manager_user_id=?,target_date=?,requirements=?,service_type=?,status='unassigned',draft_payload_json=NULL WHERE id=? AND status='draft' AND deleted=0",b.get("name"),b.get("managerUserId"),b.get("targetDate"),b.get("requirements"),b.get("serviceType"),id);}
+            else id = s.insert("INSERT INTO oa_delivery_project(tenant_id,customer_id,contract_id,code,name,manager_user_id,target_date,requirements,create_by,service_type) VALUES(?,?,?,?,?,?,?,?,?,?)",tenant,b.get("customerId"),b.get("contractId"),"PRJ-"+UUID.randomUUID().toString().substring(0,12).toUpperCase(Locale.ROOT),b.get("name"),b.get("managerUserId"),b.get("targetDate"),b.get("requirements"),actor,b.get("serviceType"));
+            if(c.requestId()>0)s.jdbc().update("UPDATE oa_delivery_project SET workflow_request_id=? WHERE id=?",c.requestId(),id);
             s.jdbc().update("UPDATE oa_todo SET status='done' WHERE tenant_id=? AND business_type='deliveryProjectSetup' AND business_id=?",tenant,b.get("contractId"));
             if(b.containsKey("_projectServices"))projectConfiguration.save(id,s.object(b.get("_projectServices")));
             if(num(b.get("handoverId"))>0)projectSpace.getObject().associateSubmittedHandover(id,num(b.get("handoverId")),num(b.get("contractId")),num(b.get("managerUserId")));
@@ -799,6 +920,11 @@ public class DeliveryProjectService {
             if(b.containsKey("_projectServices"))projectConfiguration.save(id,s.object(b.get("_projectServices")));
             Map<String,Object> edited=raw(id,tenant,false);
             if(!recruitmentProject(edited)&&"unassigned".equals(edited.get("status"))&&num(edited.get("managerUserId"))>0) s.jdbc().update("UPDATE oa_delivery_project SET status='active' WHERE id=?",id);
+        } else if ("assign_manager".equals(action)) {
+            s.jdbc().update("UPDATE oa_delivery_project SET manager_user_id=? WHERE id=?",b.get("managerUserId"),id);
+            var assigned=raw(id,tenant,false);
+            if(!recruitmentProject(assigned) && "unassigned".equals(assigned.get("status")))
+                s.jdbc().update("UPDATE oa_delivery_project SET status='active' WHERE id=?",id);
         } else if ("assign".equals(action)) {
             List<Map<String,Object>> previous = members(id);
             b.put("previousMembers",previous);
@@ -855,6 +981,7 @@ public class DeliveryProjectService {
         }
         s.jdbc().update("UPDATE oa_delivery_project SET revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",id);
         String content = "followup".equals(action) ? text(b.get("content"))
+                : "assign_manager".equals(action) ? "项目负责人分配审批通过："+text(member(num(b.get("managerUserId")),tenant,false).get("nickName"))+(text(b.get("reason")).isBlank()?"":"；"+text(b.get("reason")))
                 : "service_followup".equals(action) ? (c.requestId()>0?"服务事项审批通过":"服务事项已提交生效")+(num(b.get("handlerUserId"))>0?"，办事负责人为"+text(b.get("handlerUserName")):"，未指定办事负责人")
                 : text(b.getOrDefault("reason", "add".equals(action)?"新建项目":"accept".equals(action)?"确认接单":"修改项目信息"));
         s.jdbc().update("INSERT INTO oa_delivery_project_event(project_id,event_type,content,payload_json,operator_id) VALUES(?,?,?,?,?)",id,action,content,s.json(b),actor);

@@ -70,16 +70,14 @@ test('generating payroll after clearing the list filter still uses a valid month
   const vm = {
     period: null,
     guard: async () => true,
-    loadAttendance: async () => { calls.push('load') }
+    loadGenerateData: async () => { calls.push('load') }
   }
   await member('PayrollWorkspace.vue', 'methods', 'openGenerate').call(vm, 'generate')
   assert.match(vm.generateForm.period, /^[0-9]{4}-[0-9]{2}$/)
   assert.equal(vm.generateVisible, true)
   assert.deepEqual(calls, ['load'])
-  vm.generateForm.period = null
-  vm.generateForm.attendanceId = 17
-  vm.attendanceBatches = [{ id: 17 }]
-  await member('PayrollWorkspace.vue', 'methods', 'loadAttendance', { hr: () => assert.fail('empty month sent to API') }).call(vm)
   assert.equal(vm.generateForm.attendanceId, undefined)
-  assert.deepEqual(vm.attendanceBatches, [])
+  assert.equal(vm.generateForm.ruleSource, 'company')
+  const template = compiler.parseComponent(read('PayrollWorkspace.vue')).template.content
+  assert.match(template, /v-model="generateForm.period"[^>]*:allow-clear="false"/)
 })

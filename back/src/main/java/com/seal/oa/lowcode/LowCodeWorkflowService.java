@@ -32,19 +32,22 @@ public class LowCodeWorkflowService {
     private final ModuleFlowBindingService flowBindingService;
     private final WorkflowActionRequestService actionRequestService;
     private final ApprovalDecisionService decisions;
+    private final com.seal.oa.workflow.WorkflowHandlingService handlingService;
 
     public LowCodeWorkflowService(
             JdbcTemplate jdbc,
             ObjectMapper objectMapper,
             ModuleFlowBindingService flowBindingService,
             WorkflowActionRequestService actionRequestService,
-            ApprovalDecisionService decisions
+            ApprovalDecisionService decisions,
+            com.seal.oa.workflow.WorkflowHandlingService handlingService
     ) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.flowBindingService = flowBindingService;
         this.actionRequestService = actionRequestService;
         this.decisions = decisions;
+        this.handlingService = handlingService;
     }
 
     @Transactional
@@ -75,6 +78,7 @@ public class LowCodeWorkflowService {
         }
 
         Map<String, Object> processData = object(value(form.get("process_data"), "{}"));
+        com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(processData);
         List<Map<String, Object>> nodes = nodes(processData);
         Map<String, Object> firstNode = firstApproval(nodes, null);
         if (firstNode == null) {
@@ -83,7 +87,7 @@ public class LowCodeWorkflowService {
 
         String instanceId = "lc-" + UUID.randomUUID().toString().replace("-", "");
         String taskId = taskId(instanceId, value(firstNode.get("id"), "approval"));
-        Assignment assignee = resolveAssignee(value(firstNode.get("approver"), ""), starterId);
+        Assignment assignee = nodeAssignee(firstNode,Map.of("process_key",processKey,"business_id",dataId,"starter_id",starterId,"tenant_id",1L));
         String starterName = starterName(starterId, starterUsername);
         String flowName = value(
                 object(value(form.get("basic_setting"), "{}")).get("flowName"),
@@ -104,7 +108,7 @@ public class LowCodeWorkflowService {
                 firstNode,
                 assignee,
                 flowName,
-                "审批：" + flowName,
+                ("handling".equals(firstNode.get("type"))?"业务办理：":"审批：") + flowName,
                 dataId,
                 now
         );
@@ -168,6 +172,7 @@ public class LowCodeWorkflowService {
         }
 
         Map<String, Object> processData = object(value(design.get("process_data"), "{}"));
+        com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(processData);
         List<Map<String, Object>> nodes = nodes(processData);
         Map<String, Object> firstNode = firstApproval(nodes, null);
         if (firstNode == null) {
@@ -294,7 +299,7 @@ public class LowCodeWorkflowService {
                 SELECT t.* FROM oa_todo td
                 JOIN oa_process_task t ON t.id=td.task_id AND t.instance_id=td.process_instance_id
                 JOIN oa_process_instance i ON i.id=t.instance_id
-                WHERE t.id=? AND td.user_id=? AND t.assignee_id=?
+                WHERE t.id=? AND td.user_id=? AND (t.assignee_id=? OR t.task_kind='handling')
                   AND td.status='todo' AND t.status='todo' AND i.status='running'
                 """, taskId, userId, userId);
         if (tasks.isEmpty()) throw new ApiException(409, "当前任务已处理或不属于您，请刷新后重试");
@@ -332,7 +337,8 @@ public class LowCodeWorkflowService {
             return existingResult(row("SELECT * FROM oa_process_instance WHERE id = ?", instanceId));
         }
         if(!"todo".equals(value(task.get("status"),"")))throw new ApiException(409,"该审批任务已撤回或停止，不能继续办理");
-        if (number(task.get("assignee_id"), 0L) != operatorId
+        boolean handlingCandidate="handling".equals(task.get("task_kind")) && jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE task_id=? AND process_instance_id=? AND user_id=? AND status='todo'",Integer.class,taskId,instanceId,operatorId)>0;
+        if (number(task.get("assignee_id"), 0L) != operatorId && !handlingCandidate
                 && !WorkflowApprovalContext.permits(instanceId, taskId, operatorId, number(task.get("assignee_id"), 0L))) {
             throw new ApiException(403, "当前账号不是该任务审批人");
         }
@@ -348,6 +354,15 @@ public class LowCodeWorkflowService {
         String currentNodeId = nodeIdFromTask(taskId);
         Map<String, Object> currentNode = processNodes.stream()
                 .filter(node -> currentNodeId.equals(value(node.get("id"), ""))).findFirst().orElse(Map.of());
+        boolean sharedHandling=com.seal.oa.workflow.WorkflowHandlingForm.generic(currentNode) && "role".equals(currentNode.get("assigneeSource"));
+        if(sharedHandling && roleMembers(currentNode,number(instance.get("tenant_id"),0)).stream().noneMatch(u->number(u.get("user_id"),0)==operatorId))
+            throw new ApiException(403,"当前账号已不属于该节点的办理角色");
+        if(sharedHandling) {
+            var actual=row("SELECT nick_name FROM sys_user WHERE user_id=? AND tenant_id=? AND status='0' AND del_flag='0'",operatorId,instance.get("tenant_id"));
+            if(actual.isEmpty())throw new ApiException(403,"当前办理账号已停用");
+            jdbc.update("UPDATE oa_process_task SET assignee_id=?,assignee_name=? WHERE id=?",operatorId,actual.get("nick_name"),taskId);
+            task.put("assignee_id",operatorId);task.put("assignee_name",actual.get("nick_name"));
+        }
         Set<String> editableFields = approvalEditableFields(instance,currentNode,processNodes);
         Map<String, Object> approvalFields = object(variables.get("approvalFields"));
         if (!editableFields.containsAll(approvalFields.keySet())) throw new ApiException(403, "当前审批节点不允许修改这些申请字段");
@@ -355,6 +370,14 @@ public class LowCodeWorkflowService {
             throw new ApiException(400, "请选择办事负责人");
         if(pass&&editableFields.contains("projectOperatorUserId")&&!approvalFields.containsKey("projectOperatorUserId"))throw new ApiException(400,"请选择项目承办人员");
         if(pass&&"handling".equals(currentNode.get("type"))&&!approvalFields.keySet().containsAll(editableFields))throw new ApiException(400,"请在业务页面完成当前办理事项后提交");
+        if(com.seal.oa.workflow.WorkflowHandlingForm.generic(currentNode)) {
+            var handlingData=pass?com.seal.oa.workflow.WorkflowHandlingForm.validateData(currentNode,object(variables.get("handlingData"))):Map.<String,Object>of();
+            if(pass && com.seal.oa.workflow.WorkflowHandlingForm.assignsExecutor(currentNode)) {
+                var person=handlingService.requireExecutor(approvalFields.get("handlerUserId"),number(instance.get("tenant_id"),0));
+                handlingData.put("_executorUserId",person.get("id"));handlingData.put("_executorName",person.get("name"));
+            }
+            jdbc.update("UPDATE oa_process_task SET handling_data_json=? WHERE id=?",json(handlingData),taskId);
+        }
         actionRequestService.validateCompletion(instanceId, taskId, pass, comment, operatorId, approvalFields);
         if(!"handling".equals(currentNode.get("type")))decisions.record(instance(task), task, operatorId, pass, comment);
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
@@ -362,9 +385,8 @@ public class LowCodeWorkflowService {
         jdbc.update("""
                 UPDATE oa_process_task SET status = 'done', complete_time = ? WHERE id = ?
                 """, now, taskId);
-        jdbc.update("""
-                UPDATE oa_todo SET status = 'done' WHERE task_id = ?
-                """, taskId);
+        if(sharedHandling)jdbc.update("UPDATE oa_todo SET status=CASE WHEN user_id=? THEN 'done' ELSE 'cancelled' END WHERE task_id=? AND status='todo'",operatorId,taskId);
+        else jdbc.update("UPDATE oa_todo SET status='done' WHERE task_id=?",taskId);
         saveComment(taskId, comment, operatorId, now);
 
         String returnTo=pass?"":value(currentNode.get("rejectTo"),"");
@@ -383,6 +405,7 @@ public class LowCodeWorkflowService {
                     UPDATE oa_process_instance SET status = 'approved', end_time = ? WHERE id = ?
                     """, now, instanceId);
             updateBusinessState(instanceId, "审批通过", taskId, "");
+            handlingService.completed(instanceId);
             return existingResult(instance);
         }
 
@@ -567,13 +590,17 @@ public class LowCodeWorkflowService {
                 now,
                 "handling".equals(node.get("type"))?"handling":"approval"
         );
-        jdbc.update("""
+        long taskTenant=number(row("SELECT tenant_id FROM oa_process_instance WHERE id=?",instanceId).get("tenant_id"),1);
+        var recipients=com.seal.oa.workflow.WorkflowHandlingForm.generic(node) && "role".equals(node.get("assigneeSource"))
+                ? roleMembers(node,taskTenant) : List.<Map<String,Object>>of(Map.of("user_id",assignee.id()));
+        for(var recipient:recipients)jdbc.update("""
                 INSERT INTO oa_todo (
                     tenant_id, user_id, title, business_type, business_id,
                     process_instance_id, task_id, status, create_time
-                ) VALUES (1, ?, ?, 'lowcode', ?, ?, ?, 'todo', ?)
+                ) VALUES (?, ?, ?, 'lowcode', ?, ?, ?, 'todo', ?)
                 """,
-                assignee.id(),
+                taskTenant,
+                recipient.get("user_id"),
                 todoTitle,
                 dataId,
                 instanceId,
@@ -662,7 +689,17 @@ public class LowCodeWorkflowService {
                 .findFirst().orElse(Map.of());
         row.put("nodeType",activeNode.getOrDefault("type","approval"));
         row.put("canHandle","handling".equals(activeNode.get("type"))&&"todo".equals(type)&&task!=null&&"todo".equals(task.get("status"))&&"running".equals(instance.get("status")));
-        if("handling".equals(activeNode.get("type"))){row.put("businessPage",activeNode.getOrDefault("businessPage","project_handover"));row.put("handlingAction",com.seal.oa.delivery.HandoverSplitDefinition.action(activeNode));row.put("handlingEditableFields",approvalEditableFields(instance,activeNode,nodes(processData)));}
+        if("handling".equals(activeNode.get("type"))){row.put("businessPage",activeNode.getOrDefault("businessPage","project_handover"));row.put("handlingAction",com.seal.oa.delivery.HandoverSplitDefinition.action(activeNode));row.put("handlingEditableFields",approvalEditableFields(instance,activeNode,nodes(processData)));row.put("handlingFields",com.seal.oa.workflow.WorkflowHandlingForm.fields(activeNode));row.put("handlingData",object(task.get("handling_data_json")));}
+        row.put("assignExecutor",com.seal.oa.workflow.WorkflowHandlingForm.assignsExecutor(activeNode));
+        var handlingHistory=new ArrayList<Map<String,Object>>();
+        for(var previous:jdbc.queryForList("SELECT id,task_name,assignee_name,handling_data_json,complete_time FROM oa_process_task WHERE instance_id=? AND task_kind='handling' AND status='done' ORDER BY complete_time,id",instance.get("id"))) {
+            var node=nodes(processData).stream().filter(n->nodeIdFromTask(value(previous.get("id"),"")).equals(n.get("id"))).findFirst().orElse(Map.of());
+            var values=object(previous.get("handling_data_json"));
+            var display=new ArrayList<Map<String,Object>>();for(var field:com.seal.oa.workflow.WorkflowHandlingForm.fields(node))if(values.containsKey(field.get("key")))display.add(Map.of("label",field.get("label"),"value",values.get(field.get("key"))));
+            if(values.containsKey("_executorName"))display.add(Map.of("label","指定执行人","value",values.get("_executorName")));
+            handlingHistory.add(Map.of("taskName",value(previous.get("task_name"),""),"assigneeName",value(previous.get("assignee_name"),""),"completeTime",String.valueOf(previous.get("complete_time")),"fields",display));
+        }
+        row.put("handlingHistory",handlingHistory);
         row.put("approvalEditableFields", approvalEditableFields(instance,activeNode,nodes(processData)));
         row.put("fields", fields(formData));
         row.put("data", data);
@@ -677,7 +714,7 @@ public class LowCodeWorkflowService {
         );
         row.put("businessId", dataId);
         row.put("rejectionCommentRequired", rejectionCommentRequired(instance));
-        row.put("processName", "handling".equals(activeNode.get("type")) ? "项目交接办理" : flowName(definition));
+        row.put("processName", flowName(definition));
         row.put("workflowId", task == null ? "" : Math.abs(value(task.get("id"), "").hashCode()));
         row.put("readUsers", null);
         Map<String, Object> lastActivity = new LinkedHashMap<>();
@@ -1104,8 +1141,11 @@ public class LowCodeWorkflowService {
     }
 
     private Set<String> approvalEditableFields(Map<String,Object> instance,Map<String,Object> node,List<Map<String,Object>> nodes) {
-        if("handling".equals(node.get("type")))return com.seal.oa.delivery.HandoverSplitDefinition.fields(node);
+        if("handling".equals(node.get("type"))&&!com.seal.oa.workflow.WorkflowHandlingForm.generic(node))return com.seal.oa.delivery.HandoverSplitDefinition.fields(node);
         var fields=new LinkedHashSet<>(stringSet(node.get("editableFields")));
+        if(com.seal.oa.workflow.WorkflowHandlingForm.generic(node) && node.containsKey("assignExecutor")) {
+            fields.remove("handlerUserId");if(com.seal.oa.workflow.WorkflowHandlingForm.assignsExecutor(node))fields.add("handlerUserId");
+        }
         // Handover requires an executor. Older frozen definitions could not configure this field in the designer.
         // Preserve explicitly configured nodes; otherwise assign this responsibility to the final approval node only.
         if("workflowAction".equals(value(instance.get("business_type"),""))
@@ -1147,15 +1187,30 @@ public class LowCodeWorkflowService {
         String field=value(node.get("assigneeField"),"");
         if("handling".equals(node.get("type"))){
             if("role".equals(value(node.get("assigneeSource"),"field"))){
+                if(com.seal.oa.workflow.WorkflowHandlingForm.generic(node)) {
+                    var members=roleMembers(node,number(instance.get("tenant_id"),0));
+                    if(members.isEmpty())throw new ApiException(400,"办理角色下没有可用成员，请先配置角色人员");
+                    return assignment(members.get(0));
+                }
                 var person=row("SELECT u.user_id,u.user_name,u.nick_name FROM sys_user u JOIN sys_user_role ur ON ur.user_id=u.user_id JOIN sys_role r ON r.role_id=ur.role_id AND r.tenant_id=u.tenant_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND r.status='0' AND r.del_flag='0' AND r.role_key=? ORDER BY u.user_id LIMIT 1",instance.get("tenant_id"),value(node.get("approver"),""));
                 if(person.isEmpty())throw new ApiException(400,"办理角色下没有可用成员，请先配置角色人员");return assignment(person);
             }
-            if(!Set.of("projectOperatorUserId","handlerUserId","submitterId").contains(field))throw new ApiException(400,"请选择有效的表单办理人字段");
-            long user=number(businessData(instance).get(field),0);
+            if(!Set.of("projectOperatorUserId","handlerUserId","submitterId","managerUserId","ownerUserId").contains(field))throw new ApiException(400,"请选择有效的表单办理人字段");
+            long user="submitterId".equals(field)?number(instance.get("starter_id"),0):number(businessData(instance).get(field),0);
             var person=row("SELECT user_id,user_name,nick_name FROM sys_user WHERE user_id=? AND tenant_id=? AND status='0' AND del_flag='0'",user,instance.get("tenant_id"));
-            if(person.isEmpty())throw new ApiException(400,"项目承办人员未指定或已停用");return assignment(person);
+            if(person.isEmpty())throw new ApiException(400,"配置的办理人员尚未指定或已停用");return assignment(person);
         }
         return resolveAssignee(value(node.get("approver"),""),number(instance.get("starter_id"),0));
+    }
+
+    private List<Map<String,Object>> roleMembers(Map<String,Object> node,long tenant) {
+        return jdbc.queryForList("""
+                SELECT DISTINCT u.user_id,u.user_name,u.nick_name FROM sys_user u
+                JOIN sys_user_role ur ON ur.user_id=u.user_id JOIN sys_role r ON r.role_id=ur.role_id AND r.tenant_id=u.tenant_id
+                LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id
+                WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND r.status='0' AND r.del_flag='0'
+                  AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND r.role_key=? ORDER BY u.user_id
+                """,tenant,value(node.get("approver"),""));
     }
 
     private Map<String,Object> nextWorkflowNode(Map<String,Object> instance,List<Map<String,Object>> nodes,String after){

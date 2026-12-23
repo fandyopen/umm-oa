@@ -8,7 +8,7 @@ final class BusinessCleanupRegistry {
     static final Map<String,Page> PAGES=new LinkedHashMap<>();
     static final Set<String> GROUPS=Set.of("客户与合同管理","项目管理","人事管理","招聘管理","财务与回款管理");
     static {
-        Set<String> summaries=Set.of("delivery-people","finance-ledger","finance-reconcile","personal-dashboard-crm","personal-dashboard-delivery","personal-dashboard-recruitment");
+        Set<String> summaries=Set.of("delivery-people","finance-ledger","finance-reconcile","personal-dashboard-crm","personal-dashboard-delivery","personal-dashboard-recruitment","customer-my-projects","recruit-my-projects","delivery-my-projects");
         for(var p:DataPageRegistry.PAGES.values()){
             String[] title=p.title().split(" / ");String group=title[0];
             if(!GROUPS.contains(group)||Set.of("payroll-rules","members").contains(p.key()))continue;
@@ -40,9 +40,9 @@ final class BusinessCleanupRegistry {
         summary("customer-department","客户与合同管理","部门看板","oa_merchant","eos/crm/salesPerformance/index");
         summary("hr-members","人事管理","成员管理（员工档案来源）","oa_hr_employee","enterprise/hr/index");
         summary("hr-self","人事管理","我的考勤与工资","oa_hr_payroll_item","enterprise/hr/self");
-        summary("recruit-my-projects","招聘管理","我的项目","oa_delivery_project","eos/recruitment/myProjects/index");
+        summary("recruit-my-projects","招聘管理","我的看板 / 我的项目","oa_delivery_project","eos/recruitment/myDashboard/index");
         summary("recruit-department","招聘管理","部门看板","oa_delivery_project","eos/recruitment/monitor/index");
-        summary("project-department","项目管理","部门看板","oa_delivery_project","eos/delivery/departmentDashboard/index");
+        summary("project-department","项目管理","项目总览 / 人员统计","oa_delivery_project","eos/delivery/projects/index");
         PAGES.put("recruit-offers",new Page("recruit-offers","招聘管理","Offer / 待入职（所属招聘流程）","oa_recruit_application","eos/recruitment/pipeline/index",List.of(new DataPageRegistry.Filter("stage","in",List.of("offer","entry"))),false));
     }
     private static void add(String key,String group,String title,String table,String component){PAGES.put(key,new Page(key,group,title,table,component,List.of(),false));}

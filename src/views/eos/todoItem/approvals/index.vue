@@ -4,15 +4,16 @@
       <div class="approval-heading">
         <div>
           <h2>代审批</h2>
-          <p>查看各部门的流程审批，追踪发起人、指定审批人与实际审批人。</p>
+          <p>查看各部门流程中的审批与办理任务，追踪发起人、当前节点和处理人员。</p>
         </div>
         <a-button icon="reload" :loading="loading" @click="load">刷新</a-button>
       </div>
-      <a-tabs v-model="tab" @change="search"> <a-tab-pane key="todo" tab="待审批" /><a-tab-pane key="done" tab="已审批" /><a-tab-pane key="all" tab="全部" /> </a-tabs>
+      <a-tabs v-model="tab" @change="search"> <a-tab-pane key="todo" tab="待审批 / 待办理" /><a-tab-pane key="done" tab="已审批 / 已办理" /><a-tab-pane key="all" tab="全部" /> </a-tabs>
       <div class="approval-filters">
-        <a-input v-model="filters.keyword" allow-clear placeholder="审批事项、发起人或审批人" @pressEnter="search" />
-        <a-tree-select v-model="filters.deptId" :tree-data="departmentTree" allow-clear tree-default-expand-all placeholder="审批部门（含下级）" @change="search" />
-        <a-select v-model="filters.assigneeId" allow-clear show-search option-filter-prop="children" placeholder="指定审批人" @change="search">
+        <a-select v-model="filters.nodeType" allow-clear placeholder="全部节点类型" @change="search"><a-select-option value="approval">审批节点</a-select-option><a-select-option value="handling">办理节点</a-select-option></a-select>
+        <a-input v-model="filters.keyword" allow-clear placeholder="申请事项、发起人或处理人" @pressEnter="search" />
+        <a-tree-select v-model="filters.deptId" :tree-data="departmentTree" allow-clear tree-default-expand-all placeholder="处理部门（含下级）" @change="search" />
+        <a-select v-model="filters.assigneeId" allow-clear show-search option-filter-prop="children" placeholder="指定处理人" @change="search">
           <a-select-option v-for="user in users" :key="user.userId" :value="user.userId">{{ user.nickName }} · {{ user.deptName || '未分配部门' }}（{{ user.userName }}）</a-select-option>
         </a-select>
         <a-select v-model="filters.starterId" allow-clear show-search option-filter-prop="children" placeholder="发起人" @change="search">
@@ -39,8 +40,9 @@
         >
         <template slot="operator" slot-scope="text, row"
           ><div>{{ row.operatorName || (row.taskStatus === 'done' ? '历史记录未记载' : '—') }}</div>
-          <small v-if="row.operatorName && String(row.operatorId) !== String(row.assigneeId)">代 {{ row.assigneeName }} 审批</small></template
+          <small v-if="row.nodeType !== 'handling' && row.operatorName && String(row.operatorId) !== String(row.assigneeId)">代 {{ row.assigneeName }} 审批</small></template
         >
+        <template slot="nodeType" slot-scope="text"><a-tag :color="text === 'handling' ? 'orange' : 'blue'">{{ text === 'handling' ? '办理' : '审批' }}</a-tag></template>
         <template slot="time" slot-scope="text">{{ dateTime(text) }}</template>
         <template slot="state" slot-scope="text, row"
           ><a-tag :color="state(row).color">{{ state(row).label }}</a-tag></template
@@ -57,7 +59,7 @@
 import moment from 'moment'
 import { listApprovals, approvalOptions, approvalDetail } from '/src/api/activiti/approvals.js'
 
-const emptyFilters = () => ({ keyword: '', deptId: undefined, assigneeId: undefined, starterId: undefined, moduleId: undefined })
+const emptyFilters = () => ({ keyword: '', nodeType: undefined, deptId: undefined, assigneeId: undefined, starterId: undefined, moduleId: undefined })
 export default {
   name: 'ApprovalInbox',
   data: () => ({
@@ -76,22 +78,23 @@ export default {
     pageSize: 15,
     total: 0,
     columns: [
-      { title: '审批事项', dataIndex: 'title', width: 280, ellipsis: true, scopedSlots: { customRender: 'approvalTitle' } },
+      { title: '申请事项', dataIndex: 'title', width: 280, ellipsis: true, scopedSlots: { customRender: 'approvalTitle' } },
       { title: '业务模块', dataIndex: 'businessLabel', width: 150, ellipsis: true },
       { title: '发起人 / 部门', key: 'starter', width: 155, scopedSlots: { customRender: 'starter' } },
       { title: '发起时间', dataIndex: 'startTime', width: 175, scopedSlots: { customRender: 'time' } },
-      { title: '指定审批人 / 部门', key: 'assignee', width: 165, scopedSlots: { customRender: 'assignee' } },
-      { title: '审批节点', dataIndex: 'taskName', width: 160, ellipsis: true },
+      { title: '指定处理人 / 部门', key: 'assignee', width: 165, scopedSlots: { customRender: 'assignee' } },
+      { title: '节点类型', dataIndex: 'nodeType', width: 95, scopedSlots: { customRender: 'nodeType' } },
+      { title: '流程节点', dataIndex: 'taskName', width: 160, ellipsis: true },
       { title: '推送时间', dataIndex: 'pushTime', width: 175, scopedSlots: { customRender: 'time' } },
-      { title: '实际审批人', key: 'operator', width: 180, scopedSlots: { customRender: 'operator' } },
-      { title: '审批时间', dataIndex: 'completeTime', width: 175, scopedSlots: { customRender: 'time' } },
+      { title: '实际处理人', key: 'operator', width: 180, scopedSlots: { customRender: 'operator' } },
+      { title: '处理时间', dataIndex: 'completeTime', width: 175, scopedSlots: { customRender: 'time' } },
       { title: '节点状态', key: 'state', width: 105, scopedSlots: { customRender: 'state' } },
       { title: '操作', key: 'operation', width: 150, fixed: 'right', align: 'center', scopedSlots: { customRender: 'operation' } }
     ]
   }),
   computed: {
     pagination() {
-      return { current: this.page, pageSize: this.pageSize, total: this.total, showSizeChanger: true, showTotal: total => `共 ${total} 条审批任务` }
+      return { current: this.page, pageSize: this.pageSize, total: this.total, showSizeChanger: true, showTotal: total => `共 ${total} 条流程任务` }
     },
     departmentTree() {
       const map = new Map(this.departments.map(d => [d.deptId, { title: d.deptName, value: d.deptId, key: d.deptId, children: [] }]))
@@ -124,6 +127,10 @@ export default {
       return value && moment(value).isValid() ? moment(value).format('YYYY-MM-DD HH:mm:ss') : '—'
     },
     state(row) {
+      if (row.nodeType === 'handling') {
+        if (row.taskStatus === 'done') return { label: '已办理', color: 'green' }
+        if (row.taskStatus === 'todo' && row.instanceStatus === 'running') return { label: '待办理', color: 'orange' }
+      }
       if (row.taskStatus === 'done') return row.decision === 'rejected' ? { label: '已驳回', color: 'red' } : { label: row.decision === 'approved' ? '已同意' : '已审批', color: 'green' }
       if (row.taskStatus === 'todo' && row.instanceStatus === 'running') return { label: '待审批', color: 'blue' }
       return { label: ['withdrawn', 'cancelled', 'canceled'].includes(row.instanceStatus) ? '已撤回' : '已停止', color: undefined }
@@ -173,7 +180,7 @@ export default {
         const { default: Detail } = await import('./ApprovalDetail.vue')
         this.$createAntdDrawer({
           stopPropagation: true,
-          drawerProps: { title: approve ? '代审批' : '审批详情', width: 'min(1200px, 96vw)', maskClosable: true },
+          drawerProps: { title: approve ? '代审批' : task.nodeType === 'handling' ? '办理详情' : '审批详情', width: 'min(1200px, 96vw)', maskClosable: true },
           content: { template: Detail, props: { task, readonly: !approve }, on: { getList: () => this.load() } }
         })
       } catch (error) {

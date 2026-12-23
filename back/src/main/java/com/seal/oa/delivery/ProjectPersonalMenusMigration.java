@@ -21,7 +21,7 @@ public class ProjectPersonalMenusMigration implements ApplicationRunner {
 
         // Reuse the existing module id and action permissions: old role grants and approval bindings remain valid.
         jdbc.update("UPDATE sys_module SET parent_id=341800,module_name='我的项目',route_name='DeliveryMyProjects',path='my-projects',component='eos/recruitment/myProjects/index',module_sort=2,hidden=0,status='0' WHERE module_id=341305");
-        jdbc.update("UPDATE sys_module SET module_name='个人经营看板',module_sort=1,hidden=0,status='0' WHERE module_id=341804 AND parent_id=341800");
+        jdbc.update("UPDATE sys_module SET module_name='经营看板',module_sort=1,hidden=0,status='0' WHERE module_id=341804 AND parent_id=341800");
 
         // CRM users (including sales) can enter the personal list; the endpoint still filters every row to the user's own projects.
         jdbc.update("""

@@ -11,6 +11,9 @@ import static com.seal.oa.recruitment.RecruitmentService.*;
 
 @Service
 public class RecruitmentPipelineService {
+    @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
+    private com.seal.oa.system.BusinessRecordDeletionService recordDeletion;
+
     final RecruitmentService s;
     private final com.seal.oa.delivery.ProjectRecruitmentService projectRoster;
     private final com.seal.oa.delivery.DeliveryProjectService projects;
@@ -73,7 +76,7 @@ public class RecruitmentPipelineService {
         }
         return s.array(snapshot.get("feeTerms")).stream().map(s::object).toList();}
     @Transactional public Map<String,Object> create(Map<String,Object>b){long job=num(b.get("jobId")),talent=num(b.get("talentId"));Map<String,Object>j=s.job(job,true),t=s.talent(talent,true);s.unlocked("talent",talent);openJob(j);TalentAvailabilityRules.requireRecommendable(t);if(s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_recruit_application WHERE job_id=? AND talent_id=?",Long.class,job,talent)>0)throw new ApiException(409,"该候选人已关联此职位，请在原记录继续办理");long consultant=num(b.getOrDefault("consultantId",AuthContext.userId()));s.member(consultant);
-        LocalDate submitted=today();long id=s.insert("INSERT INTO oa_recruit_application (job_id,talent_id,consultant_id,recommendation,stage,submitted_date,feedback_due_date,feedback_status) VALUES (?,?,?,?,'recommended',?,?,'pending')",job,talent,consultant,limited(b.get("recommendation"),2000,"推荐说明"),submitted,submitted.plusDays(num(j.get("feedbackDays"))));s.event("application",id,"create","创建并提交客户推荐",Map.of());syncJob(job);return detail(id);}
+        LocalDate submitted=today();long id=s.insert("INSERT INTO oa_recruit_application (job_id,talent_id,consultant_id,recommendation,stage,submitted_date,feedback_due_date,feedback_status) VALUES (?,?,?,?,'recommended',?,?,'pending')",job,talent,consultant,limited(b.get("recommendation"),2000,"推荐说明"),submitted,submitted.plusDays(num(j.get("feedbackDays"))));recordDeletion.captureCreator("oa_recruit_application",id,AuthContext.userId());s.event("application",id,"create","创建并提交客户推荐",Map.of());syncJob(job);return detail(id);}
     @Transactional public Map<String,Object> replacement(long id,Map<String,Object>b){
         Map<String,Object>original=application(id,true);s.revision(original,b);requireOperation(original,"replacement");stage(original,"exited");if(!"replacement".equals(original.get("guaranteeStatus")))throw new ApiException(409,"请先登记保证期替换事项");
         if(s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_recruit_exception WHERE application_id=? AND exception_type='guarantee_replacement' AND status='open'",Long.class,id)==0)throw new ApiException(409,"该替换事项已结束");
@@ -212,7 +215,7 @@ public class RecruitmentPipelineService {
             int round=integer(b.get("roundNo"),1,100,"面试轮次");
             String location=required(b.get("location"),500,"面试地点或会议地址"),person=required(b.get("interviewer"),200,"面试官");
             if(s.jdbc().queryForObject("SELECT COUNT(*) FROM oa_recruit_interview WHERE application_id=? AND round_no=? AND status<>'cancelled' AND id<>?",Long.class,id,round,interviewId)>0)throw new ApiException(409,"该轮面试已存在，请编辑或改期");
-            if(interviewId==0)s.insert("INSERT INTO oa_recruit_interview (application_id,round_no,interview_time,location,interviewer) VALUES (?,?,?,?,?)",id,round,time,location,person);
+            if(interviewId==0){long created=s.insert("INSERT INTO oa_recruit_interview (application_id,round_no,interview_time,location,interviewer) VALUES (?,?,?,?,?)",id,round,time,location,person);recordDeletion.captureCreator("oa_recruit_interview",created,AuthContext.userId());}
             else s.jdbc().update("UPDATE oa_recruit_interview SET round_no=?,interview_time=?,location=?,interviewer=?,notified=0,update_time=CURRENT_TIMESTAMP WHERE id=?",round,time,location,person,interviewId);
         }else switch(op){
             case "notify"->s.jdbc().update("UPDATE oa_recruit_interview SET notified=1,update_time=CURRENT_TIMESTAMP WHERE id=?",interviewId);

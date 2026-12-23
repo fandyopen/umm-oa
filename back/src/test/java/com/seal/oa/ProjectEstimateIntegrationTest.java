@@ -103,4 +103,51 @@ class ProjectEstimateIntegrationTest {
         mvc.perform(post("/project/delivery/cost-estimates").header("Authorization",admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(body(input())))).andExpect(jsonPath("$.code").value(200)).andExpect(jsonPath("$.data.grossMargin").value(1000));
         mvc.perform(get("/project/delivery/cost-estimates").header("Authorization",limited)).andExpect(jsonPath("$.code").value(200)).andExpect(jsonPath("$.rows[0].grossMargin").doesNotExist());
     }
+    @Test void newProjectPickerExcludesDraftsWhileSavedHistoryAndMergedDepartmentScopeRemainAvailable(){
+        var saved=estimates.save(0,body(input()));long savedId=id(saved);
+        db.jdbc().update("UPDATE oa_delivery_project SET status='draft' WHERE id=?",project);login(user);
+        assertEquals(409,assertThrows(ApiException.class,()->estimates.project(project)).code());assertTrue(((List<?>)estimates.options().get("projects")).isEmpty());
+        grant("add","edit");assertEquals(409,assertThrows(ApiException.class,()->estimates.save(0,body(Map.of("invoiceMode","manual","invoiceAmount",100)))).code());
+        assertEquals(1L,estimates.list(Map.of("projectStatus","draft")).get("total"));assertEquals("draft",estimates.detail(savedId).get("lifecycleStatus"));
+        var change=body(Map.of("invoiceMode","manual","invoiceAmount",200));change.put("revision",0);estimates.save(savedId,change);
+        db.jdbc().update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341802)",user);db.jdbc().update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,'view_department')",user);
+        db.jdbc().update("UPDATE sys_user SET dept_id=330 WHERE user_id=?",user);assertTrue(((List<?>)estimates.options().get("projects")).isEmpty());assertThrows(ApiException.class,()->estimates.project(other));assertEquals(savedId,id(estimates.detail(savedId)));
+        db.jdbc().update("DELETE FROM sys_role_module_action WHERE role_id=? AND module_id=341802",user);assertThrows(ApiException.class,()->estimates.detail(savedId));
+    }
+    @Test void quotationValidationMatchesProjectRulesAndManualTotalsDoNotUseUnfinishedLines(){
+        for(String rule:List.of("fee5","fee6","fee7","other"))assertThrows(ApiException.class,()->ProjectEstimateCalculator.calculate(Map.of("invoiceMode","detail","serviceFeeRule",rule,"managementFeeUnit","m","pricingMode","bundled","lines",List.of(Map.of("quantity",1,"unitPrice",10,"baseAmount",100,"fixedFeeAmount",10))),Map.of()));
+        assertThrows(ApiException.class,()->ProjectEstimateCalculator.calculate(Map.of("invoiceMode","detail","serviceFeeRule","fee1","managementFeeUnit","m","lines",List.of(Map.of("unitPrice",100))),Map.of()));
+        var in=input();in.put("lines",List.of(Map.of("name","还未填写数量单价")));amount(estimates.save(0,body(in)),"invoiceAmount","6000");
+    }
+    @Test void approvedHandoverDefaultsAndProjectDatesAreFrozenAndOutsideMonthsRemainForecasts(){
+        var data=Map.of("positions",List.of(Map.of("name","配送员","count",8,"location","广州","remark","初始人数")));
+        db.jdbc().update("INSERT INTO oa_project_handover(tenant_id,project_id,contract_id,version_no,data_json,status,create_by) VALUES(1,?,?,1,?,'draft',1)",project,contract,db.json(data));
+        assertTrue(((List<?>)estimates.project(project).get("positions")).isEmpty());db.jdbc().update("UPDATE oa_project_handover SET status='confirmed' WHERE project_id=?",project);
+        var snap=estimates.project(project);assertEquals(1,((List<?>)snap.get("positions")).size());assertNotNull(snap.get("projectStartDate"));assertTrue(db.json(snap).contains("配送员"));
+        var b=body(input());b.put("serviceMonth","2028-01");var saved=estimates.save(0,b);assertEquals(true,saved.get("outsideServicePeriod"));amount(saved,"grossMargin","1000");
+        db.jdbc().update("UPDATE oa_project_handover SET data_json=? WHERE project_id=?",db.json(Map.of("positions",List.of())),project);assertTrue(db.json(estimates.detail(id(saved)).get("snapshot")).contains("配送员"));
+    }
+    @Test void copyRefreshAndMonthChangeCannotSilentlyKeepThePreviousCostConfirmation(){
+        var saved=estimates.save(0,body(input()));long original=id(saved);
+        var copy=body(input());copy.put("copyOf",original);var copied=estimates.save(0,copy);assertNull(copied.get("grossMargin"));amount(estimates.detail(original),"grossMargin","1000");
+        var b=body(input());b.put("revision",0);b.put("refreshProject",true);var refreshed=estimates.save(original,b);assertNull(refreshed.get("grossMargin"));
+        b.put("revision",1);b.put("costReviewAcknowledged",true);refreshed=estimates.save(original,b);amount(refreshed,"grossMargin","1000");
+        b.remove("refreshProject");b.remove("costReviewAcknowledged");b.put("revision",2);b.put("serviceMonth","2027-01");assertNull(estimates.save(original,b).get("grossMargin"));
+    }
+    @Test void latestGeneratedPayrollWinsOverProjectDraftAndReportsApprovalAndPaymentStatus(){
+        long batch=db.insert("INSERT INTO oa_hr_payroll(period,batch_type,rules_json,status,create_by) VALUES('2026-12','project',?,'approved',1)",db.json(Map.of("projectId",project,"companyBearsIncomeTax",true)));
+        long item=db.insert("INSERT INTO oa_hr_payroll_item(payroll_id,user_id,snapshot_json,base_amount,allowance,gross_amount,net_amount) VALUES(?,?,?,6000,0,6000,6000)",batch,user,db.json(Map.of("projectWage",Map.of("employerSocial",700))));db.jdbc().update("UPDATE oa_hr_payroll_item SET tax=200 WHERE id=?",item);
+        db.jdbc().update("INSERT INTO oa_project_payroll_source(project_id,service_month,details_json,status,payroll_id,create_by) VALUES(?,'2026-12',?,'generated',?,1)",project,db.json(Map.of("rows",List.of(Map.of("grossPay",5000,"incomeTax",100)))),batch);
+        var source=estimates.payrollSource(project,"2026-12");amount(db.object(source.get("costs")),"grossWages","6000");amount(db.object(source.get("costs")),"incomeTaxAmount","200");assertTrue(db.json(source.get("source")).contains("工资已审批，待发放"));String fingerprint=text(db.object(source.get("source")).get("fingerprint"));
+        db.jdbc().update("INSERT INTO oa_hr_payment(item_id,request_token,amount,payment_date,status,reference_no,operator_id) VALUES(?,'EST-PAY',6000,'2026-12-20','paid','EST-REF',1)",item);
+        source=estimates.payrollSource(project,"2026-12");assertTrue(db.json(source.get("source")).contains("工资已发放"));assertNotEquals(fingerprint,text(db.object(source.get("source")).get("fingerprint")));assertFalse(db.json(source).contains("projectWage"));
+        db.jdbc().update("UPDATE oa_hr_payroll SET status='void' WHERE id=?",batch);assertEquals(false,estimates.payrollSource(project,"2026-12").get("available"));
+    }
+
+    @Test void changingMonthWithoutCostPermissionCannotReuseHiddenCostConfirmation(){
+        var original=estimates.save(0,body(input()));long id=id(original);login(user);grant("edit");
+        var b=body(Map.of("invoiceMode","manual","invoiceAmount",6500));b.put("revision",0);b.put("serviceMonth","2027-01");b.put("costReviewAcknowledged",true);estimates.save(id,b);
+        login(1);var changed=estimates.detail(id);assertNull(changed.get("grossMargin"));assertFalse(Boolean.TRUE.equals(db.object(db.object(changed.get("input")).get("costs")).get("confirmed")));
+    }
+
 }

@@ -5,6 +5,7 @@ import { isEmpty, uuidv4, toThousandFilter } from '/src/utils/common/util.js'
 import ProLayout, { PageHeaderWrapper } from '/src/components/layouts/ProLayout/index.js'
 import FooterToolBar from '/src/components/layouts/FooterToolbar/index.js'
 import NoData from '/src/components/exception/NoData.vue'
+import BusinessRecordDelete from '/src/components/BusinessRecordDelete.vue'
 import { IconFont } from '/src/components/IconFont/index.js'
 import { SDocList } from '/src/components/Office/index.js'
 
@@ -39,5 +40,6 @@ Vue.component('footer-tool-bar', FooterToolBar)
 Vue.component('icon-font', IconFont)
 Vue.component('s-doc-list', SDocList)
 Vue.component('no-data', NoData)
+Vue.component('business-record-delete', BusinessRecordDelete)
 
 Vue.use(FormControls)

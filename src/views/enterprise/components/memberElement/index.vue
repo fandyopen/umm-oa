@@ -127,7 +127,7 @@
                   <a-input v-model="form.phonenumber" />
                 </div>
               </a-form-model-item>
-              <a-form-model-item label="邮箱" prop="email">
+              <a-form-model-item  class="item-label" label="邮箱" prop="email">
                 <a-input v-model="form.email" />
               </a-form-model-item>
             </a-form-model>

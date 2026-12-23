@@ -2,20 +2,22 @@
   <div class="handover-management">
     <handover-handling v-if="handlingTask" :key="handlingTask.taskId" :task="handlingTask" @back="leaveHandling" @done="leaveHandling" />
     <a-card v-else :bordered="false">
-      <div class="heading"><div><h2>项目交接单管理</h2><p>交接审批与分配办理分成两条流程，共用同一张交接单。</p></div><a-space><a-button icon="reload" :loading="loading" @click="load">刷新</a-button><a-button v-if="showModuleAction('handovers', 'add')" type="primary" icon="plus" @click="create">新建交接单</a-button></a-space></div>
-      <a-alert class="hint" type="info" show-icon message="流程一：销售提交 → 项目经理审批 → 待分配。流程二：项目经理确认分配后启动 → 项目负责人确认 → 中后台指定执行人 → 发送业务提醒。" />
+      <div class="heading"><div><h2>项目交接单管理</h2><p>维护交接资料并提交审批，项目负责人在创建项目时指定。</p></div><a-space><a-button icon="reload" :loading="loading" @click="load">刷新</a-button><a-button v-if="showModuleAction('handovers', 'add')" type="primary" icon="plus" @click="create">新建交接单</a-button></a-space></div>
+      <a-alert class="hint" type="info" show-icon message="完善交接资料后提交审批；审批角色及办理顺序以当前已发布流程为准。" />
       <p v-if="filterContractId">当前仅显示本合同的交接单。<a @click="clearContractFilter">查看全部交接单</a></p>
-      <a-table :loading="loading" :data-source="filteredRows" row-key="id" :pagination="{ pageSize: 10 }" :scroll="{ x: 1050 }">
-        <a-table-column title="交接主题" data-index="title" :width="190" />
+      <div class="filters"><a-input-search v-model="query.keyword" placeholder="交接主题 / 项目 / 客户 / 合同" allow-clear @search="load" /><a-select v-model="query.status" allow-clear placeholder="全部交接单状态" @change="load"><a-select-option v-for="item in handoverStatuses" :key="item.value" :value="item.value">{{ item.label }}</a-select-option></a-select><a-select v-model="query.projectStatus" placeholder="关联项目状态" @change="load"><a-select-option value="all">全部项目状态</a-select-option><a-select-option v-for="item in projectStatuses" :key="item.value" :value="item.value">{{ item.label }}</a-select-option></a-select><a-select v-model="query.executionStatus" allow-clear placeholder="全部执行进度" @change="load"><a-select-option value="pending">本次待执行</a-select-option><a-select-option value="done">本次办理完成</a-select-option><a-select-option value="flow_completed">流程已完成</a-select-option></a-select><a-button @click="resetFilters">重置</a-button></div>
+      <p class="muted">项目行默认显示履约中；未关联项目的交接资料保留办理入口。交接资料生效、本次执行完成及项目结案分别记录。</p>
+      <a-table :loading="loading" :data-source="filteredRows" row-key="rowKey" :pagination="{ pageSize: 10 }" :scroll="{ x: 1050 }">
+        <a-table-column title="交接主题" :width="210"><template slot-scope="_,r">{{ r.title }} <a-tag>V{{ r.sourceVersionNo || 1 }}</a-tag></template></a-table-column>
+        <a-table-column title="项目" :width="210"><template slot-scope="_,r"><template v-if="r.projectId"><a @click="openProject({id:r.projectId})">{{ r.projectName }}</a><small>{{ r.projectCode }} · {{ statusInfo(r.projectStatus).label }}</small></template><span v-else>尚未关联项目</span></template></a-table-column>
         <a-table-column title="客户" data-index="customerName" :width="180" />
         <a-table-column title="合同" :width="240"><template slot-scope="_,r">{{ r.contractName }}<small>{{ r.contractCode }}</small></template></a-table-column>
-        <a-table-column title="服务类型" :width="150"><template slot-scope="_,r">{{ r.data.serviceTypeLabel || r.data.serviceType || '—' }}</template></a-table-column>
+        <a-table-column title="服务类型" :width="150"><template slot-scope="_,r">{{ r.projectId ? r.projectServiceTypeLabel || r.projectServiceType || '—' : r.data.serviceTypeLabel || r.data.serviceType || '—' }}</template></a-table-column>
         <a-table-column title="提交人" data-index="submitName" :width="100"><template slot-scope="v,r">{{ v || r.createByName || '—' }}</template></a-table-column>
-        <a-table-column title="状态" :width="120"><template slot-scope="_,r"><a-tag :color="statusColor(r.status)">{{ statusLabel(r.status) }}</a-tag></template></a-table-column>
-        <a-table-column title="项目负责人" data-index="operatorName" :width="120" />
-        <a-table-column title="办事负责人" data-index="handlerName" :width="120" />
-        <a-table-column title="关联项目" data-index="projectName" :width="180"><template slot-scope="v">{{ v || '待项目关联' }}</template></a-table-column>
-        <a-table-column title="操作" fixed="right" :width="320"><template slot-scope="_,r"><a-space><a v-if="r.canAssign && showModuleAction('handovers','assign')" @click="assign(r)">分配项目负责人</a><a @click="view(r)">{{ r.assignmentRequestId ? (['handling','backoffice'].includes(r.status) ? '进入办理／查看' : '办理记录') : r.reviewRequestId ? '审批记录' : r.workflowRequestId ? '流程详情' : '查看交接单' }}</a><a v-if="['draft','rejected','withdrawn'].includes(r.status) && showModuleAction('handovers','edit')" @click="edit(r)">修改</a><a v-if="(['draft','rejected','withdrawn'].includes(r.status) || r.status === 'submitted' && !r.workflowRequestId) && showModuleAction('handovers','submit')" @click="submit(r)">提交审批</a><a v-if="r.reviewRequestId && r.assignmentRequestId" @click="view(r,'review')">审批记录</a><a v-if="r.status === 'confirmed' && showModuleAction('handovers','edit')" @click="change(r)">发起变更</a></a-space></template></a-table-column>
+        <a-table-column title="交接单状态 / 执行进度" :width="180"><template slot-scope="_,r"><a-tag :color="statusColor(r.displayStatus || r.status)">{{ statusLabel(r.displayStatus || r.status) }}</a-tag><small v-if="r.flowProgress">当前节点：{{ r.flowProgress }}</small><div v-if="r.executionProgress?.label" class="responsibility"><a-tag :color="r.executionProgress.status === 'done' ? 'green' : 'orange'">{{ r.executionProgress.label }}</a-tag></div></template></a-table-column>
+        <a-table-column title="项目负责人" :width="120"><template slot-scope="_,r">{{ r.operatorName || (r.projectId ? '未指定' : '待项目关联') }}</template></a-table-column>
+        <a-table-column title="办事负责人" :width="120"><template slot-scope="_,r">{{ r.handlerName || (r.projectId ? '未指定' : '待项目关联') }}</template></a-table-column>
+        <a-table-column title="操作" fixed="right" :width="320"><template slot-scope="_,r"><a-space><a @click="view(r)">{{ r.assignmentRequestId ? (['handling','backoffice'].includes(r.status) ? '进入办理／查看' : '办理记录') : r.reviewRequestId ? '审批记录' : r.workflowRequestId ? '流程详情' : '查看交接单' }}</a><a v-if="['draft','rejected','withdrawn'].includes(r.status) && showModuleAction('handovers','edit')" @click="edit(r)">修改</a><a v-if="(['draft','rejected','withdrawn'].includes(r.status) || r.status === 'submitted' && !r.workflowRequestId) && showModuleAction('handovers','submit')" @click="submit(r)">提交审批</a><a v-if="r.reviewRequestId && r.assignmentRequestId" @click="view(r,'review')">审批记录</a><a v-if="['approved','confirmed'].includes(r.status) && showModuleAction('handovers','edit')" @click="change(r)">发起变更</a><a v-if="r.canCancel" @click="cancelHandover(r)">取消交接单</a><a v-if="r.canDelete" class="danger" @click="removeHandover(r)">删除</a></a-space></template></a-table-column>
       </a-table>
     </a-card>
     <a-modal :visible="visible" :title="editing?.id ? '修改项目交接单' : '新建项目交接单'" width="min(1100px,96vw)" :footer="null" :mask-closable="!saving" @cancel="visible=false">
@@ -26,17 +28,12 @@
       <handover-editor v-if="contract" v-model="form" :project="contract" :service-types="options.serviceTypes || []" />
       <div class="footer"><a-button @click="visible=false">取消</a-button><a-button type="primary" :loading="saving" @click="save">保存草稿</a-button></div>
     </a-modal>
-    <a-modal :visible="!!assigning" title="分配项目负责人 · 启动流程二" width="min(1100px,96vw)" ok-text="确认分配并启动办理" :confirm-loading="assignmentLoading" @ok="confirmAssignment" @cancel="assigning=null">
-      <a-alert type="info" show-icon message="交接审批已完成。选择负责人并确认后，才创建第二条办理流程，待办发给选中的具体人员。" />
-      <handover-view v-if="assigning" :data="assigning.data || {}" :project="assigning"><template #responsibilities>
-        <a-descriptions-item label="项目负责人（项目部）"><a-select v-model="assignmentOwner" show-search option-filter-prop="children" placeholder="请选择项目负责人（必填）" style="width:100%"><a-select-option v-for="p in assignmentPeople" :key="p.id" :value="p.id">{{ p.name }} · {{ p.deptName }}</a-select-option></a-select></a-descriptions-item>
-        <a-descriptions-item label="执行人">待中后台办理时指定</a-descriptions-item>
-      </template></handover-view>
-    </a-modal>
     <a-modal :visible="!!viewing" title="交接资料" width="min(1100px,96vw)" :footer="null" @cancel="viewing=null"><handover-view v-if="viewing" :data="viewing.data || {}" :project="viewing" /></a-modal>
   </div>
 </template>
 <script>
+import { handoverStatusLabels, handoverStatuses, projectStatuses, statusInfo } from '../shared.js'
+import { confirmProjectRecordDeletion } from '/src/utils/projectRecordDeletion.js'
 import { deliveryRequest, handoverRequest } from '/src/api/eos/delivery/index.js'
 import HandoverEditor from '../space/modules/HandoverEditor.vue'
 import HandoverView from '../space/modules/HandoverView.vue'
@@ -47,19 +44,23 @@ import { withModuleContexts } from '/src/utils/moduleContext.js'
 export default {
   name: 'ProjectHandoverManagement', components: { HandoverEditor, HandoverView, HandoverHandling },
   mixins: [withModuleContexts({ handovers: { component: 'eos/delivery/handovers/index', label: '项目交接' } })],
-  data: () => ({ rows: [], options: { contracts: [], serviceTypes: [] }, loading: false, saving: false, visible: false, viewing: null, assigning: null, assignmentPeople: [], assignmentOwner: undefined, assignmentLoading: false, editing: null, handlingTask: null, contractId: undefined, title: '', form: {} }),
+  data: () => ({ query:{keyword:'',status:undefined,projectStatus:'active',executionStatus:undefined},handoverStatuses,projectStatuses, rows: [], options: { contracts: [], serviceTypes: [] }, loading: false, saving: false, visible: false, viewing: null, editing: null, handlingTask: null, contractId: undefined, title: '', form: {} }),
   computed: {
     contract() { return (this.options.contracts || []).find(c => Number(c.id) === Number(this.contractId)) },
     filterContractId() { const id = Number(this.$route.query.contractId); return Number.isSafeInteger(id) && id > 0 ? id : null },
     filteredRows() { return this.rows.filter(row => (!this.filterContractId || Number(row.contractId) === this.filterContractId) && (!this.$route.query.projectId || String(row.projectId) === String(this.$route.query.projectId))) }
   },
   created() { this.load() },
-  watch: { '$route.query': { deep: true, handler() { if (!this.loading) this.readRoute() } } },
+  watch: { '$route.query': { deep: true, handler() { if (!this.loading) this.load() } } },
   methods: {
+    statusInfo,
+    resetFilters(){this.query={keyword:'',status:undefined,projectStatus:'active',executionStatus:undefined};this.load()},
+    async removeHandover(row){try{await confirmProjectRecordDeletion(this,'/handovers/'+row.id,()=>this.load())}catch(e){this.$message.error(e.message||'删除失败')}},
+    cancelHandover(row){this.$antdconfirm({title:'确认取消这份交接单？',content:'仅取消尚未生效的交接资料，不会取消合同或其他项目。',onOk:async()=>{await handoverRequest('/handovers/'+row.id+'/cancel','post',{revision:row.revision});await this.load()}})},
     async load() {
       this.loading = true
       try {
-        const [rows, options] = await Promise.all([deliveryRequest('/handovers'), deliveryRequest('/handovers/options')])
+        const [rows, options] = await Promise.all([deliveryRequest('/handovers', {...this.query,contractId:this.filterContractId,projectId:this.$route.query.projectId}), deliveryRequest('/handovers/options')])
         this.rows = rows.data || []
         this.options = options.data || this.options
       } catch (e) {
@@ -78,7 +79,7 @@ export default {
       }
       this.handlingTask = null
       if (this.$route.query.handoverId) {
-        const row = this.rows.find(row => String(row.id) === String(this.$route.query.handoverId))
+        const row = this.filteredRows.find(row => String(row.id) === String(this.$route.query.handoverId))
         if (row) await this.view(row)
         const query = { ...this.$route.query }; delete query.handoverId
         await this.$router.replace({ path: this.$route.path, query })
@@ -96,31 +97,21 @@ export default {
     edit(row) { this.editing = row; this.contractId = row.contractId; this.title = row.title; this.form = handoverDraft(row.data || {}); this.visible = true },
     selectContract(id) { this.contractId = id; const c = this.options.contracts.find(x => Number(x.id) === Number(id)); this.form = handoverDraft(c?.defaults || {}); this.title = this.title || `${c?.customerName || ''}项目交接` },
     async save() { if (!this.contractId || !this.title.trim()) return this.$message.warning('请选择合同并填写交接主题'); this.saving = true; try { await handoverRequest(`/handovers/contracts/${this.contractId}`, 'post', { id: this.editing?.id, revision: this.editing?.revision, title: this.title.trim(), data: this.form }); this.$message.success('交接草稿已保存'); this.visible = false; await this.load() } catch (e) { this.$message.error(e.message || '保存失败') } finally { this.saving = false } },
-    async submit(row) { this.$antdconfirm({ title: '提交项目交接审批？', content: '仅发起交接审批；项目经理审批通过后停在待分配，由项目经理另行确认分配并启动办理流程。', onOk: async () => { try { await handoverRequest(`/handovers/${row.id}/submit`, 'post', { revision: row.revision }); this.$message.success('已发起审批，当前审批人可在待办中处理'); await this.load() } catch (e) { this.$message.error(e.message || '提交失败') } } }) },
+    async submit(row) { this.$antdconfirm({ title: '提交项目交接审批？', content: '按当前已发布流程发起交接审批，审批人和办理人由流程配置确定。', onOk: async () => { try { await handoverRequest(`/handovers/${row.id}/submit`, 'post', { revision: row.revision }); this.$message.success('已发起审批，当前审批人可在待办中处理'); await this.load() } catch (e) { this.$message.error(e.message || '提交失败') } } }) },
     async view(row, phase = 'current') {
       if (phase === 'current' && (!row.workflowRequestId || row.status === 'draft')) { this.viewing = row; return }
       const { data: task } = await deliveryRequest(`/handovers/${row.id}/task`, { phase })
-      if (task.canHandle) { await this.$router.push({ path: '/delivery/handovers', query: { ...this.$route.query, handleId: String(row.id) } }); return }
+      if (task.canHandle && task.businessPage !== 'business_form') { await this.$router.push({ path: '/delivery/handovers', query: { ...this.$route.query, handleId: String(row.id) } }); return }
       this.$createAntdDrawer({ drawerProps: { title: task.canHandle ? '项目交接办理' : task.canApprove ? '项目交接审批' : '交接流程详情', width: 'min(1200px,96vw)' }, content: { template: BusDetail, props: { todoItem: task, row: task.form || {}, detailCompName: 'WorkflowActionTodoDetail', isOnlyShowProcess: !task.canApprove && !task.canHandle }, on: { getList: () => this.load() } } })
     },
     async leaveHandling() { this.handlingTask = null; const query = { ...this.$route.query }; delete query.handleId; await this.$router.replace({ path: '/delivery/handovers', query }); await this.load() },
-    async assign(row) {
-      if (!(await this.checkModuleAction({ module: 'handovers', action: 'assign', label: '分配项目负责人' }))) return
-      this.assignmentLoading = true
-      try { this.assignmentPeople = (await deliveryRequest(`/handovers/${row.id}/assignment-options`)).data || []; this.assignmentOwner = row.operatorUserId || undefined; this.assigning = row } catch (e) { this.$message.error(e.message || '负责人选项加载失败') } finally { this.assignmentLoading = false }
-    },
-    async confirmAssignment() {
-      if (!this.assignmentOwner) return this.$message.warning('请选择项目负责人')
-      this.assignmentLoading = true
-      try { await handoverRequest(`/handovers/${this.assigning.id}/assign`, 'post', { revision: this.assigning.revision, projectOperatorUserId: this.assignmentOwner }); this.assigning = null; this.$message.success('已确认分配，第二条办理流程已启动'); await this.load() } catch (e) { this.$message.error(e.message || '分配失败') } finally { this.assignmentLoading = false }
-    },
     async change(row) { const { data } = await handoverRequest(`/handovers/${row.id}/change`, 'post'); await this.load(); const draft = this.rows.find(r => r.id === data.id); if (draft) this.edit(draft) },
-    openProject(row) { if (row.projectId) this.$router.push(`/delivery/projects/${row.projectId}/space?tab=handover`) },
-    statusLabel(s) { return ({ draft: '草稿', submitted: '待发起审批', approving: '待项目经理审批', approved: '待分配负责人', assign_rejected: '待重新分配', assignment_withdrawn: '办理已撤回', handling: '待项目人员办理', backoffice: '待中后台办理', confirmed: '交接完成', rejected: '已退回', withdrawn: '已撤回' })[s] || s },
-    statusColor(s) { return ({ draft: 'default', submitted: 'blue', approving: 'orange', confirmed: 'green', rejected: 'red', withdrawn: 'default' })[s] || 'default' }
+    openProject(row) { if (row.id) this.$router.push(`/delivery/projects/${row.id}/space?tab=handover`) },
+    statusLabel(s) { return handoverStatusLabels[s] || s },
+    statusColor(s) { return ({ processing:'orange', effective:'green', approving:'orange', approved:'green', confirmed:'green', handling:'orange', backoffice:'orange', rejected:'red', assign_rejected:'red' })[s] }
   }
 }
 </script>
 <style scoped>
-.heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px}.heading h2{margin:0 0 6px}.heading p{margin:0;color:#7b8494}.hint{margin:12px 0 18px}.footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}small{display:block;color:#87909e}
+.filters{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}.filters .ant-input-search{width:260px}.filters .ant-select{min-width:170px}.muted{color:#8590a2}.danger{color:#cf1322}.heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px}.heading h2{margin:0 0 6px}.heading p{margin:0;color:#7b8494}.hint{margin:12px 0 18px}.footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}small{display:block;color:#87909e}.responsibility{margin-top:6px;overflow-wrap:anywhere}
 </style>

@@ -22,11 +22,13 @@ class ProjectSpaceIntegrationTest {
     @Autowired DeliveryProjectService projects;
     long customer,contract,project;final long manager=99701,sales=99702,outsider=99703;
     @BeforeEach void setup()throws Exception{
+        // These tests intentionally exercise legacy project-space submissions kept for existing requests.
+        jdbc.update("UPDATE sys_module_action SET status='0' WHERE module_id=341802 AND action_code IN ('handover_save','handover_submit','handover_confirm')");
         jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES(99701,'项目空间测试','space_test','5')");
         for(long user:List.of(manager,sales,outsider)){
             jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,password,status,del_flag) VALUES(?,1,325,?,?,'test','0','0')",user,"space"+user,"测试"+user);jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,99701)",user);
         }
-        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(99701,341802)");for(String action:List.of("access","handover_save","handover_submit","handover_confirm","workforce","payroll_source"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99701,341802,?)",action);
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(99701,341802)");for(String action:List.of("access","view_projects","handover_save","handover_submit","handover_confirm","workforce","payroll_source"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99701,341802,?)",action);
         jdbc.update("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES('空间客户',?,'0','0')",sales);customer=max("oa_merchant");
         var config=Map.of("recruitmentRequired",false,"payrollService",true,"socialInsuranceService",true,"responsibility","partial");
         jdbc.update("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,status,effective_version,billing_mode,start_date,end_date,terms_json) VALUES(?,'SPACE-CONTRACT','空间合同','','active',1,'monthly','2026-01-01','2027-12-31','[]')",customer);contract=max("oa_crm_contract");
@@ -189,7 +191,7 @@ class ProjectSpaceIntegrationTest {
         login(outsider);assertTrue(((List<?>)projects.workspace(Map.of()).get("pendingContracts")).isEmpty());
     }
     @Test void salesMayReadHandoverWithoutAcquiringOtherProjectsPersonnelPermissions(){
-        login(sales);var result=space.view(project);assertEquals(true,result.get("canEditHandover"));assertEquals(false,result.get("canViewPeople"));assertEquals(false,result.get("canManagePayroll"));
+        login(sales);var result=space.view(project);assertEquals(false,result.get("canEditHandover"));assertEquals(false,result.get("canViewPeople"));assertEquals(false,result.get("canManagePayroll"));
     }
     @Test void manualBillIsIndependentAndAccountingCannotBeInjected()throws Exception{
         var b=new LinkedHashMap<String,Object>(Map.of("manualEntry",true,"contractId",contract,"projectId",project,"serviceMonth","2026-12","amount",101000,"dueDate","2027-01-15","serviceFeeAmount",101000,"commissionableAmount",101000));

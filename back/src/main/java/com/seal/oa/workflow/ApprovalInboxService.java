@@ -21,7 +21,7 @@ public class ApprovalInboxService {
     private final ApprovalDecisionService decisions;
 
     private static final String FROM = """
-            FROM oa_process_task t JOIN oa_process_instance i ON i.id=t.instance_id AND COALESCE(t.task_kind,'approval')<>'handling'
+            FROM oa_process_task t JOIN oa_process_instance i ON i.id=t.instance_id
             LEFT JOIN sys_user au ON au.user_id=t.assignee_id AND au.tenant_id=i.tenant_id
             LEFT JOIN sys_dept ad ON ad.dept_id=au.dept_id AND ad.tenant_id=i.tenant_id
             LEFT JOIN sys_user su ON su.user_id=i.starter_id AND su.tenant_id=i.tenant_id
@@ -33,11 +33,14 @@ public class ApprovalInboxService {
     private static final String TITLE = "COALESCE(r.title,(SELECT MIN(td.title) FROM oa_todo td WHERE td.task_id=t.id),t.task_name)";
     private static final String COLUMNS = """
             t.id AS task_id,t.instance_id,t.task_name,t.assignee_id,t.assignee_name,t.status AS task_status,
+            COALESCE(t.task_kind,'approval') AS node_type,
             t.create_time AS push_time,t.complete_time,i.starter_id,i.starter_name,i.start_time,i.status AS instance_status,
             COALESCE(a.assignee_dept_id,au.dept_id) AS approver_dept_id,
             COALESCE(a.assignee_dept_name,ad.dept_name) AS approver_dept_name,sd.dept_name AS starter_dept_name,
             m.module_name AS business_label,r.action_code,r.module_id,i.business_type,
-            a.operator_id,a.operator_name,a.operator_dept_name,a.decision,a.delegated,
+            CASE WHEN t.task_kind='handling' AND t.status='done' THEN t.assignee_id ELSE a.operator_id END AS operator_id,
+            CASE WHEN t.task_kind='handling' AND t.status='done' THEN t.assignee_name ELSE a.operator_name END AS operator_name,
+            a.operator_dept_name,a.decision,a.delegated,
             """ + TITLE + " AS title ";
 
     public ApprovalInboxService(JdbcTemplate jdbc, SystemService system, LowCodeWorkflowService workflows,
@@ -83,22 +86,32 @@ public class ApprovalInboxService {
             case "all" -> { }
             default -> throw new ApiException(400, "审批列表类型无效");
         }
+        String nodeType=query.getOrDefault("nodeType", "");
+        if(!nodeType.isBlank()){
+            if(!Set.of("approval","handling").contains(nodeType))throw new ApiException(400,"节点类型无效");
+            where.append(" AND COALESCE(t.task_kind,'approval')=?");args.add(nodeType);
+        }
         String keyword = query.getOrDefault("keyword", "").trim().toLowerCase(Locale.ROOT);
         if (!keyword.isEmpty()) {
-            where.append(" AND LOWER(CONCAT(").append(TITLE).append(", ' ',COALESCE(i.starter_name,''),' ',COALESCE(t.assignee_name,''),' ',COALESCE(a.operator_name,''))) LIKE ?");
-            args.add("%" + keyword + "%");
+            where.append(" AND (LOWER(CONCAT(").append(TITLE).append(", ' ',COALESCE(i.starter_name,''),' ',COALESCE(t.assignee_name,''),' ',COALESCE(a.operator_name,''))) LIKE ? OR (t.task_kind='handling' AND t.status='todo' AND EXISTS(SELECT 1 FROM oa_todo candidate JOIN sys_user cu ON cu.user_id=candidate.user_id AND cu.tenant_id=candidate.tenant_id WHERE candidate.task_id=t.id AND candidate.process_instance_id=i.id AND candidate.tenant_id=i.tenant_id AND candidate.status='todo' AND LOWER(COALESCE(cu.nick_name,'')) LIKE ?)))");
+            args.add("%" + keyword + "%");args.add("%" + keyword + "%");
         }
         for (String key : List.of("assigneeId", "starterId", "moduleId")) {
             String value = query.getOrDefault(key, "");
             if (value.isBlank()) continue;
-            where.append(" AND ").append(switch (key) { case "assigneeId" -> "t.assignee_id"; case "starterId" -> "i.starter_id"; default -> "r.module_id"; }).append("=?");
-            args.add(positive(value));
+            if(key.equals("assigneeId")){
+                where.append(" AND (t.assignee_id=? OR (t.task_kind='handling' AND t.status='todo' AND EXISTS(SELECT 1 FROM oa_todo candidate WHERE candidate.task_id=t.id AND candidate.process_instance_id=i.id AND candidate.tenant_id=i.tenant_id AND candidate.status='todo' AND candidate.user_id=?)))");
+                args.add(positive(value));args.add(positive(value));
+            }else{
+                where.append(" AND ").append(key.equals("starterId")?"i.starter_id":"r.module_id").append("=?");args.add(positive(value));
+            }
         }
         if (!query.getOrDefault("deptId", "").isBlank()) {
             Set<Long> departments = departmentIds(user.tenantId(), positive(query.get("deptId")));
-            where.append(" AND COALESCE(a.assignee_dept_id,au.dept_id) IN (")
-                    .append(String.join(",", Collections.nCopies(departments.size(), "?"))).append(")");
-            args.addAll(departments);
+            String placeholders=String.join(",",Collections.nCopies(departments.size(),"?"));
+            where.append(" AND (COALESCE(a.assignee_dept_id,au.dept_id) IN (").append(placeholders)
+                    .append(") OR (t.task_kind='handling' AND t.status='todo' AND EXISTS(SELECT 1 FROM oa_todo candidate JOIN sys_user cu ON cu.user_id=candidate.user_id AND cu.tenant_id=candidate.tenant_id WHERE candidate.task_id=t.id AND candidate.process_instance_id=i.id AND candidate.tenant_id=i.tenant_id AND candidate.status='todo' AND cu.dept_id IN (").append(placeholders).append("))))");
+            args.addAll(departments);args.addAll(departments);
         }
         for (String key : List.of("startDate", "endDate")) {
             if (query.getOrDefault(key, "").isBlank()) continue;
@@ -117,13 +130,15 @@ public class ApprovalInboxService {
         boolean allowed = system.hasModuleAction(user.userId(), MODULE, "approve");
         boolean selfApprovalAllowed = system.isSuperAdminIdentity(user.userId());
         for (var row : rows) {
-            row.put("canApprove", allowed && pending(row) && (selfApprovalAllowed || number(row.get("starterId")) != user.userId()));
+            row.put("canApprove", allowed && !handling(row) && pending(row) && (selfApprovalAllowed || number(row.get("starterId")) != user.userId()));
+            row.put("canHandle",false);
+            describeHandlers(row,user.tenantId());
             if (row.get("operatorName") == null && "done".equals(row.get("taskStatus"))) {
                 Map<String, Object> audit = decisions.find(text(row.get("taskId")));
                 row.put("operatorName", audit.get("operatorName"));
                 row.put("operatorId", audit.get("operatorId"));
             }
-            row.put("businessLabel", row.get("businessLabel") == null ? "表单审批" : row.get("businessLabel"));
+            row.put("businessLabel", row.get("businessLabel") == null ? "表单流程" : row.get("businessLabel"));
         }
         return Map.of("rows", rows, "total", total == null ? 0L : total, "canApprove", allowed);
     }
@@ -134,13 +149,18 @@ public class ApprovalInboxService {
         if (rows.isEmpty()) throw new ApiException(404, "审批任务不存在");
         var summary = rows.get(0);
         var detail = workflows.approvalDetail(taskId, user.tenantId());
-        boolean canApprove = system.hasModuleAction(user.userId(), MODULE, "approve") && pending(summary)
+        boolean canApprove = system.hasModuleAction(user.userId(), MODULE, "approve") && !handling(summary) && pending(summary)
                 && (system.isSuperAdminIdentity(user.userId()) || number(summary.get("starterId")) != user.userId());
         detail.put("approvalInbox", true);
         detail.put("canApprove", canApprove);
+        detail.put("canHandle",false);
+        if(!canApprove)detail.put("approvalEditableFields",List.of());
+        detail.put("handlingEditableFields",List.of());
+        describeHandlers(summary,user.tenantId());
         detail.put("approvalSummary", summary);
         var records = JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT t.id AS task_id,t.task_name,t.assignee_id,t.assignee_name,t.status AS task_status,
+                    COALESCE(t.task_kind,'approval') AS node_type,
                     t.create_time,t.complete_time,COALESCE(a.assignee_dept_name,d.dept_name) AS assignee_dept_name
                 FROM oa_process_task t JOIN oa_process_instance i ON i.id=t.instance_id
                 LEFT JOIN sys_user u ON u.user_id=t.assignee_id AND u.tenant_id=i.tenant_id
@@ -165,6 +185,7 @@ public class ApprovalInboxService {
                 """, taskId, user.tenantId());
         if (tasks.isEmpty()) throw new ApiException(404, "审批任务不存在");
         var task = tasks.get(0);
+        if("handling".equals(task.get("task_kind")))throw new ApiException(409,"当前为业务办理节点，请由流程指定人员在我的待办中提交办理");
         var instance = jdbc.queryForMap("SELECT * FROM oa_process_instance WHERE id=? FOR UPDATE", task.get("instance_id"));
         if (!"todo".equals(task.get("status")) || !"running".equals(instance.get("status")))
             throw new ApiException(409, "审批已办理或撤回，请刷新后重试");
@@ -198,6 +219,22 @@ public class ApprovalInboxService {
     }
 
     private boolean pending(Map<String, Object> row) { return "todo".equals(row.get("taskStatus")) && "running".equals(row.get("instanceStatus")); }
+    private boolean handling(Map<String,Object> row){return "handling".equals(row.get("nodeType"));}
+    private void describeHandlers(Map<String,Object> row,long tenant){
+        if(!handling(row)||!pending(row))return;
+        var candidates=JdbcMaps.camelCase(jdbc.queryForList("""
+                SELECT DISTINCT u.user_id,u.nick_name,d.dept_name FROM oa_todo td
+                JOIN sys_user u ON u.user_id=td.user_id AND u.tenant_id=td.tenant_id
+                LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id
+                WHERE td.task_id=? AND td.process_instance_id=? AND td.tenant_id=? AND td.status='todo'
+                ORDER BY u.user_id
+                """,row.get("taskId"),row.get("instanceId"),tenant));
+        row.put("handlingCandidates",candidates);
+        if(!candidates.isEmpty()){
+            row.put("assigneeName",candidates.stream().map(c->text(c.get("nickName"))).collect(java.util.stream.Collectors.joining("、")));
+            row.put("approverDeptName",candidates.stream().map(c->text(c.get("deptName"))).filter(n->!n.isBlank()).distinct().collect(java.util.stream.Collectors.joining("、")));
+        }
+    }
     @SuppressWarnings("unchecked")
     private Map<String, Object> object(Object value) {
         if (!(value instanceof Map<?, ?> map)) return Map.of();

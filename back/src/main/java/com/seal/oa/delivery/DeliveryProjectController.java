@@ -14,9 +14,9 @@ public class DeliveryProjectController {
     public DeliveryProjectController(DeliveryProjectService service, RecruitmentService recruitment) { this.service=service; this.recruitment=recruitment; }
     @GetMapping("/overview") @RequiresAnyModuleAction({@ModuleActionRequirement(moduleId=341801,action="access"),@ModuleActionRequirement(moduleId=341802,action="access")})
     public Map<String,Object> overview() { return ApiResult.ok(service.overview()); }
-    @GetMapping("/my-projects") @RequiresModuleAction(moduleId=341305,action="access")
+    @GetMapping("/my-projects") @RequiresAnyModuleAction({@ModuleActionRequirement(moduleId=341305,action="access"),@ModuleActionRequirement(moduleId=341208,action="access"),@ModuleActionRequirement(moduleId=341307,action="access")})
     public Map<String,Object> myProjects(@RequestParam Map<String,String> q) { return recruitment.page(service.myProjects(q),q); }
-    @GetMapping("/my-projects/{id}") @RequiresModuleAction(moduleId=341305,action="access")
+    @GetMapping("/my-projects/{id}") @RequiresAnyModuleAction({@ModuleActionRequirement(moduleId=341305,action="access"),@ModuleActionRequirement(moduleId=341208,action="access"),@ModuleActionRequirement(moduleId=341307,action="access")})
     public Map<String,Object> myDetail(@PathVariable long id) { return ApiResult.ok(service.myDetail(id)); }
     @GetMapping("/my-projects/{id}/available-jobs") @RequiresModuleAction(moduleId=341305,action="jobs")
     public Map<String,Object> myJobs(@PathVariable long id) { return ApiResult.ok(service.myAvailableJobs(id)); }
@@ -26,6 +26,8 @@ public class DeliveryProjectController {
     public Map<String,Object> detail(@PathVariable long id) { return ApiResult.ok(service.detail(id)); }
     @GetMapping("/projects/{id}/available-jobs") @RequiresModuleAction(moduleId=341802,action="jobs")
     public Map<String,Object> jobs(@PathVariable long id) { return ApiResult.ok(service.availableJobs(id)); }
+    @GetMapping("/assignable-projects") @RequiresModuleAction(moduleId=341802,action="assign")
+    public Map<String,Object> assignableProjects(){return ApiResult.ok(service.assignableProjectOptions());}
     @GetMapping("/options") @RequiresModuleAction(moduleId=341802,action="access")
     public Map<String,Object> options() { return ApiResult.ok(service.options()); }
     @PostMapping("/projects/{projectId}/service-jobs") @RequiresModuleAction(moduleId=341802,action="service_followup")

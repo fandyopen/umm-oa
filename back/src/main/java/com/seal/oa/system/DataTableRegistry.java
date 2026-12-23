@@ -48,6 +48,9 @@ final class DataTableRegistry {
             sys_data_table_history|数据维护记录|系统
             sys_customer_cleanup_history|客户数据清理记录|系统
             sys_business_cleanup_history|业务数据清理记录|系统
+            sys_business_record_creator|业务单据创建人|系统
+            sys_business_record_archive|业务单据删除标记|系统
+            sys_business_record_deletion_history|业务单据删除历史|系统
             sys_business_deleted_record|业务软删除记录|系统
             sys_junk_cleanup_history|垃圾数据清理记录|系统
             oa_merchant|客户主档|客户与合同|客户档案
@@ -86,8 +89,10 @@ final class DataTableRegistry {
             oa_project_employee|项目员工关联|项目管理|项目台账
             oa_project_service_form|项目服务表单|项目管理|项目台账
             oa_project_recruit_entry|招聘项目实际入职台账|项目管理|项目总览
+            oa_project_handover_link|项目采用的交接单版本|项目管理|项目总览
             oa_project_handover|项目交接及变更版本|项目管理|项目总览
             oa_project_payroll_source|项目月度工资资料|项目管理|项目总览
+            oa_project_monthly_fulfillment|项目月度履约记录|项目管理|项目总览
             oa_project_cost_estimate|项目费用测算方案|项目管理|项目费用测算
             oa_project_space_file|项目空间文件|项目管理|项目总览
             oa_shared_category|资料库目录|资料库|公司资料库

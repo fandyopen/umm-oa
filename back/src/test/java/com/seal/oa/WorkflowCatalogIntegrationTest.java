@@ -65,6 +65,20 @@ class WorkflowCatalogIntegrationTest {
         assertEquals(0, call(get("/system/workflows").param("source","button").param("keyword","add").param("module","module:340590"),null,200).path("data").path("total").asInt());
     }
 
+    @Test void ordinaryBusinessFlowsCanPublishHandlingFormsWithValidatedAssignees() throws Exception {
+        String id=create();
+        var handling=new LinkedHashMap<String,Object>(Map.of("id","handling","type","handling","name","业务资料办理","businessPage","business_form","assigneeSource","role","approver","operator",
+                "handlingFields",List.of(Map.of("key","result","label","办理结果","type","textarea","required",true))));
+        var definition=Map.of("nodes",List.of(Map.of("id","start","type","start"),handling,Map.of("id","end","type","end")),
+                "edges",List.of(Map.of("source","start","target","handling"),Map.of("source","handling","target","end")));
+        var body=new LinkedHashMap<String,Object>(Map.of("workflowRevision",0,"processData",definition,"approvalEnabled",true));
+        handling.remove("approver");call(put("/system/workflows/catalog/"+id),body,400);
+        handling.put("approver","operator");
+        var saved=call(put("/system/workflows/catalog/"+id),body,200).path("data");
+        assertEquals("business_form",saved.path("processData").path("nodes").get(1).path("businessPage").asText());
+        assertEquals("textarea",saved.path("processData").path("nodes").get(1).path("handlingFields").get(0).path("type").asText());
+    }
+
     @Test void staleWritesReplacementsAndCrossModuleLinksAreRejected() throws Exception {
         String first=create(); save(first,0,false,"首版"); associate(first,"add","",1,200);
         call(put("/system/workflows/catalog/"+first),saveBody(0,false,"过期"),409);

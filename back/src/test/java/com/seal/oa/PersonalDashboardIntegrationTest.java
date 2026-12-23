@@ -31,6 +31,7 @@ class PersonalDashboardIntegrationTest {
             jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,?)",user,user);
             for(long module:List.of(341207L,341804L))jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,?)",user,module);
         }
+        for(long user:List.of(sales,manager,handler,outsider))for(long module:List.of(341207L,341804L))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,?,'view_business')",user,module);
         grantProfit(sales);grantProfit(manager);grantProfit(handler);
         jdbc.update("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES('看板客户',?,'0','0')",sales);customer=max("oa_merchant");
         contract=contract(customer,"BOARD-CONTRACT","monthly",Map.of("billingMode","monthly","amount",100000,"serviceType","full_risk_transfer","serviceConfig",Map.of("recruitmentRequired",false),"feeTerms",List.of()));
@@ -74,7 +75,7 @@ class PersonalDashboardIntegrationTest {
         var board=service.dashboard(true,Map.of("pageSize","1"));amount(summary(board),"settlementAmount","8167");amount(summary(board),"grossMargin","567");assertEquals(1,list(board,"rows").size());assertEquals(2,board.get("total"));assertEquals(1,summary(board).get("pendingCostCount"));
     }
     @Test void noProfitGrantRemovesFinancialCostsFromListSummaryAndNestedDetails() throws Exception {
-        jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=?",manager);login(manager);
+        jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=? AND action_code='view_profit'",manager);login(manager);
         var board=service.dashboard(false,Map.of());assertEquals(false,board.get("canViewProfit"));assertFalse(summary(board).containsKey("grossMargin"));assertFalse(list(board,"rows").get(0).containsKey("costAmount"));
         var detail=service.detail(false,p1,Map.of());String response=json.writeValueAsString(detail);assertFalse(response.contains("costAmount"));assertFalse(response.contains("grossMargin"));assertFalse(response.contains("5100"));
         jdbc.update("DELETE FROM sys_role_module WHERE role_id=? AND module_id=341804",manager);assertThrows(ApiException.class,()->service.dashboard(false,Map.of()));
@@ -89,7 +90,8 @@ class PersonalDashboardIntegrationTest {
         var s=summary(service.dashboard(true,Map.of()));amount(s,"outstandingAmount","1000");amount(s,"writeoffAmount","267");amount(s,"netReceivedAmount","5900");
     }
     @Test void menuInstallIsIdempotentAndDoesNotGrantExistingRolesProfitOrPageAccess() throws Exception {
-        migration.run(null);assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM sys_module WHERE module_id IN (341207,341804)",Integer.class));assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module WHERE module_id IN (341207,341804) AND role_id NOT IN (998601,998602,998603,998604)",Integer.class));assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id IN (341207,341804) AND action_code='view_profit'",Integer.class));
+        int previousGrants=jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module WHERE module_id IN (341207,341804) AND role_id NOT IN (998601,998602,998603,998604)",Integer.class);
+        migration.run(null);assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM sys_module WHERE module_id IN (341207,341804)",Integer.class));assertEquals(previousGrants,jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module WHERE module_id IN (341207,341804) AND role_id NOT IN (998601,998602,998603,998604)",Integer.class));assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id IN (341207,341804) AND action_code='view_profit'",Integer.class));
     }
     @Test void manualCashUsesConfirmedFactsOnlyAndDoesNotCountMirroredContractReceiptsTwice() {
         jdbc.update("INSERT INTO oa_finance_receivable(customer_id,title,amount,due_date,status) VALUES(?,'独立应收',1000,'2026-10-20','confirmed')",customer);long receivable=max("oa_finance_receivable");
@@ -129,7 +131,7 @@ class PersonalDashboardIntegrationTest {
         jdbc.update("INSERT INTO oa_finance_record(record_type,customer_id,contract_id,amount,business_date,status,create_token,category) VALUES('cost',?,?,100,'2026-10-10','confirmed','BOARD-UNASSIGNED-COST','合同费用')",customer,contract);
         var board=service.dashboard(true,Map.of());assertEquals(1,summary(board).get("unassignedCostCount"));assertEquals(1,list(board,"pendingCosts").size());amount(summary(board),"grossMargin","567");
         var filtered=service.dashboard(true,Map.of("status","active"));assertEquals(0,summary(filtered).get("unassignedCostCount"));
-        login(manager);assertTrue(list(service.dashboard(false,Map.of()),"pendingCosts").isEmpty());jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=?",sales);login(sales);assertTrue(list(service.dashboard(true,Map.of()),"pendingCosts").isEmpty());
+        login(manager);assertTrue(list(service.dashboard(false,Map.of()),"pendingCosts").isEmpty());jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=? AND action_code='view_profit'",sales);login(sales);assertTrue(list(service.dashboard(true,Map.of()),"pendingCosts").isEmpty());
     }
 
     void departmentStaff(){
@@ -148,7 +150,7 @@ class PersonalDashboardIntegrationTest {
         assertThrows(ApiException.class,()->service.departmentPerson(false,outsider,Map.of()));
     }
     @Test void departmentScopeAndProfitPermissionRemainRequiredForListAndDrilldown() throws Exception {
-        departmentStaff();jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341805)",manager);
+        departmentStaff();jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341802)",manager);for(String code:List.of("view_department","view_business"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,?)",manager,code);
         jdbc.update("UPDATE sys_role SET data_scope='5' WHERE role_id=?",manager);login(manager);
         var board=service.department(false,Map.of());assertEquals(1,list(board,"people").size());assertFalse(board.get("canViewProfit").equals(true));
         assertFalse(summary(board).containsKey("grossMargin"));assertFalse(list(board,"people").get(0).containsKey("costAmount"));
@@ -156,7 +158,7 @@ class PersonalDashboardIntegrationTest {
         assertFalse(list(person,"rows").get(0).containsKey("accountedCommission"));
         assertThrows(ApiException.class,()->service.departmentPerson(false,handler,Map.of()));
         assertThrows(ApiException.class,()->service.department(true,Map.of()));
-        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341805,'view_profit')",manager);
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,'view_profit')",manager);
         amount(summary(service.department(false,Map.of())),"grossMargin","67");
     }
     @Test void personalCommissionTotalsFollowApprovalAndMonthAndNeverMultiplyAcrossProjects() {
@@ -180,6 +182,7 @@ class PersonalDashboardIntegrationTest {
         for(long user:List.of(manager,handler,outsider)){
             jdbc.update("UPDATE sys_user SET dept_id=335 WHERE user_id=?",user);
             jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341306)",user);
+            jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341306,'view_business')",user);
             jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341304)",user);
             for(long module:List.of(341306L,341304L))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,?,'view_profit')",user,module);
         }

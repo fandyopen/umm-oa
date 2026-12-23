@@ -7,7 +7,7 @@
       <a-divider>{{ isExecutor ? '中后台办理' : '项目负责人确认' }}</a-divider>
       <a-form-model layout="vertical">
         <a-form-model-item v-if="!isExecutor" label="关联项目" required>
-          <a-select v-model="form.projectId" :disabled="!task.canHandle || !!row.projectId" :loading="loading" show-search option-filter-prop="children" placeholder="选择本合同下的项目" style="width:100%"><a-select-option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }} · {{ p.code }}</a-select-option></a-select>
+          <a-select v-model="form.projectId" :disabled="!task.canHandle || !!row.projectId" :loading="loading" show-search option-filter-prop="children" placeholder="选择本合同下的项目" style="width:100%"><a-select-option v-for="p in projectChoices" :key="p.id" :value="p.id">{{ p.name }} · {{ p.code }}</a-select-option></a-select>
           <p v-if="task.canHandle" class="project-actions"><a @click="loadProjects">刷新项目</a><a v-if="showModuleAction('projects','add')" @click="createProject">新建项目</a><a v-if="form.projectId" @click="openProject">进入项目完善资料</a></p>
           <small>项目实际负责人须与本交接单指定的项目负责人一致；未指定时提交后自动同步。新建项目后，返回本页刷新并选择。</small>
         </a-form-model-item>
@@ -30,7 +30,7 @@ export default {
   mixins: [withModuleContexts({ projects: { component: 'eos/delivery/projects/index', label: '项目总览' } })],
   props: { task: { type: Object, required: true } },
   data() { const row = this.task.form || this.task.data || {}; return { form: { projectId: row.projectId || undefined, completionNote: this.task.handlingAction === 'assign_executor' ? '' : row.completionNote || '', handlerUserId: row.handlerUserId }, projects: [], loading: false, submitting: false, returnVisible: false, returnReason: '' } },
-  computed: { row() { return this.task.form || this.task.data || {} }, isExecutor() { return this.task.handlingAction === 'assign_executor' } },
+  computed: { projectChoices(){return this.row.projectId&&!this.projects.some(p=>Number(p.id)===Number(this.row.projectId))?[...this.projects,{id:this.row.projectId,name:this.row.projectName||'原关联项目',code:this.row.projectCode||''}]:this.projects},row() { return this.task.form || this.task.data || {} }, isExecutor() { return this.task.handlingAction === 'assign_executor' } },
   created() { if (!this.isExecutor) this.loadProjects() },
   methods: {
     updateFields(fields) { if ('handlerUserId' in fields) this.$set(this.form, 'handlerUserId', fields.handlerUserId) },

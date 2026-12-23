@@ -1,5 +1,5 @@
-<template><personal-dashboard perspective="recruitment" /></template>
+<template><personal-project-workspace perspective="recruitment" /></template>
 <script>
-import PersonalDashboard from '/src/views/eos/components/PersonalDashboard.vue'
-export default { name: 'RecruitmentMyDashboard', components: { PersonalDashboard } }
+import PersonalProjectWorkspace from '/src/views/eos/components/PersonalProjectWorkspace.vue'
+export default { name: 'RecruitmentMyDashboard', components: { PersonalProjectWorkspace } }
 </script>

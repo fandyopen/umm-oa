@@ -14,17 +14,24 @@ const money = value => {
   return Number(value) / 100
 }
 const rounded = (value, divisor) => value < ZERO ? -rounded(-value, divisor) : (value + divisor / BigInt(2)) / divisor
-export const newEstimateLine = (name = '') => ({ name, quantity: 0, unitPrice: 0, baseAmount: 0, fixedFeeAmount: 0, remark: '' })
+export const newEstimateLine = (name = '') => ({ name, quantity: null, unitPrice: null, baseAmount: null, fixedFeeAmount: null, remark: '' })
+export const canBundleEstimate = rule => { const definition=serviceFeeRuleDefinition(rule);return !!definition?.management && !definition.percentage }
 export const newEstimateCosts = () => ({ grossWages: 0, incomeTaxAmount: 0, companyBearsIncomeTax: false, socialCost: 0, fundCost: 0, insuranceCost: 0, recruitmentCost: 0, otherCost: 0, projectTax: 0, confirmed: false })
 export function newEstimateInput(project = {}) {
-  return { invoiceMode: 'manual', invoiceAmount: undefined, serviceFeeRule: project.serviceFeeRule || '', managementFeeUnit: project.managementFeeUnit || '', serviceFeePercent: project.config?.serviceFeePercent || 0, pricingMode: project.config?.pricingMode || 'separate', lines: [newEstimateLine()], customerPayrollAmount: 0, customerSocialAmount: 0, customerFundAmount: 0, customerInsuranceAmount: 0, additionalChargeAmount: 0, costs: newEstimateCosts(), remark: '' }
+  return { invoiceMode: 'manual', invoiceAmount: undefined, serviceFeeRule: project.serviceFeeRule || '', managementFeeUnit: project.managementFeeUnit || '', serviceFeePercent: project.config?.serviceFeePercent || 0, pricingMode: canBundleEstimate(project.serviceFeeRule) && project.config?.pricingMode === 'bundled' ? 'bundled' : 'separate', lines: project.positions?.length ? project.positions.map(p=>({...newEstimateLine(p.name), referenceHeadcount:p.referenceHeadcount, location:p.location||'', remark:p.remark||''})) : [newEstimateLine()], customerPayrollAmount: 0, customerSocialAmount: 0, customerFundAmount: 0, customerInsuranceAmount: 0, additionalChargeAmount: 0, costs: newEstimateCosts(), remark: '' }
 }
+export function estimatePeriod(snapshot = {}, month = '') {
+  const start=String(snapshot.projectStartDate||'').slice(0,7),end=String(snapshot.projectEndDate||'').slice(0,7)
+  const outside=!!month && (!!start && month<start || !!end && month>end)
+  return {outside,label:outside?'超出服务期测算':'服务期内测算'}
+}
+const entered = (row,key) => { if(row[key]==null||row[key]==='')throw new Error('请补充收费明细的数量、单价、计费基数或费用金额');return cents(row[key]) }
 export function estimateLineAmount(row, input) {
   const rule = serviceFeeRuleDefinition(input.serviceFeeRule)
   let fee = ZERO
-  if (rule?.management) fee += rounded(cents(row.quantity, '数量') * cents(row.unitPrice, '单价'), HUNDRED)
-  if (rule?.percentage) fee += rounded(cents(row.baseAmount, '计费基数') * cents(input.serviceFeePercent, '比例'), BigInt(10000))
-  if (!rule || rule.fixed) fee += cents(row.fixedFeeAmount)
+  if (rule?.management) fee += rounded(entered(row,'quantity') * entered(row,'unitPrice'), HUNDRED)
+  if (rule?.percentage) fee += rounded(entered(row,'baseAmount') * cents(input.serviceFeePercent, '比例'), BigInt(10000))
+  if (!rule || rule.fixed) fee += entered(row,'fixedFeeAmount')
   return money(fee)
 }
 export function calculateProjectEstimate(input = {}, config = {}) {
@@ -35,7 +42,9 @@ export function calculateProjectEstimate(input = {}, config = {}) {
     if (mode === 'detail' && rule?.management && !managementFeeUnit(input.serviceFeeRule, input)) throw new Error('请选择管理费计量单位')
     const lines = input.lines || []
     if (!Array.isArray(lines) || lines.length > 200) throw new Error('测算明细最多200行')
-    const service = lines.reduce((sum, row) => sum + cents(estimateLineAmount(row, input)), ZERO)
+    if(mode==='detail' && (!['separate','bundled'].includes(input.pricingMode||'separate') || input.pricingMode==='bundled' && !canBundleEstimate(input.serviceFeeRule)))throw new Error('综合含税报价仅适用于管理费单价乘工作量规则')
+    if(mode==='detail' && !lines.length)throw new Error('请添加至少一条收费明细')
+    const service = mode==='manual'?ZERO:lines.reduce((sum, row) => sum + cents(estimateLineAmount(row, input)), ZERO)
     const charges = [['customerPayrollAmount', 'payrollService'], ['customerSocialAmount', 'socialInsuranceService'], ['customerFundAmount', 'housingFundService'], ['customerInsuranceAmount', 'commercialInsuranceService']]
     const pass = charges.reduce((sum, [field, flag]) => sum + (config[flag] === true ? cents(input[field]) : ZERO), ZERO)
     const other = cents(input.additionalChargeAmount)

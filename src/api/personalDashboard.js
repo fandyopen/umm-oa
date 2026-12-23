@@ -8,3 +8,8 @@ const departmentBase = perspective => '/project/department-dashboard/' + dashboa
 export const getDepartmentDashboard = (perspective, params) => request({ url: departmentBase(perspective), method: 'get', params })
 export const getDepartmentPerson = (perspective, user, params) => request({ url: departmentBase(perspective) + '/people/' + user, method: 'get', params })
 export const getDepartmentProject = (perspective, user, id, params) => request({ url: departmentBase(perspective) + '/people/' + user + '/projects/' + id, method: 'get', params })
+
+export const getCrmPersonalWorkspace = params => request({ url: '/project/my-dashboard/customer/workspace', method: 'get', params })
+export const getCrmWorkspaceProject = (id, params) => request({ url: '/project/my-dashboard/customer/workspace/projects/' + id, method: 'get', params })
+
+export const getPersonalWorkspace = (perspective, params) => request({ url: base(perspective) + '/workspace', method: 'get', params })

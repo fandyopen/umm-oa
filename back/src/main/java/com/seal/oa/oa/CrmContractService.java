@@ -32,6 +32,8 @@ import java.util.UUID;
 
 @Service
 public class CrmContractService {
+    @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
+    private com.seal.oa.system.BusinessRecordDeletionService recordDeletion;
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
     private final DataScopeService scopes;
@@ -186,7 +188,9 @@ public class CrmContractService {
             for (int index = 0; index < args.length; index++) statement.setObject(index + 1, args[index]);
             return statement;
         }, keys);
-        return detail(JdbcGeneratedKeys.requireLong(keys, "id", "合同创建失败：未返回合同编号"));
+        long createdId=JdbcGeneratedKeys.requireLong(keys, "id", "合同创建失败：未返回合同编号");
+        recordDeletion.captureCreator("oa_crm_contract",createdId,AuthContext.userId());
+        return detail(createdId);
     }
 
     @Transactional

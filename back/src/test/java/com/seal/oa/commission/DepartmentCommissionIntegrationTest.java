@@ -44,6 +44,18 @@ class DepartmentCommissionIntegrationTest {
         project=newProject("部门项目");
     }
     @AfterEach void clear(){AuthContext.clear();}
+    @Test void finishedProjectsKeepExistingPlansAndBillsButCannotCreateAnotherMonth(){
+        service.saveDepartmentPlan("project",project,plan("position_monthly"));
+        long statement=bill(project,10000,month);
+        jdbc.update("UPDATE oa_delivery_project SET status='completed' WHERE id=?",project);
+        assertFalse(service.list(service.departmentOptions().get("projects")).stream().anyMatch(p->number(p.get("id"))==project));
+        var saved=service.departmentPlan("project",project);assertFalse(service.list(saved.get("plans")).isEmpty());
+        var current=plan("position_monthly");current.put("revision",0);service.saveDepartmentPlan("project",project,current);
+        var next=plan("position_monthly");next.put("effectiveMonth",YearMonth.parse(month).plusMonths(1).toString());
+        assertEquals(409,assertThrows(ApiException.class,()->service.saveDepartmentPlan("project",project,next)).code());
+        assertTrue(service.departmentPlanCatalog().toString().contains("部门项目"));
+        assertNotNull(service.departmentStatements(project).stream().filter(r->number(r.get("id"))==statement).findFirst().orElse(null));
+    }
     @Test void savedProjectAndContractPlansAppearInCatalogWithoutMonthlyBills(){
         service.saveDepartmentPlan("contract",contract,plan("transfer_monthly"));service.saveDepartmentPlan("project",project,plan("position_monthly"));
         var next=plan("recruitment_monthly");next.put("effectiveMonth",YearMonth.parse(month).plusMonths(1).toString());service.saveDepartmentPlan("project",project,next);

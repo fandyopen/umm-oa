@@ -9,7 +9,10 @@
       </a-descriptions>
       <a-alert v-if="todoItem.businessType === 'workflowAction'" type="info" show-icon message="以下为本次提交时保存的申请内容，后续修改按钮配置不会改变本次申请。" class="approval-snapshot-hint" />
     </template>
-    <component :is="detailCompName" :row="detailRow" :formId="formId" :formKey="formKey" :todo-item="todoItem" :readonly="isOnlyShowProcess" @approval-fields-change="handleApprovalFieldsChange" @changed="handleGetList" @close="handleClose" />
+    <workflow-handling-form v-if="todoItem.nodeType === 'handling' && todoItem.businessPage === 'business_form'" :task="todoItem" :row="detailRow" :detail-comp-name="detailCompName" :readonly="isOnlyShowProcess" @changed="handleGetList" @close="handleClose" />
+    <component v-else :is="detailCompName" :row="detailRow" :formId="formId" :formKey="formKey" :todo-item="todoItem" :readonly="isOnlyShowProcess" @approval-fields-change="handleApprovalFieldsChange" @changed="handleGetList" @close="handleClose" />
+    <a-space v-if="todoItem.nodeType === 'execution' && todoItem.canCompleteExecution" class="approval-summary"><a-button type="primary" :loading="executionCompleting" @click="completeExecution">确认本次办理完成</a-button><a-button :disabled="executionCompleting" @click="handleClose">取消</a-button></a-space>
+    <a-descriptions v-for="(record,index) in todoItem.handlingHistory || []" :key="'handling-' + index" :title="record.taskName + ' · ' + record.assigneeName" bordered :column="1" size="small" class="approval-summary"><a-descriptions-item label="办理时间">{{ record.completeTime }}</a-descriptions-item><a-descriptions-item v-for="field in record.fields" :key="field.label" :label="field.label"><span style="white-space:pre-wrap">{{ field.value }}</span></a-descriptions-item></a-descriptions>
     <template v-if="!['crmRisk', 'crmContractApproval', 'crmCustomerFollowup', 'crmOpportunityFollowup'].includes(todoItem.businessType)">
       <a-divider>{{ isOnlyShowProcess || todoItem.nodeType === 'handling' || todoItem.nodeType === 'notify' ? '流程记录' : '流程记录与审批' }}</a-divider>
       <view-verify :isOnlyShowProcess="isOnlyShowProcess" :isShowReApply="false" :todoItem="todoItem" :approval-fields="approvalFields" :allowDelegate="!(todoItem.businessType === 'workflowAction' && detailRow.contractId)" @getList="handleGetList" @delegateTask="handleDelegateTask" @close="handleClose" />
@@ -25,6 +28,8 @@ import UserSelect from '/src/components/Activiti/UserSelect'
 import LowCodeTodoDetail from '/src/views/lowCode/todoDetail.vue'
 import WorkflowActionTodoDetail from '/src/views/workflow/todoDetail.vue'
 import CrmTodoDetail from '/src/views/eos/crm/contract/modules/CrmTodoDetail.vue'
+import WorkflowHandlingForm from '/src/views/workflow/HandlingForm.vue'
+import request from '/src/utils/axios/request.js'
 
 export default {
   props: {
@@ -59,9 +64,10 @@ export default {
     ViewVerify,
     LowCodeTodoDetail,
     WorkflowActionTodoDetail,
+    WorkflowHandlingForm,
     CrmTodoDetail
   },
-  data() { return { approvalFields: {} } },
+  data() { return { approvalFields: {}, executionCompleting: false } },
   computed: {
     isApplication() {
       return ['workflowAction', 'lowcode'].includes(this.todoItem.businessType)
@@ -75,6 +81,7 @@ export default {
     }
   },
   methods: {
+    async completeExecution() { if (this.executionCompleting) return; this.executionCompleting = true; try { await request({ url: `/workflow/executions/${this.todoItem.executionTodoId}/complete`, method: 'post' }); this.$message.success('本次办理已完成，项目状态保持不变'); this.handleGetList(); this.handleClose() } catch (error) { this.$message.error(error.message || '提交失败') } finally { this.executionCompleting = false } },
     handleApprovalFieldsChange(fields) { this.approvalFields = { ...fields } },
     handleGetList() {
       this.$emit('getList')

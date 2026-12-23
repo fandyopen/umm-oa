@@ -11,6 +11,10 @@ export const OPPORTUNITY_FOLLOWUP_TODO = 'crmOpportunityFollowup'
 export default {
   mixins: [withModuleContexts({ customer: crmModules.customer, opportunity: crmModules.opportunity, handovers: { component: 'eos/delivery/handovers/index', label: '项目交接' }, myProjects: { component: 'eos/recruitment/myProjects/index', label: '我的项目' }, delivery: { component: 'eos/delivery/projects/index', label: '项目总览' }, ...hrModules })],
   methods: {
+    async openWorkflowExecution(row) {
+      const { data: task } = await request({ url: `/workflow/executions/${row.id}`, method: 'get' })
+      this.$createAntdDrawer({ drawerProps: { title: '业务执行', width: 'min(1200px,96vw)' }, content: { template: BusDetail, props: { todoItem: task, row: task.form || {}, detailCompName: task.businessType === 'lowcode' ? 'LowCodeTodoDetail' : 'WorkflowActionTodoDetail', isOnlyShowProcess: true }, on: { getList: () => { if (this.refresh) this.refresh() }, close: () => this.$emit('close') } } })
+    },
     async openHandoverHandling(row) {
       if (!(await this.checkModuleAction({ module: 'handovers', label: '办理项目交接' }))) return
       return this.$router.push(handoverHandlingLocation(row))

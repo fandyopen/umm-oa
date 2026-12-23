@@ -205,6 +205,7 @@ public class WorkflowCatalogService {
     }
 
     private void validateProcess(Map<String, Object> process) {
+        com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(process);
         if (!(process.get("nodes") instanceof List<?> nodes) || nodes.isEmpty() || !(process.get("edges") instanceof List<?> edges) || edges.isEmpty()) throw new ApiException(400, "请配置完整审批流程后发布");
         long starts = nodes.stream().map(this::object).filter(node -> "start".equals(text(node.get("type")))).count();
         long ends = nodes.stream().map(this::object).filter(node -> "end".equals(text(node.get("type")))).count();

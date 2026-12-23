@@ -120,6 +120,7 @@
           <small v-if="kind === 'talents' && row.canRecommend && (!showModuleAction('applications') || !showModuleAction('applications', 'add'))">需授权：招聘流程页面及新增推荐权限。</small>
         </div>
         <div slot="actions" slot-scope="_, row" class="row-actions">
+          <business-record-delete :kind="{ jobs: 'job', talents: 'talent', applications: 'application' }[kind]" :record="row" @deleted="recordDeleted" />
           <div v-for="group in actionGroups(row)" :key="group.key" class="action-group" :class="{ 'main-actions': group.key === 'main' }">
             <a-tooltip v-for="action in group.key === 'main' ? group.actions : []" :key="action.key" :title="action.disabledReason">
               <span><a-button :type="action.primary ? 'primary' : 'link'" size="small" :class="{ 'danger-action': action.danger }" :disabled="!!action.disabledReason || actionLoadingId !== null" @click="runRecordAction(action.key, row)">{{ action.label }}</a-button></span>
@@ -142,6 +143,7 @@
           <a-alert v-if="kind === 'applications' && detail.jobStatus === 'deleted'" type="info" show-icon message="原职位已删除，本条招聘流程仍可继续办理入职、保证期及历史事项，不能向原职位新增推荐。" class="tw-mb-4" />
           <a-alert type="info" show-icon :message="guidance(detail).title" :description="guidance(detail).description" class="tw-mb-4" />
           <div class="detail-actions">
+            <business-record-delete :kind="{ jobs: 'job', talents: 'talent', applications: 'application' }[kind]" :record="detail" @deleted="recordDeleted" />
             <div v-for="group in actionGroups(detail)" :key="group.key" class="action-group">
               <a-tooltip v-for="action in group.key === 'main' ? group.actions.filter(item => item.key !== 'detail') : []" :key="action.key" :title="action.disabledReason">
                 <span><a-button :type="action.primary ? 'primary' : 'default'" size="small" :class="{ 'danger-action': action.danger }" :disabled="!!action.disabledReason || actionLoadingId !== null" @click="runRecordAction(action.key, detail)">{{ action.label }}</a-button></span>
@@ -197,8 +199,8 @@
                 ><span slot="state" slot-scope="v">{{ label(v) }}</span
                 ><span slot="disputeAction" slot-scope="_, d"
                   ><template v-if="d.status === 'open' && d.handlerUserId === options.currentUserId && showModuleAction('talents', 'dispute')"
-                    ><a @click="retainOwnership(d)">保留归属结案</a><a-divider type="vertical" /><a v-if="showModuleAction('talents', 'handover')" @click="transferOwnership(d)">发起归属调整</a></template
-                  ></span
+                    ><a @click="retainOwnership(d)">保留归属结案</a><a-divider type="vertical" /><a v-if="showModuleAction('talents', 'handover')" @click="transferOwnership(d)">发起归属调整</a></template><business-record-delete kind="interview" :record="interview" @deleted="interviewDeleted" />
+                  </span
                 ></a-table
               ></a-tab-pane
             >
@@ -644,8 +646,10 @@ export default {
           ? (!row.contractId ? '请先关联服务合同' : '请先上传入职凭证') : ''
       })).sort((a, b) => Number(b.primary) - Number(a.primary))
     },
+    async recordDeleted() { this.detailVisible = false; await this.load() },
+    async interviewDeleted() { await this.openDetail(this.detail.id, 'interviews'); await this.load() },
     actionGroups(row) {
-      const actions = this.visibleActions(row)
+      const actions = this.visibleActions(row).filter(action => action.key !== 'remove')
       const common = {
         jobs: ['recommendTalent', 'edit', 'pipeline'],
         talents: row.recruitmentLocked || row.canRecommend ? ['contact', 'recommendTalent', 'pipeline', 'edit'] : ['status', 'contact', 'pipeline', 'edit'],

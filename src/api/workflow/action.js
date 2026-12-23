@@ -7,6 +7,10 @@ export function getWorkflowRoles() {
   })
 }
 
+export function getHandlingExecutors(taskId) {
+  return request({ url: '/workflow/handling/executors', method: 'get', params: { taskId } })
+}
+
 export function executeWorkflowAction(data) {
   return request({
     url: '/workflow/action/execute',

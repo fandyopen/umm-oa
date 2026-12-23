@@ -1,0 +1,111 @@
+package com.seal.oa;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.seal.oa.auth.AuthContext;
+import com.seal.oa.common.ApiException;
+import com.seal.oa.delivery.*;
+import com.seal.oa.recruitment.RecruitmentService;
+import com.seal.oa.workflow.*;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
+import java.time.YearMonth;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:project_lifecycle;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1","logging.level.root=WARN"})
+@Transactional
+class ProjectLifecycleIntegrationTest {
+    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired RecruitmentService db;
+    @Autowired DeliveryProjectService projects;@Autowired ProjectSpaceService space;@Autowired ProjectRecordLifecycleService records;
+    @Autowired ProjectMonthlyService monthly;@Autowired WorkflowActionService actions;
+    @Autowired com.seal.oa.lowcode.ModuleFlowBindingService bindings;@Autowired com.seal.oa.lowcode.LowCodeWorkflowService engine;
+    long customer,contract,project;final long creator=96801,manager=96802,stranger=96803;
+    String period=YearMonth.now().toString();
+    @BeforeEach void setup()throws Exception{
+        jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES(96801,'生命周期测试','lifecycle_test','5')");
+        for(long user:List.of(creator,manager,stranger)){
+            jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,password,status,del_flag) VALUES(?,1,330,?,?,'unused','0','0')",user,"life"+user,"成员"+user);
+            jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,96801)",user);
+        }
+        for(long module:List.of(341802L,341807L))jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(96801,?)",module);
+        for(String action:List.of("access","add","edit","remove","monthly_manage","month_complete","status"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(96801,341802,?)",action);
+        for(String action:List.of("access","add","edit","remove","cancel","submit"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(96801,341807,?)",action);
+        customer=db.insert("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES('生命周期客户',?,'0','0')",creator);
+        contract=db.insert("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,status,effective_version,billing_mode,start_date,end_date,terms_json) VALUES(?,?,'生命周期合同','full_risk_transfer','active',1,'monthly','2020-01-01','2035-12-31','[]')",customer,"LIFE-"+UUID.randomUUID());
+        var config=Map.of("recruitmentRequired",false,"payrollService",true,"socialInsuranceService",true);
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'active',1,1)",contract,json.writeValueAsString(Map.of("billingMode","monthly","serviceType","full_risk_transfer","serviceConfig",config,"startDate","2020-01-01","endDate","2035-12-31")));
+        project=db.insert("INSERT INTO oa_delivery_project(customer_id,contract_id,name,code,service_type,manager_user_id,target_date,status,create_by) VALUES(?,?,'生命周期项目',?,'full_risk_transfer',?,'2035-12-31','active',?)",customer,contract,"LIFE-P-"+UUID.randomUUID(),manager,creator);login(creator);
+    }
+    void login(long id){AuthContext.set(new AuthContext.CurrentUser(id,id==1?"13610316814":"life"+id));}
+    @AfterEach void clear(){AuthContext.clear();}
+    Map<String,Object> draft(){return projects.saveDraft(new LinkedHashMap<>(Map.of("name","尚未提交项目","contractId",contract,"serviceType","full_risk_transfer","targetDate","2035-12-31")));}
+    Map<String,Object> handover(){return space.saveStandaloneHandover(contract,Map.of("title","尚未提交交接单","data",Map.of("serviceType","full_risk_transfer")));}
+    Map<String,Object> saveMonth(boolean social){return monthly.save(project,Map.of("serviceMonth",period,"checks",Map.of("socialInsuranceService",social)));}
+    Map<String,Object> completeMonth(Map<String,Object> row){return actions.execute(new LinkedHashMap<>(Map.of("moduleId",341802,"actionCode","month_complete","payload",new LinkedHashMap<>(Map.of("projectId",project,"fulfillmentId",row.get("id"),"revision",row.get("revision"))),"submissionKey",UUID.randomUUID().toString())));}
+    String state(String table,long id){return jdbc.queryForObject("SELECT status FROM "+table+" WHERE id=?",String.class,id);}
+    void reviewFlow(String action)throws Exception{
+        jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES(96802,'月度确认人','lifecycle_reviewer','5')");jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,96802)",manager);
+        var definition=Map.of("nodes",List.of(Map.of("id","start","type","start"),Map.of("id","review","type","approval","name","核对确认","approver","lifecycle_reviewer"),Map.of("id","end","type","end")),"edges",List.of(Map.of("source","start","target","review"),Map.of("source","review","target","end")));
+        String design="lifecycle-flow-"+action;jdbc.update("INSERT INTO oa_process_design(id,tenant_id,tenant_app_id,menu_id,menu_name,process_data,status) VALUES(?,1,1,341802,'项目确认',?,'published')",design,json.writeValueAsString(definition));
+        jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1 WHERE module_id=341802 AND action_code=?",action);bindings.saveBinding(1,341802,action,design,true,"test");
+    }
+    @Test void mainLifetimeDoesNotReuseRecruitmentStages(){
+        for(String state:List.of("unassigned","pending","active","guarantee"))assertEquals("active",ProjectStatus.lifecycle(Map.of("status",state)));
+        assertEquals("draft",ProjectStatus.lifecycle(Map.of("status","draft")));assertEquals("effective",ProjectStatus.handover("approved"));assertEquals("effective",ProjectStatus.handover("confirmed"));
+    }
+    @Test void draftHasNoWorkflowOrBusinessEffectsAndIsSeparatelyFiltered(){
+        var row=draft();long id=((Number)row.get("id")).longValue();assertEquals("draft",row.get("lifecycleStatus"));assertNull(row.get("workflowRequestId"));assertEquals(true,row.get("canEditDraft"));
+        assertTrue(projects.projects(Map.of("status","active")).stream().noneMatch(p->p.get("id").equals(id)));
+        assertTrue(projects.projects(Map.of("status","draft")).stream().anyMatch(p->p.get("id").equals(id)));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project_event WHERE project_id=?",Integer.class,id));
+    }
+    @Test void creatorCanPhysicallyDeleteIndependentDraft(){var row=draft();long id=((Number)row.get("id")).longValue();var plan=records.preview(false,id);assertEquals("physical",plan.get("mode"));records.remove(false,id,plan);assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE id=?",Integer.class,id));}
+    @Test void identityAndDeletePermissionAreBothRequired(){var row=draft();long id=((Number)row.get("id")).longValue();login(stranger);assertEquals(403,assertThrows(ApiException.class,()->records.preview(false,id)).code());login(creator);jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=96801 AND module_id=341802 AND action_code='remove'");assertEquals(403,assertThrows(ApiException.class,()->records.preview(false,id)).code());}
+    @Test void activeProjectCannotBeDeletedEvenByAdministrator(){login(1);assertEquals(403,assertThrows(ApiException.class,()->records.preview(false,project)).code());}
+    @Test void independentCancelledProjectCanBePhysicallyDeleted(){jdbc.update("UPDATE oa_delivery_project SET status='cancelled' WHERE id=?",project);var plan=records.preview(false,project);assertEquals("physical",plan.get("mode"));records.remove(false,project,plan);assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE id=?",Integer.class,project));}
+    @Test void cancelledProjectWithBusinessRecordsIsHiddenAndRetainsHistory(){
+        jdbc.update("INSERT INTO oa_project_space_file(project_id,file_name,file_url,create_by) VALUES(?,'业务资料','/profile/a.txt',?)",project,creator);jdbc.update("UPDATE oa_delivery_project SET status='cancelled' WHERE id=?",project);
+        var plan=records.preview(false,project);assertEquals("logical",plan.get("mode"));records.remove(false,project,plan);
+        assertEquals(1,jdbc.queryForObject("SELECT deleted FROM oa_delivery_project WHERE id=?",Integer.class,project));assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_space_file WHERE project_id=?",Integer.class,project));assertTrue(projects.projects(Map.of("status","all")).isEmpty());assertThrows(ApiException.class,()->projects.detail(project));
+    }
+    @Test void deletionRequiresFreshRevisionAndConfirmedMode(){var row=draft();long id=((Number)row.get("id")).longValue();var plan=records.preview(false,id);var wrong=new LinkedHashMap<>(plan);wrong.put("mode","logical");assertThrows(ApiException.class,()->records.remove(false,id,wrong));jdbc.update("UPDATE oa_delivery_project SET revision=revision+1 WHERE id=?",id);assertThrows(ApiException.class,()->records.remove(false,id,plan));}
+    @Test void creatorCanDeleteUnsubmittedHandover(){var row=handover();long id=((Number)row.get("id")).longValue();var plan=records.preview(true,id);assertEquals("physical",plan.get("mode"));records.remove(true,id,plan);assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover WHERE id=?",Integer.class,id));}
+    @Test void cancelledHandoverWithSubmissionHistoryIsArchived(){var row=handover();long id=((Number)row.get("id")).longValue();jdbc.update("UPDATE oa_project_handover SET status='rejected',submit_time=CURRENT_TIMESTAMP WHERE id=?",id);records.cancelHandover(id,Map.of("revision",0));var plan=records.preview(true,id);assertEquals("logical",plan.get("mode"));records.remove(true,id,plan);assertTrue(space.handoverManagementList(Map.of("projectStatus","all")).isEmpty());}
+    @Test void adoptedHandoverCannotBeCancelledOrDeletedAndDeletingProjectPreservesSource(){
+        var row=handover();long id=((Number)row.get("id")).longValue();jdbc.update("UPDATE oa_project_handover SET status='approved' WHERE id=?",id);login(1);space.associateSubmittedHandover(project,id,contract,manager);
+        jdbc.update("UPDATE oa_delivery_project SET status='cancelled' WHERE id=?",project);var plan=records.preview(false,project);assertEquals("logical",plan.get("mode"));records.remove(false,project,plan);assertEquals("approved",state("oa_project_handover",id));assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover_link WHERE handover_id=?",Integer.class,id));
+        jdbc.update("UPDATE oa_project_handover SET status='draft' WHERE id=?",id);assertEquals(409,assertThrows(ApiException.class,()->records.preview(true,id)).code());assertEquals(409,assertThrows(ApiException.class,()->records.cancelHandover(id,Map.of("revision",0))).code());
+    }
+    @Test void handoverMainStatusAndProjectFilterAreIndependent(){
+        var row=handover();long id=((Number)row.get("id")).longValue();jdbc.update("UPDATE oa_project_handover SET status='approved' WHERE id=?",id);login(1);space.associateSubmittedHandover(project,id,contract,manager);
+        jdbc.update("UPDATE oa_delivery_project SET status='paused' WHERE id=?",project);assertTrue(space.handoverManagementList().isEmpty());assertEquals(1,space.handoverManagementList(Map.of("projectStatus","paused","status","effective")).size());assertTrue(space.handoverManagementList(Map.of("projectStatus","paused","status","draft")).isEmpty());
+    }
+    @Test void monthlyCompletionDoesNotConcludeProjectOrCreateFinancialDocuments(){
+        var row=saveMonth(true);completeMonth(row);assertEquals("completed",state("oa_project_monthly_fulfillment",((Number)row.get("id")).longValue()));assertEquals("active",state("oa_delivery_project",project));assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract_monthly_settlement WHERE project_id=?",Integer.class,project));assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_payroll_source WHERE project_id=?",Integer.class,project));
+    }
+    @Test void incompleteMonthlyServiceBlocksConfirmationAndCanBeAdjusted(){var row=saveMonth(false);assertEquals(409,assertThrows(ApiException.class,()->completeMonth(row)).code());var edited=monthly.save(project,Map.of("id",row.get("id"),"revision",row.get("revision"),"serviceMonth",period,"checks",Map.of("socialInsuranceService",true)));completeMonth(edited);}
+    @Test void sameMonthCannotBeDuplicatedOrCompletedTwice(){var row=saveMonth(true);assertThrows(ApiException.class,()->saveMonth(true));completeMonth(row);assertThrows(ApiException.class,()->completeMonth(row));assertThrows(ApiException.class,()->monthly.save(project,Map.of("id",row.get("id"),"revision",1,"serviceMonth",period,"checks",Map.of())));}
+    @Test void futureMonthAndNonMonthlyProjectsAreRejected(){assertThrows(ApiException.class,()->monthly.save(project,Map.of("serviceMonth",YearMonth.now().plusMonths(1).toString())));jdbc.update("UPDATE oa_crm_contract SET billing_mode='fixed' WHERE id=?",contract);assertThrows(ApiException.class,()->saveMonth(true));}
+    @Test void payrollSubmissionIsNotPayrollPayment(){jdbc.update("INSERT INTO oa_project_employee(project_id,user_id,position_name,start_date,create_by) VALUES(?,?,'测试岗位','2020-01-01',?)",project,manager,creator);var row=saveMonth(true);assertThrows(ApiException.class,()->completeMonth(row));jdbc.update("INSERT INTO oa_project_payroll_source(project_id,service_month,details_json,status,create_by) VALUES(?,?,'{}','submitted',?)",project,period,creator);assertThrows(ApiException.class,()->completeMonth(row));}
+    @Test void onlyAuthorizedProjectParticipantsCanRecordMonthlyService(){login(stranger);assertThrows(ApiException.class,()->saveMonth(true));login(manager);assertNotNull(saveMonth(true).get("id"));}
+    @Test void monthlyRowsAreScopedToProjectAndCannotBeRecordedAfterConclusion(){var row=saveMonth(true);jdbc.update("UPDATE oa_delivery_project SET status='completed' WHERE id=?",project);assertThrows(ApiException.class,()->completeMonth(row));assertThrows(ApiException.class,()->monthly.save(project,Map.of("serviceMonth",YearMonth.now().minusMonths(1).toString())));}
+    @Test void projectConclusionChecksOutstandingMonthlyWork(){saveMonth(false);login(1);var b=new LinkedHashMap<String,Object>();b.put("projectId",project);b.put("revision",0);b.put("status","completed");var c=new WorkflowActionContext(0,341802,"status","delivery.project.status",Map.of(),b,1L,"admin");assertTrue(assertThrows(ApiException.class,()->projects.validate(c)).getMessage().contains("月度履约"));}
+    @Test void draftSubmissionUsesConfiguredCreationApprovalAndKeepsTheSameProjectId()throws Exception{
+        var draft=draft();long id=((Number)draft.get("id")).longValue();reviewFlow("add");
+        var payload=new LinkedHashMap<String,Object>(Map.of("name","草稿提交审批","contractId",contract,"managerUserId",manager,"targetDate","2035-12-31","serviceType","full_risk_transfer","draftProjectId",id,"revision",draft.get("revision")));
+        var started=actions.execute(new LinkedHashMap<>(Map.of("moduleId",341802,"actionCode","add","payload",payload,"submissionKey",UUID.randomUUID().toString())));
+        assertEquals("pendingApproval",started.get("status"));assertEquals("draft",state("oa_delivery_project",id));assertThrows(ApiException.class,()->records.preview(false,id));
+        login(manager);engine.complete(Map.of("taskId",started.get("taskId"),"instanceId",started.get("instanceId"),"variables",Map.of("pass",true)),manager);
+        assertEquals("active",state("oa_delivery_project",id));assertEquals("草稿提交审批",jdbc.queryForObject("SELECT name FROM oa_delivery_project WHERE id=?",String.class,id));assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE contract_id=?",Integer.class,contract));
+    }
+    @Test void monthlyConfirmationCanBeReviewedAndReturnedByTheConfiguredApprover()throws Exception{
+        reviewFlow("month_complete");var row=saveMonth(true);var started=completeMonth(row);long id=((Number)row.get("id")).longValue();
+        assertEquals("pendingApproval",started.get("status"));assertEquals("approving",state("oa_project_monthly_fulfillment",id));assertEquals(false,monthly.task(project,id).get("canApprove"));
+        login(manager);assertEquals(true,monthly.task(project,id).get("canApprove"));engine.complete(Map.of("taskId",started.get("taskId"),"instanceId",started.get("instanceId"),"variables",Map.of("pass",false,"comment","请核对服务办理")),manager);
+        assertEquals("rejected",state("oa_project_monthly_fulfillment",id));assertEquals("active",state("oa_delivery_project",project));
+        login(creator);var refreshed=((List<Map<String,Object>>)monthly.view(project).get("rows")).get(0);var resubmitted=completeMonth(refreshed);login(manager);engine.complete(Map.of("taskId",resubmitted.get("taskId"),"instanceId",resubmitted.get("instanceId"),"variables",Map.of("pass",true)),manager);assertEquals("completed",state("oa_project_monthly_fulfillment",id));assertEquals("active",state("oa_delivery_project",project));
+    }
+}

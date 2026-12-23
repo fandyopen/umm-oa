@@ -4,8 +4,29 @@ $projectDir = $PSScriptRoot
 $jarPath = Join-Path $projectDir 'target/umm-oa-back-0.1.0-SNAPSHOT.jar'
 $wrapper = Join-Path $projectDir 'mvnw.cmd'
 $port = 8080
+$startupMutex = $null
+$startupMutexHeld = $false
+
+function Release-StartupLock {
+    if ($script:startupMutexHeld) {
+        $script:startupMutex.ReleaseMutex()
+        $script:startupMutexHeld = $false
+    }
+}
 
 try {
+    # Keep stop/build/start atomic across desktop shortcuts and background launchers.
+    $mutexName = 'Local\UMMOA.Backend.Start.' + ($projectDir.ToLowerInvariant() -replace '[^a-z0-9]', '_')
+    $startupMutex = New-Object System.Threading.Mutex($false, $mutexName)
+    try {
+        $startupMutexHeld = $startupMutex.WaitOne(0)
+    } catch [System.Threading.AbandonedMutexException] {
+        $startupMutexHeld = $true
+    }
+    if (-not $startupMutexHeld) {
+        Write-Host '[INFO] This backend is already building or starting in another launcher. No duplicate build was started.' -ForegroundColor Yellow
+        exit 0
+    }
     $databaseConfigPath = Join-Path $projectDir '.env.database'
     if (Test-Path -LiteralPath $databaseConfigPath) {
         $databaseSettings = @{}
@@ -178,8 +199,32 @@ try {
         }
         Write-Host '[INFO] Starting the freshly rebuilt backend. Wait for the Spring Boot Started message.'
         Write-Host '[INFO] Press Ctrl+C or close this window to stop the backend.'
-        & (Join-Path $jdk 'bin/java.exe') '-Dfile.encoding=UTF-8' '-jar' $jarPath "--server.port=$port"
-        $backendExit = $LASTEXITCODE
+        $backendProcess = Start-Process -FilePath (Join-Path $jdk 'bin/java.exe') -ArgumentList @(
+            '-Dfile.encoding=UTF-8', '-jar', ('"' + $jarPath + '"'), "--server.port=$port"
+        ) -WorkingDirectory $projectDir -NoNewWindow -PassThru
+        $ready = $false
+        $startupDeadline = (Get-Date).AddSeconds(90)
+        while ((Get-Date) -lt $startupDeadline) {
+            $backendProcess.Refresh()
+            if ($backendProcess.HasExited) { break }
+            $ownListener = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -eq $backendProcess.Id })
+            if ($ownListener.Count -gt 0) {
+                try {
+                    $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/captchaImage" -TimeoutSec 3
+                    if ($health.code -eq 200) { $ready = $true; break }
+                } catch { }
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        if (-not $ready) {
+            if (-not $backendProcess.HasExited) { Stop-Process -Id $backendProcess.Id -ErrorAction SilentlyContinue }
+            throw 'The rebuilt backend did not become ready. See its startup output above.'
+        }
+        Write-Host "[INFO] Backend is ready: http://127.0.0.1:$port (PID $($backendProcess.Id))."
+        # A later intentional launch may now restart this instance; concurrent launches during build/start are blocked.
+        Release-StartupLock
+        $backendProcess.WaitForExit()
+        $backendExit = $backendProcess.ExitCode
         if ($backendExit -ne 0) {
             throw "Backend exited with code $backendExit. See the error above."
         }
@@ -190,4 +235,7 @@ try {
 } catch {
     Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
     exit 1
+} finally {
+    Release-StartupLock
+    if ($null -ne $startupMutex) { $startupMutex.Dispose() }
 }

@@ -87,6 +87,7 @@
             >登记实际退款</a-button
           >
           <a-button v-if="r.canWithdraw" type="link" size="small" @click="withdrawRow(r)">撤回审批</a-button><a-dropdown v-if="['draft', 'rejected', 'approved'].includes(r.status) && showModuleAction('finance', 'void')" :trigger="['click']"><a>更多<a-icon type="down" /></a><a-menu slot="overlay"><a-menu-item @click="voidRow(r)">作废 / 重新新建</a-menu-item></a-menu></a-dropdown>
+          <business-record-delete :kind="r.recordType === 'receivable' ? 'receivable' : 'finance-' + r.recordType" :record="r" @deleted="load" />
           <a-button key="history" type="link" size="small" @click="showDetail(r)">历史</a-button>
           <a-button v-if="recordType === 'invoice' && r.status === 'confirmed' && canEnterReceipt(r) && showModuleAction('receipt', 'add')" type="link" size="small" @click="goReceipt(r)">登记回款</a-button>
           <a-button v-if="recordType === 'receipt' && r.statementId && r.status === 'confirmed' && showModuleAction('statements')" type="link" size="small" @click="goAccounting(r)">核定毛利与提成</a-button>

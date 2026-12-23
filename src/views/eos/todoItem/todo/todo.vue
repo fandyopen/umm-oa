@@ -10,7 +10,8 @@
     <s-table :customRow="rowClick" class="todo-list" :class="{ 'dashboard-table': simple }" v-show="!noData" :data="loadData" ref="table" :size="simple ? 'small' : 'default'" tableLayout="fixed" :showPagination="!simple" :rowKey="item => item.taskId || item.id" :columns="columns">
       <span slot="action" slot-scope="text, item" class="todo-actions">
         <a v-if="item.businessType === 'workflowNotice'" @click.stop="openWorkflowNotice(item)">查看业务提醒</a>
-        <a v-else-if="item.nodeType === 'handling' && item.form?.standaloneHandover" @click.stop="openHandoverHandling(item)">进入办理页面</a>
+        <a v-else-if="item.businessType === 'workflowExecution'" @click.stop="openWorkflowExecution(item)">进入执行办理</a>
+        <a v-else-if="item.nodeType === 'handling'" @click.stop="handleDetail(item, item.businessType === 'lowcode' ? 'LowCodeTodoDetail' : 'WorkflowActionTodoDetail')">进入办理表单</a>
         <a v-else-if="isHrReminder(item)" @click.stop="openHrReminder(item)">进入办理</a>
         <a v-else-if="item.businessType === 'deliveryProject'" @click.stop="openDeliveryReminder(item)">进入项目接单</a>
         <a v-else-if="item.businessType === 'deliveryProjectFollowup'" @click.stop="openDeliveryReminder(item)">进入项目办理</a>
@@ -183,7 +184,8 @@ export default {
       else this.refresh(true)
     },
     async handleDetail(row, detailCompName) {
-      if (row.nodeType === 'handling' && row.form?.standaloneHandover) return this.openHandoverHandling(row)
+      if (row.businessType === 'workflowExecution') return this.openWorkflowExecution(row)
+      if (row.nodeType === 'handling' && row.businessPage !== 'business_form' && row.form?.standaloneHandover) return this.openHandoverHandling(row)
       if (row.businessType === 'workflowNotice') return this.openWorkflowNotice(row)
       if (row.businessType === 'deliveryProjectSetup') return this.openProjectSetupReminder(row)
       if (['deliveryProject', 'deliveryProjectFollowup'].includes(row.businessType)) return this.openDeliveryReminder(row)

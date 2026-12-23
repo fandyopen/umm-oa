@@ -4,6 +4,9 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 import { parse } from '@babel/parser'
 import compiler from 'vue-template-compiler'
+import { deliveryCompatibilityRoutes } from '../../src/utils/deliveryNavigation.js'
+import { crmWorkspaceCompatibilityRoutes, personalWorkspaceCompatibilityRoutes } from '../../src/utils/projectPortfolio.js'
+import { docsLocation } from '../../src/utils/docsNavigation.js'
 
 const require = createRequire(import.meta.url)
 const Vue = require('vue')
@@ -22,7 +25,7 @@ function generator(routesFromServer = []) {
     .replace("import.meta.glob('../views/**/*.vue')", 'viewModules')
     .replaceAll('export const ', 'const ')
   const dependencies = {
-    ...config, viewModules, getRouters: async () => ({ data: routesFromServer }),
+    ...config, viewModules, deliveryCompatibilityRoutes, crmWorkspaceCompatibilityRoutes, personalWorkspaceCompatibilityRoutes, docsLocation, getRouters: async () => ({ data: routesFromServer }),
     UserLayout: {}, BasicLayout: {}, BlankLayout: {}, PageView: {}, RouteView: {},
     validURL: value => /^https?:\/\//.test(value || '')
   }

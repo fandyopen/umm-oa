@@ -4,7 +4,7 @@
     <template v-if="project">
       <view class="card">
         <view class="row"><text class="h2">{{ project.name }}</text><text class="tag">{{ roles[project.myRole] }}</text></view>
-        <view class="muted">{{ project.code }}</view>
+        <view class="muted">{{ project.code }}</view><view class="project-field">项目状态：{{ statusInfo(projectLifecycleStatus(project)).label }}</view><view v-if="project.recruitmentStage" class="project-field">招聘进度：{{ recruitmentStageInfo(project.recruitmentStage).label }}</view><view v-if="project.executionProgress?.label" class="project-field">本次执行：{{ project.executionProgress.label }}</view><view v-if="project.monthlyProgress" class="project-field">{{ project.monthlyProgress.month }}履约：{{ project.monthlyProgress.label }}</view>
         <view class="notice">{{ guidance }}</view>
         <view class="project-field">客户：{{ project.customerName }}</view>
         <view class="project-field">合同：{{ project.contractName }}</view>
@@ -37,7 +37,7 @@
 import AppShell from '../../components/app-shell/app-shell.vue'
 import { requireModule, request, visible, state } from '../../services/runtime'
 import { positiveId } from '../../services/catalog'
-import { jobAssignmentInfo } from '../../../../src/views/eos/delivery/shared'
+import { jobAssignmentInfo, statusInfo, projectLifecycleStatus, recruitmentStageInfo } from '../../../../src/views/eos/delivery/shared'
 import { projectRoles, formatTime, eventLabels, canProjectAction, saveProjectAction } from '../../services/projects'
 export default {
   components: { AppShell },
@@ -54,6 +54,7 @@ export default {
   onShow() { this.load() },
   onUnload() { this.loadVersion++ },
   methods: {
+    statusInfo, projectLifecycleStatus, recruitmentStageInfo,
     visible, formatTime, jobAssignmentInfo,
     allowed(action) { return canProjectAction(this.project, action) },
     async load() {

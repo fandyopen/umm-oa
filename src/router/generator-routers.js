@@ -5,6 +5,7 @@ import { indexRouterMap, personalTaskRouterMap } from '/src/config/router.config
 import { validURL } from '/src/utils/common/validate.js'
 import { docsLocation } from '/src/utils/docsNavigation.js'
 import { deliveryCompatibilityRoutes } from '/src/utils/deliveryNavigation.js'
+import { crmWorkspaceCompatibilityRoutes, personalWorkspaceCompatibilityRoutes } from '/src/utils/projectPortfolio.js'
 
 const modules = import.meta.glob('../views/**/*.vue')
 
@@ -78,7 +79,7 @@ function menuRoutes(routes) {
   }
   collect(routes)
   // Keep database menu metadata authoritative and avoid duplicate route paths.
-  return indexRouterMap.concat(routes, deliveryCompatibilityRoutes(routes), personalTaskRouterMap.filter(route => !paths.has(route.path)), [{
+  return indexRouterMap.concat(routes, deliveryCompatibilityRoutes(routes), crmWorkspaceCompatibilityRoutes(routes), personalWorkspaceCompatibilityRoutes(routes), personalTaskRouterMap.filter(route => !paths.has(route.path)), [{
     path: '/system/docs', name: 'LegacyDocs', component: 'RouteView', hidden: true,
     meta: { title: '使用文档' },
     redirect: to => docsLocation(routes, to.query.tab) || '/docs/access-denied'

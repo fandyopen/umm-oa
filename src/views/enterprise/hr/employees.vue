@@ -101,7 +101,7 @@
               ><a-table-column title="操作"
                 ><template slot-scope="_, row"
                   ><a-button v-if="['draft', 'rejected', 'confirmed'].includes(row.status) && showModuleAction('employees', 'salary_manage')" type="link" @click="editSalary(row)">修改</a-button
-                  ><a-button v-if="['draft', 'rejected'].includes(row.status) && showModuleAction('employees', 'salary_submit')" type="link" @click="submitSalary(row)">提交薪资审批</a-button></template
+                  ><a-button v-if="['draft', 'rejected'].includes(row.status) && showModuleAction('employees', 'salary_submit')" type="link" @click="submitSalary(row)">提交薪资审批</a-button><business-record-delete kind="salary" :record="row" @deleted="reloadSalaries" /></template
                 ></a-table-column
               ></a-table
             ><a-collapse v-if="employee.salaryHistory && employee.salaryHistory.length" class="tw-mt-4">
@@ -277,6 +277,7 @@ export default {
       form.employmentType = employee.employmentType || undefined
       this.employee = form
     },
+    async reloadSalaries() { this.setEmployee((await hr('/employees/' + this.employee.userId)).data) },
     async open(row) {
       this.setEmployee((await hr('/employees/' + row.userId)).data)
       this.tab = 'profile'

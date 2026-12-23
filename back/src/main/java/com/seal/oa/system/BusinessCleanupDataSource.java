@@ -24,10 +24,10 @@ public class BusinessCleanupDataSource implements BeanPostProcessor {
     private static boolean active(AtomicBoolean enabled){return enabled.get()&&!BusinessCleanupScope.raw();}
     private static Connection connection(Connection connection,AtomicBoolean enabled){
         return (Connection)Proxy.newProxyInstance(BusinessCleanupDataSource.class.getClassLoader(),new Class<?>[]{Connection.class},(proxy,method,args)->{
-            if(active(enabled)&&method.getName().startsWith("prepare")&&args!=null&&args.length>0&&args[0] instanceof String sql){args=args.clone();args[0]=BusinessCleanupSql.rewrite(sql);}
+            if(active(enabled)&&method.getName().startsWith("prepare")&&args!=null&&args.length>0&&args[0] instanceof String sql){args=args.clone();args[0]=BusinessCleanupSql.rewrite(BusinessRecordArchiveSql.rewrite(sql));}
             Object value=invoke(connection,method,args);
             if(method.getName().equals("createStatement"))return Proxy.newProxyInstance(BusinessCleanupDataSource.class.getClassLoader(),new Class<?>[]{Statement.class},(p,m,a)->{
-                if(active(enabled)&&SetHolder.EXECUTE.contains(m.getName())&&a!=null&&a.length>0&&a[0] instanceof String sql){a=a.clone();a[0]=BusinessCleanupSql.rewrite(sql);}return invoke(value,m,a);
+                if(active(enabled)&&SetHolder.EXECUTE.contains(m.getName())&&a!=null&&a.length>0&&a[0] instanceof String sql){a=a.clone();a[0]=BusinessCleanupSql.rewrite(BusinessRecordArchiveSql.rewrite(sql));}return invoke(value,m,a);
             });
             return value;
         });

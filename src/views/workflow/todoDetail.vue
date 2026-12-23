@@ -193,7 +193,7 @@ export default {
         || this.row.actionCode === 'service_followup'
         || this.todoItem.actionCode === 'service_followup'
     },
-    canEditHandler() { return this.todoItem.canApprove === true && Array.isArray(this.todoItem.approvalEditableFields) && this.todoItem.approvalEditableFields.includes('handlerUserId') },
+    canEditHandler() { return (this.todoItem.canApprove === true || this.todoItem.canHandle === true) && Array.isArray(this.todoItem.approvalEditableFields) && this.todoItem.approvalEditableFields.includes('handlerUserId') },
     displayFields() {
       return Array.isArray(this.row._workflowDisplay) ? this.row._workflowDisplay.filter(field => field && typeof field.label === 'string' && field.label.trim()) : []
     },

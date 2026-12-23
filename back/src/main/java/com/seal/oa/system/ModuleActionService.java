@@ -53,7 +53,7 @@ public class ModuleActionService {
     );
 
     private static final Set<Long> READ_ONLY_MODULES = Set.of(
-            341801L, 341803L,
+            341801L, 341803L, 341208L, 341307L,
             341304L,
             340341L,
             340342L,
@@ -67,16 +67,20 @@ public class ModuleActionService {
 
     private static final Map<Long, List<ActionDefinition>> MODULE_ACTIONS = Map.ofEntries(
             Map.entry(341806L, List.of(new ActionDefinition("add", "新建测算方案"),new ActionDefinition("edit", "修改测算方案"),new ActionDefinition("remove", "删除测算方案"),new ActionDefinition("view_profit", "查看与填写成本及毛利"))),
-            Map.entry(341207L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"))),
-            Map.entry(341804L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"))),
-            Map.entry(341306L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"))),
+            Map.entry(341207L, List.of(new ActionDefinition("view_business", "查看经营金额与本人提成"),new ActionDefinition("view_profit", "查看成本与预计毛利"))),
+            Map.entry(341804L, List.of(new ActionDefinition("view_business", "查看经营金额与本人提成"), new ActionDefinition("view_profit", "查看成本与预计毛利"))),
+            Map.entry(341306L, List.of(new ActionDefinition("view_business", "查看经营金额与本人提成"), new ActionDefinition("view_profit", "查看成本与预计毛利"))),
             Map.entry(341304L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"),new ActionDefinition("view_commission", "查看人员提成统计"))),
             Map.entry(341805L, List.of(new ActionDefinition("view_profit", "查看成本与预计毛利"),new ActionDefinition("view_commission", "查看人员提成统计"))),
-            Map.entry(341807L, List.of(ADD, EDIT, new ActionDefinition("submit", "提交交接审批", "delivery.handover.review"), new ActionDefinition("assign", "分配项目负责人", "delivery.handover.assign"), EXPORT)),
+            Map.entry(341807L, List.of(ADD, EDIT, new ActionDefinition("submit", "提交交接审批", "delivery.handover.review"),new ActionDefinition("cancel","取消本人未生效交接单"),new ActionDefinition("remove","删除本人草稿或已取消交接单"), EXPORT)),
             Map.entry(341722L, List.of(new ActionDefinition("access", "访问公司资料库"), new ActionDefinition("upload", "上传资料"), new ActionDefinition("download", "预览与下载资料"), new ActionDefinition("edit", "更新资料／备注"), new ActionDefinition("categories", "管理资料目录"), new ActionDefinition("remove", "删除资料"))),
             Map.entry(341802L, List.of(
+                    new ActionDefinition("view_projects","查看项目列表"),new ActionDefinition("view_department","查看人员统计"),new ActionDefinition("view_business","查看经营金额"),new ActionDefinition("view_profit","查看成本与预计毛利"),new ActionDefinition("view_commission","查看人员提成统计"),
                     new ActionDefinition("add", "新建项目", "delivery.project.add"),
                     new ActionDefinition("edit", "修改项目", "delivery.project.edit"),
+                    new ActionDefinition("remove","删除本人草稿或已取消项目"),
+                    new ActionDefinition("monthly_manage","维护月度履约"),
+                    new ActionDefinition("month_complete","确认本月履约完成","delivery.project.month_complete"),
                     new ActionDefinition("assign", "分配与移交", "delivery.project.assign"),
                     new ActionDefinition("accept", "确认接单", "delivery.project.accept"),
                     new ActionDefinition("jobs", "关联招聘职位", "delivery.project.jobs"),
