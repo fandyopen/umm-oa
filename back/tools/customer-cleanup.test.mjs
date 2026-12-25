@@ -105,3 +105,22 @@ test('failed cleanup preserves confirmation input and does not claim success', a
   assert.equal(messages.filter(message => message.type === 'success').length, 0)
   vm.$destroy()
 })
+
+test('blocked tables stay visible after automatic re-preview and clearing a confirmation never retries deletion',async()=>{
+  let attempts=0
+  const blockers=[{table:'oa_workflow_request',label:'审批业务请求',count:1,recordIds:['93'],reason:'仍有业务关联',nextStep:'核对关联范围'}]
+  const {vm}=page({cleanCustomerRelations:async()=>{attempts++;throw Object.assign(new Error('清理已回滚'),{code:409,data:{type:'customerCleanupBlocked',customerId:25,phase:'verify',rolledBack:true,blockers}})}})
+  vm.preview=preview(3);confirm(vm);await vm.execute()
+  assert.equal(attempts,1);assert.equal(vm.confirmation,'');assert.equal(vm.result,null);assert.equal(vm.blockedFailure.blockers[0].table,'oa_workflow_request');assert.equal(vm.blockedFailure.message,'清理已回滚')
+  await vm.refreshPreview();assert.equal(vm.blockedFailure.blockers[0].recordIds[0],'93');assert.equal(attempts,1)
+  vm.$destroy()
+})
+
+test('choosing another customer removes stale failure details',async()=>{
+  const {vm}=page();vm.blockedFailure={customerId:25,blockers:[{table:'old_table'}]}
+  await vm.select({id:26});assert.equal(vm.blockedFailure,null);vm.$destroy()
+})
+
+test('a successful retried cleanup clears prior blocker details',async()=>{
+  const {vm}=page();vm.preview=preview(3);vm.blockedFailure={customerId:25,blockers:[{table:'old_table'}]};confirm(vm);await vm.execute();assert.equal(vm.blockedFailure,null);assert.equal(vm.result.customerDeleted,false);vm.$destroy()
+})

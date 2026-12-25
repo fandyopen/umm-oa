@@ -143,10 +143,63 @@ class CustomerCleanupIntegrationTest {
         jdbc.execute("CREATE TABLE cleanup_test_blocker(id BIGINT PRIMARY KEY, contract_id BIGINT REFERENCES oa_crm_contract(id))");
         try {
             jdbc.update("INSERT INTO cleanup_test_blocker VALUES(1,?)",contract);
-            assertThrows(RuntimeException.class,() -> cleanup.execute(customer,body(customer,"cleanup")));
+            var failure=assertThrows(CustomerCleanupBlockedException.class,() -> cleanup.execute(customer,body(customer,"cleanup")));
+            assertEquals("delete",failure.details().get("phase"));assertEquals(true,failure.details().get("rolledBack"));
+            var blockers=(List<Map<String,Object>>)failure.details().get("blockers");
+            assertTrue(blockers.stream().anyMatch(row->"cleanup_test_blocker".equalsIgnoreCase(String.valueOf(row.get("table")))&&"contract_id".equalsIgnoreCase(String.valueOf(row.get("field")))&&"oa_crm_contract".equalsIgnoreCase(String.valueOf(row.get("targetTable")))&&((Number)row.get("count")).longValue()==1));
             assertEquals(1,count("oa_merchant_contact",contact));assertEquals(1,count("oa_crm_contract",contract));
             assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_customer_cleanup_history WHERE customer_id=?",Integer.class,customer));
         } finally { jdbc.execute("DROP TABLE cleanup_test_blocker"); }
+    }
+
+    @Test void blockedCleanupApiReturnsTableAndForeignKeyDetailsAndNoPartialDeletion() throws Exception {
+        long contract=contract(customer),contact=insert("oa_merchant_contact",Map.of("merchant_id",customer,"name","必须回滚"));
+        jdbc.execute("CREATE TABLE cleanup_api_blocker(id BIGINT PRIMARY KEY,contract_id BIGINT REFERENCES oa_crm_contract(id))");
+        try{
+            jdbc.update("INSERT INTO cleanup_api_blocker VALUES(1,?)",contract);
+            String token="Bearer "+jwt.createToken(1L,"13610316814");
+            mvc.perform(post("/system/customer-cleanup/customers/"+customer+"/cleanup").header("Authorization",token).contentType("application/json").content(json.writeValueAsString(body(customer,"cleanup"))))
+                .andExpect(jsonPath("$.code").value(409)).andExpect(jsonPath("$.data.type").value("customerCleanupBlocked")).andExpect(jsonPath("$.data.rolledBack").value(true)).andExpect(jsonPath("$.data.blockers[0].table").value("cleanup_api_blocker")).andExpect(jsonPath("$.data.blockers[0].field").value("contract_id")).andExpect(jsonPath("$.data.blockers[0].targetTable").value("oa_crm_contract"));
+            assertEquals(1,count("oa_merchant_contact",contact));assertEquals(1,count("oa_crm_contract",contract));
+        }finally{jdbc.execute("DROP TABLE cleanup_api_blocker");}
+    }
+
+    @Test void sharedApprovedCommissionSnapshotDoesNotBecomeANewCustomerAssociationAfterRemovingItsSources(){
+        long contract=contract(customer),attribution=attribution(customer,contract,application(job(customer,contract),talent()));
+        long batch=insert("oa_commission_batch",Map.of("tenant_id",1,"period","2026-12","cutoff_date","2026-12-25","status","linked","signature","shared-approved","scope_json","["+attribution+"]","create_by",1));
+        long payroll=insert("oa_hr_payroll",Map.of("period","2026-12","batch_type","regular","rules_json","{}","status","draft","create_by",1));
+        jdbc.update("UPDATE oa_commission_batch SET payroll_id=? WHERE id=?",payroll,batch);
+        long own=payrollItem(payroll,111,50),other=payrollItem(payroll,112,100);jdbc.update("UPDATE oa_hr_payroll_item SET base_amount=100,commission=0 WHERE id=?",other);line(batch,attribution,111,50,own);
+        long request=insert("oa_workflow_request",Map.of("module_id",341410,"action_code","submit","status","approved","title","月度提成审批","payload_json",encode(Map.of("batchId",batch,"lines",List.of(Map.of("customerId",customer,"contractId",contract))))));
+        jdbc.update("UPDATE oa_commission_batch SET workflow_request_id=? WHERE id=?",request,batch);
+        String instance="cleanup-shared-"+UUID.randomUUID();jdbc.update("INSERT INTO oa_process_instance(id,business_type,business_id,status) VALUES(?,'workflowAction',?,'approved')",instance,request);jdbc.update("INSERT INTO oa_process_task(id,instance_id,status) VALUES(?,?,'approved')",instance+"-task",instance);
+        var preview=cleanup.preview(customer);assertTrue(((List<Map<String,Object>>)preview.get("retainedTables")).stream().anyMatch(row->"oa_workflow_request".equals(row.get("table"))));
+        cleanup.execute(customer,body(customer,"cleanup"));
+        assertEquals(1,count("oa_workflow_request",request));assertEquals(1,count("oa_hr_payroll",payroll));assertEquals(1,count("oa_hr_payroll_item",other));assertEquals(1,count("oa_commission_batch",batch));
+        assertEquals(new BigDecimal("100.00"),jdbc.queryForObject("SELECT net_amount FROM oa_hr_payroll_item WHERE id=?",BigDecimal.class,other));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_process_instance WHERE id=?",Integer.class,instance));assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_process_task WHERE id=?",Integer.class,instance+"-task"));
+        assertEquals(0L,((Number)cleanup.preview(customer).get("total")).longValue());cleanup.execute(customer,body(customer,"delete"));assertEquals(1,count("oa_workflow_request",request));
+    }
+    String encode(Object value){try{return json.writeValueAsString(value);}catch(Exception e){throw new RuntimeException(e);}}
+
+    @Test void residualAssociationReportsItsTableAndRecordIdsBeforeRollingBack(){
+        long contact=insert("oa_merchant_contact",Map.of("merchant_id",customer,"name","待删除联系人"));
+        jdbc.execute("CREATE TRIGGER cleanup_residual_contact AFTER DELETE ON oa_merchant_contact FOR EACH ROW CALL 'com.seal.oa.CustomerCleanupIntegrationTest$ResidualContact'");
+        try{
+            var failure=assertThrows(CustomerCleanupBlockedException.class,()->cleanup.execute(customer,body(customer,"cleanup")));
+            assertEquals("verify",failure.details().get("phase"));assertEquals(true,failure.details().get("rolledBack"));
+            var blockers=(List<Map<String,Object>>)failure.details().get("blockers");assertTrue(blockers.stream().anyMatch(row->"oa_merchant_contact".equals(row.get("table"))&&((Number)row.get("count")).longValue()==1&&!((List<?>)row.get("recordIds")).isEmpty()));
+            assertEquals(1,count("oa_merchant_contact",contact));assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_customer_cleanup_history WHERE customer_id=?",Integer.class,customer));
+        }finally{jdbc.execute("DROP TRIGGER cleanup_residual_contact");}
+    }
+    public static class ResidualContact implements org.h2.api.Trigger {
+        private int merchant;
+        @Override public void init(java.sql.Connection connection,String schema,String name,String table,boolean before,int type)throws java.sql.SQLException{
+            try(var query=connection.createStatement();var rows=query.executeQuery("SELECT * FROM oa_merchant_contact WHERE 1=0")){var columns=rows.getMetaData();for(int i=1;i<=columns.getColumnCount();i++)if("merchant_id".equalsIgnoreCase(columns.getColumnName(i)))merchant=i-1;}
+        }
+        @Override public void fire(java.sql.Connection connection,Object[] old,Object[] next)throws java.sql.SQLException{
+            try(var query=connection.prepareStatement("INSERT INTO oa_merchant_contact(merchant_id,name) VALUES(?,'触发器产生的剩余关联')")){query.setObject(1,old[merchant]);query.executeUpdate();}
+        }
     }
 
     @Test void backupFailurePreventsAllDatabaseWrites() throws Exception {
