@@ -23,16 +23,18 @@
       </a-select>
       <span v-if="!catalogMode" class="workflow-actions__label">当前动作编码：{{ actionCode }}</span>
       <div v-if="catalogMode || selectedAction" class="workflow-actions__switch">
-        <span>{{ handoverMode ? '启用当前流程' : '启用审批' }}</span>
+        <span>启用流程</span>
         <a-switch v-model="approvalEnabled" size="small" />
       </div>
       <a-button v-if="!catalogMode" size="small" icon="setting" @click="openActionManager"> 修改按钮配置 </a-button>
     </div>
+    <a-alert v-if="(selectedAction || mockData) && (selectedAction?.entryLocation || mockData?.entryLocation)" class="workflow-action-warning" type="info" show-icon message="此流程对应的实际业务入口" :description="(selectedAction?.entryLocation || mockData?.entryLocation) + (selectedAction?.entryNote ? '；' + selectedAction.entryNote : '')" />
     <a-alert v-if="loadError" class="workflow-action-warning" type="warning" show-icon :message="loadError" :description="catalogMode ? '请返回审批流程页面重新打开。' : '请返回模块管理，在对应按钮的修改页开启流程设计后进入。'" />
-    <a-alert v-if="selectedAction && !selectedAction.handlerKey" class="workflow-action-warning" type="warning" show-icon message="该按钮尚未接入业务执行器，可先设计并保存草稿；正式发布启用审批前须完成业务接入。" />
+    <a-alert v-if="selectedAction && !selectedAction.handlerKey" class="workflow-action-warning" type="warning" show-icon message="该按钮尚未接入业务执行器，可先设计并保存草稿；正式发布启用流程前须完成业务接入。" />
+    <a-alert v-if="noticeOnlyOperation" class="workflow-action-warning" type="info" show-icon message="此操作支持仅提醒流程。业务仍在原表单提交，成功后发送提醒；工资提交继续保留原有人事核对待办。" />
     <a-alert v-if="mockData && mockData.draft" class="workflow-action-warning" type="info" show-icon message="当前为未发布草稿；保存草稿不会改变已发布流程，发布后新申请使用新配置，进行中的审批不受影响。" />
     <div v-if="mockData" class="page__content">
-      <Process ref="processDesign" :conf="mockData.processData" :editable-field-options="editableFieldOptions" :handover-mode="handoverMode" :handover-action="actionCode || $route.query.actionCode || mockData.actionCode || 'submit'" tabName="processDesign" v-show="activeStep === 'processDesign'" />
+      <Process ref="processDesign" :conf="mockData.processData" :notification-only="noticeOnlyOperation" :editable-field-options="editableFieldOptions" :handover-mode="handoverMode" :handover-action="actionCode || $route.query.actionCode || mockData.actionCode || 'submit'" tabName="processDesign" v-show="activeStep === 'processDesign'" />
     </div>
   </div>
 </template>
@@ -70,6 +72,7 @@ export default {
     }
   },
   computed: {
+    noticeOnlyOperation() { return Number(this.$route.query.menuId) === 341802 && ['workforce','payroll_source','monthly_manage','space_files','space_members'].includes(this.actionCode || this.$route.query.actionCode) },
     catalogMode() { return !!this.$route.query.workflowId },
     actionOptions() {
       return this.moduleActions.map(item => ({
@@ -228,6 +231,7 @@ export default {
         const res = await detailProcess({ tenantAppId: Number(tenantAppId) || 1, menuId: moduleId, actionCode })
         if (sequence !== this.loadSequence) return
         const data = res && (res._id || res.draft) ? res : await GET_MOCK_CONF()
+        if (this.noticeOnlyOperation && !res?._id && !res?.draft) data.processData = { nodes: [] }
         if (sequence !== this.loadSequence) return
         this.mockData = data
         this.approvalEnabled = res && (res._id || res.draft) ? res.approvalEnabled !== false : true

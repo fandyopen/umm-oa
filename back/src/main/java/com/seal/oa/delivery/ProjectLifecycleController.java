@@ -19,4 +19,5 @@ public class ProjectLifecycleController {
     @GetMapping("/projects/{id}/monthly-fulfillments") @com.seal.oa.workflow.PendingWorkflowView({"monthly"}) public Map<String,Object> monthly(@PathVariable long id){return ApiResult.ok(monthly.view(id));}
     @PostMapping("/projects/{id}/monthly-fulfillments") public Map<String,Object> saveMonthly(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(monthly.save(id,body));}
     @GetMapping("/projects/{id}/monthly-fulfillments/{record}/task") public Map<String,Object> monthlyTask(@PathVariable long id,@PathVariable long record){return ApiResult.ok(monthly.task(id,record));}
+    @GetMapping("/projects/{id}/monthly-fulfillments/{record}/completion-check") public Map<String,Object> completionCheck(@PathVariable long id,@PathVariable long record){return ApiResult.ok(monthly.completionCheck(id,record));}
 }

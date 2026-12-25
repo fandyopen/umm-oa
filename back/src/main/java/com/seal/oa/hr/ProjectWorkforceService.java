@@ -22,6 +22,7 @@ import java.util.*;
 @Service
 public class ProjectWorkforceService {
     @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectBusinessEligibility businessProjects;
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectSpaceOperationNotifications operationNotices;
     private final HrData d;
     private final DeliveryProjectService projects;
     private final HrMemberService members;
@@ -38,9 +39,15 @@ public class ProjectWorkforceService {
     }
     private long tenant() { return d.system.requireCurrentUser().tenantId(); }
     private Map<String,Object> project(long id, boolean write) {
-        d.require(341802,write?"workforce":"access");
+        if(!write){
+            var readable=projects.spaceProject(id);
+            if(projects.canSpaceView(readable,"view_workforce")||projects.canSpaceView(readable,"view_payroll"))return readable;
+        }
+        if(write)d.require(341802,"workforce");
+        else if(!d.allowed(341802,"workforce")&&!d.allowed(341802,"payroll_source")&&!d.allowed(341802,"service_followup")&&!d.allowed(341802,"service_void")&&!d.allowed(PAYROLL,"generate"))throw new ApiException(403,"没有项目人员查看权限");
         var p=projects.workforceProject(id);
-        if(write) mutableProject(p);
+        projects.requireSpaceRead(p);
+        if(write){projects.requireSpaceOperation(p,"workforce");mutableProject(p);}
         return p;
     }
     private void mutableProject(Map<String,Object> p) {
@@ -49,9 +56,9 @@ public class ProjectWorkforceService {
         if(optionalId(p.get("managerUserId"))==0) throw new ApiException(409,"请先指定项目负责人");
     }
     public Map<String,Object> options(long project) {
-        project(project,false);
+        var readable=project(project,false);
         return Map.of("departments",d.rows("SELECT dept_id AS id,dept_name AS name FROM sys_dept WHERE tenant_id=? AND dept_type='outsourced' AND del_flag='0' AND status='0' ORDER BY order_num,dept_id",tenant()),
-                "canManage",d.allowed(341802,"workforce"), "canGeneratePayroll",d.allowed(PAYROLL,"generate"),"defaultDepartment",formEmployees.defaultDepartment());
+                "canManage",projects.canSpaceOperate(readable,"workforce"), "canExport",d.allowed(341802,"workforce_export"), "canGeneratePayroll",d.allowed(PAYROLL,"generate"),"defaultDepartment",formEmployees.defaultDepartment());
     }
     public List<Map<String,Object>> roster(long project) {
         project(project,false);
@@ -62,6 +69,7 @@ public class ProjectWorkforceService {
                 WHERE a.project_id=? ORDER BY a.create_time DESC,a.id DESC
                 """,project);
     }
+    public List<Map<String,Object>> exportRoster(long project){d.require(341802,"workforce_export");return roster(project);}
     @Transactional
     public Map<String,Object> associate(long project,Map<String,Object> body) {
         return associateInternal(project,body,false,0);
@@ -72,6 +80,7 @@ public class ProjectWorkforceService {
         if(request>0)mutableProject(p);
         businessProjects.require(project,tenant());
         if(Boolean.TRUE.equals(p.get("recruitmentRequired"))&&!verifiedRecruitment)throw new ApiException(409,"招聘项目新增人员请从已确认入职记录或已有员工派驻流程办理");
+        var notice=verifiedRecruitment?Map.<String,Object>of():operationNotices.beforeStaffAddition();
         d.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",project);
         var rows=d.records(body.get("rows"));
         if(rows.size()>500) throw new ApiException(400,"每次最多导入500名项目员工");
@@ -122,11 +131,14 @@ public class ProjectWorkforceService {
             d.history("projectEmployee",project,user,"关联项目员工",Map.of("positionName",position,"startDate",start,"customerId",p.get("customerId")));
             associated++;
         }
-        return Map.of("createdCount",created,"associatedCount",associated,"unchangedCount",unchanged);
+        var result=Map.<String,Object>of("createdCount",created,"associatedCount",associated,"unchangedCount",unchanged);
+        if(associated>0)operationNotices.completed(notice,project,"workforce","项目人员已录入："+p.get("name"),result);
+        return result;
     }
     @Transactional
     public void endAssignment(long project,long assignment,Map<String,Object> body) {
         project(project,true);
+        var notice=operationNotices.before("workforce");
         var row=d.one("SELECT * FROM oa_project_employee WHERE id=? AND project_id=? FOR UPDATE",assignment,project);
         d.revision(row,body);
         if(row.get("endDate")!=null) throw new ApiException(409,"该项目关联已结束");
@@ -135,6 +147,7 @@ public class ProjectWorkforceService {
         // Payroll snapshots remain valid even after a project transfer.
         d.jdbc.update("UPDATE oa_project_employee SET end_date=?,active_key=NULL,revision=revision+1 WHERE id=?",end,assignment);
         d.history("projectEmployee",project,id(row.get("userId")),"结束项目关联（保留劳动关系）",Map.of("endDate",end));
+        operationNotices.completed(notice,project,"workforce","项目人员已离场",Map.of("projectId",project,"assignmentId",assignment));
     }
     private Map<String,Object> rawForm(long project,long form,boolean lock) {
         return d.one("SELECT f.* FROM oa_project_service_form f JOIN oa_delivery_project p ON p.id=f.project_id WHERE f.id=? AND f.project_id=? AND p.tenant_id=?"+(lock?" FOR UPDATE":""),form,project,tenant());
@@ -148,7 +161,12 @@ public class ProjectWorkforceService {
         snapshot.put("serviceConfig",ContractServiceFeeRule.settlementConfig(snapshot.get("serviceFeeRule"),d.object(snapshot.getOrDefault("serviceConfig",Map.of()))));
         return projectConfiguration.snapshot(project,snapshot);
     }
+    private void requireLegacyForms(long project){
+        var p=projects.workforceProject(project);
+        if(!projects.canSpaceView(p,"view_payroll")&&!d.allowed(341802,"workforce")&&!d.allowed(341802,"service_followup")&&!d.allowed(341802,"service_void")&&!d.allowed(PAYROLL,"generate"))throw new ApiException(403,"没有历史服务表单明细查看权限");
+    }
     public Map<String,Object> forms(long project) {
+        requireLegacyForms(project);
         var p=project(project,false);
         var list=d.rows("SELECT f.*,u.nick_name AS handler_name,h.status AS payroll_status,h.published,s.status AS statement_status FROM oa_project_service_form f LEFT JOIN sys_user u ON u.user_id=f.handler_user_id LEFT JOIN oa_hr_payroll h ON h.id=f.payroll_id LEFT JOIN oa_crm_contract_monthly_settlement s ON s.id=f.statement_id WHERE f.project_id=? ORDER BY f.create_time DESC,f.id DESC",project);
         for(var f:list) {
@@ -260,6 +278,7 @@ public class ProjectWorkforceService {
         return formEmployees.preview(project,period(body.get("serviceMonth")),rows,config);
     }
     public Map<String,Object> formEmployeeInfo(long project,long form) {
+        requireLegacyForms(project);
         project(project,false);
         var f=rawForm(project,form,false);var rows=formEmployees.formRows(f);
         return Map.of("rows",rows,"check",formEmployees.preview(project,text(f.get("serviceMonth")),rows,formConfig(f)));
@@ -337,6 +356,7 @@ public class ProjectWorkforceService {
     }
     @Transactional
     public void completeForm(long project,long form,Map<String,Object> body) {
+        d.require(341802,"service_followup");
         var p=project(project,false);var f=rawForm(project,form,true);
         d.revision(f,body);d.expect(f,"active");
         if(optionalId(f.get("handlerUserId"))!=AuthContext.userId() && optionalId(p.get("managerUserId"))!=AuthContext.userId() && !d.scope.resolve(AuthContext.userId()).all())

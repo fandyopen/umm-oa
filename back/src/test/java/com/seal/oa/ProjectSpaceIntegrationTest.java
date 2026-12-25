@@ -28,7 +28,7 @@ class ProjectSpaceIntegrationTest {
         for(long user:List.of(manager,sales,outsider)){
             jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,password,status,del_flag) VALUES(?,1,325,?,?,'test','0','0')",user,"space"+user,"测试"+user);jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,99701)",user);
         }
-        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(99701,341802)");for(String action:List.of("access","view_projects","handover_save","handover_submit","handover_confirm","workforce","payroll_source"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99701,341802,?)",action);
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(99701,341802)");for(String action:List.of("access","view_projects","view_space","view_handover","view_members","handover_save","handover_submit","handover_confirm","workforce","payroll_source"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99701,341802,?)",action);
         jdbc.update("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES('空间客户',?,'0','0')",sales);customer=max("oa_merchant");
         var config=Map.of("recruitmentRequired",false,"payrollService",true,"socialInsuranceService",true,"responsibility","partial");
         jdbc.update("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,status,effective_version,billing_mode,start_date,end_date,terms_json) VALUES(?,'SPACE-CONTRACT','空间合同','','active',1,'monthly','2026-01-01','2027-12-31','[]')",customer);contract=max("oa_crm_contract");
@@ -205,11 +205,11 @@ class ProjectSpaceIntegrationTest {
         long dept=jdbc.queryForObject("SELECT MIN(dept_id) FROM sys_dept WHERE dept_type='outsourced' AND status='0'",Long.class);
         people.associate(project,Map.of("deptId",dept,"initialPassword","SpaceTest123!","rows",List.of(Map.of("phone","13811009901","name","外包测试员工","positionName","客服","startDate","2026-12-01","accountName","外包测试员工","bankName","测试银行","bankAccount","6222000011112222"))));
         long user=jdbc.queryForObject("SELECT user_id FROM sys_user WHERE phonenumber='13811009901'",Long.class);assertEquals(dept,jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE user_id=?",Long.class,user));
-        var source=wages.save(project,Map.of("serviceMonth","2026-12","details",Map.of("companyBearsIncomeTax",false,"rows",List.of(Map.of("userId",user,"grossPay",5000,"incomeTax",100)))));long id=((Number)source.get("id")).longValue();wages.submit(project,id,Map.of("revision",source.get("revision")));
+        var source=wages.save(project,Map.of("serviceMonth","2026-12","details",Map.of("companyBearsIncomeTax",false,"rows",List.of(Map.of("userId",user,"grossPay",5000,"incomeTax",100)))));long id=((Number)source.get("id")).longValue();completedForPayroll();wages.submit(project,id,Map.of("revision",source.get("revision")));
         var result=wages.generate(project,id,Map.of("revision",1));long batch=((Number)result.get("payrollId")).longValue();assertEquals(4900,jdbc.queryForObject("SELECT net_amount FROM oa_hr_payroll_item WHERE payroll_id=?",java.math.BigDecimal.class,batch).intValue());assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_service_form WHERE project_id=?",Integer.class,project));
         payroll.returnProjectSource(batch,Map.of("revision",0));assertEquals("rejected",jdbc.queryForObject("SELECT status FROM oa_project_payroll_source WHERE id=?",String.class,id));assertNull(jdbc.queryForObject("SELECT payroll_id FROM oa_project_payroll_source WHERE id=?",Long.class,id));
         int sourceRevision=jdbc.queryForObject("SELECT revision FROM oa_project_payroll_source WHERE id=?",Integer.class,id);
-        wages.submit(project,id,Map.of("revision",sourceRevision));
+        completedForPayroll();wages.submit(project,id,Map.of("revision",sourceRevision));
         long replacement=((Number)wages.generate(project,id,Map.of("revision",sourceRevision+1)).get("payrollId")).longValue();assertNotEquals(batch,replacement);
         long item=jdbc.queryForObject("SELECT id FROM oa_hr_payroll_item WHERE payroll_id=?",Long.class,replacement);
         payroll.verifyItems(replacement,Map.of("revision",0,"itemIds",List.of(item)));
@@ -223,9 +223,27 @@ class ProjectSpaceIntegrationTest {
         people.associate(project,Map.of("deptId",dept,"initialPassword","SpaceTest123!","rows",List.of(Map.of("phone","13811009902","name","人员变动测试","positionName","客服","startDate","2026-12-01"))));
         long user=jdbc.queryForObject("SELECT user_id FROM sys_user WHERE phonenumber='13811009902'",Long.class);
         var saved=wages.save(project,Map.of("serviceMonth","2026-12","details",Map.of("rows",List.of(Map.of("userId",user,"grossPay",5000)))));long source=((Number)saved.get("id")).longValue();
-        wages.submit(project,source,Map.of("revision",0));jdbc.update("DELETE FROM oa_project_employee WHERE project_id=? AND user_id=?",project,user);
+        completedForPayroll();wages.submit(project,source,Map.of("revision",0));jdbc.update("DELETE FROM oa_project_employee WHERE project_id=? AND user_id=?",project,user);
         assertThrows(ApiException.class,()->wages.generate(project,source,Map.of("revision",1)));assertNull(jdbc.queryForObject("SELECT payroll_id FROM oa_project_payroll_source WHERE id=?",Long.class,source));
         wages.reject(project,source,Map.of("revision",1));assertEquals("rejected",jdbc.queryForObject("SELECT status FROM oa_project_payroll_source WHERE id=?",String.class,source));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE user_id=? AND business_type='deliveryProjectFollowup' AND task_id LIKE ?",Integer.class,manager,"project-payroll-return-"+source+"-%"));
     }
+    @Test void payrollNotificationSendsOnSubmissionWhileKeepingTheHrTaskAndProtectingWageDetails(){
+        var h=save();submit(h);confirm(h);
+        jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,password) VALUES(99710,1,325,'noticeHr99710','核对人','unused')");
+        jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES(99710,'工资核对','noticeHr99710','1')");jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(99710,99710)");jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(99710,341005)");jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99710,341005,'generate')");
+        var flow=Map.of("nodes",List.of(Map.of("id","s","type","start"),Map.of("id","n","type","notify","name","工资资料已提交","notice",Map.of("enabled",true,"recipientFields",List.of("salesUserId"),"userIds",List.of(sales))),Map.of("id","e","type","end")),"edges",List.of(Map.of("source","s","target","n"),Map.of("source","n","target","e")));
+        jdbc.update("INSERT INTO oa_process_design(id,tenant_id,tenant_app_id,menu_id,menu_name,process_data,status) VALUES('payroll-source-notice',1,1,341802,'工资提交提醒',?,'published')",dbJson(flow));jdbc.update("INSERT INTO oa_module_action_flow(module_id,action_code,process_design_id,approval_enabled) VALUES(341802,'payroll_source','payroll-source-notice',1)");jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1 WHERE module_id=341802 AND action_code='payroll_source'");
+        long dept=jdbc.queryForObject("SELECT MIN(dept_id) FROM sys_dept WHERE dept_type='outsourced' AND status='0'",Long.class);
+        people.associate(project,Map.of("deptId",dept,"initialPassword","NotificationPayroll123!","rows",List.of(Map.of("phone","13811009903","name","薪资信息保密测试","positionName","客服","startDate","2026-12-01"))));
+        long user=jdbc.queryForObject("SELECT user_id FROM sys_user WHERE phonenumber='13811009903'",Long.class);
+        var source=wages.save(project,Map.of("serviceMonth","2026-12","details",Map.of("rows",List.of(Map.of("userId",user,"grossPay",5432,"incomeTax",100)))));long id=((Number)source.get("id")).longValue();
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_business_notice WHERE user_id=? AND source_type='workflowNode'",Integer.class,sales));
+        completedForPayroll();wages.submit(project,id,Map.of("revision",source.get("revision")));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE user_id=99710 AND business_type='projectPayrollSource' AND business_id=? AND status='todo'",Integer.class,id));
+        String content=jdbc.queryForObject("SELECT content FROM oa_business_notice WHERE user_id=? AND source_type='workflowNode'",String.class,sales);assertTrue(content.contains("尚未确认发放"));assertFalse(content.contains("5432"));assertFalse(content.contains("13811009903"));assertFalse(content.contains("薪资信息保密测试"));
+        assertEquals("submitted",jdbc.queryForObject("SELECT status FROM oa_project_payroll_source WHERE id=?",String.class,id));
+    }
+    void completedForPayroll(){jdbc.update("INSERT INTO oa_project_monthly_fulfillment(tenant_id,project_id,service_month,status,details_json,create_by) SELECT 1,?,'2026-12','completed','{}',1 WHERE NOT EXISTS(SELECT 1 FROM oa_project_monthly_fulfillment WHERE project_id=? AND service_month='2026-12')",project,project);}
+    String dbJson(Object value){try{return json.writeValueAsString(value);}catch(Exception e){throw new RuntimeException(e);}}
 }

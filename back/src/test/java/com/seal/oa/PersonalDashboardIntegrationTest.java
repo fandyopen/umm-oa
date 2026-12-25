@@ -77,6 +77,7 @@ class PersonalDashboardIntegrationTest {
     @Test void noProfitGrantRemovesFinancialCostsFromListSummaryAndNestedDetails() throws Exception {
         jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=? AND action_code='view_profit'",manager);login(manager);
         var board=service.dashboard(false,Map.of());assertEquals(false,board.get("canViewProfit"));assertFalse(summary(board).containsKey("grossMargin"));assertFalse(list(board,"rows").get(0).containsKey("costAmount"));
+        assertFalse(list(board,"rows").get(0).containsKey("projectNetProfit"));assertFalse(list(board,"rows").get(0).containsKey("netProfitCommissionAmount"));
         var detail=service.detail(false,p1,Map.of());String response=json.writeValueAsString(detail);assertFalse(response.contains("costAmount"));assertFalse(response.contains("grossMargin"));assertFalse(response.contains("5100"));
         jdbc.update("DELETE FROM sys_role_module WHERE role_id=? AND module_id=341804",manager);assertThrows(ApiException.class,()->service.dashboard(false,Map.of()));
     }
@@ -148,6 +149,42 @@ class PersonalDashboardIntegrationTest {
         amount(service.departmentProject(false,manager,p1,Map.of()),"costAmount","5100");
         assertThrows(ApiException.class,()->service.departmentProject(false,manager,p2,Map.of()));
         assertThrows(ApiException.class,()->service.departmentPerson(false,outsider,Map.of()));
+    }
+    @Test void customerDepartmentProjectsShareFinancialFactsAndKeepOneRowPerProjectWithoutPersonalMenu() throws Exception {
+        departmentStaff();login(1);
+        var board=service.customerDepartmentProjects(Map.of());assertEquals(2,board.get("total"));assertEquals(2,list(board,"rows").stream().map(r->r.get("id")).distinct().count());
+        var first=list(board,"rows").stream().filter(r->((Number)r.get("id")).longValue()==p1).findFirst().orElseThrow();
+        amount(first,"grossMargin","67");amount(first,"costAmount","5100");amount(first,"settlementAmount","5167");amount(first,"netReceivedAmount","3900");assertEquals(true,first.get("canOpenSpace"));
+        assertEquals("BOARD-CONTRACT",first.get("contractName"));assertEquals("看板测试"+manager,first.get("managerName"));assertEquals("active",first.get("contractStatus"));assertNotNull(first.get("createTime"));assertFalse(first.containsKey("userRoles"));
+        String content=json.writeValueAsString(board);assertFalse(content.contains("13911112222"));assertFalse(content.contains("不得泄露的个人姓名"));
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341112)",sales);jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341112,'view_profit')",sales);
+        jdbc.update("DELETE FROM sys_role_module WHERE role_id=? AND module_id IN (341207,341804)",sales);login(sales);
+        var scoped=service.customerDepartmentProjects(Map.of());assertEquals(2,scoped.get("total"));amount(list(scoped,"rows").get(0),"grossMargin","500");assertEquals(false,list(scoped,"rows").get(0).get("canOpenSpace"));
+    }
+    @Test void customerDepartmentProjectFiltersUseLiveServicesAndKeepDatesPaginationAndAmountsIndependent() throws Exception {
+        departmentStaff();login(1);
+        jdbc.update("UPDATE oa_delivery_project SET service_type='project-only-type',service_settings_version=1,service_settings_json=? WHERE id=?",json.writeValueAsString(Map.of("serviceConfig",Map.of("recruitmentRequired",true,"payrollService",true))),p1);
+        var recruiting=service.customerDepartmentProjects(Map.of("recruitmentRequired","1"));assertEquals(1,recruiting.get("total"));var row=list(recruiting,"rows").get(0);assertEquals(p1,((Number)row.get("id")).longValue());assertEquals("project-only-type",row.get("serviceTypeLabel"));assertEquals(List.of("招聘服务","代发工资"),row.get("serviceContents"));assertEquals("2026-01-01",String.valueOf(row.get("projectStartDate")));assertEquals("2027-12-31",String.valueOf(row.get("projectEndDate")));
+        assertEquals(1,service.customerDepartmentProjects(Map.of("keyword","看板测试"+manager)).get("total"));assertEquals(2,service.customerDepartmentProjects(Map.of("keyword","BOARD-CONTRACT")).get("total"));
+        var page=service.customerDepartmentProjects(Map.of("pageSize","1"));assertEquals(2,page.get("total"));assertEquals(1,list(page,"rows").size());assertEquals(p2,((Number)list(page,"rows").get(0).get("id")).longValue());
+        var next=service.customerDepartmentProjects(Map.of("pageSize","1","pageNum","2"));assertEquals(p1,((Number)list(next,"rows").get(0).get("id")).longValue());
+        var emptyMonth=service.customerDepartmentProjects(Map.of("startMonth","2026-12","endMonth","2026-12"));assertEquals(2,emptyMonth.get("total"));for(var p:list(emptyMonth,"rows")){amount(p,"settlementAmount","0");assertNull(p.get("grossMargin"));}
+        jdbc.update("UPDATE oa_delivery_project SET status='cancelled' WHERE id=?",p2);assertEquals(1,service.customerDepartmentProjects(Map.of()).get("total"));assertEquals(2,service.customerDepartmentProjects(Map.of("status","all")).get("total"));assertEquals(1,service.customerDepartmentProjects(Map.of("status","cancelled")).get("total"));
+        assertEquals(2,summary(service.department(true,Map.of())).get("projectCount"));
+        jdbc.update("UPDATE oa_delivery_project SET deleted=1 WHERE id=?",p2);assertEquals(1,service.customerDepartmentProjects(Map.of("status","all")).get("total"));assertEquals(1,summary(service.department(true,Map.of())).get("projectCount"));
+        assertThrows(ApiException.class,()->service.customerDepartmentProjects(Map.of("status","anything")));assertThrows(ApiException.class,()->service.customerDepartmentProjects(Map.of("recruitmentRequired","anything")));
+    }
+    @Test void customerDepartmentProjectListsHonorDepartmentDataScopeAndFinancialPermissions() {
+        departmentStaff();jdbc.update("UPDATE sys_user SET dept_id=326 WHERE user_id=?",handler);
+        jdbc.update("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES('别人的部门客户',?,'0','0')",handler);long nextCustomer=max("oa_merchant");
+        jdbc.update("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,status,effective_version,billing_mode,start_date,end_date,terms_json) VALUES(?,'DEPT-OTHER','DEPT-OTHER','','active',1,'monthly','2026-01-01','2027-12-31','[]')",nextCustomer);long nextContract=max("oa_crm_contract");
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,'{}','active',1,1)",nextContract);
+        jdbc.update("INSERT INTO oa_delivery_project(customer_id,contract_id,code,name,manager_user_id,target_date,status,create_by) VALUES(?,?,'DEPT-OTHER','别人的部门项目',?,'2027-12-31','active',1)",nextCustomer,nextContract,handler);
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341112)",sales);jdbc.update("UPDATE sys_role SET data_scope='5' WHERE role_id=?",sales);login(sales);
+        var board=service.customerDepartmentProjects(Map.of("tenantId","2"));assertEquals(2,board.get("total"));assertEquals(false,board.get("canViewProfit"));assertEquals(false,board.get("canViewCommission"));
+        for(var row:list(board,"rows"))for(String field:List.of("costAmount","grossMargin","projectNetProfit","commissionBase","accountedCommission","pendingApprovalCommission","userRoles"))assertFalse(row.containsKey(field),field);
+        assertEquals(0,service.customerDepartmentProjects(Map.of("userId",String.valueOf(handler))).get("total"));assertEquals(0,service.customerDepartmentProjects(Map.of("deptId","330")).get("total"));assertEquals(0,service.customerDepartmentProjects(Map.of("customerId",String.valueOf(nextCustomer))).get("total"));
+        login(manager);assertEquals(403,assertThrows(ApiException.class,()->service.customerDepartmentProjects(Map.of())).code());
     }
     @Test void departmentScopeAndProfitPermissionRemainRequiredForListAndDrilldown() throws Exception {
         departmentStaff();jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341802)",manager);for(String code:List.of("view_department","view_business"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,?)",manager,code);

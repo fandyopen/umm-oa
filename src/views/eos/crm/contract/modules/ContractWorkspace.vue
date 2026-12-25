@@ -41,6 +41,7 @@
           ><span v-else>{{ text }}</span></span
         >
         <span slot="money" slot-scope="value">{{ money(value) }}</span>
+        <span slot="projects" slot-scope="value, record"><a-button v-if="record.canViewProjects && Number(value)>0" type="link" size="small" :aria-label="`查看${record.name}的关联项目`" @click="openProjects(record)">{{ value }} 个项目</a-button><a-tag v-else-if="record.canViewProjects" color="orange">未关联</a-tag><span v-else class="subline">无查看权限</span></span>
         <span slot="serviceType" slot-scope="_, record"><span v-if="contractServiceSummary(record).recruitmentRequired">{{ contractServiceSummary(record).typeLabel }}<br /></span>{{ contractServiceSummary(record).responsibilityLabel }}</span>
         <span slot="recruitment" slot-scope="_, record"><a-tag v-if="contractServiceSummary(record).recruitmentRequired != null" :color="contractServiceSummary(record).recruitmentRequired ? 'blue' : undefined">{{ contractServiceSummary(record).recruitmentRequired ? '是' : '否' }}</a-tag><span v-else>—</span></span>
         <div slot="services" slot-scope="_, record" class="service-content-tags"><a-tag v-for="service in contractServiceSummary(record).services" :key="service" color="cyan">{{ service }}</a-tag><span v-if="!contractServiceSummary(record).services.length" class="subline">未勾选</span></div>
@@ -60,10 +61,11 @@
           ><a-tag :color="displayContractStatus(record).color">{{ displayContractStatus(record).label }}</a-tag
           ><pending-workflow :record="record" /><small v-if="record.effectiveVersion && !['active', 'completed', 'terminated'].includes(value)" class="subline">V{{ record.effectiveVersion }} 继续生效</small></span
         >
-        <span slot="action" slot-scope="_, record">
+        <span slot="action" slot-scope="_, record" class="contract-row-actions">
           <business-record-delete kind="contract" :record="record" @deleted="load" />
           <contract-approval-button :record="record" @changed="load" />
           <a-button type="link" size="small" @click="openDetail(record.id, detailTab)">查看详情</a-button>
+          <a-tooltip v-if="record.handoverCreatePermission" :title="record.handoverBlockedReason || '下一步：填写交接资料并提交审批，客户和合同信息自动带入'"><span><a-button type="link" size="small" :disabled="!record.canCreateHandover" :loading="!!moduleActionBusy.openHandover" @click="openHandover(record)">去创建交接单</a-button></span></a-tooltip>
           <a-button v-if="canEditDraft(record) && showModuleAction('contract','edit')" type="link" size="small" :loading="!!moduleActionBusy.openForm" @click="openForm({}, record.id)">修改</a-button>
           <a-dropdown v-if="availableActions(record).length">
             <a-button type="link" size="small">更多<a-icon type="down" /></a-button>
@@ -76,6 +78,7 @@
       <p class="service-summary-note">合同管理协议信息；是否招聘、服务内容和服务费规则请进入对应项目查看或维护。</p>
       <contract-lifecycle-dialog v-if="lifecycleRecord" :record="lifecycleRecord" :action="lifecycleAction" @close="lifecycleRecord = null" @success="load" />
       <contract-name-dialog v-if="renameRecord" :record="renameRecord" :module-meta="moduleContexts.contract" @close="renameRecord=null" @success="load" />
+      <a-modal :visible="!!handoverChoice" title="此合同已有交接草稿" :footer="null" @cancel="handoverChoice=null"><p>已有 {{ handoverChoice ? handoverChoice.handoverDraftCount : 0 }} 份交接草稿，建议先继续填写已有草稿；如需另一份交接资料，也可以新建。</p><a-space class="handover-choice-actions"><a-button @click="handoverChoice=null">取消</a-button><a-button @click="goHandover(handoverChoice)">仍然新建</a-button><a-button v-if="handoverChoice && handoverChoice.handoverDraftId" type="primary" @click="goHandover(handoverChoice,handoverChoice.handoverDraftId)">继续填写最近草稿</a-button></a-space></a-modal>
     </a-card>
   </page-header-wrapper>
 </template>
@@ -83,6 +86,7 @@
 <script>
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { crmModules } from '/src/views/eos/crm/moduleContexts.js'
+import { contractProjectsLocation, contractHandoverLocation } from '/src/utils/projectPortfolio.js'
 import { listContracts, listContractCustomers, normalizeContractId } from '/src/api/eos/crm/contracts.js'
 import { contractStatuses, statusColors, displayContractStatus, contractServiceSummary, money } from '../shared.js'
 import ContractLifecycleDialog from './ContractLifecycleDialog.vue'
@@ -97,12 +101,14 @@ const col = (title, dataIndex, slot, width) => ({ title, dataIndex, width, ...(s
 export default {
   mixins: [
     withModuleContexts(
-      { contract: crmModules.contract, customer: crmModules.customer },
+      { contract: crmModules.contract, customer: crmModules.customer,handovers:{component:'eos/delivery/handovers/index',label:'项目交接'} },
       {
         openForm: function (initial, contractId = 0) { return { module: 'contract', action: contractId ? 'edit' : 'add', label: contractId ? '修改合同草稿' : '新建合同' } },
         openDetail: { module: 'contract', action: 'view', label: '查看合同详情' },
         openCustomer: { module: 'customer', action: 'view', label: '查看客户详情' },
         openRename: { module: 'contract', action: 'edit', label: '修改合同名称' },
+        openHandover: { module:'handovers',action:'add',label:'创建交接单' },
+        goHandover: function(record,draftId) { return {module:'handovers',action:draftId?'edit':'add',label:draftId?'继续填写交接草稿':'创建交接单'} },
         openLifecycle: function (record, action) {
           return { module: 'contract', action, label: '合同操作' }
         }
@@ -126,6 +132,7 @@ export default {
       lifecycleRecord: null,
       lifecycleAction: '',
       renameRecord: null,
+      handoverChoice: null,
       statuses: contractStatuses,
       statusColors
     }
@@ -152,6 +159,7 @@ export default {
         col('状态', 'status', 'status'),
         col('合同金额', 'amount', 'money'),
         col('负责人', 'ownerUserName', null),
+        col('关联项目', 'projectCount', 'projects'),
         col('服务结束', 'endDate', null),
         col('收费到期日', 'feeTerms', 'feeDueDates'),
         col('生效已收', 'receivedAmount', 'money'),
@@ -162,7 +170,7 @@ export default {
   watch: {
     '$route.query': {
       handler() {
-        this.readRoute()
+        if(this.$route.meta?.component===crmModules.contract.component)this.readRoute()
       }
     }
   },
@@ -174,6 +182,24 @@ export default {
     money,
     contractServiceSummary,
     displayContractStatus,
+    async openProjects(record) {
+      if(!record.canViewProjects)return this.$message.warning('没有关联项目查看权限')
+      if(!(Number(record.projectCount)>0))return
+      const target=contractProjectsLocation(this.$store.getters.addRouters,record.id,record.projectPerspective)
+      if(!target||this.$router.resolve(target).route.path==='/404')return this.$message.warning('项目入口不可用，请刷新页面核对权限')
+      try{await this.$router.push(target)}catch(error){if(error.name!=='NavigationDuplicated')this.$message.error(error.message||'项目列表打开失败')}
+    },
+    openHandover(record) {
+      if(!record.canCreateHandover)return this.$message.warning(record.handoverBlockedReason||'该合同暂不能创建交接单')
+      if(record.handoverDraftCount>0){this.handoverChoice=record;return}
+      return this.goHandover(record)
+    },
+    async goHandover(record,draftId) {
+      if(!record||!record.canCreateHandover)return this.$message.warning(record?.handoverBlockedReason||'该合同暂不能创建交接单')
+      const target=contractHandoverLocation(this.$store.getters.addRouters,record.id,draftId)
+      if(!target||this.$router.resolve(target).route.path==='/404')return this.$message.warning('项目交接入口不可用，请刷新页面核对权限')
+      try{await this.$router.push(target);this.handoverChoice=null}catch(error){if(error.name==='NavigationDuplicated')this.handoverChoice=null;else this.$message.error(error.message||'交接单打开失败')}
+    },
     feeTerms(record) {
       return record.effectiveVersion ? record.effectiveFeeTerms || [] : record.feeTerms || []
     },
@@ -185,7 +211,7 @@ export default {
       this.query.customerId = normalizeContractId(this.$route.query.customerId) || undefined
       this.query.ownerUserId=normalizeContractId(this.$route.query.ownerUserId)||undefined
       this.query.contractRelation=['owner','owner_or_creator','portfolio'].includes(this.$route.query.contractRelation)?this.$route.query.contractRelation:'owner'
-      for(const key of ['portfolioPerspective','portfolioKeyword','portfolioCustomerId','portfolioRole','portfolioRecruitmentRequired']){this.$delete(this.query,key);if(this.$route.query[key]!==undefined)this.$set(this.query,key,this.$route.query[key])}
+      for(const key of ['portfolioPerspective','portfolioKeyword','portfolioCustomerId','portfolioContractId','portfolioRole','portfolioRecruitmentRequired']){this.$delete(this.query,key);if(this.$route.query[key]!==undefined)this.$set(this.query,key,this.$route.query[key])}
       if(this.query.contractRelation==='portfolio'){this.query.status=undefined;this.query.includeDeleted=false;this.query.keyword=''}
       this.pageNum=1
       this.load()
@@ -293,6 +319,8 @@ export default {
 </script>
 
 <style lang="less" scoped>
+.contract-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
+.handover-choice-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; }
 .service-content-tags { display: flex; flex-wrap: wrap; gap: 4px; .ant-tag { margin: 0; white-space: normal; } }
 .service-summary-note { color: #86909c; font-size: 12px; margin: 12px 0 0; }
 .workspace-head {

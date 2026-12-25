@@ -312,6 +312,11 @@ public class HrController {
         return ApiResult.ok(payroll.supplement(b));
     }
 
+    @PostMapping("/payroll/{id}/commissions")
+    public Map<String,Object> syncCommissions(@PathVariable long id,@RequestBody Map<String,Object> body) {
+        return ApiResult.ok(payroll.syncCommissions(id,body));
+    }
+
     @PostMapping("/payroll/{id}/recalculate")
     public Map<String, Object> recalculate(
             @PathVariable long id, @RequestBody Map<String, Object> b) {

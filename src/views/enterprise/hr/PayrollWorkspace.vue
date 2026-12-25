@@ -6,7 +6,7 @@
         <p>{{ financeMode ? '复核审批中的工资，批准后单个或批量登记实际付款、失败重试及差额扣回。' : '自动引用员工档案中的生效薪资与已确认考勤，核对调整后提交审批。' }}</p>
       </div>
       <a-space
-        ><hr-template-downloads /><project-payroll-sources ref="projectSources" v-if="!financeMode &amp;&amp; allowed('generate')" @generated="projectGenerated" /><a-button v-if="!financeMode" icon="setting" @click="openRules">计薪规则</a-button><a-button v-if="!financeMode && allowed('generate')" type="primary" @click="openGenerate('generate')">生成工资草稿</a-button
+        ><hr-template-downloads /><project-payroll-sources ref="projectSources" v-if="!financeMode &amp;&amp; allowed('generate')" :period="period" @generated="projectGenerated" @view="open" @regular="openRegularPayroll" /><a-button v-if="!financeMode" icon="setting" @click="openRules">计薪规则</a-button><a-button v-if="!financeMode && allowed('generate')" type="primary" @click="openGenerate('generate')">生成工资草稿</a-button
         ><a-button v-if="!financeMode && allowed('generate')" @click="openGenerate('supplement')">补发 / 扣回</a-button
         ><a-button icon="download" @click="downloadBlank">下载{{ financeMode ? '发放回执' : '工资调整' }}模板</a-button></a-space
       >
@@ -59,11 +59,12 @@
         type="info"
         show-icon
         class="tw-mb-4"
-        message="提成已并入本月常规工资草稿"
+        message="已批准提成与本月工资衔接"
       >
         <template slot="description">
           <div class="tw-flex tw-flex-wrap tw-items-center tw-gap-2">
-            <span>提成核算审批通过并纳入后，会逐人汇总到本工资表；检查金额、个税与个人承担项目后，提交一份最终工资审批。工资已提交或批准后不能直接改写。</span>
+            <span>生成工资时自动引用当月已批准、未入薪的提成。后续批准的提成可点击同步，保留来源且不会重复累加；同步后请重新核对工资与个税。工资已提交或批准后通过补发／扣回处理。</span>
+            <a-button v-if="editable && allowed('generate') && (detail.pendingCommissions || []).length" size="small" type="primary" :loading="busy" @click="syncCommissions">同步已批准提成（{{ detail.pendingCommissions.length }} 批）</a-button>
             <a-button v-if="showModuleAction('commission')" size="small" @click="openCommission">去提成核算</a-button>
           </div>
         </template>
@@ -471,6 +472,7 @@ export default {
     },
     async payrollDeleted({ id }) { if (this.detail?.id === id) { this.detail = null; this.selectedPaymentIds = []; this.selectedVerifyIds = [] } await this.load() },
     async projectGenerated(id) { await this.load(); await this.open(id) },
+    openRegularPayroll(period) { if(period)this.period=period;return this.openGenerate('generate') },
     async load() {
       this.loading = true
       try {
@@ -478,6 +480,14 @@ export default {
       } finally {
         this.loading = false
       }
+    },
+    syncCommissions() {
+      const current=this.detail
+      this.$antdconfirm({title:'同步已批准提成到本月工资？',content:'会读取尚未入薪的已批准提成，更新涉及员工的工资并清除核对标记；请核对金额和个税后再提交工资审批。',onOk:async()=>{
+        if(this.busy)return
+        this.busy=true
+        try{this.detail=(await hr('/payroll/'+current.id+'/commissions','post',{revision:current.revision})).data;this.selectedVerifyIds=[];await this.load();this.$message.success('已同步，请重新核对涉及员工的工资')}finally{this.busy=false}
+      }})
     },
     async open(id) {
       this.detail = (await hr((this.financeMode ? '/finance' : '') + '/payroll/' + id)).data

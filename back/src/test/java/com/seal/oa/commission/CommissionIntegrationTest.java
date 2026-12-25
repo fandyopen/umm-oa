@@ -69,7 +69,7 @@ class CommissionIntegrationTest {
         assertThrows(ApiException.class,()->allocate(attribution,"10000"));
     }
 
-    @Test void invoiceAccountingUsesItsOwnCashDenominatorAndBlocksStaleOrForecastBases() throws Exception {
+    @Test void legacyInvoiceAccountingKeepsItsDenominatorAndSavedBillEstimatesAreUsable() throws Exception {
         jdbc.update("UPDATE oa_crm_contract SET billing_mode='monthly' WHERE id=?",contract);
         var details=new LinkedHashMap<String,Object>(Map.of("manualEntry",true,"accountingVersion",2,"accountingConfirmed",true,"accountingBasisSource","invoice","accountingBasisAmount",5000));
         long statement=service.insert("INSERT INTO oa_crm_contract_monthly_settlement(contract_id,term_key,service_month,amount,due_date,commissionable_amount,settlement_details_json,status) VALUES(?,'fee-main',?,10000,?,500,?,'active')",contract,date.toString().substring(0,7),date,json.writeValueAsString(details));
@@ -81,7 +81,13 @@ class CommissionIntegrationTest {
         assertEquals(0,new BigDecimal("500").compareTo(service.contractCash(contract,date,new ArrayList<>())),"cash above the invoice basis cannot inflate the total commission budget");
         jdbc.update("UPDATE oa_finance_record SET amount=6000 WHERE id=?",invoice);
         assertThrows(ApiException.class,()->service.contractCash(contract,date,new ArrayList<>()));
-        details.put("accountingBasisSource","estimate");details.put("accountingBasisAmount",10000);
+        details.put("accountingBasisSource","estimate");details.put("accountingBasisAmount",10000);details.put("estimatedCommissionableAmount",2000);
+        jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET settlement_details_json=? WHERE id=?",json.writeValueAsString(details),statement);
+        assertEquals(0,new BigDecimal("2000").compareTo(service.contractCash(contract,date,new ArrayList<>())));
+        details.put("accountingConfirmed",false);
+        jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET settlement_details_json=? WHERE id=?",json.writeValueAsString(details),statement);
+        assertThrows(ApiException.class,()->service.contractCash(contract,date,new ArrayList<>()));
+        details.put("accountingConfirmed",true);details.put("accountingBasisAmount",9000);
         jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET settlement_details_json=? WHERE id=?",json.writeValueAsString(details),statement);
         assertThrows(ApiException.class,()->service.contractCash(contract,date,new ArrayList<>()));
     }
@@ -159,7 +165,7 @@ class CommissionIntegrationTest {
         direct(b);assertThrows(ApiException.class,this::generate);
         var approved=service.detail(CommissionService.number(b.get("id")));
         long regular=regularPayrollDraft();
-        long payrollId=CommissionService.number(service.toPayroll(CommissionService.number(b.get("id")),Map.of("revision",approved.get("revision"))).get("payrollId"));
+        long payrollId=CommissionService.number(service.toPayroll(CommissionService.number(b.get("id")),Map.of("revision",service.detail(CommissionService.number(b.get("id"))).get("revision"))).get("payrollId"));
         assertEquals(regular,payrollId);
         assertEquals("regular",jdbc.queryForObject("SELECT batch_type FROM oa_hr_payroll WHERE id=?",String.class,payrollId));
         assertEquals(new BigDecimal("300.00"),jdbc.queryForObject("SELECT commission FROM oa_hr_payroll_item WHERE payroll_id=?",BigDecimal.class,payrollId));
@@ -277,7 +283,7 @@ class CommissionIntegrationTest {
         assertThrows(ApiException.class,this::generate);
         direct(b);var approved=service.detail(CommissionService.number(b.get("id")));assertEquals("approved",approved.get("status"));
         long regular=regularPayrollDraft();
-        long payrollId=CommissionService.number(service.toPayroll(CommissionService.number(b.get("id")),Map.of("revision",approved.get("revision"))).get("payrollId"));
+        long payrollId=CommissionService.number(service.toPayroll(CommissionService.number(b.get("id")),Map.of("revision",service.detail(CommissionService.number(b.get("id"))).get("revision"))).get("payrollId"));
         assertEquals(regular,payrollId);assertEquals("regular",jdbc.queryForObject("SELECT batch_type FROM oa_hr_payroll WHERE id=?",String.class,payrollId));
         var linkedDetail=service.detail(CommissionService.number(b.get("id")));
         assertEquals(payrollId,CommissionService.number(service.toPayroll(CommissionService.number(b.get("id")),Map.of("revision",linkedDetail.get("revision"))).get("payrollId")));
@@ -397,7 +403,7 @@ class CommissionIntegrationTest {
     @Test void payrollRequiresTaxVerificationTracksCommissionCorrectionAndPartialPaymentAndSelf(){
         ready();var b=generate();direct(b);var approved=service.detail(CommissionService.number(b.get("id")));
         long regular=regularPayrollDraft();
-        long p=CommissionService.number(service.toPayroll(CommissionService.number(b.get("id")),Map.of("revision",approved.get("revision"))).get("payrollId"));
+        long p=CommissionService.number(service.toPayroll(CommissionService.number(b.get("id")),Map.of("revision",service.detail(CommissionService.number(b.get("id"))).get("revision"))).get("payrollId"));
         assertEquals(regular,p);assertEquals("regular",jdbc.queryForObject("SELECT batch_type FROM oa_hr_payroll WHERE id=?",String.class,p));
         var pay=payroll.detail(p,false);var row=((List<Map<String,Object>>)pay.get("rows")).get(0);
         assertEquals(2,((List<?>)row.get("commissionSources")).size());

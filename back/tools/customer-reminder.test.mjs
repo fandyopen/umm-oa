@@ -162,20 +162,20 @@ test('reading an opportunity reminder does not call workflow read or completion 
 })
 
 test('opening the customer reminder filters the list and avoids an automatic detail drawer', () => {
-  const watcher = method('src/views/eos/crm/customer/index.vue', 'watch', '$route.query.customerId')
+  const readRoute = method('src/views/eos/crm/customer/index.vue', 'methods', 'readCustomerRoute')
   let refreshed = 0
   const vm = {
     activePool: 'public', queryParam: { name: 'old' },
-    $route: { query: { source: 'followupReminder' } },
+    $route: { query: { source: 'followupReminder',customerId:'782' } },
     $refs: { table: { refresh: reset => { assert.equal(reset, true); refreshed++ } } },
     $nextTick: fn => fn(),
     handleDetail: () => assert.fail('should enter customer list')
   }
-  watcher.handler.call(vm, '782')
+  readRoute.call(vm)
   assert.equal(vm.activePool, 'mine')
   assert.deepEqual(vm.queryParam, { customerId: 782 })
   assert.equal(refreshed, 1)
-  watcher.handler.call(vm, undefined)
+  delete vm.$route.query.customerId;readRoute.call(vm)
   assert.deepEqual(vm.queryParam, {})
 })
 

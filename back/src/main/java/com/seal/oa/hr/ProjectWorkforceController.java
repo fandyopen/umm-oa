@@ -13,6 +13,8 @@ public class ProjectWorkforceController {
     public Map<String,Object> options(@PathVariable long project) {return ApiResult.ok(s.options(project));}
     @GetMapping("/projects/{project}/workforce")
     public Map<String,Object> roster(@PathVariable long project) {return ApiResult.ok(s.roster(project));}
+    @GetMapping("/projects/{project}/workforce/export")
+    public Map<String,Object> exportRoster(@PathVariable long project) {return ApiResult.ok(s.exportRoster(project));}
     @PostMapping("/projects/{project}/workforce")
     public Map<String,Object> associate(@PathVariable long project,@RequestBody Map<String,Object> b) {return ApiResult.ok(s.associate(project,b));}
     @PostMapping("/projects/{project}/workforce/{assignment}/end")

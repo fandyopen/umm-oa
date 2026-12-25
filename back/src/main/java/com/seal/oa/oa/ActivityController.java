@@ -107,6 +107,7 @@ public class ActivityController {
             throw new ApiException(409, "请进入客户列表新增跟进，跟进保存成功后待办自动完成");
         }
         if (protectedTypes.contains("deliveryProject")) throw new ApiException(409,"请进入项目台账确认接单，接单成功后待办自动完成");
+        if(protectedTypes.contains("deliveryProjectLaunch"))throw new ApiException(409,"请由项目负责人进入项目空间提交办理，查看提醒不会自动提交");
         if (protectedTypes.contains("workflowExecution")) throw new ApiException(409,"请进入执行待办确认办理完成");
         if (protectedTypes.contains(BusinessFollowupReminderService.BUSINESS_TYPE)) {
             throw new ApiException(409, "请进入商机推进阶段，保存成功后待办自动完成");
@@ -290,6 +291,14 @@ public class ActivityController {
                 row.put("taskName","进入项目确认接单"); row.put("applyUserName","项目管理");
                 row.put("lastHistoricActivity",Map.of("comment","","assigneeName",""));
                 continue;
+            }
+            if("configuredBusinessNotice".equals(type)){
+                row.put("form",Map.of("title",value(row.get("title"),"")));row.put("formId",row.get("businessId"));row.put("processName","业务提醒");row.put("taskName","查看业务进展");row.put("applyUserName","业务流程");row.put("lastHistoricActivity",Map.of("comment","","assigneeName",""));continue;
+            }
+            if("deliveryProjectLaunch".equals(type)){
+                var projects=JdbcMaps.camelCase(jdbc.queryForList("SELECT p.id AS project_id,p.name AS project_name,p.code,p.create_by,u.nick_name AS creator_name,m.name AS customer_name,c.name AS contract_name FROM oa_delivery_project p JOIN oa_merchant m ON m.id=p.customer_id AND m.tenant_id=p.tenant_id JOIN oa_crm_contract c ON c.id=p.contract_id AND c.tenant_id=p.tenant_id LEFT JOIN sys_user u ON u.user_id=p.create_by AND u.tenant_id=p.tenant_id WHERE p.id=? AND p.tenant_id=? AND p.deleted=0",row.get("businessId"),system.requireCurrentUser().tenantId()));
+                var form=projects.isEmpty()?new LinkedHashMap<String,Object>():new LinkedHashMap<>(projects.get(0));form.put("title",row.get("title"));form.put("name",form.getOrDefault("projectName",row.get("title")));form.put("instruction","请核对项目资料并提交项目办理；审批和办理按配置流程执行");
+                row.put("form",form);row.put("formId",row.get("businessId"));row.put("processName","项目负责人业务提醒");row.put("taskName","核对资料并提交项目办理");row.put("applyUserName",form.getOrDefault("creatorName","项目管理"));row.put("lastHistoricActivity",Map.of("comment","","assigneeName",""));continue;
             }
             if (List.of("hrPayroll","hrPayslip","hrHandover").contains(type)) {
                 row.put("form",Map.of("title",value(row.get("title"),""),"businessId",row.get("businessId")));

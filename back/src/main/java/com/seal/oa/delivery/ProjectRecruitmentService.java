@@ -22,6 +22,10 @@ public class ProjectRecruitmentService {
     public ProjectRecruitmentService(RecruitmentService db,DeliveryProjectService projects,ProjectServiceConfiguration settings,ObjectProvider<ProjectWorkforceService> workforce){this.db=db;this.projects=projects;this.settings=settings;this.workforce=workforce;}
     private long tenant(){return db.system().requireCurrentUser().tenantId();}
     private Map<String,Object> project(long id){return projects.spaceProject(id);}
+    public List<Map<String,Object>> progress(long project){
+        projects.requireSpaceView(project(project),"view_pipeline");
+        return db.rows("SELECT a.id,t.name AS talent_name,j.title AS job_title,a.stage,u.nick_name AS consultant_name,a.submitted_date,a.actual_entry_date FROM oa_delivery_project_job pj JOIN oa_recruit_job j ON j.id=pj.job_id JOIN oa_recruit_application a ON a.job_id=j.id AND a.tenant_id=j.tenant_id JOIN oa_recruit_talent t ON t.id=a.talent_id AND t.tenant_id=a.tenant_id LEFT JOIN sys_user u ON u.user_id=a.consultant_id AND u.tenant_id=a.tenant_id WHERE pj.project_id=? AND a.tenant_id=? ORDER BY a.create_time DESC,a.id DESC",project,tenant());
+    }
     private String employer(Map<String,Object> p){return text(db.object(p.get("serviceConfig")).getOrDefault("employmentEmployer","client"));}
     /** Called only after the existing recruitment entry validation and evidence checks succeed. */
     @Transactional public void confirmedEntry(long application){
@@ -46,6 +50,7 @@ public class ProjectRecruitmentService {
     }
     public Map<String,Object> roster(long project){
         var p=project(project);
+        projects.requireSpaceView(p,"view_workforce");
         if(!Boolean.TRUE.equals(p.get("recruitmentRequired")))throw new ApiException(409,"该项目按服务人员台账管理");
         var rows=db.rows("""
                 SELECT e.*,COALESCE(j.title,pe.position_name) AS job_title,pe.revision AS employee_revision,a.stage,a.guarantee_status,u.user_id,u.nick_name AS employee_name,
@@ -64,7 +69,7 @@ public class ProjectRecruitmentService {
         var result=new LinkedHashMap<String,Object>();result.put("rows",rows);result.put("employmentEmployer",employer(p));result.put("canManage",allowed);return result;
     }
     public List<Map<String,Object>> existingEmployees(long project,String keyword){
-        var p=projects.workforceProject(project);require();
+        var p=projects.workforceProject(project);require();projects.requireSpaceOperation(p,"recruit_staff");projects.requireSpaceOperation(p,"workforce");
         if(!"company".equals(employer(p)))throw new ApiException(409,"客户聘用项目不新增本公司外包员工");
         String q=text(keyword).trim();if(!q.matches("1\\d{10}|UMM\\d{6}"))return List.of();
         return db.rows("SELECT u.user_id AS id,u.nick_name AS name,u.phonenumber AS phone,u.dept_id,h.employee_no FROM sys_user u JOIN sys_dept d ON d.dept_id=u.dept_id JOIN oa_hr_employee h ON h.user_id=u.user_id WHERE u.tenant_id=? AND d.dept_type='outsourced' AND u.status='0' AND u.del_flag='0' AND h.employment_status<>'departed' AND "+MemberIdentity.condition("u")+" AND (u.nick_name=? OR u.phonenumber=? OR h.employee_no=?) ORDER BY u.user_id DESC LIMIT 50",tenant(),q,q,q);
@@ -72,7 +77,7 @@ public class ProjectRecruitmentService {
     private void require(){if(!db.system().hasModuleAction(AuthContext.userId(),341802L,"recruit_staff")||!db.system().hasModuleAction(AuthContext.userId(),341802L,"workforce"))throw new ApiException(403,"没有项目增员及人员管理权限");}
     private Map<String,Object> workflowProject(WorkflowActionContext c){
         long id=num(c.payload().get("projectId"));
-        if(c.requestId()==0){require();return projects.workforceProject(id);}
+        if(c.requestId()==0){require();var p=projects.workforceProject(id);projects.requireSpaceOperation(p,"recruit_staff");projects.requireSpaceOperation(p,"workforce");return p;}
         return projects.recruitmentWorkflowProject(id,c.requestId());
     }
     public void validate(WorkflowActionContext c){

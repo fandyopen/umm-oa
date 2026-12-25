@@ -1,0 +1,7 @@
+<template>
+  <a-modal :visible="visible" title="成员权限来源" :footer="null" width="min(960px,94vw)" @cancel="$emit('close')"><a-input-search v-model="account" placeholder="输入准确账号或手机号" enter-button="查询" :loading="loading" @search="load" /><template v-if="result"><a-alert class="tw-my-3" type="info" show-icon :message="result.superAdmin ? '该成员是超级管理员，拥有全部权限' : result.hint" /><p>{{ result.user.nickName }}（{{ result.user.userName }}）<a-tag v-for="role in result.roles" :key="role.roleId">{{ role.roleName }}</a-tag></p><a-table :data-source="result.grants" :row-key="row => row.roleName + ':' + row.moduleId + ':' + row.actionCode + ':' + row.grantSource" :pagination="{ pageSize: 10 }" size="small"><a-table-column title="来源角色" data-index="roleName" /><a-table-column title="模块" data-index="moduleName" /><a-table-column title="权限类别" data-index="permissionCategoryLabel" /><a-table-column title="权限项" data-index="actionName" /><a-table-column title="编码" data-index="actionCode" /></a-table></template></a-modal>
+</template>
+<script>
+import { getPermissionSources } from '/src/api/system/menu.js'
+export default { name: 'PermissionSources', props: { visible: Boolean }, data: () => ({ account: '', loading: false, result: null }), methods: { async load() { if (!this.account.trim()) return; this.loading = true; this.result = null; try { this.result = (await getPermissionSources(this.account)).data } finally { this.loading = false } } } }
+</script>

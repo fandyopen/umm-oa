@@ -10,9 +10,10 @@
             ><a-tag color="blue">{{ project.serviceTypeLabel || '待选择项目服务类型' }}</a-tag>
           </h1><pending-workflow :record="project" />
           <p>{{ project.customerName }} · {{ project.code }}　销售负责人：{{ project.salesName || '未指定' }}　项目负责人：{{ project.managerName || '未指定' }}</p>
+          <p v-if="project.commissionConfigured">提成方案：{{ project.commissionSchemeName }}</p>
         </div>
         <a-space
-          ><a-button v-if="showModuleAction('commission')" @click="openCommission">提成方案</a-button><a-button v-if="info.canEstimate" icon="calculator" @click="$router.push({ path: '/delivery/cost-estimates', query: { projectId: project.id } })">费用测算</a-button><a-button v-if="info.canEditProject" icon="setting" @click="settingsVisible = true">修改项目</a-button><a-button :loading="loading" @click="load">刷新</a-button
+          ><a-button v-if="info.launch && info.launch.canSubmit" type="primary" @click="openLaunch">提交项目办理</a-button><a-button v-if="showModuleAction('commission')" @click="openCommission">提成方案</a-button><a-button v-if="info.canEstimate" icon="calculator" @click="$router.push({ path: '/delivery/cost-estimates', query: { projectId: project.id } })">费用测算</a-button><a-button v-if="info.canEditProject" icon="setting" @click="settingsVisible = true">修改项目</a-button><a-button :loading="loading" @click="load">刷新</a-button
           ></a-space
         >
       </div>
@@ -31,6 +32,7 @@
           <span>当前执行版本</span><strong>{{ confirmed ? 'V' + confirmed.versionNo : '尚未确认' }}</strong>
         </div>
       </div>
+      <a-modal :visible="launchVisible" title="核对项目资料并提交办理" :confirm-loading="launchSaving" :ok-button-props="{props:{disabled:!info.launch || !info.launch.canSubmit || !info.launch.configured}}" :mask-closable="!launchSaving" :closable="!launchSaving" ok-text="提交项目办理" @cancel="cancelLaunch" @ok="submitLaunch"><a-descriptions bordered size="small" :column="1"><a-descriptions-item label="项目">{{ project.name }}</a-descriptions-item><a-descriptions-item label="客户">{{ project.customerName }}</a-descriptions-item><a-descriptions-item label="合同">{{ project.contractName }}</a-descriptions-item><a-descriptions-item label="项目负责人">{{ project.managerName }}</a-descriptions-item><a-descriptions-item label="项目期限">{{ project.projectStartDate }} ～ {{ project.projectEndDate }}</a-descriptions-item></a-descriptions><a-form-model-item label="办理说明（选填）" class="notice"><a-textarea v-model="launchNote" :rows="3" :max-length="4000" /></a-form-model-item><a-alert v-if="info.launch && !info.launch.configured" type="warning" show-icon message="请先在系统 → 模块管理 → 项目管理 → 项目空间 → 提交项目办理，发布并启用流程。" /><a-alert v-else type="info" show-icon message="提交后按已发布流程审批、办理；查看业务提醒不会自动提交，流程完成不代表项目结案。" /></a-modal>
       <a-alert class="notice" :type="info.writable === false ? 'warning' : confirmed ? 'success' : 'info'" show-icon :message="nextStep.title"
         ><template slot="description"
           ><p>{{ nextStep.description }}</p>
@@ -38,7 +40,7 @@
       ></a-alert>
       <a-tabs v-model="tab" @change="changeTab">
         <a-tab-pane key="overview" tab="项目概览"
-          ><a-card title="当前服务约定" :bordered="false"
+          ><a-card v-if="info.canViewHandover" title="当前服务约定" :bordered="false"
             ><handover-view :data="confirmed?.data || latest?.data || info.defaults" :project="project" />
             <handover-participants v-if="confirmed" :handover="confirmed" :project="project" />
             <a @click="openHandover(confirmed?.id)">查看完整交接表与版本</a></a-card
@@ -50,7 +52,7 @@
             ></a-card
           ></a-tab-pane
         >
-        <a-tab-pane key="handover" tab="交接资料">
+        <a-tab-pane v-if="info.canViewHandover" key="handover" tab="交接资料">
           <a-alert class="notice" type="info" show-icon message="交接单的填写、办理、审批和版本变更已统一到项目交接管理，此处仅展示关联资料。" />
           <a-button type="primary" @click="manageHandover">进入项目交接管理</a-button>
           <a-select v-if="handovers.length" v-model="selectedId" style="width:300px;margin:16px" @change="selectVersion"><a-select-option v-for="h in handovers" :key="h.id" :value="h.id">V{{ h.versionNo }} · {{ states[h.status] || h.status }}</a-select-option></a-select>
@@ -58,26 +60,26 @@
           <handover-participants v-if="selected" :handover="selected" :project="project" />
           <a-empty v-else description="尚未关联交接资料" />
         </a-tab-pane>
-        <a-tab-pane v-if="isRecruitment" key="jobs" tab="项目岗位"
+        <a-tab-pane v-if="isRecruitment && info.canViewJobs" key="jobs" tab="项目岗位"
           ><project-jobs v-if="tab === 'jobs'" :project="project" :can-manage="info.canManageRecruitment" :can-view-pipeline="info.canViewPipeline" :personal="info.personalView" :read-only="!info.writable" @changed="load" @pipeline="viewPipeline"
         /></a-tab-pane>
-        <a-tab-pane v-if="isRecruitment" key="progress" tab="招聘进度"
+        <a-tab-pane v-if="isRecruitment && info.canViewPipeline" key="progress" tab="招聘进度"
           ><recruitment-workspace
-            v-if="tab === 'progress' && info.canViewPipeline"
+            v-if="tab === 'progress' && info.canViewPipeline && info.canUseRecruitmentModule"
             :key="project.id + ':' + progressJobId"
             kind="applications"
             :fixed-project-id="project.id"
             :fixed-project-name="project.name"
             :fixed-job-ids="(project.jobs || []).filter(j => j.jobKind !== 'service').map(j => j.id)"
             :fixed-job-id="progressJobId"
-            @changed="load" /><a-alert v-else-if="!info.canViewPipeline" type="info" show-icon message="招聘明细和办理按钮按招聘流程权限开放，请联系管理员配置。岗位汇总仍可在项目岗位查看。"
+            @changed="load" /><project-recruitment-progress v-else-if="tab === 'progress' && info.canViewPipeline" :project="project" /><a-alert v-else-if="!info.canViewPipeline" type="info" show-icon message="招聘明细和办理按钮按招聘流程权限开放，请联系管理员配置。岗位汇总仍可在项目岗位查看。"
         /></a-tab-pane>
-        <a-tab-pane key="people" tab="人员台账"
-          ><recruitment-roster v-if="tab === 'people' && isRecruitment" :project="project" :can-manage="info.canOnboard" @changed="load" /><project-workforce
+        <a-tab-pane v-if="info.canViewPeople || info.canViewPayroll" key="people" tab="人员台账"
+          ><recruitment-roster v-if="tab === 'people' && info.canViewPeople && isRecruitment" :project="project" :can-manage="info.canOnboard" @changed="load" /><project-workforce
             v-if="tab === 'people' && info.canViewPeople && !isRecruitment"
             :project="project"
             :service-positions="(confirmed?.data || latest?.data || {}).positions || []"
-            :project-read-only="!info.writable"
+            :project-read-only="!info.writable || !info.canManagePeople"
             space-mode
             @changed="load" /><a-alert v-else-if="!info.canViewPeople && !isRecruitment" message="人员资料按项目员工权限开放，请联系管理员授权。" /><project-monthly-payroll
             v-if="tab === 'people' && info.canViewPayroll"
@@ -85,7 +87,7 @@
             :can-manage="info.canManagePayroll"
             class="notice"
         /></a-tab-pane>
-        <a-tab-pane v-if="project.billingMode === 'monthly'" key="monthly" tab="月度履约"><project-monthly-fulfillment v-if="tab === 'monthly'" :project="project" @changed="load" /></a-tab-pane>
+        <a-tab-pane v-if="project.billingMode === 'monthly' && info.canViewMonthly" key="monthly" tab="月度履约"><project-monthly-fulfillment v-if="tab === 'monthly'" :project="project" :can-view-payroll="info.canViewPayroll" @changed="load" @payroll="tab='people';changeTab('people')" /></a-tab-pane>
         <a-tab-pane v-if="info.financeVisible" key="finance" tab="项目收支"
           ><a-alert type="info" show-icon message="客户结算由财务自行核算后登记总额，确认后形成应收。开票、回款和工资均保留各自的正式单据。" /><finance-statements
             v-if="tab === 'finance'"
@@ -93,7 +95,7 @@
             :fixed-contract-id="project.contractId"
           /><a-button v-if="showModuleAction('payroll')" @click="$router.push({ path: '/hr/payroll' })">进入工资管理查看发放</a-button></a-tab-pane
         >
-        <a-tab-pane key="changes" tab="项目变更"
+        <a-tab-pane v-if="info.canViewHandover" key="changes" tab="项目变更"
           ><a-button @click="manageHandover">在项目交接管理中办理变更</a-button
           ><a-table :data-source="handovers.filter(h => h.versionNo > 1)" row-key="id"
             ><a-table-column title="版本" data-index="versionNo" /><a-table-column title="变更说明"
@@ -114,7 +116,7 @@
             ></a-table
           ></a-tab-pane
         >
-        <a-tab-pane key="files" tab="文件"
+        <a-tab-pane v-if="info.canViewFiles" key="files" tab="文件"
           ><a-upload v-if="info.canManageFiles" :action="uploadUrl" :headers="uploadHeaders" :show-upload-list="false" @change="upload"><a-button icon="upload">上传项目文件</a-button></a-upload
           ><a-table :data-source="info.files || []" row-key="id"
             ><a-table-column title="文件"
@@ -125,7 +127,7 @@
           /></a-table>
           <p>关联生效合同：{{ project.contractName }}（{{ project.contractCode }}），合同原件在合同详情查看。</p></a-tab-pane
         >
-        <a-tab-pane key="members" tab="成员"
+        <a-tab-pane v-if="info.canViewMembers" key="members" tab="成员"
           ><p>已关联本项目的内部人员自动列为项目成员，无需重复添加。同一人兼任多项职责时合并展示；负责人调整后随关联关系更新。外包员工请在“人员台账”维护。</p>
           <a-table :data-source="info.internalMembers || []" row-key="userId" :pagination="false" size="small">
             <a-table-column title="成员"
@@ -149,7 +151,7 @@
           </a-collapse>
         </a-tab-pane>
       </a-tabs>
-      <a-collapse v-if="info.canViewPeople && Number(info.legacyFormCount) > 0" class="notice" @change="legacyOpened = true"
+      <a-collapse v-if="info.canViewLegacyForms && Number(info.legacyFormCount) > 0" class="notice" @change="legacyOpened = true"
         ><a-collapse-panel key="legacy" header="历史服务表单（只读查阅）"><legacy-project-forms v-if="legacyOpened" :project="project" /></a-collapse-panel
       ></a-collapse>
       <project-settings-dialog
@@ -179,16 +181,18 @@ import HandoverView from './modules/HandoverView.vue'
 import HandoverParticipants from './modules/HandoverParticipants.vue'
 import FinanceStatements from '../../crm/finance/statements.vue'
 import ProjectJobs from './modules/ProjectJobs.vue'
+import ProjectRecruitmentProgress from './modules/ProjectRecruitmentProgress.vue'
 import RecruitmentRoster from './modules/RecruitmentRoster.vue'
 import RecruitmentWorkspace from '../../recruitment/components/RecruitmentWorkspace.vue'
 import ProjectSettingsDialog from './modules/ProjectSettingsDialog.vue'
 import LegacyProjectForms from './modules/LegacyProjectForms.vue'
 import ProjectMonthlyFulfillment from '../components/ProjectMonthlyFulfillment.vue'
 import { statusInfo, projectLifecycleStatus, handoverStatusLabels, recruitmentStageInfo } from '../shared.js'
-import { projectSpaceTab, projectSpaceStep } from '/src/utils/projectSpace.js'
+import { projectSpaceTab, projectSpaceStep, authorizedProjectSpaceTab } from '/src/utils/projectSpace.js'
 export default {
   name: 'DeliveryProjectSpace',
   components: {
+    ProjectRecruitmentProgress,
     ProjectMonthlyFulfillment,
     ProjectJobs,
     RecruitmentRoster,
@@ -209,6 +213,7 @@ export default {
     loading: false,
     busy: false,
     approvalOpening: false,
+    launchVisible:false,launchSaving:false,launchNote:'',
     info: {},
     settingsVisible: false,
     legacyOpened: false,
@@ -252,6 +257,7 @@ export default {
       return statusInfo(projectLifecycleStatus(this.project)).label
     },
     nextStep() {
+      if(this.info.readOnlyAccess)return {title:'当前以只读方式查看项目',description:'可查看已授权的项目资料，业务操作由对应负责人办理。',tab:'overview'}
       return projectSpaceStep(this.info)
     },
     canWithdraw() {
@@ -276,7 +282,7 @@ export default {
     },
     '$route.query.tab'(value) {
       if (this.$route.name !== 'DeliveryProjectSpace') return
-      this.tab = projectSpaceTab(value, this.info.financeVisible, this.project.id ? this.isRecruitment : true)
+      this.tab = this.project.id ? authorizedProjectSpaceTab(value, this.info) : projectSpaceTab(value)
     }
   },
   mounted() {
@@ -285,6 +291,9 @@ export default {
   },
   methods: {
     statusInfo, projectLifecycleStatus, recruitmentStageInfo,
+    async openLaunch(){if(!this.info.launch?.canSubmit)return this.$message.warning(this.info.launch?.reason||'当前不能提交项目办理');if(!(await this.checkModuleAction({module:'projects',action:'launch_submit',label:'提交项目办理'})))return;this.launchNote='';this.launchVisible=true},
+    cancelLaunch(){if(!this.launchSaving)this.launchVisible=false},
+    async submitLaunch(){if(this.launchSaving||!this.info.launch?.canSubmit)return;if(!this.info.launch.configured)return this.$message.warning('请先发布并启用“提交项目办理”的流程');this.launchSaving=true;try{const result=await this.submitConfiguredAction('launch_submit',{projectId:this.project.id,revision:this.project.revision,note:this.launchNote,title:'项目办理：'+this.project.name},'提交项目办理','projects');if(!result)return;this.launchVisible=false;this.$message.success('项目办理已提交，请按当前流程等待审批或办理');await this.load()}catch(error){if(!error.notified)this.$message.error(error.message||'提交失败，请刷新后重试')}finally{this.launchSaving=false}},
     async openCommission(){if(await this.checkModuleAction('commission'))this.$router.push({path:'/finance/commission',query:{projectId:String(this.project.id),tab:'departments'}})},
     viewPipeline(jobId) {
       this.progressJobId = Number(jobId) || 0
@@ -306,7 +315,7 @@ export default {
         if (version !== this.requestVersion) return
         this.info = response.data
         this.$multiTab?.rename('/delivery/projects/' + this.project.id + '/space', '项目：' + this.project.name)
-        this.tab = projectSpaceTab(this.tab, this.info.financeVisible, this.isRecruitment)
+        this.tab = authorizedProjectSpaceTab(this.tab, this.info)
         this.memberIds = (this.project.members || []).filter(m => m.memberRole === 'collaborator').map(m => m.userId)
         if (!this.selectedId || !this.handovers.some(h => h.id === this.selectedId)) this.selectedId = this.latest?.id || null
       } catch (e) {
@@ -326,6 +335,7 @@ export default {
       return this.$router.push({ path: '/delivery/handovers', query: { projectId: String(this.project.id), contractId: String(this.project.contractId) } })
     },
     runNextStep() {
+      if(this.nextStep.action==='launch')return this.openLaunch()
       if (this.nextStep.action === 'settings') {
         this.settingsVisible = true
         return

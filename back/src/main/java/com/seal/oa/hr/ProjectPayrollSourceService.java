@@ -18,16 +18,20 @@ import static com.seal.oa.recruitment.RecruitmentService.num;
 public class ProjectPayrollSourceService {
     @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectBusinessEligibility businessProjects;
     @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectHandoverLinks handoverLinks;
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectSpaceOperationNotifications operationNotices;
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectMonthlySequenceService monthlySequence;
     private final HrData d;private final DeliveryProjectService projects;
     public ProjectPayrollSourceService(HrData d,DeliveryProjectService projects){this.d=d;this.projects=projects;}
     private Map<String,Object> project(long id,boolean write){
-        var p=projects.workforceProject(id);d.require(341802,write?"payroll_source":"access");
+        var p=write?projects.workforceProject(id):projects.spaceProject(id);
+        if(write)projects.requireSpaceOperation(p,"payroll_source");
+        else projects.requireSpaceView(p,"view_payroll");
         if(Boolean.TRUE.equals(p.get("recruitmentRequired"))&&!"company".equals(d.object(p.get("serviceConfig")).get("employmentEmployer")))throw new ApiException(409,"客户聘用人员不纳入本公司项目工资");
         if(write&&(num(p.get("managerUserId"))==0||Set.of("draft","paused","completed","cancelled").contains(text(p.get("status")))))throw new ApiException(409,"请先指定项目负责人并恢复项目履约");return p;
     }
     private Map<String,Object> source(long project,long id,boolean lock){return d.one("SELECT * FROM oa_project_payroll_source WHERE id=? AND project_id=?"+(lock?" FOR UPDATE":""),id,project);}
-    public List<Map<String,Object>> list(long project){project(project,false);if(!d.allowed(341802,"payroll_source")&&!d.allowed(PAYROLL,"generate"))throw new ApiException(403,"没有项目工资资料查看权限");var rows=d.rows("SELECT s.*,p.status AS payroll_status,p.published FROM oa_project_payroll_source s LEFT JOIN oa_hr_payroll p ON p.id=s.payroll_id WHERE s.project_id=? ORDER BY s.create_time DESC,s.id DESC",project);rows.forEach(r->r.put("details",d.object(r.remove("detailsJson"))));return rows;}
-    private Map<String,Object> config(long project,Map<String,Object> fallback){var h=handoverLinks.effective(project);return h.isEmpty()||num(h.get("projectId"))!=project?d.object(fallback.get("serviceConfig")):d.object(d.object(h.get("dataJson")).get("serviceConfig"));}
+    public List<Map<String,Object>> list(long project){project(project,false);var rows=d.rows("SELECT s.*,p.status AS payroll_status,p.published FROM oa_project_payroll_source s LEFT JOIN oa_hr_payroll p ON p.id=s.payroll_id WHERE s.project_id=? ORDER BY s.create_time DESC,s.id DESC",project);rows.forEach(r->{r.put("details",d.object(r.remove("detailsJson")));String block=monthlySequence.payrollBlock(project,d.system.requireCurrentUser().tenantId(),text(r.get("serviceMonth")));r.put("canSubmit",block.isBlank());r.put("handoffHint",block);});return rows;}
+    Map<String,Object> config(long project,Map<String,Object> fallback){var h=handoverLinks.effective(project);return h.isEmpty()||num(h.get("projectId"))!=project?d.object(fallback.get("serviceConfig")):d.object(d.object(h.get("dataJson")).get("serviceConfig"));}
     private void validateSourceStaff(long project,Map<String,Object> source){
         YearMonth month=YearMonth.parse(text(source.get("serviceMonth")));
         for(var row:d.records(d.object(source.get("detailsJson")).get("rows"))){
@@ -54,25 +58,45 @@ public class ProjectPayrollSourceService {
         clean.put("rows",rows);clean.put("serviceConfig",config);clean.put("companyBearsIncomeTax",company);clean.put("remark",limited(data.get("remark"),2000));
         if(id==0)id=d.insert("INSERT INTO oa_project_payroll_source(project_id,service_month,details_json,create_by) VALUES(?,?,?,?)",project,month,d.json(clean),AuthContext.userId());
         else d.jdbc.update("UPDATE oa_project_payroll_source SET details_json=?,status='draft',revision=revision+1 WHERE id=?",d.json(clean),id);
-        d.history("projectPayrollSource",id,null,"保存项目月度工资资料",Map.of("projectId",project,"serviceMonth",month));return source(project,id,false);
+        d.history("projectPayrollSource",id,null,"保存项目月度工资资料",Map.of("projectId",project,"serviceMonth",month));releaseAfterFulfillment(project,month);return source(project,id,false);
     }
     @Transactional public void submit(long project,long id,Map<String,Object> body){
         var p=project(project,true);d.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",project);var s=source(project,id,true);d.revision(s,body);d.expect(s,"draft","rejected");
+        monthlySequence.requirePayroll(project,d.system.requireCurrentUser().tenantId(),text(s.get("serviceMonth")));
         if(handoverLinks.effective(project).isEmpty())throw new ApiException(409,"请先完成项目交接确认，再提交工资核对");
         if(!Boolean.TRUE.equals(config(project,p).get("payrollService")))throw new ApiException(409,"当前项目未包含代发工资服务");
         validateSourceStaff(project,s);
+        var notice=operationNotices.before("payroll_source");
         d.jdbc.update("UPDATE oa_project_payroll_source SET status='submitted',submit_time=CURRENT_TIMESTAMP,revision=revision+1 WHERE id=?",id);
-        for(var reviewer:d.rows("SELECT DISTINCT u.user_id FROM sys_user u JOIN sys_user_role ur ON ur.user_id=u.user_id JOIN sys_role r ON r.role_id=ur.role_id JOIN sys_role_module rm ON rm.role_id=r.role_id AND rm.module_id=? JOIN sys_role_module_action a ON a.role_id=r.role_id AND a.module_id=rm.module_id AND a.action_code='generate' WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND r.status='0' AND r.del_flag='0' AND "+MemberIdentity.internalCondition("u"),PAYROLL,d.system.requireCurrentUser().tenantId()))
-            if(d.scope.canAccess(id(reviewer.get("userId")),p.get("managerDeptId"),p.get("managerUserId")))d.todo(id(reviewer.get("userId")),"项目工资资料待人事核对："+p.get("name")+" "+s.get("serviceMonth"),"projectPayrollSource",id,"project-payroll-source-"+id+"-"+reviewer.get("userId"));
+        notifyHr(p,s);
         d.history("projectPayrollSource",id,null,"提交人事核对",Map.of("projectId",project));
+        operationNotices.completed(notice,project,"payroll_source","项目月度工资已提交人事核对："+p.get("name")+" "+s.get("serviceMonth"),Map.of("projectId",project,"sourceId",id));
+    }
+    private void notifyHr(Map<String,Object> p,Map<String,Object> s){
+        for(var reviewer:d.rows("SELECT DISTINCT u.user_id FROM sys_user u JOIN sys_user_role ur ON ur.user_id=u.user_id JOIN sys_role r ON r.role_id=ur.role_id JOIN sys_role_module rm ON rm.role_id=r.role_id AND rm.module_id=? JOIN sys_role_module_action a ON a.role_id=r.role_id AND a.module_id=rm.module_id AND a.action_code='generate' WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND r.status='0' AND r.del_flag='0' AND "+MemberIdentity.internalCondition("u"),PAYROLL,d.system.requireCurrentUser().tenantId()))
+            if(d.scope.canAccess(id(reviewer.get("userId")),p.get("managerDeptId"),p.get("managerUserId")))d.todo(id(reviewer.get("userId")),"项目月度履约已完成，工资资料待人事核对："+p.get("name")+" "+s.get("serviceMonth"),"projectPayrollSource",id(s.get("id")),"project-payroll-source-"+s.get("id")+"-r"+s.get("revision")+"-"+reviewer.get("userId"));
+    }
+    /** Trusted business handoff after completed fulfillment; creates no payroll batch and approves nothing. */
+    @Transactional public void releaseAfterFulfillment(long project,String month){
+        long tenant=d.system.requireCurrentUser().tenantId();
+        if(!monthlySequence.payrollBlock(project,tenant,month).isBlank())return;
+        var rows=d.rows("SELECT s.* FROM oa_project_payroll_source s JOIN oa_delivery_project p ON p.id=s.project_id WHERE s.project_id=? AND p.tenant_id=? AND s.service_month=? AND s.status='draft' AND s.payroll_id IS NULL FOR UPDATE",project,tenant,month);
+        if(rows.isEmpty())return;var s=rows.get(0);if(d.records(d.object(s.get("detailsJson")).get("rows")).isEmpty())return;
+        var p=d.one("SELECT p.*,u.dept_id AS manager_dept_id FROM oa_delivery_project p LEFT JOIN sys_user u ON u.user_id=p.manager_user_id AND u.tenant_id=p.tenant_id WHERE p.id=? AND p.tenant_id=?",project,tenant);
+        var notice=operationNotices.before("payroll_source");
+        d.jdbc.update("UPDATE oa_project_payroll_source SET status='submitted',submit_time=CURRENT_TIMESTAMP,revision=revision+1 WHERE id=? AND status='draft'",s.get("id"));
+        s.put("revision",num(s.get("revision"))+1);notifyHr(p,s);
+        d.history("projectPayrollSource",id(s.get("id")),null,"月度履约已完成，自动移交人事核对",Map.of("projectId",project,"serviceMonth",month));
+        operationNotices.completed(notice,project,"payroll_source","项目月度工资已提交人事核对："+p.get("name")+" "+month,Map.of("projectId",project,"sourceId",s.get("id")));
     }
     @Transactional public void withdraw(long project,long id,Map<String,Object> body){project(project,true);var s=source(project,id,true);d.revision(s,body);d.expect(s,"submitted");d.jdbc.update("UPDATE oa_project_payroll_source SET status='draft',revision=revision+1 WHERE id=?",id);closeTodos(id);d.history("projectPayrollSource",id,null,"撤回人事核对",Map.of());}
-    public List<Map<String,Object>> sources(){d.require(PAYROLL,"generate");var rows=d.rows("SELECT s.*,p.name AS project_name,p.manager_user_id,u.dept_id,m.name AS customer_name FROM oa_project_payroll_source s JOIN oa_delivery_project p ON p.id=s.project_id JOIN oa_merchant m ON m.id=p.customer_id LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.tenant_id=? AND s.status='submitted' AND s.payroll_id IS NULL ORDER BY s.create_time DESC,s.id DESC",d.system.requireCurrentUser().tenantId());return rows.stream().filter(r->d.scope.canAccess(AuthContext.userId(),r.get("deptId"),r.get("managerUserId"))).map(r->{var details=d.object(r.remove("detailsJson"));r.put("netAmount",d.records(details.get("rows")).stream().map(v->optionalMoney(v.get("payrollAmount"))).reduce(BigDecimal.ZERO,BigDecimal::add));r.put("sourceKind","space");return r;}).toList();}
+    public List<Map<String,Object>> sources(){d.require(PAYROLL,"generate");var rows=d.rows("SELECT s.*,p.name AS project_name,p.manager_user_id,u.dept_id,m.name AS customer_name FROM oa_project_payroll_source s JOIN oa_delivery_project p ON p.id=s.project_id JOIN oa_merchant m ON m.id=p.customer_id LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.tenant_id=? AND s.status='submitted' AND s.payroll_id IS NULL ORDER BY s.create_time DESC,s.id DESC",d.system.requireCurrentUser().tenantId());return rows.stream().filter(r->monthlySequence.payrollBlock(id(r.get("projectId")),d.system.requireCurrentUser().tenantId(),text(r.get("serviceMonth"))).isBlank()).filter(r->d.scope.canAccess(AuthContext.userId(),r.get("deptId"),r.get("managerUserId"))).map(r->{var details=d.object(r.remove("detailsJson"));r.put("netAmount",d.records(details.get("rows")).stream().map(v->optionalMoney(v.get("payrollAmount"))).reduce(BigDecimal.ZERO,BigDecimal::add));r.put("sourceKind","space");return r;}).toList();}
     @Transactional public void reject(long project,long id,Map<String,Object> body){d.require(PAYROLL,"generate");var p=projects.workforceProject(project);var s=source(project,id,true);d.revision(s,body);d.expect(s,"submitted");d.jdbc.update("UPDATE oa_project_payroll_source SET status='rejected',revision=revision+1 WHERE id=?",id);closeTodos(id);d.history("projectPayrollSource",id,null,"人事退回项目调整",Map.of("reason",limited(body.get("reason"),2000)));if(num(p.get("managerUserId"))>0)d.todo(num(p.get("managerUserId")),"项目月度工资已退回，请调整："+p.get("name")+" "+s.get("serviceMonth"),"deliveryProjectFollowup",project,"project-payroll-return-"+id+"-"+s.get("revision"));}
     private void closeTodos(long source){d.jdbc.update("UPDATE oa_todo SET status='done' WHERE business_type='projectPayrollSource' AND business_id=? AND status='todo'",source);}
     @Transactional public Map<String,Object> generate(long project,long id,Map<String,Object> body){
         d.require(PAYROLL,"generate");var p=projects.workforceProject(project);d.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",project);var s=source(project,id,true);
         if(optionalId(s.get("payrollId"))>0)return Map.of("payrollId",s.get("payrollId"),"existing",true);
+        monthlySequence.requirePayroll(project,d.system.requireCurrentUser().tenantId(),text(s.get("serviceMonth")));
         d.revision(s,body);d.expect(s,"submitted");var details=d.object(s.get("detailsJson"));String month=text(s.get("serviceMonth"));
         validateSourceStaff(project,s);
         var rules=new LinkedHashMap<String,Object>();rules.put("projectId",project);rules.put("projectName",p.get("name"));rules.put("customerName",p.get("customerName"));rules.put("projectPayrollSourceId",id);rules.put("employeeCostVersion",2);rules.put("netOnly",false);rules.put("companyBearsIncomeTax",Boolean.TRUE.equals(details.get("companyBearsIncomeTax")));

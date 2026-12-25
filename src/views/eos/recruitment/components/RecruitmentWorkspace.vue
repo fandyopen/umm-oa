@@ -186,7 +186,7 @@
             <a-tab-pane v-if="kind === 'talents'" key="tasks" tab="跟进任务"
               ><a-table :columns="taskColumns" :data-source="detail.tasks || []" row-key="id" :pagination="false" size="small"
                 ><span slot="state" slot-scope="v">{{ label(v) }}</span
-                ><span slot="taskAction" slot-scope="_, task"><a-button v-if="task.status === 'todo' && showModuleAction('talents', 'contact')" type="link" @click="finishTask(task)">登记跟进结果</a-button></span></a-table
+                ><span slot="taskAction" slot-scope="_, task"><a-button v-if="task.status === 'todo' && showModuleAction('talents', 'followup')" type="link" @click="finishTask(task)">登记跟进结果</a-button></span></a-table
               ></a-tab-pane
             >
             <a-tab-pane v-if="kind === 'talents'" key="disputes" tab="归属争议"
@@ -738,7 +738,7 @@ export default {
       } else if (this.kind === 'talents') {
         if (d.contactVisible) add('edit', '修改档案')
         add('status', ['archived', 'disabled', 'dormant'].includes(d.status) ? '设置求职意向 / 重新激活' : '设置求职意向')
-        add('contact', '记录联系')
+        add('contact', '记录联系', 'followup')
         add('task', '分配跟进任务', 'assign')
         add('collaborators', '协作人', 'assign')
         add('handover', '申请转交')

@@ -94,6 +94,17 @@ class RecruitmentProjectSpaceIntegrationTest {
         assertEquals(1,workforce.roster(other).size());assertEquals(1,workforce.roster(project).size());
         assertEquals(1,db.jdbc().queryForObject("SELECT COUNT(*) FROM sys_user WHERE phonenumber='13877001234'",Integer.class));
     }
+    @Test void notificationOnlyOnboardingCreatesStaffAndInformsSalesWithoutCreatingAnApprovalTask(){
+        company();confirm();long entry=((Number)rows().get(0).get("id")).longValue();
+        var nodes=List.of(Map.of("id","start","type","start"),Map.of("id","notice","type","notify","name","知会销售","notice",Map.of("enabled",true,"recipientFields",List.of("salesUserId"),"userIds",List.of(4))),Map.of("id","end","type","end"));
+        var flow=Map.of("nodes",nodes,"edges",List.of(Map.of("source","start","target","notice"),Map.of("source","notice","target","end")));
+        db.jdbc().update("INSERT INTO oa_process_design(id,tenant_id,tenant_app_id,menu_id,menu_name,process_data,status) VALUES('recruit-notice-only',1,1,341802,'增员知会',?,'published')",db.json(flow));
+        db.jdbc().update("INSERT INTO oa_module_action_flow(module_id,action_code,process_design_id,approval_enabled) VALUES(341802,'recruit_staff','recruit-notice-only',1)");db.jdbc().update("UPDATE sys_module_action SET flow_design_enabled=1 WHERE module_id=341802 AND action_code='recruit_staff'");
+        var result=action(onboarding(entry));assertEquals("completed",result.get("status"));assertEquals(1,workforce.roster(project).size());
+        assertEquals(1,db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_business_notice WHERE user_id=4 AND source_type='workflowNode'",Integer.class));
+        assertEquals(0,db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_todo WHERE process_instance_id=?",Integer.class,result.get("instanceId")));
+        assertEquals("approved",db.jdbc().queryForObject("SELECT status FROM oa_workflow_request WHERE id=?",String.class,result.get("requestId")));
+    }
     @Test void companyRecruitmentWagesUseTheExistingIndependentProjectPayrollSource(){
         company();confirm();action(onboarding(((Number)rows().get(0).get("id")).longValue()));
         long user=db.jdbc().queryForObject("SELECT user_id FROM sys_user WHERE phonenumber='13877001234'",Long.class);
@@ -101,7 +112,7 @@ class RecruitmentProjectSpaceIntegrationTest {
         actions.execute(Map.of("moduleId",341802,"actionCode","handover_submit","payload",Map.of("projectId",project,"handoverId",h.get("id"),"handoverRevision",0),"submissionKey",UUID.randomUUID().toString()));
         space.confirm(project,((Number)h.get("id")).longValue(),Map.of("revision",1));
         var source=wages.save(project,Map.of("serviceMonth",today.toString().substring(0,7),"details",Map.of("rows",List.of(Map.of("userId",user,"grossPay",5000,"incomeTax",100)))));
-        long id=((Number)source.get("id")).longValue();wages.submit(project,id,Map.of("revision",0));
+        long id=((Number)source.get("id")).longValue();db.jdbc().update("INSERT INTO oa_project_monthly_fulfillment(tenant_id,project_id,service_month,status,details_json,create_by) VALUES(1,?,?,'completed','{}',1)",project,source.get("serviceMonth"));wages.submit(project,id,Map.of("revision",0));
         long payroll=((Number)wages.generate(project,id,Map.of("revision",1)).get("payrollId")).longValue();
         assertEquals(4900,db.jdbc().queryForObject("SELECT net_amount FROM oa_hr_payroll_item WHERE payroll_id=?",java.math.BigDecimal.class,payroll).intValue());
     }

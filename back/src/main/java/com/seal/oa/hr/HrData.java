@@ -22,6 +22,7 @@ import java.util.*;
 
 @Component
 public class HrData {
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.workflow.BusinessReminderService reminders;
     public static final long EMPLOYEES = 341002,
             CHANGES = 341003,
             ATTENDANCE = 341004,
@@ -190,6 +191,10 @@ public class HrData {
     }
 
     void todo(long user, String title, String type, long business, String key) {
+        if(java.util.Set.of("hrPayslip","hrHandover").contains(type)){
+            var tenants=jdbc.queryForList("SELECT tenant_id FROM sys_user WHERE user_id=?",Long.class,user);
+            if(tenants.isEmpty()||!reminders.business(type,tenants.get(0),business,user,title,key))return;
+        }
         if (jdbc.queryForObject(
                         "SELECT COUNT(*) FROM oa_todo WHERE task_id=? AND user_id=? AND"
                                 + " status='todo'",

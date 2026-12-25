@@ -33,3 +33,19 @@ export function statementAccountingPreview(statement, form) {
     return { error: error.message }
   }
 }
+
+export function statementAccountingDisplay(row = {}) {
+  const legacy = !row.manualEntry
+  const saved = row.accountingSaved === true || row.accountingConfirmed === true || row.accountingEstimated === true || row.accountingNeedsReview === true
+  const state = legacy ? 'legacy' : row.accountingNeedsReview ? 'stale' : row.accountingEstimated ? 'estimate' : row.accountingConfirmed ? 'confirmed' : 'pending'
+  return {
+    state,
+    label: { legacy: '历史核定', stale: '待复核', estimate: '预计／未开票', confirmed: '已核定', pending: '待核定' }[state],
+    color: { stale: 'orange', estimate: 'blue', confirmed: 'green' }[state],
+    basisAmount: legacy ? row.accountingBasisAmount ?? row.invoicedAmount ?? row.amount : saved ? row.savedAccountingBasisAmount ?? row.accountingBasisAmount : null,
+    grossMargin: legacy ? row.grossMargin : saved ? row.savedGrossMargin ?? row.grossMargin : null,
+    commissionBase: legacy ? row.commissionableAmount : saved ? row.savedCommissionableAmount ?? row.estimatedCommissionableAmount ?? row.commissionableAmount : null,
+    basisLabel: row.commissionBasis === 'service_fee' ? '按服务费／差价' : '按毛利',
+    note: state === 'stale' ? '上次核定结果，复核前暂停计提' : state === 'estimate' ? '预计结果，正式核定后计提' : ''
+  }
+}

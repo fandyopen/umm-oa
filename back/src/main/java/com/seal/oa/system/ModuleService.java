@@ -83,6 +83,7 @@ public class ModuleService {
             node.put("name", row.get("routeName"));
             node.put("path", row.get("path"));
             node.put("hidden", number(row.get("hidden")) == 1);
+            if(moduleId==ProjectSpacePermissions.MODULE)node.put("hidden",true);
             node.put("component", row.get("component"));
             node.put("meta", meta);
             node.put("moduleSort", number(row.get("moduleSort")));
@@ -169,7 +170,7 @@ public class ModuleService {
                 FROM sys_module WHERE tenant_id = ? AND module_id<>341805
                 ORDER BY parent_id, module_sort, module_id
                 """, tenantId));
-        rows.forEach(row -> row.put("flowConditions", normalizeFlowConditions(row.get("flowConditions"))));
+        rows.forEach(row -> {row.put("flowConditions", normalizeFlowConditions(row.get("flowConditions")));row.put("permissionGroup",number(row.get("moduleId"))==ProjectSpacePermissions.MODULE);});
         return rows;
     }
 
@@ -206,14 +207,19 @@ public class ModuleService {
             List<Map<String, Object>> children = (List<Map<String, Object>>) node.get("children");
             int index = 0;
             for (Map<String, Object> action : moduleActionService.allActions(moduleId)) {
+                long groupId = ProjectSpacePermissions.group(moduleId, String.valueOf(action.get("actionCode")));
+                Map<String, Object> group = nodes.getOrDefault(groupId, node);
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> groupedChildren = (List<Map<String, Object>>) group.get("children");
                 Map<String, Object> actionNode = new LinkedHashMap<>(action);
                 actionNode.put("key", "action:" + moduleId + ":" + action.get("actionCode"));
                 actionNode.put("nodeType", "action");
-                actionNode.put("moduleName", node.get("moduleName"));
+                actionNode.put("moduleName", group.get("moduleName"));
+                actionNode.put("permissionGroupId", groupId);
                 actionNode.put("menuType", "F");
                 actionNode.put("moduleSort", 100000 + index++);
                 actionNode.put("children", List.of());
-                children.add(actionNode);
+                groupedChildren.add(actionNode);
             }
         }
         sortTree(roots);
@@ -289,6 +295,7 @@ public class ModuleService {
     public void update(Map<String, Object> body) {
         validatePageComponent(body);
         Long moduleId = number(body.get("menuId"), number(body.get("moduleId"), 0L));
+        if(moduleId==ProjectSpacePermissions.MODULE)throw new ApiException(400,"项目空间为固定授权分组，请直接配置下级操作权限");
         Map<String, Object> existing = module(moduleId);
         if (existing == null) {
             return;
@@ -373,6 +380,8 @@ public class ModuleService {
                 }
             }
         } while (changed);
+
+        if(moduleIds.contains(ProjectSpacePermissions.MODULE))throw new ApiException(400,"项目空间授权分组不能删除，请在角色模块中调整授权");
 
         for (Long id : moduleIds) {
             jdbc.update("DELETE FROM oa_module_action_flow WHERE module_id = ?", id);

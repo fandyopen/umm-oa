@@ -19,7 +19,7 @@ public class ProjectManagementWorkspaceService {
     private final SystemService system;
     private final RecruitmentService db;
     private static final List<String> BUSINESS=List.of("settlementAmount","serviceFeeAmount","netReceivedAmount","refundedAmount","outstandingAmount","writeoffAmount","overdueAmount","signedAmount");
-    private static final List<String> PROFIT=List.of("costAmount","grossMargin","grossMarginRate","costPending","costStatus","pendingCostCount");
+    private static final List<String> PROFIT=List.of("costAmount","grossMargin","grossMarginRate","costPending","costStatus","pendingCostCount","projectNetProfit","netProfitCommissionAmount","netProfitGrossMargin","netProfitPendingCount","netProfitStatus","netProfitFormula");
     private static final List<String> COMMISSION=List.of("accountedCommission","pendingApprovalCommission","payrollCommission");
     public ProjectManagementWorkspaceService(DeliveryProjectService projects,ProjectParticipationService participation,PersonalDashboardService financials,SystemService system,RecruitmentService db){this.projects=projects;this.participation=participation;this.financials=financials;this.system=system;this.db=db;}
     private boolean action(String code){return system.hasModuleAction(AuthContext.userId(),341802,code);}

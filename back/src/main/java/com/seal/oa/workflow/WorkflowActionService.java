@@ -165,13 +165,13 @@ public class WorkflowActionService {
                 userId,
                 AuthContext.username()
         );
-        requestService.attachWorkflow(
+        if(!"completed".equals(workflow.get("status")))requestService.attachWorkflow(
                 requestId,
                 value(workflow.get("instanceId"), ""),
                 value(workflow.get("taskId"), ""),
                 value(workflow.get("taskName"), "")
         );
-        result.put("status", "pendingApproval");
+        result.put("status", "completed".equals(workflow.get("status"))?"completed":"pendingApproval");
         result.put("requestId", requestId);
         result.put("title", title);
         result.putAll(workflow);

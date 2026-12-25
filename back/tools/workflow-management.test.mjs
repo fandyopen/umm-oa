@@ -12,7 +12,7 @@ const page = compiler.parseComponent(read('src/views/system/workflow/index.vue')
 assert.deepEqual(compiler.compile(page.template.content).errors, [])
 
 function workspace(list = async () => ({ data: { rows: [], modules: [], statistics: {}, canDesign: false } }), get = async () => ({ data: {} }), overrides = {}) {
-  const dependencies = { moment, listWorkflowConfigurations: list, getWorkflowConfiguration: get, WorkflowPreview: {}, ...overrides }
+  const dependencies = { moment, listWorkflowConfigurations: list, getWorkflowConfiguration: get, WorkflowPreview: {}, ReminderRecipients: {}, ...overrides }
   const options = new Function(...Object.keys(dependencies),
     page.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(...Object.values(dependencies))
   const vm = new Vue({ ...options, created: [], activated: [] })

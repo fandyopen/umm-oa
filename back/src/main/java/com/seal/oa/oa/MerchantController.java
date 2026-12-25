@@ -33,6 +33,7 @@ import java.util.Set;
 
 @RestController
 public class MerchantController {
+    @org.springframework.beans.factory.annotation.Autowired private PersonalWorkspaceService personalWorkspace;
 
     private static final long CUSTOMER_MODULE_ID = 340352L;
 
@@ -189,7 +190,7 @@ public class MerchantController {
         appendEquals(where, args, query, "enterpriseNature", "m.enterprise_nature = ?");
         appendEquals(where, args, query, "customerSource", "m.customer_source = ?");
         appendEquals(where, args, query, "cooperationStatus", "m.cooperation_status = ?");
-        appendEquals(where, args, query, "ownerUserId", "m.owner_user_id = ?");
+        if(!"portfolio".equals(query.get("customerRelation")))appendEquals(where, args, query, "ownerUserId", "m.owner_user_id = ?");
         where.append(" AND m.public_pool = ?");
         args.add("1".equals(query.get("publicPool")) ? "1" : "0");
         appendEquals(where, args, query, "customerId", "m.id = ?");
@@ -212,6 +213,12 @@ public class MerchantController {
                 """.formatted(where), args.toArray()));
         if (!"1".equals(query.get("publicPool"))) {
             rows = customerAccess.filterRows(AuthContext.userId(), rows, "ownerUserId");
+        }
+        if("portfolio".equals(query.get("customerRelation"))){
+            if(number(query.get("ownerUserId"),0L)!=AuthContext.userId())throw new ApiException(403,"我的看板仅支持本人关联客户范围");
+            var filters=new LinkedHashMap<String,String>();for(String key:List.of("keyword","customerId","contractId","role","recruitmentRequired")){String value=query.get("portfolio"+Character.toUpperCase(key.charAt(0))+key.substring(1));if(value!=null)filters.put(key,value);}
+            var ids=personalWorkspace.customerScope(query.getOrDefault("portfolioPerspective","customer"),filters);
+            rows=rows.stream().filter(row->ids.contains(number(row.get("id"),0L))).toList();
         }
         decorateCustomerLabels(rows);
         rows.forEach(this::decorateCustomer);

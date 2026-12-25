@@ -7,15 +7,23 @@ import java.util.Map;
 @RestController
 @RequestMapping("/project/commission")
 public class CommissionController {
-    private final CommissionService service;
-    public CommissionController(CommissionService service){this.service=service;}
+    private final CommissionService service;private final CommissionBaseSchemeService baseSchemes;
+    public CommissionController(CommissionService service,CommissionBaseSchemeService baseSchemes){this.service=service;this.baseSchemes=baseSchemes;}
+    @GetMapping("/department/base-schemes") public Map<String,Object> baseSchemes(){return ApiResult.ok(baseSchemes.list());}
+    @PostMapping("/department/base-schemes") public Map<String,Object> addBaseScheme(@RequestBody Map<String,Object> body){return ApiResult.ok(baseSchemes.save(null,body));}
+    @PutMapping("/department/base-schemes/{id}") public Map<String,Object> editBaseScheme(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(baseSchemes.save(id,body));}
+    @GetMapping("/monthly") @com.seal.oa.workflow.PendingWorkflowView({"commission:batch","commission:batches"}) public Map<String,Object> monthly(@RequestParam String period,@RequestParam(required=false) Long batchId){return ApiResult.ok(CommissionMonthlyWorkbench.load(service,period,batchId));}
+    @PostMapping("/monthly/employees/draft") public Map<String,Object> saveMonthlyEmployeeDraft(@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveMonthlyEmployeeDraft(body));}
+    @PostMapping("/monthly/employees/amounts") public Map<String,Object> saveMonthlyEmployeeAmounts(@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveMonthlyEmployeeAmounts(body));}
+    @PostMapping("/monthly/employees/bulk-amounts") public Map<String,Object> saveMonthlyEmployeeAmountsBatch(@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveMonthlyEmployeeAmountsBatch(body));}
+    @PostMapping("/monthly/recalculate") public Map<String,Object> recalculateMonthly(@RequestBody Map<String,Object> body){return ApiResult.ok(service.recalculateMonthly(body));}
     @GetMapping("/department/options") public Map<String,Object> departmentOptions(){return ApiResult.ok(service.departmentOptions());}
     @GetMapping("/department/plans") public Map<String,Object> departmentPlanCatalog(){return ApiResult.ok(service.departmentPlanCatalog());}
     @GetMapping("/department/plans/{type}/{id}") public Map<String,Object> departmentPlan(@PathVariable String type,@PathVariable long id){return ApiResult.ok(service.departmentPlan(type,id));}
     @PostMapping("/department/plans/{type}/{id}") public Map<String,Object> saveDepartmentPlan(@PathVariable String type,@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveDepartmentPlan(type,id,body));}
     @GetMapping("/department/projects/{id}/statements") @com.seal.oa.workflow.PendingWorkflowView({"statement"}) public Map<String,Object> departmentStatements(@PathVariable long id){return ApiResult.ok(service.departmentStatements(id));}
     @GetMapping("/department/statements/{id}") public Map<String,Object> departmentBasis(@PathVariable long id){return ApiResult.ok(service.departmentBasis(id));}
-    @PostMapping("/department/statements/{id}") public Map<String,Object> saveDepartmentBasis(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveDepartmentBasis(id,body));}
+    @PostMapping("/department/statements/{id}") public Map<String,Object> saveDepartmentBasis(@PathVariable long id,@RequestBody Map<String,Object> body){service.departmentBasis(id);throw new com.seal.oa.common.ApiException(410,"部门提成核定已移除，请在客户账单使用“核定毛利／提成”");}
     @PostMapping("/batches/{id}/employees/adjust") public Map<String,Object> adjustEmployee(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(service.adjustEmployee(id,body));}
     @GetMapping("/rules") public Map<String,Object> rules(){return ApiResult.ok(service.rules());}
     @PostMapping("/rules") public Map<String,Object> saveRule(@RequestBody Map<String,Object>b){return ApiResult.ok(service.saveRule(b));}

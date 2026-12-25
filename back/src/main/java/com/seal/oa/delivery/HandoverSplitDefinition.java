@@ -32,13 +32,13 @@ public final class HandoverSplitDefinition {
             if(!id.matches("[A-Za-z0-9_-]+")||ids.put(id,i)!=null||!Set.of("start","end","approval","handling","notify").contains(type))throw new ApiException(400,"节点类型或标识无效");
             if(i>0&&i<nodes.size()-1&&Set.of("start","end").contains(type))throw new ApiException(400,"开始和结束节点不能放在中间");
             if("approval".equals(type)){approvals++;if(String.valueOf(n.getOrDefault("approver","")).isBlank())throw new ApiException(400,"请选择审批角色");if(n.get("editableFields") instanceof List<?> f&&!f.isEmpty())throw new ApiException(400,"项目负责人通过分配操作指定，执行人通过中后台办理表单指定");}
-            if("submit".equals(action)&&Set.of("handling","notify").contains(type)&&!com.seal.oa.workflow.WorkflowHandlingForm.generic(n))throw new ApiException(400,"交接审批的办理节点请选择当前业务办理表单");
+            if("submit".equals(action)&&"handling".equals(type)&&!com.seal.oa.workflow.WorkflowHandlingForm.generic(n))throw new ApiException(400,"交接审批的办理节点请选择当前业务办理表单");
             if("handling".equals(type)&&!com.seal.oa.workflow.WorkflowHandlingForm.generic(n)){
                 if(!PAGE.equals(n.get("businessPage")))throw new ApiException(400,"请选择项目交接表单作为办理页面");fields(n);
                 if(CONFIRM.equals(action(n))){if(confirm>=0||executor>=0||!"field".equals(n.get("assigneeSource"))||!"projectOperatorUserId".equals(n.get("assigneeField")))throw new ApiException(400,"负责人确认节点须从交接表的项目负责人字段获取办理人");confirm=i;}
                 else{if(confirm<0||executor>=0||!"role".equals(n.get("assigneeSource"))||String.valueOf(n.getOrDefault("approver","")).isBlank())throw new ApiException(400,"请在负责人确认之后，配置按中后台角色办理并指定执行人的节点");executor=i;}
             }
-            if("notify".equals(type)){if(executor<0||!(n.get("recipientFields") instanceof List<?> f)||!f.contains("handlerUserId")||!Set.of("handlerUserId","salesUserId","submitterId","projectOperatorUserId").containsAll(f))throw new ApiException(400,"请在指定执行人之后配置业务提醒，接收人须包含执行人");notice=true;}
+            if("notify".equals(type)){if(n.containsKey("notice")){com.seal.oa.workflow.BusinessReminderService.validateShape(com.seal.oa.workflow.BusinessReminderService.notificationConfiguration(n));}else if(executor<0||!(n.get("recipientFields") instanceof List<?> f)||!f.contains("handlerUserId")||!Set.of("handlerUserId","salesUserId","submitterId","projectOperatorUserId").containsAll(f))throw new ApiException(400,"请在指定执行人之后配置业务提醒，接收人须包含执行人");notice=true;}
         }
         if("submit".equals(action)&&approvals==0&&nodes.stream().noneMatch(com.seal.oa.workflow.WorkflowHandlingForm::generic))throw new ApiException(400,"交接流程须包含审批或办理节点");
         if("assign".equals(action)&&(confirm<0||executor<0||!notice))throw new ApiException(400,"分配办理流程须包含项目负责人确认、中后台指定执行人和结果提醒");

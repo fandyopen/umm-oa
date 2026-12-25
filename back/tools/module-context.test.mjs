@@ -86,6 +86,34 @@ test('owning module inference preserves button permission checks without dispatc
   vm.$destroy()
 })
 
+test('legacy module-name checks retain the same view authorization and reject ungranted operations', async () => {
+  const commission = 'eos/crm/finance/commission'
+  const { vm, messages } = environment(async () => ({ [commission]: context(commission, 341410, 'finance:commission:list') }),
+    ['finance:commission:list'], {}, null, { commission: { component: commission, label: '提成核算' } })
+  assert.equal(await vm.checkModuleAction('commission'), true)
+  assert.equal(await vm.checkModuleAction({ module: 'commission', action: 'attribute', label: '修改方案' }), false)
+  assert.ok(messages.some(message => message.includes('修改方案') && message.includes('没有该操作的权限')))
+  vm.$destroy()
+})
+
+test('missing or undeclared module checks show a useful message without throwing or granting access', async () => {
+  const { vm, messages } = environment(async () => ({}), [], {}, null, { customer })
+  for (const value of ['commission', null, undefined, {}, { module: 'commission', label: '部门提成核定' }]) {
+    assert.equal(await vm.checkModuleAction(value), false)
+  }
+  assert.ok(messages.every(message => message.includes('未声明对应的业务模块') && !message.includes('undefined')))
+  vm.$destroy()
+})
+
+test('customer bill accounting deep links respect edit permissions and keep read-only users in detail', async () => {
+  const open = componentMethod('src/views/eos/crm/finance/statements.vue', 'methods', 'readRoute', [], [])
+  for (const allowed of [true, false]) {
+    const calls=[]
+    await open.call({$route:{query:{statementId:'5',accounting:'1'}},showModuleAction:()=>allowed,openAccounting:row=>calls.push(['accounting',row.id]),showDetail:row=>calls.push(['detail',row.id])})
+    assert.deepEqual(calls,[[allowed?'accounting':'detail',5]])
+  }
+})
+
 test('normalization rejects missing, unrelated, disabled and invalid identifiers', () => {
   for (const value of [null, {}, context(customer, 4), ...[0, 'bad', 1.5, true, [], '', '0x10', '1e3'].map(id => context(contract, id)), { ...context(contract, 3), status: '1' }]) {
     assert.equal(normalizeModuleContext(value, contract), null)
@@ -717,6 +745,8 @@ test('contract list loading does not await unrelated metadata prefetch', async (
   const vm = {
     query: {},
     $route: { query: {} },
+    $delete: (target,key)=>{delete target[key]},
+    $set: (target,key,value)=>{target[key]=value},
     detailTab: 'overview',
     load() {
       loaded++
@@ -759,7 +789,7 @@ test('member department popover only opens after its operation check succeeds', 
   let allowed = false
   const vm = new Vue({
     mixins: [withModuleActionGuards({ open: { module: 'members', action: 'transfer', label: '调整部门' } })],
-    data: () => ({ adjusDepVisible: false }),
+    data: () => ({ adjusDepVisible: false,selectedRowKeys:[1] }),
     methods: { open, checkModuleAction: async () => allowed }
   })
   assert.equal(await vm.open(), false)
@@ -1029,7 +1059,7 @@ test('completed placements expose a departure form and preserve completion conte
 test('locked talent detail explains rejection before opening a recommendation', async () => {
   const warnings = []; const routes = []
   const create = recruitmentMethod('createRecommendation')
-  const vm = { kind: 'talents', detail: { id: 9, canRecommend: false, recommendationBlockReason: '候选人已入职' }, allowedAction: async () => true, $message: { warning: value => warnings.push(value) }, $router: { push: value => routes.push(value) } }
+  const vm = { kind: 'talents', detail: { id: 9, canRecommend: false, recommendationBlockReason: '候选人已入职' },$route:{query:{}}, allowedAction: async () => true, $message: { warning: value => warnings.push(value) }, $router: { push: value => routes.push(value) } }
   await create.call(vm)
   assert.deepEqual(warnings, ['候选人已入职'])
   assert.equal(routes.length, 0)

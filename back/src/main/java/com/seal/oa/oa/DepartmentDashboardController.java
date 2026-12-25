@@ -12,6 +12,9 @@ public class DepartmentDashboardController {
     public DepartmentDashboardController(PersonalDashboardService service){this.service=service;}
     @GetMapping("/customer") @RequiresModuleAction(moduleId=341112,action="access")
     public Map<String,Object> customer(@RequestParam Map<String,String> query){return ApiResult.ok(service.department(true,query));}
+    @GetMapping("/customer/projects") @RequiresModuleAction(moduleId=341112,action="access")
+    @com.seal.oa.workflow.PendingWorkflowView({"project"})
+    public Map<String,Object> customerProjects(@RequestParam Map<String,String> query){return ApiResult.ok(service.customerDepartmentProjects(query));}
     @GetMapping("/delivery") @RequiresModuleAction(moduleId=341802,action="view_department")
     public Map<String,Object> delivery(@RequestParam Map<String,String> query){return ApiResult.ok(service.department(false,query));}
     @GetMapping("/customer/people/{user}") @RequiresModuleAction(moduleId=341112,action="access")

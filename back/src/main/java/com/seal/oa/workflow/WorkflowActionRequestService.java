@@ -267,6 +267,7 @@ public class WorkflowActionRequestService {
         Map<String, Object> request = request(requestId);
         return object(value(request.get("payload_json"), "{}"));
     }
+    public Object executionResult(long requestId){try{Object raw=request(requestId).get("result_json");return raw==null?null:objectMapper.readValue(String.valueOf(raw),Object.class);}catch(Exception e){throw new ApiException(500,"流程执行结果无法读取");}}
 
     private void executeApproved(Map<String, Object> request, String instanceId, String taskId) {
         long requestId = number(request.get("id"), 0L);

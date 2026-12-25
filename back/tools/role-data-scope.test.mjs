@@ -9,16 +9,15 @@ const source = fs.readFileSync(new URL('../../src/components/RoleDataScope/index
 const parsed = compiler.parseComponent(source)
 const options = new Function(parsed.script.content.replace('export default', 'return'))()
 
-test('ordinary roles default to self and checkbox changes emit the stored scope codes', () => {
+test('ordinary roles default to self and department selectors emit the stored scope codes', () => {
   assert.deepEqual(compiler.compile(parsed.template.content).errors, [])
   const vm = new Vue(options)
   assert.equal(vm.value, '5')
   assert.match(vm.hint, /默认仅查看本人/)
   const emitted = []
   vm.$on('input', value => emitted.push(value))
-  vm.change({ target: { checked: true } })
-  vm.change({ target: { checked: false } })
-  assert.deepEqual(emitted, ['1', '5'])
+  for(const scope of ['3','4','1','5','invalid'])vm.change(scope)
+  assert.deepEqual(emitted, ['3','4','1','5'])
   vm.$destroy()
 })
 
@@ -26,7 +25,7 @@ test('super-admin explains unconditional access; legacy department scopes remain
   const admin = new Vue({ ...options, propsData: { superAdmin: true, value: '5' } })
   assert.match(admin.hint, /最高权限，无需配置/)
   const department = new Vue({ ...options, propsData: { value: '4' } })
-  assert.match(department.hint, /保留已有部门数据范围/)
+  assert.match(department.hint, /查看范围不会授予修改权限/)
   admin.$destroy()
   department.$destroy()
 })

@@ -53,7 +53,7 @@ public class ModuleActionService {
     );
 
     private static final Set<Long> READ_ONLY_MODULES = Set.of(
-            341801L, 341803L, 341208L, 341307L,
+            341801L, 341803L, 341208L, 341307L, 341808L,
             341304L,
             340341L,
             340342L,
@@ -77,6 +77,7 @@ public class ModuleActionService {
             Map.entry(341802L, List.of(
                     new ActionDefinition("view_projects","查看项目列表"),new ActionDefinition("view_department","查看人员统计"),new ActionDefinition("view_business","查看经营金额"),new ActionDefinition("view_profit","查看成本与预计毛利"),new ActionDefinition("view_commission","查看人员提成统计"),
                     new ActionDefinition("add", "新建项目", "delivery.project.add"),
+                    new ActionDefinition("launch_submit", "提交项目办理", "delivery.project.launch_submit"),
                     new ActionDefinition("edit", "修改项目", "delivery.project.edit"),
                     new ActionDefinition("remove","删除本人草稿或已取消项目"),
                     new ActionDefinition("monthly_manage","维护月度履约"),
@@ -724,7 +725,7 @@ public class ModuleActionService {
         for (Object value : actionKeys) {
             ActionKey key = parseActionKey(value);
             if (key != null) {
-                grantedModules.add(key.moduleId());
+                grantedModules.add(ProjectSpacePermissions.group(key.moduleId(), key.actionCode()));
                 grantedActions.add(key);
             }
         }
@@ -1097,6 +1098,7 @@ public class ModuleActionService {
     }
 
     private void describeBusinessAction(Map<String, Object> row) {
+        BusinessPermissionPolicy.describe(row);
         row.put("approvalPermissionOnly", isApprovalPermissionOnly(longValue(row.get("moduleId")), text(row.get("actionCode"))));
         if (Boolean.TRUE.equals(row.get("approvalPermissionOnly")))
             row.put("approvalPermissionHint", approvalPermissionHint(longValue(row.get("moduleId"))));

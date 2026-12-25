@@ -16,7 +16,7 @@ function designer(conf = {}, getWorkflowRoles = async () => ({ data: [
   { roleId: 2, roleName: '销售经理', roleKey: 'sales_manager' }
 ] })) {
   const source = parsed.script.content.replace(/^import .*$/gm, '').replace('export default', 'return')
-  const options = new Function('getWorkflowRoles', source)(getWorkflowRoles)
+  const options = new Function('getWorkflowRoles', 'ReminderRecipients', source)(getWorkflowRoles, {})
   const vm = new Vue({
     ...options, propsData: { conf },
     render: new Function(template.render),

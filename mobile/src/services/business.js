@@ -601,7 +601,7 @@ export function availableActions(key, row) {
     if (row.demandStatus === 'approved') all.push({ key: 'change', label: '提交职位变更', permission: 'change' })
   }
   if (key === 'talents')
-    all.push({ key: 'contact', label: '登记沟通', permission: 'contact' }, { key: 'status', label: '调整人才状态', permission: 'status' })
+    all.push({ key: 'contact', label: '登记沟通', permission: 'followup' }, { key: 'status', label: '调整人才状态', permission: 'status' })
   if (key === 'applications') {
     const supported = [
       'feedback',

@@ -5,13 +5,14 @@ import { createRequire } from 'node:module'
 import dayjs from 'dayjs'
 import { crmWorkspaceLocation,crmWorkspaceCompatibilityRoutes,personalWorkspaceLocation,personalWorkspaceCompatibilityRoutes,projectSpaceReturn,myProjectRoles,projectSpaceLocation } from '../src/utils/projectPortfolio.js'
 import { projectStatuses,statusInfo,handoverStatusLabels,formatTime } from '../src/views/eos/delivery/shared.js'
+import { displayContractStatus } from '../src/views/eos/crm/contract/shared.js'
 import { deliveryCompatibilityRoutes } from '../src/utils/deliveryNavigation.js'
 import { rememberRouteTab } from '../src/utils/multiTab.js'
 const require=createRequire(import.meta.url),Vue=require('vue'),compiler=require('vue-template-compiler')
 const source=compiler.parseComponent(fs.readFileSync(new URL('../src/views/eos/components/PersonalProjectWorkspace.vue',import.meta.url),'utf8'))
 function instance(list=async()=>({data:{rows:[],summary:{}}}),perspective='customer'){
- const factory=new Function('dayjs','getPersonalWorkspace','projectStatuses','statusInfo','handoverStatusLabels','formatTime','myProjectRoles','projectSpaceLocation',source.script.content.replace(/^import .*$/gm,'').replace('export default','return'))
- const options=factory(dayjs,(_,q)=>list(q),projectStatuses,statusInfo,handoverStatusLabels,formatTime,myProjectRoles,projectSpaceLocation)
+ const factory=new Function('dayjs','getPersonalWorkspace','projectStatuses','statusInfo','handoverStatusLabels','formatTime','myProjectRoles','projectSpaceLocation','displayContractStatus',source.script.content.replace(/^import .*$/gm,'').replace('export default','return'))
+ const options=factory(dayjs,(_,q)=>list(q),projectStatuses,statusInfo,handoverStatusLabels,formatTime,myProjectRoles,projectSpaceLocation,displayContractStatus)
  const vm=new Vue({...options,propsData:{perspective},created:undefined});Object.defineProperty(vm,'$route',{value:{query:{},hash:''}});return vm
 }
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
@@ -65,6 +66,39 @@ test('rejected requests clear stale financial data and do not leave misleading t
  const vm=instance(async()=>{throw new Error('无权查看')});vm.rows=[{id:1}];vm.summary={grossMargin:100};vm.canViewBusiness=true;vm.canViewProfit=true;await vm.load();assert.equal(vm.rows.length,0);assert.deepEqual({...vm.summary},{});assert.equal(vm.canViewBusiness,false);assert.equal(vm.canViewProfit,false);vm.$destroy()
 })
 
+test('all three relationship cards are clickable and respect destination module permissions',async()=>{
+ const contractQuery={ownerUserId:55,contractRelation:'portfolio',portfolioPerspective:'customer',portfolioRole:'owner'}
+ const customerQuery={ownerUserId:55,customerRelation:'portfolio',portfolioPerspective:'customer',portfolioRole:'owner'}
+ const vm=instance(async()=>({data:{summary:{customerCount:2,contractCount:4,projectCount:3},canViewContracts:true,canViewCustomers:true,contractQuery,customerQuery}}))
+ const locations=[];vm.$router={push:route=>{locations.push(route);return Promise.resolve()}};await vm.load()
+ await vm.openCard('customerCount');await vm.openCard('contractCount')
+ assert.deepEqual(JSON.parse(JSON.stringify(locations)),[{path:'/crm/customers',query:customerQuery},{path:'/crm/contracts/list',query:contractQuery}])
+ vm.query.listStatus='active';vm.query.pageNum=5;vm.query.role='owner';vm.query.startMonth='2026-10';let scrolled=false;vm.scrollProjects=()=>{scrolled=true}
+ await vm.openCard('projectCount');assert.equal(vm.query.listStatus,'all');assert.equal(vm.query.pageNum,1);assert.equal(vm.query.role,'owner');assert.equal(vm.query.startMonth,'2026-10');assert(scrolled)
+ vm.canViewCustomers=false;vm.canViewContracts=false;await vm.openCard('customerCount');await vm.openCard('contractCount');assert.equal(locations.length,2);assert(vm.canOpenCard('projectCount'));assert(!vm.canOpenCard('grossMargin'));vm.$destroy()
+})
+
+test('relationship cards render accessible buttons even when their counts are zero',async()=>{
+ const start=source.template.content.indexOf('<div class="metric-grid"')
+ const end=source.template.content.indexOf('<template v-if="canViewBusiness">',start)
+ const compiled=compiler.compile(source.template.content.slice(start,end).trim());assert.deepEqual(compiled.errors,[])
+ const vm=instance(async()=>({data:{canViewContracts:true,canViewCustomers:true,summary:{customerCount:0,contractCount:0,projectCount:0}}}));await vm.load()
+ vm.$options.render=new Function(compiled.render);vm.$options.staticRenderFns=compiled.staticRenderFns.map(code=>new Function(code))
+ const buttons=()=>vm._render().children.flatMap(card=>(card.children||[]).filter(node=>node.tag==='button'))
+ assert.deepEqual(buttons().map(button=>button.data.attrs['aria-label']),['查看关联客户','查看关联合同','查看关联项目总数'])
+ const clicked=[];vm.openCard=key=>clicked.push(key);buttons().forEach(button=>button.data.on.click());assert.deepEqual(clicked,['customerCount','contractCount','projectCount'])
+ vm.canViewCustomers=false;vm.canViewContracts=false;assert.equal(buttons().length,1);vm.$destroy()
+})
+
+test('failed and superseded loads cannot retain relationship links from an older user scope',async()=>{
+ const first=deferred(),second=deferred();let n=0;const vm=instance(()=>++n===1?first.promise:second.promise)
+ const a=vm.load(),b=vm.load();second.resolve({data:{canViewContracts:false,canViewCustomers:false}});await b;first.resolve({data:{canViewContracts:true,canViewCustomers:true,contractQuery:{ownerUserId:1},customerQuery:{ownerUserId:1}}});await a
+ assert(!vm.canOpenCard('contractCount'));assert(!vm.canOpenCard('customerCount'));assert.deepEqual({...vm.contractQuery},{})
+ vm.$destroy()
+ const failure=instance(async()=>{throw new Error('失败')});failure.canViewCustomers=true;failure.customerQuery={ownerUserId:1};failure.canViewContracts=true;failure.contractQuery={ownerUserId:1};await failure.load()
+ assert(!failure.canOpenCard('customerCount'));assert(!failure.canOpenCard('contractCount'));assert.deepEqual({...failure.customerQuery},{});failure.$destroy()
+})
+
 test('recruitment defaults to recruiting and clearing it explicitly requests all projects',async()=>{
  const sent=[];const vm=instance(async q=>{sent.push({...q});return {data:{}}},'recruitment')
  assert.equal(vm.query.recruitmentRequired,'1');await vm.load();assert.equal(sent.at(-1).recruitmentRequired,'1')
@@ -95,6 +129,13 @@ test('a cached workspace applies legacy query filters without reacting to other 
  vm.$route.path='/recruitment/my-dashboard';vm.$route.query={listStatus:'completed',role:'consultant',recruitmentRequired:''}
  vm.$options.watch['$route.query'].call(vm);await Vue.nextTick();assert.equal(sent.length,1);assert.equal(sent[0].listStatus,'completed');assert.equal(sent[0].role,'consultant');assert.equal(sent[0].recruitmentRequired,'')
  vm.$route.path='/delivery/projects/17/space';vm.$route.query={tab:'jobs'};vm.$options.watch['$route.query'].call(vm);await Vue.nextTick();assert.equal(sent.length,1);vm.$destroy()
+})
+
+test('a contract drilldown clears stale workspace filters and requests all project states for exactly one contract',async()=>{
+ const sent=[];const vm=instance(async q=>{sent.push({...q});return {data:{}}})
+ vm.$route.path='/crm/my-dashboard';vm.$route.query={contractId:'21',listStatus:'all'};vm.query.role='owner';vm.query.keyword='旧项目'
+ vm.$options.watch['$route.query'].call(vm);await Vue.nextTick();assert.equal(sent.at(-1).contractId,'21');assert.equal(sent.at(-1).listStatus,'all');assert.equal(sent.at(-1).role,undefined);assert.equal(sent.at(-1).keyword,undefined)
+ let target;vm.$router={replace:route=>{target=route;return Promise.resolve()}};await vm.clearContractFilter();assert.equal(vm.query.contractId,undefined);assert.deepEqual(target,{path:'/crm/my-dashboard',query:{listStatus:'all'},hash:'#my-projects'});vm.$destroy()
 })
 
 test('old department URL maps to the merged staff tab and project-space return preserves safe filters',()=>{

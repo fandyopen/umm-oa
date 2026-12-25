@@ -60,7 +60,8 @@
         </a-form-item>
       </a-form>
 
-      <a-alert v-if="queryParam.customerId" type="info" show-icon class="tw-mb-4">
+      <a-alert v-if="queryParam.customerRelation==='portfolio'" type="info" show-icon class="tw-mb-4" message="已筛选我的看板关联客户，保留看板的客户、职责及招聘服务范围。" />
+      <a-alert v-else-if="queryParam.customerId" type="info" show-icon class="tw-mb-4">
         <template slot="message">
           已定位消息关联客户，新增跟进后待办自动完成。
           <a @click="resetSearch">查看全部客户</a>
@@ -242,23 +243,30 @@ export default {
     }
   },
   watch: {
-    '$route.query.customerId': {
+    '$route.query': {
       immediate: true,
-      handler(id) {
+      handler() { if(this.$route.path==='/crm/customers')this.readCustomerRoute() }
+    }
+  },
+  methods: {
+    readCustomerRoute() {
+        const route=this.$route.query
+        const id=route.customerId
         const customerId = Number(id)
-        if (Number.isSafeInteger(customerId) && customerId > 0) {
+        if(route.customerRelation==='portfolio'){
+          this.activePool='mine'
+          this.queryParam={customerRelation:'portfolio',ownerUserId:route.ownerUserId}
+          for(const key of ['portfolioPerspective','portfolioKeyword','portfolioCustomerId','portfolioContractId','portfolioRole','portfolioRecruitmentRequired'])if(route[key]!==undefined)this.$set(this.queryParam,key,route[key])
+        } else if (Number.isSafeInteger(customerId) && customerId > 0) {
           this.activePool = 'mine'
           this.queryParam = { customerId }
           if (this.$route.query.source !== 'followupReminder') this.$nextTick(() => this.handleDetail({ id: customerId }, this.$route.query.tab === 'followups' ? 'followups' : 'overview'))
         } else {
-          const { customerId: ignored, ...filters } = this.queryParam
+          const { customerId: ignored,customerRelation,ownerUserId,portfolioPerspective,portfolioKeyword,portfolioCustomerId,portfolioContractId,portfolioRole,portfolioRecruitmentRequired,...filters } = this.queryParam
           this.queryParam = filters
         }
         this.$nextTick(() => this.$refs.table && this.$refs.table.refresh(true))
-      }
-    }
-  },
-  methods: {
+    },
     async loadDictionaries() {
       try {
         const dictionaries = await loadCustomerDictionaries()
@@ -361,8 +369,8 @@ export default {
       this.$refs.table.refresh(true)
     },
     clearCustomerLink() {
-      if (!this.$route.query.customerId) return
-      const { customerId, source, ...query } = this.$route.query
+      if (!this.$route.query.customerId&&!this.$route.query.customerRelation) return
+      const { customerId, source,customerRelation,ownerUserId,portfolioPerspective,portfolioKeyword,portfolioCustomerId,portfolioContractId,portfolioRole,portfolioRecruitmentRequired,...query } = this.$route.query
       this.$router.replace({ path: this.$route.path, query })
     },
     handlePoolChange() {

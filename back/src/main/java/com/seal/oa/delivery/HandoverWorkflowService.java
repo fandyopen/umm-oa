@@ -19,6 +19,7 @@ public class HandoverWorkflowService {
     private final ObjectProvider<WorkflowActionService> actions;private final ObjectProvider<LowCodeWorkflowService> engine;private final ModuleFlowBindingService bindings;
     public HandoverWorkflowService(RecruitmentService db,SystemService system,DataScopeService scopes,ObjectProvider<WorkflowActionService> actions,ObjectProvider<LowCodeWorkflowService> engine,ModuleFlowBindingService bindings){this.db=db;this.system=system;this.scopes=scopes;this.actions=actions;this.engine=engine;this.bindings=bindings;}
     @org.springframework.beans.factory.annotation.Autowired private ProjectHandoverLinks handoverLinks;
+    @org.springframework.beans.factory.annotation.Autowired private ObjectProvider<ProjectSpaceService> space;
     private long tenant(){return system.requireCurrentUser().tenantId();}
     private Map<String,Object> record(long id,boolean lock){return db.one("SELECT h.*,c.name AS contract_name,m.name AS customer_name,m.owner_user_id,s.dept_id AS sales_dept_id FROM oa_project_handover h JOIN oa_crm_contract c ON c.id=h.contract_id AND c.tenant_id=h.tenant_id JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN sys_user s ON s.user_id=m.owner_user_id WHERE h.id=? AND h.tenant_id=? AND h.deleted=0"+(lock?" FOR UPDATE":""),id,tenant());}
     public boolean related(Map<String,Object> h){long user=AuthContext.userId();return handoverLinks.canViewRecord(num(h.get("id")),user)||system.isUnrestricted(user)||num(h.get("createBy"))==user||num(h.get("submitBy"))==user||num(h.get("ownerUserId"))==user||num(h.get("operatorUserId"))==user||num(h.get("managerApproverId"))==user||num(h.get("handlerUserId"))==user||scopes.canAccess(user,h.get("salesDeptId"),h.get("ownerUserId"))||db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_process_task t JOIN oa_workflow_request w ON w.process_instance_id=t.instance_id WHERE w.id IN (?,?,?) AND w.tenant_id=? AND t.assignee_id=?",Integer.class,h.get("workflowRequestId"),h.get("reviewRequestId"),h.get("assignmentRequestId"),tenant(),user)>0;}
@@ -93,14 +94,16 @@ public class HandoverWorkflowService {
         Map<String,Object> fields=HandoverSplitDefinition.EXECUTOR.equals(active.get("handlingAction"))?Map.of("handlerUserId",num(body.get("handlerUserId"))):Map.of("projectId",num(body.get("projectId")),"completionNote",note);
         return engine.getObject().complete(Map.of("taskId",active.get("taskId"),"instanceId",active.get("instanceId"),"variables",Map.of("pass",pass,"comment",comment,"approvalFields",pass?fields:Map.of())),AuthContext.userId());
     }
-    @Transactional public Map<String,Object> change(long id){
+    @Transactional public Map<String,Object> change(long id,Map<String,Object> body){
         var h=record(id,true);if(!system.hasModuleAction(AuthContext.userId(),341807L,"edit")||!related(h))throw new ApiException(403,"没有交接变更权限");
         if(!ProjectHandoverLinks.APPROVED.contains(text(h.get("status"))))throw new ApiException(409,"仅已审批通过的交接单可发起新版本");
+        db.revision(h,body);
+        var prepared=space.getObject().standaloneHandoverFields(num(h.get("contractId")),body);
         long root=handoverLinks.root(h);db.one("SELECT id FROM oa_project_handover WHERE id=? FOR UPDATE",root);
         if(db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_handover WHERE COALESCE(source_id,id)=? AND deleted=0 AND status NOT IN ('approved','confirmed','cancelled')",Integer.class,root)>0)throw new ApiException(409,"该交接单已有待完成的新版本，请先处理");
         int version=db.jdbc().queryForObject("SELECT COALESCE(MAX(source_version_no),0)+1 FROM oa_project_handover WHERE COALESCE(source_id,id)=?",Integer.class,root);
-        var data=db.object(h.get("dataJson"));data.put("changeSummary","");
-        long created=db.insert("INSERT INTO oa_project_handover(tenant_id,project_id,contract_id,title,version_no,data_json,create_by,source_id,source_version_no) VALUES(?,NULL,?,?,0,?,?,?,?)",tenant(),h.get("contractId"),h.get("title"),db.json(data),AuthContext.userId(),root,version);
+        var data=db.object(prepared.get("data"));
+        long created=db.insert("INSERT INTO oa_project_handover(tenant_id,project_id,contract_id,title,version_no,data_json,create_by,source_id,source_version_no) VALUES(?,NULL,?,?,0,?,?,?,?)",tenant(),h.get("contractId"),prepared.get("title"),db.json(data),AuthContext.userId(),root,version);
         return Map.of("id",created);
     }
 }

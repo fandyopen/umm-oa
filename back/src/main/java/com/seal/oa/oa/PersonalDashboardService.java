@@ -22,6 +22,8 @@ import java.util.*;
 @Service
 @Transactional(readOnly=true)
 public class PersonalDashboardService {
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.commission.ProjectNetProfitView netProfit;
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectSpaceAccessService spaceAccess;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final SystemService system;
@@ -52,7 +54,7 @@ public class PersonalDashboardService {
         var ids = new HashSet<Long>(); var customerIds = new HashSet<Long>(); var contractIds = new HashSet<Long>();
         projects.forEach(p -> { ids.add(id(p.get("id"))); customerIds.add(id(p.get("customerId"))); contractIds.add(id(p.get("contractId"))); });
         // Customer view also includes customers/contracts which have not yet produced a project.
-        boolean projectFilter = !text(query.get("status")).isBlank() || !text(query.get("role")).isBlank() || !text(query.get("recruitmentRequired")).isBlank();
+        boolean projectFilter = !text(query.get("contractId")).isBlank() || !text(query.get("status")).isBlank() || !text(query.get("role")).isBlank() || !text(query.get("recruitmentRequired")).isBlank();
         if (customerView && !projectFilter) {
             for (var c : data.customers.values()) if (customerMatches(c, query)) customerIds.add(id(c.get("id")));
             for (var c : data.contracts.values()) if (data.customers.containsKey(id(c.get("customerId"))) && (text(query.get("customerId")).isBlank() || text(query.get("customerId")).equals(text(c.get("customerId")))) && keywordMatches(c, query)) {contractIds.add(id(c.get("id")));customerIds.add(id(c.get("customerId")));}
@@ -123,7 +125,18 @@ public class PersonalDashboardService {
     }
     public Map<String,Object> department(String perspective,Map<String,String> query){return department(Perspective.parse(perspective),query);}
     private Map<String,Object> department(Perspective view,Map<String,String> query){
-        boolean customerView=view.customer();long actor=AuthContext.userId(),module=departmentModule(view);
+        var selection=departmentSelection(view,query);var data=selection.data;var q=selection.query;boolean customerView=view.customer(),commission=selection.commission;
+        var people=new ArrayList<Map<String,Object>>();
+        for(var member:selection.members){var row=new LinkedHashMap<>(member);var own=memberData(data,customerView,id(member.get("userId")));row.putAll(object(dashboard(own,customerView,q).get("summary")));if(!commission)removeCommission(row);people.add(row);}
+        var aggregate=dashboard(data,customerView,q);var result=new LinkedHashMap<String,Object>();
+        // Project totals are deduplicated across people; personal commissions remain individual amounts.
+        var summary=object(aggregate.get("summary"));if(!commission)removeCommission(summary);
+        result.put("summary",summary);result.put("people",people);result.put("canViewProfit",data.profit);result.put("canViewCommission",commission);result.put("asOf",data.period.cutoff.toString());
+        result.put("customers",aggregate.get("customers"));result.put("members",selection.allMembers);result.put("scope",scopes.scopeName(AuthContext.userId()));return result;
+    }
+    private record DepartmentSelection(Data data,List<Map<String,Object>> members,List<Map<String,Object>> allMembers,Map<String,String> query,boolean commission) {}
+    private DepartmentSelection departmentSelection(Perspective view,Map<String,String> query){
+        long actor=AuthContext.userId(),module=departmentModule(view);
         if(!system.hasModuleAccess(actor,module)||(view==Perspective.DELIVERY&&!system.hasModuleAction(actor,module,"view_department")))throw new ApiException(403,"没有部门看板访问权限");
         if(view==Perspective.DELIVERY&&!system.hasModuleAction(actor,module,"view_business"))throw new ApiException(403,"没有部门经营金额查看权限");
         boolean profit=system.hasModuleAction(actor,module,"view_profit");
@@ -134,13 +147,49 @@ public class PersonalDashboardService {
         for(String field:List.of("deptId","userId","customerId"))if(!text(q.get(field)).isBlank()&&!text(q.get(field)).matches("[1-9][0-9]*"))throw new ApiException(400,"筛选条件无效");
         if(!text(q.get("startDate")).isBlank())q.put("startMonth",month(q.get("startDate")));
         if(!text(q.get("endDate")).isBlank())q.put("endMonth",month(q.get("endDate")));
-        var data=load(view,q,subjects,profit,commission);var people=new ArrayList<Map<String,Object>>();
-        for(var member:members){var row=new LinkedHashMap<>(member);var own=memberData(data,customerView,id(member.get("userId")));row.putAll(object(dashboard(own,customerView,q).get("summary")));if(!commission)removeCommission(row);people.add(row);}
-        var aggregate=dashboard(data,customerView,q);var result=new LinkedHashMap<String,Object>();
-        // Project totals are deduplicated across people; personal commissions remain individual amounts.
-        var summary=object(aggregate.get("summary"));if(!commission)removeCommission(summary);
-        result.put("summary",summary);result.put("people",people);result.put("canViewProfit",profit);result.put("canViewCommission",commission);result.put("asOf",data.period.cutoff.toString());
-        result.put("customers",aggregate.get("customers"));result.put("members",allMembers);result.put("scope",scopes.scopeName(actor));return result;
+        return new DepartmentSelection(load(view,q,subjects,profit,commission),members,allMembers,q,commission);
+    }
+    /** CRM department project rows share the personnel report's scope and financial facts. */
+    public Map<String,Object> customerDepartmentProjects(Map<String,String> query){
+        var selection=departmentSelection(Perspective.CUSTOMER,query);var data=selection.data;var q=new LinkedHashMap<>(selection.query);
+        String status=q.getOrDefault("status","active");if(status.isBlank())status="active";
+        if(!Set.of("active","draft","paused","completed","cancelled","all").contains(status))throw new ApiException(400,"项目状态筛选无效");
+        String recruitment=text(q.get("recruitmentRequired"));if(!Set.of("","1","0").contains(recruitment))throw new ApiException(400,"招聘服务筛选无效");
+        if("all".equals(status))q.remove("status");else q.put("status",status);
+        var metadata=new LinkedHashMap<Long,Map<String,Object>>();
+        if(!data.projects.isEmpty()){
+            var args=new ArrayList<Object>();args.add(system.requireCurrentUser().tenantId());args.addAll(data.projects.keySet());
+            for(var row:rows("""
+                SELECT p.id,p.tenant_id,p.handler_user_id,p.service_type,c.status AS contract_status,c.deleted AS contract_deleted,c.start_date,c.end_date,
+                       sales.nick_name AS sales_name,manager.nick_name AS manager_name,handler.nick_name AS handler_name
+                FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id AND c.tenant_id=p.tenant_id
+                JOIN oa_merchant m ON m.id=p.customer_id AND m.tenant_id=p.tenant_id
+                LEFT JOIN sys_user sales ON sales.user_id=m.owner_user_id AND sales.tenant_id=p.tenant_id
+                LEFT JOIN sys_user manager ON manager.user_id=p.manager_user_id AND manager.tenant_id=p.tenant_id
+                LEFT JOIN sys_user handler ON handler.user_id=p.handler_user_id AND handler.tenant_id=p.tenant_id
+                WHERE p.tenant_id=? AND p.deleted=0 AND p.id IN (
+                """+String.join(",",Collections.nCopies(data.projects.size(),"?"))+")",args.toArray()))metadata.put(id(row.get("id")),row);
+        }
+        var types=new HashMap<String,String>();for(var type:rows("SELECT dict_value,dict_label FROM sys_dict_data WHERE dict_type='crm_contract_service_type' ORDER BY dict_sort,dict_code"))types.put(text(type.get("dictValue")),text(type.get("dictLabel")));
+        var selected=new ArrayList<Map<String,Object>>();
+        for(var project:data.projects.values()){
+            long key=id(project.get("id"));if(!metadata.containsKey(key))continue;
+            var row=new LinkedHashMap<>(project);row.putAll(metadata.get(key));
+            if(!matches(row,q))continue;
+            var contract=data.contracts.getOrDefault(id(row.get("contractId")),Map.of());
+            var snapshot=projectConfiguration.snapshot(key,serviceConfiguration.snapshot(id(row.get("contractId")),id(contract.get("effectiveVersion")),object(contract.get("snapshot"))));
+            var config=object(snapshot.get("serviceConfig"));boolean requiresRecruitment=ContractServiceType.requiresRecruitment(config);
+            row.put("recruitmentRequired",requiresRecruitment);if(!recruitment.isBlank()&&!recruitment.equals(requiresRecruitment?"1":"0"))continue;
+            row.put("serviceTypeLabel",types.getOrDefault(text(row.get("serviceType")),text(row.get("serviceType"))));
+            row.put("projectStartDate",snapshot.getOrDefault("startDate",row.get("startDate")));row.put("projectEndDate",snapshot.getOrDefault("endDate",row.get("endDate")));row.remove("startDate");row.remove("endDate");
+            var services=new ArrayList<String>();for(String[] field:new String[][]{{"recruitmentRequired","招聘服务"},{"payrollService","代发工资"},{"socialInsuranceService","代缴社保"},{"housingFundService","代缴公积金"},{"commercialInsuranceService","商业保险"}})if(Boolean.TRUE.equals(config.get(field[0])))services.add(field[1]);row.put("serviceContents",services);
+            row.remove("userRoles");row.remove("roleCodes");row.remove("roles");commissionDefaults(row);if(!selection.commission)removeCommission(row);if(!data.profit)redactProfit(row);selected.add(row);
+        }
+        var newest=Comparator.comparing((Map<String,Object> p)->text(p.get("createTime")),Comparator.reverseOrder()).thenComparing(p->id(p.get("id")),Comparator.reverseOrder());
+        String sort=text(q.get("sort"));if(Set.of("grossMargin","netReceivedAmount").contains(sort)&&(!sort.equals("grossMargin")||data.profit))selected.sort(Comparator.comparing((Map<String,Object> p)->money(p.get(sort))).reversed().thenComparing(newest));else selected.sort(newest);
+        int size=integer(q.get("pageSize"),10,1,100),page=integer(q.get("pageNum"),1,1,Integer.MAX_VALUE),from=(int)Math.min((long)(page-1)*size,selected.size());
+        var visible=selected.subList(from,Math.min(from+size,selected.size()));for(var row:visible)row.put("canOpenSpace",spaceAccess.canView(row,AuthContext.userId(),"view_space"));
+        return Map.of("rows",visible,"total",selected.size(),"status",status,"canViewProfit",data.profit,"canViewCommission",selection.commission,"asOf",data.period.cutoff.toString(),"scope",scopes.scopeName(AuthContext.userId()));
     }
     public Map<String,Object> departmentPerson(boolean customerView,long user,Map<String,String> query){
         return departmentPerson(Perspective.of(customerView),user,query);
@@ -221,7 +270,7 @@ public class PersonalDashboardService {
         var allProjects=index(rows("""
                 SELECT p.id,p.customer_id,p.contract_id,p.code,p.name,p.status,p.manager_user_id,p.create_time
                 FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id AND c.tenant_id=p.tenant_id
-                JOIN oa_merchant m ON m.id=p.customer_id AND m.tenant_id=p.tenant_id AND c.customer_id=m.id WHERE p.tenant_id=? ORDER BY p.create_time DESC,p.id DESC
+                JOIN oa_merchant m ON m.id=p.customer_id AND m.tenant_id=p.tenant_id AND c.customer_id=m.id WHERE p.tenant_id=? AND p.deleted=0 ORDER BY p.create_time DESC,p.id DESC
                 """,tenant));
         var roles=new HashMap<Long,Map<Long,Set<String>>>();var contractProjects=new HashMap<Long,List<Long>>();
         for(var p:allProjects.values()) {long key=id(p.get("id"));roles.put(key,new LinkedHashMap<>());relate(roles,key,id(p.get("managerUserId")),"manager",subjects);relate(roles,key,id(customers.getOrDefault(id(p.get("customerId")),Map.of()).get("ownerUserId")),"sales",subjects);contractProjects.computeIfAbsent(id(p.get("contractId")),k->new ArrayList<>()).add(key);}
@@ -266,13 +315,14 @@ public class PersonalDashboardService {
             if(project>0&&(!allProjects.containsKey(project)||id(allProjects.get(project).get("contractId"))!=id(c.get("id"))))project=0;
             var charge=charge("contract:"+c.get("id")+":"+key,id(c.get("customerId")),id(c.get("id")),project,"月结账单",text(s.get("serviceMonth"))+" 月客户账单",text(s.get("serviceMonth")),s.get("amount"),s.get("dueDate"));
             var details=object(s.get("settlementDetailsJson"));boolean manual=Boolean.TRUE.equals(details.get("manualEntry"));
+            charge.put("statementId",s.get("id"));charge.put("commissionBase",StatementAccounting.commissionBase(s,details));
             boolean automatic=manual&&StatementAccounting.automatic(details);
-            boolean verified=manual?StatementAccounting.confirmed(details,automatic?StatementAccounting.invoiced(jdbc,c.get("id"),key):ZERO):StatementPayrollReview.reviewed(details);
+            boolean verified=manual?StatementAccounting.confirmed(details,automatic?StatementAccounting.invoiced(jdbc,c.get("id"),key):ZERO,money(s.get("amount"))):StatementPayrollReview.reviewed(details);
             charge.put("costVerified",verified);charge.put("costAmount",verified?money(s.get("directCostAmount")):ZERO);charge.put("grossMargin",verified?(manual?money(s.get("grossMargin")):money(s.get("amount")).subtract(money(s.get("directCostAmount")))):null);charge.put("serviceFeeAmount",money(s.get("serviceFeeAmount")));charge.put("costHint",verified?(manual?"财务手工核定的成本和毛利":"按已确认账单的核定成本估算，尚非最终净利润"):"财务尚未核定成本和毛利");
             if(automatic) {
                 charge.put("profitBasisAmount",money(details.get("accountingBasisAmount")));
                 if(verified)charge.put("costAmount",money(s.get("directCostAmount")).add(money(details.get("accountingTaxAmount"))));
-                charge.put("costHint",verified?"按实际开票基数减去财务核定成本和未计入成本的项目税费计算":"尚未按实际开票核定，或开票金额变化待财务复核");
+                charge.put("costHint",verified?"按财务确认的基数减去核定成本和未计入成本的项目税费计算":"财务尚未核定毛利与提成，或核定资料已变化待复核");
             }
             charges.add(charge);sources.put(text(charge.get("sourceKey")),charge);
         }
@@ -301,6 +351,7 @@ public class PersonalDashboardService {
             p.put("costPending",pending);p.put("costStatus",missing?"暂无已确认结算":external>0?"另有成本登记待核对":pending?"成本待核对":"按核定账单估算");
             if(external>0 || money(p.get("profitBaseAmount")).signum()==0) {p.put("grossMargin",null);p.put("costAmount",null);p.put("grossMarginRate",null);p.put("profitBaseAmount",ZERO);}
         }
+        if(profit)netProfit.decorate(projects,charges,period::selected,tenant);
         var commissions=commissionVisible?rows("SELECT l.user_id,l.amount,l.side,b.period,b.status,a.contract_id,a.job_id FROM oa_commission_line l JOIN oa_commission_batch b ON b.id=l.batch_id JOIN oa_commission_attribution a ON a.id=l.attribution_id AND a.tenant_id=b.tenant_id WHERE b.tenant_id=? AND b.status IN ('draft','approving','approved','linked')",tenant).stream().filter(l->subjects.contains(id(l.get("userId")))&&contracts.containsKey(id(l.get("contractId")))&&(view!=Perspective.RECRUITMENT||"delivery".equals(text(l.get("side"))))).toList():List.<Map<String,Object>>of();
         for(var line:commissions){var list=contractProjects.getOrDefault(id(line.get("contractId")),List.of());long target=jobProjects.getOrDefault(id(line.get("jobId")),list.size()==1?list.get(0):0L);line.put("projectId",target);if(period.selected(text(line.get("period")))&&projects.containsKey(target))addCommission(projects.get(target),line);}
         return new Data(customers,contracts,projects,charges,costRecords,commissions,period,profit);
@@ -322,9 +373,9 @@ public class PersonalDashboardService {
     private void addTotals(Map<String,Object> target,Map<String,Object> source) {for(String field:emptyTotals().keySet())add(target,field,money(source.get(field)));}
     private void finishTotals(Map<String,Object> target) {var base=money(target.get("profitBaseAmount"));target.put("grossMarginRate",base.signum()>0?money(target.get("grossMargin")).multiply(BigDecimal.valueOf(100)).divide(base,2,RoundingMode.HALF_UP):null);}
     private Map<String,Object> publicCharge(Map<String,Object> charge,Period period,boolean profit) {var row=new LinkedHashMap<>(charge);row.putAll(totals(List.of(charge),period));row.remove("profitBaseAmount");if(!Boolean.TRUE.equals(charge.get("costVerified"))) {row.put("grossMargin",null);row.put("costAmount",null);row.put("grossMarginRate",null);}row.put("events",events(charge).stream().filter(e->period.selected(month(e.get("date")))&&period.beforeCutoff(e.get("date"))).toList());row.put("writeoffs",writeoffs(charge).stream().filter(e->period.beforeCutoff(e.get("date"))).toList());if(!profit)redactProfit(row);return row;}
-    private void redactProfit(Map<String,Object> row) {for(String key:List.of("costAmount","grossMargin","grossMarginRate","profitBaseAmount","costHint","externalCostCount"))row.remove(key);}
+    private void redactProfit(Map<String,Object> row) {for(String key:List.of("costAmount","grossMargin","grossMarginRate","profitBaseAmount","costHint","externalCostCount","projectNetProfit","netProfitCommissionAmount","netProfitGrossMargin","netProfitPendingCount","netProfitStatus","netProfitFormula","commissionBase"))row.remove(key);}
     private boolean hasPeriodCash(Map<String,Object> charge,Period period) {return events(charge).stream().anyMatch(e->period.selected(month(e.get("date")))&&period.beforeCutoff(e.get("date")));}
-    private boolean matches(Map<String,Object> p,Map<String,String> q) {return (text(q.get("customerId")).isBlank()||text(q.get("customerId")).equals(text(p.get("customerId"))))&&(text(q.get("status")).isBlank()||text(q.get("status")).equals(text(p.get("lifecycleStatus"))))&&(text(q.get("role")).isBlank()||((Set<?>)p.get("roleCodes")).contains(q.get("role")))&&keywordMatches(p,q);}
+    private boolean matches(Map<String,Object> p,Map<String,String> q) {return (text(q.get("contractId")).isBlank()||text(q.get("contractId")).equals(text(p.get("contractId"))))&&(text(q.get("customerId")).isBlank()||text(q.get("customerId")).equals(text(p.get("customerId"))))&&(text(q.get("status")).isBlank()||text(q.get("status")).equals(text(p.get("lifecycleStatus"))))&&(text(q.get("role")).isBlank()||((Set<?>)p.get("roleCodes")).contains(q.get("role")))&&keywordMatches(p,q);}
     private boolean customerMatches(Map<String,Object> c,Map<String,String> q) {return (text(q.get("customerId")).isBlank()||text(q.get("customerId")).equals(text(c.get("id"))))&&(text(q.get("keyword")).isBlank()||text(c.get("name")).toLowerCase(Locale.ROOT).contains(text(q.get("keyword")).trim().toLowerCase(Locale.ROOT)));}
     private boolean keywordMatches(Map<String,Object> row,Map<String,String> q) {String keyword=text(q.get("keyword")).trim().toLowerCase(Locale.ROOT);return keyword.isBlank()||List.of("name","code","customerName","contractName","contractCode","managerName","salesName","handlerName","ownerName").stream().anyMatch(k->text(row.get(k)).toLowerCase(Locale.ROOT).contains(keyword));}
     @SuppressWarnings("unchecked") private List<Map<String,Object>> events(Map<String,Object> row) {return (List<Map<String,Object>>)row.get("events");}

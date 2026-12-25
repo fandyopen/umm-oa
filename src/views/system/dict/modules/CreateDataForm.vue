@@ -1,10 +1,10 @@
 <template>
-  <a-drawer :width="form.dictType === 'CommissionRules' ? 'min(920px,96vw)' : '35%'" :label-col="4" :wrapper-col="14" :visible="open" @close="onClose">
+  <a-drawer :width="form.dictType === 'CommissionRules' ? 'min(680px,96vw)' : '35%'" :label-col="4" :wrapper-col="14" :visible="open" @close="onClose">
     <a-divider orientation="left">
       <b>{{ formTitle }}</b>
     </a-divider>
     <a-form-model ref="form" :model="form" :rules="rules">
-      <a-form-model-item label="字典类型" prop="dictType">
+      <a-form-model-item v-if="form.dictType!=='CommissionRules'" label="字典类型" prop="dictType">
         <a-input v-model="form.dictType" :disabled="true" />
       </a-form-model-item>
       <a-form-model-item label="数据标签" prop="dictLabel">
@@ -23,10 +23,10 @@
           <a-select-option v-for="(d, index) in statusOptions" :key="index" :value="d.dictValue">{{ d.dictLabel }}</a-select-option>
         </a-select>
       </a-form-model-item>
-      <a-form-model-item label="表格回显样式" prop="listClass">
+      <a-form-model-item v-if="form.dictType!=='CommissionRules'" label="表格回显样式" prop="listClass">
         <a-input v-model="form.listClass" placeholder="请输入表格回显样式" />
       </a-form-model-item>
-      <a-form-model-item label="样式属性（其他样式扩展）" prop="cssClass">
+      <a-form-model-item v-if="form.dictType!=='CommissionRules'" label="样式属性（其他样式扩展）" prop="cssClass">
         <a-input v-model="form.cssClass" placeholder="请输入样式属性（其他样式扩展）" />
       </a-form-model-item>
       <a-form-model-item label="备注" prop="remark">
@@ -45,7 +45,7 @@
 
 <script>
 import CommissionRuleFields from '/src/views/eos/crm/finance/modules/CommissionRuleFields.vue'
-import { defaultDepartmentRule } from '/src/views/eos/crm/finance/departmentRules.js'
+import { defaultDepartmentRule, fourDepartmentRates } from '/src/views/eos/crm/finance/departmentRules.js'
 import { getData, addData, updateData } from '/src/api/system/dict/data.js'
 
 export default {
@@ -127,6 +127,7 @@ export default {
       const dictCode = row.dictCode
       getData(dictCode).then(response => {
         this.form = response.data
+        if(this.form.dictType==='CommissionRules')this.$set(this.form,'commissionConfig',fourDepartmentRates(this.form.commissionConfig))
         this.open = true
         this.formTitle = '修改字典数据'
       })

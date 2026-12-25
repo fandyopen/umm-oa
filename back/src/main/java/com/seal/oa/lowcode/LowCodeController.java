@@ -34,6 +34,7 @@ import java.util.UUID;
 
 @RestController
 public class LowCodeController {
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.workflow.BusinessReminderService reminders;
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
@@ -116,7 +117,9 @@ public class LowCodeController {
 
     @PostMapping("/form/create")
     public Map<String, Object> createForm(@RequestBody Map<String, Object> body) {
+        body=new LinkedHashMap<>(body);body.put("processData",reminders.editableProcess(object(body.get("processData")),systemService.requireCurrentUser().tenantId()));
         com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(object(body.get("processData")));
+        reminders.validateProcess(object(body.get("processData")),systemService.requireCurrentUser().tenantId());
         String formKey = UUID.randomUUID().toString().replace("-", "");
         Map<String, Object> basicSetting = object(body.get("basicSetting"));
         String flowName = value(basicSetting.get("flowName"), value(body.get("name"), "未命名表单"));
@@ -150,7 +153,9 @@ public class LowCodeController {
 
     @PostMapping("/form/update")
     public Map<String, Object> updateForm(@RequestBody Map<String, Object> body) {
+        body=new LinkedHashMap<>(body);body.put("processData",reminders.editableProcess(object(body.get("processData")),systemService.requireCurrentUser().tenantId()));
         com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(object(body.get("processData")));
+        reminders.validateProcess(object(body.get("processData")),systemService.requireCurrentUser().tenantId());
         String formKey = String.valueOf(body.get("formId"));
         requireForm(formKey);
         Map<String, Object> basicSetting = object(body.get("basicSetting"));
@@ -264,6 +269,7 @@ public class LowCodeController {
         boolean approvalEnabled = bool(body.get("approvalEnabled"), true);
         if ("page".equals(actionCode)) throw new ApiException(400, "流程设计已调整到按钮级别，请选择具体按钮");
         requireDesignModule(menuId);
+        body=new LinkedHashMap<>(body);body.put("processData",reminders.editableProcess(object(body.get("processData")),systemService.requireCurrentUser().tenantId()));
         // Keep lock order consistent with catalog association before inspecting the binding.
         jdbc.queryForList("SELECT module_id FROM sys_module WHERE module_id=? FOR UPDATE", menuId);
         Map<String, Object> linked = flowBindingService.binding(tenantAppId, menuId, actionCode);
@@ -291,6 +297,8 @@ public class LowCodeController {
             return ApiResult.message("流程草稿已保存，已发布流程不受影响");
         }
         if (approvalEnabled) moduleActionService.requireWorkflowExecution(menuId, actionCode);
+        com.seal.oa.delivery.ProjectSpaceOperationNotifications.validateDesign(menuId,actionCode,object(body.get("processData")));
+        reminders.validateProcess(object(body.get("processData")),systemService.requireCurrentUser().tenantId());
         com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(object(body.get("processData")));
         if(menuId==341807&&java.util.Set.of("submit","assign").contains(actionCode))com.seal.oa.delivery.HandoverSplitDefinition.validate(object(body.get("processData")),actionCode);
         String requestedId = value(body.get("_id"), "");

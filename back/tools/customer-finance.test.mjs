@@ -7,6 +7,7 @@ import { financeRecordTypes, financeStatuses, financeStatusColors, financeMoney,
 import { normalizeStatementPayroll, statementSourceCostHint } from '../../src/views/eos/crm/finance/statementPayroll.js'
 import { serviceFeeRuleDefinition } from '../../src/views/eos/crm/contract/serviceFeeRules.js'
 import { serviceFormSnapshot } from '../../src/views/eos/delivery/serviceFormPresentation.js'
+import { statementAccountingDisplay } from '../../src/views/eos/crm/finance/statementAccounting.js'
 
 const { invoiceDraftHandoff, previousServiceMonth } = await import('../../src/views/eos/crm/finance/statement.js')
 const { calculateSettlement, customerLineAmount, settlementTemplateSchemas, settlementSchema, newSettlementLine, normalizeSettlementLine, readSettlementRows } = await import('../../src/views/eos/crm/finance/settlementTemplates.js')
@@ -30,6 +31,7 @@ function component(file, props = {}, overrides = {}) {
   const parsed = compiler.parseComponent(read(file))
   const requests = [], messages = []
   const dependencies = {
+    statementAccountingDisplay,
     StatementAccountingDialog:{},StatementPayrollTable:{},normalizeStatementPayroll,statementSourceCostHint,DocumentVoidDialog:{},withdrawDocument:async()=>{},
     crmModules: { commission: { component: 'eos/crm/finance/commission', label: '提成核算' } },
     withModuleContexts: () => ({}), storage: { get: () => '' }, ACCESS_TOKEN: 'token',

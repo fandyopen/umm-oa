@@ -73,12 +73,14 @@
             :loading="todoLoading"
             :columns="todoColumns"
             :data-source="todoRows"
+            :scroll="{ x: 1650 }"
             :pagination="{ pageSize: 15, showTotal: total => '共 ' + total + ' 项' }"
           >
             <span slot="module" slot-scope="text"><a-tooltip :title="text">{{ text }}</a-tooltip></span>
             <code slot="code" slot-scope="text">{{ text }}</code>
             <span slot="type" slot-scope="text"><a-tag :color="text === '审批待办' ? 'blue' : text === '风险提醒' ? 'orange' : 'green'">{{ text }}</a-tag></span>
             <div slot="trigger" slot-scope="text" class="todo-trigger">{{ text }}</div>
+            <span slot="reminderOperation" slot-scope="_, row"><a v-if="canDesign && row.configurationSource === 'workflow'" @click="designReminder(row)">配置提醒节点</a><a v-else-if="canDesign && row.eventKey" @click="configureReminder(row)">配置接收人</a><span v-else>—</span></span>
             <div slot="emptyText" class="workflow-empty">暂无会生成待办消息的流程或业务事件</div>
           </a-table>
         </a-tab-pane>
@@ -128,6 +130,9 @@
         </a-tab-pane>
       </a-tabs>
     </a-card>
+    <a-modal title="业务提醒接收人配置" :visible="reminderVisible" :confirm-loading="reminderSaving" :ok-button-props="{ props: { disabled: reminderLoading } }" :mask-closable="!reminderSaving" @ok="saveReminder" @cancel="closeReminder">
+      <a-spin :spinning="reminderLoading"><template v-if="reminderConfig"><p>{{ reminderRow && reminderRow.flowName }}</p><reminder-recipients v-model="reminderConfig" :event-key="reminderRow.eventKey" /><a-alert type="info" show-icon message="旧配置已按原接收规则默认选中。保存后用于后续业务触发，历史消息保留；审批待办仍按流程节点配置流转。" /></template></a-spin>
+    </a-modal>
     <a-modal title="新增审批流程" :visible="createVisible" :confirm-loading="saving" @ok="create" @cancel="createVisible = false">
       <a-form layout="vertical">
         <a-form-item label="流程名称"><a-input v-model="newFlow.flowName" :max-length="120" placeholder="例如：新增商机审批" /></a-form-item>
@@ -159,6 +164,7 @@
             <a-descriptions-item label="所属模块" :span="2">{{ detail.modulePath }}</a-descriptions-item>
             <a-descriptions-item label="流程来源">{{ sourceLabel(detail.source) }}</a-descriptions-item>
             <a-descriptions-item label="动作编码"><code>{{ detail.actionCode }}</code></a-descriptions-item>
+            <a-descriptions-item label="实际业务位置">{{ detail.entryLocation || detail.modulePath + ' → ' + detail.actionName }}</a-descriptions-item>
             <a-descriptions-item label="流程状态"><a-tag :color="stateColors[detail.state]">{{ detail.stateLabel }}</a-tag></a-descriptions-item>
             <a-descriptions-item label="流程设计">{{ detail.flowDesignEnabled ? '已开启' : '已关闭' }}</a-descriptions-item>
             <a-descriptions-item label="发布状态">{{ detail.published ? '已发布' : '未发布' }}</a-descriptions-item>
@@ -216,11 +222,14 @@
 import moment from 'moment'
 import { listWorkflowConfigurations, listTodoMessageFlows, getWorkflowConfiguration, getWorkflowCatalogOptions, createWorkflowCatalog, associateWorkflowCatalog, listWorkflowOrders, getWorkflowOrder, cancelWorkflowOrder } from '/src/api/system/workflow.js'
 import WorkflowPreview from './WorkflowPreview.vue'
+import ReminderRecipients from './ReminderRecipients.vue'
+import { getBusinessReminder, saveBusinessReminder } from '/src/api/workflow/reminders.js'
 
 export default {
   name: 'WorkflowManage',
-  components: { WorkflowPreview },
+  components: { WorkflowPreview, ReminderRecipients },
   data: () => ({
+    reminderVisible: false, reminderLoading: false, reminderSaving: false, reminderConfig: null, reminderRow: null, reminderSequence: 0,
     activeTab: 'approval', todoRows: [], todoLoading: false, todoLoaded: false,
     canManageOrders: false, ordersLoading: false, ordersError: '', orderRows: [], orderModules: [], orderStatistics: {},
     orderPage: 1, orderTotal: 0, orderSequence: 0, orderQuery: { keyword: '', state: 'running', moduleId: undefined, startDate: undefined, endDate: undefined },
@@ -240,6 +249,7 @@ export default {
       { title: '所属模块', dataIndex: 'modulePath', width: 220, ellipsis: true, scopedSlots: { customRender: 'module' } },
       { title: '流程名称', dataIndex: 'flowName', width: 180, ellipsis: true },
       { title: '关联按钮 / 表单', dataIndex: 'actionName', width: 160, ellipsis: true },
+      { title: '实际业务位置', dataIndex: 'entryLocation', width: 280 },
       { title: '动作编码', dataIndex: 'actionCode', width: 110, ellipsis: true, scopedSlots: { customRender: 'code' } },
       { title: '流程来源', dataIndex: 'source', width: 120, scopedSlots: { customRender: 'source' } },
       { title: '流程状态', dataIndex: 'state', width: 195, ellipsis: true, scopedSlots: { customRender: 'state' } },
@@ -252,8 +262,11 @@ export default {
       { title: '触发入口', dataIndex: 'entryName', width: 160, ellipsis: true },
       { title: '动作编码', dataIndex: 'actionCode', width: 110, scopedSlots: { customRender: 'code' } },
       { title: '消息类型', dataIndex: 'messageType', width: 110, scopedSlots: { customRender: 'type' } },
-      { title: '待办接收人', dataIndex: 'recipient', width: 150, ellipsis: true },
-      { title: '触发条件与处理', dataIndex: 'trigger', scopedSlots: { customRender: 'trigger' } }
+      { title: '触发方式', dataIndex: 'triggerMethod', width: 130 },
+      { title: '接收人', dataIndex: 'recipient', width: 150, ellipsis: true },
+      { title: '处理方式', dataIndex: 'handlingMode', width: 145 },
+      { title: '触发条件与处理', dataIndex: 'trigger', scopedSlots: { customRender: 'trigger' } },
+      { title: '操作', key: 'reminderOperation', width: 120, scopedSlots: { customRender: 'reminderOperation' } }
     ],
     orderColumns: [
       { title: '工单标题 / 模块', dataIndex: 'title', width: 250, ellipsis: true, scopedSlots: { customRender: 'orderTitle' } },
@@ -273,9 +286,17 @@ export default {
     }
   },
   created() { this.load() },
-  activated() { if (this.rows.length) this.load() },
+  activated() { if (this.rows.length) this.load(); if (this.todoLoaded) this.loadTodoMessages() },
   beforeDestroy() { this.sequence++; this.detailSequence++; this.optionSequence++ },
   methods: {
+    designReminder(row) {
+      if (!this.canDesign || !row.moduleEnabled) return
+      if (row.source === 'form') return this.$router.push({ name: 'processFormDesign', params: { id: row.tenantAppId || 1, formid: row.formId }, query: { nodeId: row.nodeId } })
+      return this.$router.push({ path: '/processDesign', query: { ...(row.workflowId ? { workflowId: row.workflowId } : { tenantAppId: row.tenantAppId }), menuId: row.moduleId, menuName: row.moduleName, actionCode: row.actionCode, nodeId: row.nodeId } })
+    },
+    async configureReminder(row) { const sequence=++this.reminderSequence;this.reminderRow=row;this.reminderConfig=null;this.reminderVisible=true;this.reminderLoading=true;try{const response=await getBusinessReminder(row.eventKey);if(sequence===this.reminderSequence)this.reminderConfig=response.data}catch(error){if(sequence===this.reminderSequence){this.$message.error(error.message||'配置加载失败');this.reminderVisible=false}}finally{if(sequence===this.reminderSequence)this.reminderLoading=false} },
+    closeReminder() { if(this.reminderSaving)return;this.reminderSequence++;this.reminderVisible=false;this.reminderConfig=null },
+    async saveReminder() { if(this.reminderSaving||this.reminderLoading||!this.reminderConfig)return;this.reminderSaving=true;try{await saveBusinessReminder(this.reminderRow.eventKey,this.reminderConfig);this.reminderVisible=false;this.$message.success('业务提醒配置已保存');await this.loadTodoMessages()}catch(error){this.$message.error(error.message||'保存失败')}finally{this.reminderSaving=false} },
     sourceLabel(source) { return { catalog: '独立配置流程', form: '低代码表单流程', button: '模块按钮流程' }[source] || source },
     tabChanged(key) {
       if (key === 'todo' && !this.todoLoaded) this.loadTodoMessages()

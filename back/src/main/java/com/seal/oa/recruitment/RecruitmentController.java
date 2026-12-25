@@ -68,7 +68,7 @@ public class RecruitmentController {
     @DeleteMapping("/talents/{id}") @RequiresModuleAction(moduleId=341302,action="remove")
     public Map<String,Object> deleteTalent(@PathVariable long id){s.deleteTalent(id);return ApiResult.ok();}
     @PostMapping("/talents/{id}/actions/{action}")
-    public Map<String,Object> talentAction(@PathVariable long id,@PathVariable String action,@RequestBody Map<String,Object>b){if(!Set.of("status","contact","collaborators","withdraw").contains(action))throw new ApiException(400,"未知候选人操作");s.permission(TALENT,"collaborators".equals(action)?"assign":action);if("withdraw".equals(action)){approvals.withdraw("talent",id,b);return ApiResult.ok();}return ApiResult.ok(s.talentAction(id,action,b));}
+    public Map<String,Object> talentAction(@PathVariable long id,@PathVariable String action,@RequestBody Map<String,Object>b){if(!Set.of("status","contact","collaborators","withdraw").contains(action))throw new ApiException(400,"未知候选人操作");s.permission(TALENT,"collaborators".equals(action)?"assign":"contact".equals(action)?"followup":action);if("withdraw".equals(action)){approvals.withdraw("talent",id,b);return ApiResult.ok();}return ApiResult.ok(s.talentAction(id,action,b));}
     @PostMapping("/talents/{id}/requests/{action}")
     public Map<String,Object> talentRequest(@PathVariable long id,@PathVariable String action,@RequestBody Map<String,Object>b){if(!Set.of("merge","handover").contains(action))throw new ApiException(400,"未知审批动作");return submit(TALENT,id,action,b);}
     @PostMapping("/talents/{id}/disputes") @RequiresModuleAction(moduleId=341302,action="dispute")
@@ -87,7 +87,7 @@ public class RecruitmentController {
     public Map<String,Object> search(@RequestBody Map<String,Object>b){s.saveSearch(b);return ApiResult.ok();}
     @PostMapping("/talents/{id}/tasks") @RequiresModuleAction(moduleId=341302,action="assign")
     public Map<String,Object> task(@PathVariable long id,@RequestBody Map<String,Object>b){return ApiResult.ok(Map.of("id",s.createTask(id,b)));}
-    @PostMapping("/tasks/{id}/complete") @RequiresModuleAction(moduleId=341302,action="contact")
+    @PostMapping("/tasks/{id}/complete") @RequiresModuleAction(moduleId=341302,action="followup")
     public Map<String,Object> completeTask(@PathVariable long id,@RequestBody Map<String,Object>b){s.completeTask(id,b);return ApiResult.ok();}
     @PostMapping(value="/talents/{id}/resumes",consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @RequiresModuleAction(moduleId=341302,action="resume")
     public Map<String,Object> uploadResume(@PathVariable long id,@RequestParam("file")MultipartFile file){return ApiResult.ok(files.uploadResume(id,file));}

@@ -233,6 +233,15 @@ class WorkflowCatalogIntegrationTest {
         assertDoesNotThrow(()->moduleActions.requireFlowDesign(340590L,"approve"));
     }
 
+    @Test void aNotificationOnlyFlowCanBePublishedAndAssociatedWithoutAddingAnyApprovalRole()throws Exception{
+        String id=create();
+        var process=Map.of("nodes",List.of(Map.of("id","s","type","start"),Map.of("id","n","type","notify","name","知会负责人","notice",Map.of("enabled",true,"recipientFields",List.of("submitterId"),"userIds",List.of(9931))),Map.of("id","e","type","end")),"edges",List.of(Map.of("source","s","target","n"),Map.of("source","n","target","e")));
+        call(put("/system/workflows/catalog/"+id),Map.of("workflowRevision",0,"draft",false,"approvalEnabled",true,"processData",process),200);
+        associate(id,"add","",1,200);assertEquals("active",row(id).path("state").asText());
+        var detail=call(post("/activiti/mongo/detailProcess"),Map.of("menuId",340590,"actionCode","add"),200);
+        assertEquals("notify",detail.path("processData").path("nodes").get(1).path("type").asText());
+        assertTrue(detail.path("processData").path("nodes").get(1).path("notice").path("userIds").isArray());
+    }
     String create() throws Exception { return call(post("/system/workflows/catalog"),Map.of("moduleId",340590,"flowName","目录测试审批"),200).path("data").path("id").asText(); }
     void save(String id,long revision,boolean draft,String name) throws Exception { call(put("/system/workflows/catalog/"+id),saveBody(revision,draft,name),200); }
     Map<String,Object> saveBody(long revision,boolean draft,String name) { return Map.of("workflowRevision",revision,"draft",draft,"approvalEnabled",true,"processData",process(name)); }

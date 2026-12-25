@@ -38,7 +38,7 @@ class ProjectLifecycleIntegrationTest {
         contract=db.insert("INSERT INTO oa_crm_contract(customer_id,code,name,service_type,status,effective_version,billing_mode,start_date,end_date,terms_json) VALUES(?,?,'生命周期合同','full_risk_transfer','active',1,'monthly','2020-01-01','2035-12-31','[]')",customer,"LIFE-"+UUID.randomUUID());
         var config=Map.of("recruitmentRequired",false,"payrollService",true,"socialInsuranceService",true);
         jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'active',1,1)",contract,json.writeValueAsString(Map.of("billingMode","monthly","serviceType","full_risk_transfer","serviceConfig",config,"startDate","2020-01-01","endDate","2035-12-31")));
-        project=db.insert("INSERT INTO oa_delivery_project(customer_id,contract_id,name,code,service_type,manager_user_id,target_date,status,create_by) VALUES(?,?,'生命周期项目',?,'full_risk_transfer',?,'2035-12-31','active',?)",customer,contract,"LIFE-P-"+UUID.randomUUID(),manager,creator);login(creator);
+        project=db.insert("INSERT INTO oa_delivery_project(customer_id,contract_id,name,code,service_type,manager_user_id,target_date,status,create_by) VALUES(?,?,'生命周期项目',?,'full_risk_transfer',?,'2035-12-31','active',?)",customer,contract,"LIFE-P-"+UUID.randomUUID(),manager,creator);jdbc.update("UPDATE oa_delivery_project SET handler_user_id=? WHERE id=?",creator,project);login(creator);
     }
     void login(long id){AuthContext.set(new AuthContext.CurrentUser(id,id==1?"13610316814":"life"+id));}
     @AfterEach void clear(){AuthContext.clear();}
@@ -90,7 +90,32 @@ class ProjectLifecycleIntegrationTest {
     @Test void incompleteMonthlyServiceBlocksConfirmationAndCanBeAdjusted(){var row=saveMonth(false);assertEquals(409,assertThrows(ApiException.class,()->completeMonth(row)).code());var edited=monthly.save(project,Map.of("id",row.get("id"),"revision",row.get("revision"),"serviceMonth",period,"checks",Map.of("socialInsuranceService",true)));completeMonth(edited);}
     @Test void sameMonthCannotBeDuplicatedOrCompletedTwice(){var row=saveMonth(true);assertThrows(ApiException.class,()->saveMonth(true));completeMonth(row);assertThrows(ApiException.class,()->completeMonth(row));assertThrows(ApiException.class,()->monthly.save(project,Map.of("id",row.get("id"),"revision",1,"serviceMonth",period,"checks",Map.of())));}
     @Test void futureMonthAndNonMonthlyProjectsAreRejected(){assertThrows(ApiException.class,()->monthly.save(project,Map.of("serviceMonth",YearMonth.now().plusMonths(1).toString())));jdbc.update("UPDATE oa_crm_contract SET billing_mode='fixed' WHERE id=?",contract);assertThrows(ApiException.class,()->saveMonth(true));}
-    @Test void payrollSubmissionIsNotPayrollPayment(){jdbc.update("INSERT INTO oa_project_employee(project_id,user_id,position_name,start_date,create_by) VALUES(?,?,'测试岗位','2020-01-01',?)",project,manager,creator);var row=saveMonth(true);assertThrows(ApiException.class,()->completeMonth(row));jdbc.update("INSERT INTO oa_project_payroll_source(project_id,service_month,details_json,status,create_by) VALUES(?,?,'{}','submitted',?)",project,period,creator);assertThrows(ApiException.class,()->completeMonth(row));}
+    @Test void monthlyCompletionRequiresPreparedWagesButNotHrApprovalOrPayment(){
+        jdbc.update("INSERT INTO oa_project_employee(project_id,user_id,position_name,start_date,create_by) VALUES(?,?,'测试岗位','2020-01-01',?)",project,manager,creator);
+        var row=saveMonth(true);assertThrows(ApiException.class,()->completeMonth(row));
+        jdbc.update("INSERT INTO oa_project_payroll_source(project_id,service_month,details_json,status,create_by) VALUES(?,? ,?,'draft',?)",project,period,db.json(Map.of("rows",List.of(Map.of("userId",manager,"grossPay",1000)))),creator);
+        completeMonth(row);assertEquals("completed",state("oa_project_monthly_fulfillment",((Number)row.get("id")).longValue()));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_crm_contract_monthly_settlement WHERE project_id=?",Integer.class,project));
+    }
+    long wageBatch(String status){
+        long batch=db.insert("INSERT INTO oa_hr_payroll(period,batch_type,rules_json,status,create_by) VALUES(?,'project','{}',?,?)",period,status,creator);
+        jdbc.update("INSERT INTO oa_project_payroll_source(project_id,service_month,details_json,status,payroll_id,create_by) VALUES(?,?,'{}','generated',?,?)",project,period,batch,creator);
+        jdbc.update("INSERT INTO oa_hr_payroll_item(payroll_id,user_id,snapshot_json,base_amount,allowance,gross_amount,net_amount) VALUES(?,?,'{}',1000,0,1000,1000)",batch,manager);return batch;
+    }
+    @Test void monthlyPrecheckOnlyBlocksProjectServiceItemsAndNotDraftPayroll(){
+        long batch=wageBatch("draft");var row=saveMonth(false);long id=((Number)row.get("id")).longValue();
+        var check=monthly.completionCheck(project,id);assertEquals(false,check.get("ready"));assertEquals(1,((List<?>)check.get("missing")).size());
+        String detail=String.valueOf(check.get("missing"));assertTrue(detail.contains("代缴社保"));assertFalse(detail.contains("工资审批"));assertFalse(detail.contains("1000"));
+        var error=assertThrows(ApiException.class,()->completeMonth(row));assertTrue(error.getMessage().contains("代缴社保"));assertFalse(error.getMessage().contains("工资审批"));assertEquals("pending",state("oa_project_monthly_fulfillment",id));
+    }
+    @Test void payrollProcessingStatusesNeverBlockPreparedMonthlyFulfillment(){
+        long batch=wageBatch("draft");var row=saveMonth(true);long id=((Number)row.get("id")).longValue();
+        for(String status:List.of("draft","approving","approved","rejected")){
+            jdbc.update("UPDATE oa_hr_payroll SET status=? WHERE id=?",status,batch);
+            assertEquals(true,monthly.completionCheck(project,id).get("ready"),status);
+        }
+        completeMonth(row);assertEquals("completed",state("oa_project_monthly_fulfillment",id));
+    }
     @Test void onlyAuthorizedProjectParticipantsCanRecordMonthlyService(){login(stranger);assertThrows(ApiException.class,()->saveMonth(true));login(manager);assertNotNull(saveMonth(true).get("id"));}
     @Test void monthlyRowsAreScopedToProjectAndCannotBeRecordedAfterConclusion(){var row=saveMonth(true);jdbc.update("UPDATE oa_delivery_project SET status='completed' WHERE id=?",project);assertThrows(ApiException.class,()->completeMonth(row));assertThrows(ApiException.class,()->monthly.save(project,Map.of("serviceMonth",YearMonth.now().minusMonths(1).toString())));}
     @Test void projectConclusionChecksOutstandingMonthlyWork(){saveMonth(false);login(1);var b=new LinkedHashMap<String,Object>();b.put("projectId",project);b.put("revision",0);b.put("status","completed");var c=new WorkflowActionContext(0,341802,"status","delivery.project.status",Map.of(),b,1L,"admin");assertTrue(assertThrows(ApiException.class,()->projects.validate(c)).getMessage().contains("月度履约"));}

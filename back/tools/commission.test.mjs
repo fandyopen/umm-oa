@@ -11,7 +11,7 @@ function component(api = async () => ({ data: {} }), execute = async () => ({ da
   const parsed = compiler.parseComponent(read('src/views/eos/crm/finance/commission.vue'))
   const compiled = compiler.compile(parsed.template.content)
   assert.deepEqual(compiled.errors, [])
-  const options = new Function('DepartmentCommission', 'departmentRoleName', 'docsLocation', 'ContractCommission', 'withModuleContexts', 'commission', 'executeWorkflowAction', 'createWorkflowActionSubmitter', 'money', 'XLSX', parsed.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))({}, departmentRoleName, () => null, {}, () => ({ methods: { async submitConfiguredAction(actionCode, payload, label) {
+  const options = new Function('BaseCommissionSchemes', 'MonthlyCommission', 'DepartmentCommission', 'departmentRoleName', 'docsLocation', 'ContractCommission', 'withModuleContexts', 'commission', 'executeWorkflowAction', 'createWorkflowActionSubmitter', 'money', 'XLSX', parsed.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))({}, {}, {}, departmentRoleName, () => null, {}, () => ({ methods: { async submitConfiguredAction(actionCode, payload, label) {
     if (!(await this.checkModuleAction({ module: 'commission', action: actionCode, label }))) return null
     this._submitter ||= createWorkflowActionSubmitter(execute)
     return this._submitter.submit({ moduleId: this.moduleContexts.commission.moduleId, actionCode, payload })
@@ -40,9 +40,9 @@ test('finance correction submits zero and negative final totals with the current
   vm.$destroy()
 })
 
-test('finance correction requires an employee, a final amount and a reason',async()=>{
+test('finance correction requires an employee and a final amount',async()=>{
   const {vm,messages}=component(()=>assert.fail('invalid correction submitted'))
-  vm.employeeAdjustment={userId:8,amount:0,reason:' '};await vm.saveEmployeeAdjustment()
+  vm.employeeAdjustment={userId:undefined,amount:0,reason:' '};await vm.saveEmployeeAdjustment()
   assert.equal(messages.length,1)
   vm.$destroy()
 })

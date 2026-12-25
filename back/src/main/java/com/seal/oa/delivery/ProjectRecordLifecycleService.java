@@ -65,6 +65,7 @@ public class ProjectRecordLifecycleService {
     @Transactional public Map<String,Object> remove(boolean handover,long id,Map<String,Object> body){
         var row=record(handover,id);db.revision(row,body);var plan=preview(handover,id);
         if(!Objects.equals(body.get("mode"),plan.get("mode")))throw new ApiException(409,"关联情况已变化，请重新确认删除方式");
+        if(!handover)db.jdbc().update("UPDATE oa_todo SET status='cancelled' WHERE tenant_id=? AND business_type='deliveryProjectLaunch' AND business_id=? AND status='todo'",row.get("tenantId"),id);
         if("physical".equals(plan.get("mode"))){
             if(!handover){db.jdbc().update("DELETE FROM oa_project_handover_link WHERE project_id=?",id);db.jdbc().update("DELETE FROM oa_delivery_project_event WHERE project_id=?",id);}
             db.jdbc().update("DELETE FROM "+table(handover)+" WHERE id=? AND tenant_id=?",id,row.get("tenantId"));

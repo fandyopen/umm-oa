@@ -1,15 +1,16 @@
 <template>
   <div class="process-designer">
     <div class="process-toolbar">
-      <button type="button" @click="addNode('approval')">+ 审批节点</button>
-      <button type="button" @click="addNode('handling')">+ 办理节点</button>
-      <button v-if="!handoverMode" type="button" @click="addNode('condition')">+ 条件分支</button>
+      <button v-if="!notificationOnly" type="button" @click="addNode('approval')">+ 审批节点</button>
+      <button v-if="!notificationOnly" type="button" @click="addNode('handling')">+ 办理节点</button>
+      <button type="button" @click="addNode('notify')">+ 提醒节点</button>
+      <button v-if="!handoverMode && !notificationOnly" type="button" @click="addNode('condition')">+ 条件分支</button>
       <span class="toolbar-divider"></span>
       <button type="button" :disabled="!canMove(-1)" @click="moveNode(-1)">上移</button>
       <button type="button" :disabled="!canMove(1)" @click="moveNode(1)">下移</button>
       <button type="button" class="danger" :disabled="!canDelete" @click="removeNode">删除节点</button>
     </div>
-    <p class="property-hint">审批节点用于审批决定；办理节点打开业务表单，保存办理结果后继续流转。</p>
+    <p class="property-hint">审批节点作出决定；办理节点填写业务表单；提醒节点仅发送业务提醒，无需人员操作，发送后继续流转。</p>
     <div class="process-body">
       <div class="process-canvas">
         <div class="canvas-title">审批流程</div>
@@ -67,6 +68,10 @@
             </template>
           </template>
 
+          <template v-if="selectedNode.type === 'notify'">
+            <reminder-recipients v-model="selectedNode.notice" always-enabled :linked-projects="handoverMode" label="业务提醒接收人" />
+            <p class="property-hint">到达此节点时发送业务提醒，接收人只需查看，不生成审批或办理任务。同一人通过多种方式选中时只提醒一次。</p>
+          </template>
           <template v-if="selectedNode.type === 'condition'">
             <label>条件表达式</label>
             <textarea v-model="selectedNode.condition" rows="4" placeholder="例如：amount > 10000"></textarea>
@@ -79,6 +84,7 @@
             <p class="property-hint">角色成员共享待办，任一人提交后完成本节点。勾选后，办理人须选择具体执行人；整个流程通过后生效。</p>
           </template>
           <template v-if="['approval', 'handling'].includes(selectedNode.type)">
+            <reminder-recipients v-model="selectedNode.completionNotice" :linked-projects="handoverMode" :label="selectedNode.type === 'approval' ? '审批通过后业务提醒' : '办理完成后业务提醒'" />
             <label>退回到</label
             ><a-select style="width: 100%" v-model="selectedNode.rejectTo" allow-clear placeholder="退回销售修改，重新提交"
               ><a-select-option v-for="node in nodes.filter(n => n.id !== selectedNode.id && ['approval', 'handling'].includes(n.type))" :key="node.id" :value="node.id">{{ node.name }}</a-select-option></a-select
@@ -93,12 +99,15 @@
 
 <script>
 import { getWorkflowRoles } from '/src/api/workflow/action.js'
+import ReminderRecipients from '/src/views/system/workflow/ReminderRecipients.vue'
 
 let sequence = 1
 
 export default {
   name: 'ProcessDesigner',
+  components: { ReminderRecipients },
   props: {
+    notificationOnly: Boolean,
     handoverMode: { type: Boolean, default: false },
     handoverAction: { type: String, default: 'submit' },
     tabName: {
@@ -144,6 +153,8 @@ export default {
     }
   },
   mounted() {
+    const focus = this.$route?.query?.nodeId
+    if (this.nodes.some(node => node.id === focus)) this.selectedId = focus
     this.loadRoles()
   },
   methods: {
@@ -170,8 +181,9 @@ export default {
     },
     normalize(conf) {
       if (Array.isArray(conf?.nodes) && conf.nodes.length >= 2) {
-        return conf.nodes.filter(node => node.type !== 'notify').map(node => {
-          const copy = { ...node, editableFields: Array.isArray(node.editableFields) ? [...node.editableFields] : [] }
+        return conf.nodes.map(node => {
+          const copy = { ...node, completionNotice: { enabled: false, recipientFields: [], userIds: [], ...(node.completionNotice || {}) }, editableFields: Array.isArray(node.editableFields) ? [...node.editableFields] : [] }
+          if (node.type === 'notify') copy.notice = { enabled: true, recipientFields: [...(node.notice?.recipientFields || node.recipientFields || [])], userIds: [...(node.notice?.userIds || node.userIds || [])] }
           if (node.type === 'handling') {
             copy.businessPage = 'business_form'
             copy.assigneeSource = 'role'
@@ -185,9 +197,10 @@ export default {
           return copy
         })
       }
+      if (this.notificationOnly) return [{ id: 'start', type: 'start', name: '业务提交' }, { id: 'notice', type: 'notify', name: '业务提醒', notice: { enabled: true, recipientFields: [], userIds: [] } }, { id: 'end', type: 'end', name: '流程结束' }]
       return [
         { id: 'start', type: 'start', name: '发起人' },
-        { id: 'approval_1', type: 'approval', name: '审批节点', approver: '', approvalMode: 'any' },
+        { id: 'approval_1', type: 'approval', name: '审批节点', approver: '', approvalMode: 'any', completionNotice: { enabled: false, recipientFields: [], userIds: [] } },
         { id: 'end', type: 'end', name: '流程结束' }
       ]
     },
@@ -195,6 +208,7 @@ export default {
       const node = {
         id: `${type}_${Date.now()}_${sequence++}`,
         type,
+        completionNotice: { enabled: false, recipientFields: [], userIds: [] },
         name: type === 'approval' ? '新审批节点' : '新条件分支',
         approver: type === 'approval' ? '' : undefined,
         approvalMode: type === 'approval' ? 'any' : undefined,
@@ -211,6 +225,12 @@ export default {
         node.assignExecutor = false
       }
       const endIndex = this.nodes.findIndex(item => item.type === 'end')
+      if (type === 'notify') {
+        node.name = '业务提醒'
+        node.notice = { enabled: true, recipientFields: [], userIds: [] }
+        delete node.approver
+        delete node.approvalMode
+      }
       this.nodes.splice(endIndex < 0 ? this.nodes.length : endIndex, 0, node)
       this.selectedId = node.id
     },
@@ -233,10 +253,10 @@ export default {
       this.nodes.splice(index + direction, 0, node)
     },
     nodeIcon(type) {
-      return { start: '发', approval: '审', handling: '办', condition: '判', end: '结' }[type] || '流'
+      return { start: '发', approval: '审', handling: '办', notify: '知', condition: '判', end: '结' }[type] || '流'
     },
     nodeTypeName(type) {
-      return { start: '发起节点', approval: '审批节点', handling: '办理节点', condition: '条件分支', end: '结束节点' }[type] || type
+      return { start: '发起节点', approval: '审批节点', handling: '办理节点', notify: '提醒节点', condition: '条件分支', end: '结束节点' }[type] || type
     },
     getData() {
       const nodes = this.nodes.map(node => ({ ...node }))
@@ -254,12 +274,16 @@ export default {
 .handling-permission { margin-top: 18px; }
 
 .process-designer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   height: 100%;
   background: #f4f6f8;
   color: #26323d;
 }
 
 .process-toolbar {
+  flex-shrink: 0;
   height: 52px;
   display: flex;
   align-items: center;
@@ -301,9 +325,10 @@ export default {
 }
 
 .process-body {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
-  height: calc(100% - 52px);
 }
 
 .process-canvas {
@@ -385,6 +410,8 @@ export default {
 }
 
 .property-panel {
+  min-height: 0;
+  overflow-y: auto;
   padding: 20px;
   border-left: 1px solid #dde3e8;
   background: #fff;

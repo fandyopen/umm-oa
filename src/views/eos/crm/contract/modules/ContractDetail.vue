@@ -71,7 +71,7 @@
     </div>
     <a-tabs v-model="activeTab" class="tw-mt-4">
       <a-tab-pane key="overview" tab="基本信息">
-        <a-alert type="info" show-icon class="tw-mb-4" message="服务内容、招聘要求和服务费规则已由各项目独立维护；历史合同版本及审批快照保留。"><template slot="description"><router-link :to="{path:'/delivery/projects',query:{contractId:String(contractId)}}">查看此合同关联项目</router-link></template></a-alert>
+        <a-alert type="info" show-icon class="tw-mb-4" message="服务内容、招聘要求和服务费规则已由各项目独立维护；历史合同版本及审批快照保留。"><template slot="description"><a @click="openProjects">查看此合同关联项目</a></template></a-alert>
         <a-descriptions bordered size="small" :column="2">
           <a-descriptions-item label="结算方式">{{ contract.billingMode === 'monthly' ? '按月结算' : '固定金额' }}</a-descriptions-item>
           <a-descriptions-item label="服务期限">{{ contract.startDate }} 至 {{ contract.endDate }}</a-descriptions-item
@@ -214,6 +214,7 @@
 <script>
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { crmModules } from '/src/views/eos/crm/moduleContexts.js'
+import { contractProjectsLocation } from '/src/utils/projectPortfolio.js'
 import moment from 'moment'
 import { getContract, contractAction, normalizeContractId } from '/src/api/eos/crm/contracts.js'
 import { statuses, statusColors, displayContractStatus, workflowStatus, contractServiceSummary, money, today } from '../shared.js'
@@ -443,6 +444,18 @@ export default {
     },
     openCustomer() {
       this.$router.push({ path: '/crm/customers', query: { customerId: this.contract.customerId } })
+      this.$emit('close')
+    },
+    async openProjects() {
+      const target=contractProjectsLocation(this.$store.getters.addRouters,this.contractId)
+      if(!target)return this.$message.warning('没有可访问的项目列表，请联系管理员配置我的看板或项目总览权限')
+      const route=this.$router.resolve(target).route
+      if(!route.matched.length||route.path==='/404')return this.$message.warning('项目入口尚未加载，请刷新页面后重试')
+      try {
+        await this.$router.push(target)
+      } catch(error) {
+        if(error.name!=='NavigationDuplicated')return this.$message.error(error.message||'项目列表打开失败，请重试')
+      }
       this.$emit('close')
     },
     openRisks() {

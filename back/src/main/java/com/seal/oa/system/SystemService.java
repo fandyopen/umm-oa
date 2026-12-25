@@ -163,7 +163,7 @@ public class SystemService {
             return isSuperAdminIdentity(userId) || moduleActionService.hasAction(userId,moduleId,actionCode);
         return isUnrestricted(userId)
                 || moduleActionService.hasAction(userId, moduleId, actionCode)
-                || (!"manage".equals(actionCode)
+                || (!"manage".equals(actionCode) && java.util.Set.of("operation", "approval").contains(BusinessPermissionPolicy.category(moduleId, actionCode))
                     && moduleActionService.hasAction(userId, moduleId, "manage"));
     }
 
@@ -186,8 +186,13 @@ public class SystemService {
                     JOIN sys_user_role ur ON ur.role_id = rm.role_id
                     JOIN sys_role r ON r.role_id = rm.role_id
                     WHERE ur.user_id = ? AND rm.module_id = m.module_id
-                      AND r.status = '0' AND r.del_flag = '0'))
-                """, user.tenantId(), isUnrestricted(user.userId()) ? 1 : 0, user.userId()));
+                      AND r.status = '0' AND r.del_flag = '0') OR EXISTS (
+                    SELECT 1 FROM sys_role_module_action ra
+                    JOIN sys_user_role ur ON ur.role_id=ra.role_id
+                    JOIN sys_role r ON r.role_id=ra.role_id
+                    WHERE ur.user_id=? AND ra.module_id=a.module_id AND ra.action_code=a.action_code
+                      AND r.status='0' AND r.del_flag='0'))
+                """, user.tenantId(), isUnrestricted(user.userId()) ? 1 : 0, user.userId(), user.userId()));
     }
 
     public boolean isAdmin(Long userId) {

@@ -475,19 +475,18 @@ public class CustomerFinanceService {
     public Map<String,Object> accountMonthlyStatement(long statement,Map<String,Object> body){
         if(!system.hasModuleAction(AuthContext.userId(),MODULE,"statement_accounting"))throw new ApiException(403,"没有财务核算权限");
         var row=statementForChange(statement);revision(row,body);expect(row,"draft","rejected","active");var details=statementDetails(row.get("settlementDetailsJson"));
+        if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_commission_statement_basis x JOIN oa_commission_line l ON l.attribution_id=x.attribution_id JOIN oa_commission_batch b ON b.id=l.batch_id WHERE x.statement_id=? AND b.status='approving'",Long.class,statement)>0)throw new ApiException(409,"该账单提成正在审批，请先退回提成核算再修改核定数据");
         if(!Boolean.TRUE.equals(details.get("manualEntry")))throw new ApiException(409,"历史明细账单继续使用原核算方式");
         String term=blank(text(row.get("termKey")))?monthlyTermKey(text(row.get("serviceMonth")),id(row.get("projectId"))):text(row.get("termKey"));
         BigDecimal invoice=StatementAccounting.invoiced(jdbc,row.get("contractId"),term);
-        BigDecimal basis=invoice.signum()>0?invoice:money(row.get("amount"));
-        if(body.get("invoicedAmount")==null||body.get("accountingBasisAmount")==null
-                || MonthlySettlementCalculator.nonnegative(body.get("invoicedAmount"),"已开票金额").compareTo(invoice)!=0
-                || MonthlySettlementCalculator.nonnegative(body.get("accountingBasisAmount"),"核算基数").compareTo(basis)!=0)
-            throw new ApiException(409,"账单或实际开票金额已变化，请重新打开核算窗口");
+        BigDecimal basis=money(row.get("amount"));
+        if(body.get("accountingBasisAmount")==null||MonthlySettlementCalculator.nonnegative(body.get("accountingBasisAmount"),"核算基数").compareTo(basis)!=0)
+            throw new ApiException(409,"账单金额已变化，请重新打开核算窗口");
         var calculated=StatementAccounting.calculate(money(row.get("amount")),invoice,body);
         details.putAll(calculated);
         details.put("accountingConfirmed",true);details.put("accountingBy",AuthContext.userId());details.put("accountingNote",limited(body.get("remark"),2000));details.put("accountingTime",java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai")).toString());
         jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET service_fee_amount=?,direct_cost_amount=?,gross_margin=?,commissionable_amount=?,settlement_details_json=?,revision=revision+1 WHERE id=?",calculated.get("serviceFeeAmount"),calculated.get("directCostAmount"),calculated.get("grossMargin"),calculated.get("commissionableAmount"),sJson(details),statement);
-        history("monthlyStatement",statement,invoice.signum()>0?"按实际开票核定毛利与提成":"保存账单预计核算（未开票）",Map.of("before",row,"after",calculated,"remark",text(body.get("remark"))));return monthlyStatementDetail(statement);
+        history("monthlyStatement",statement,"按客户账单核定毛利与提成",Map.of("before",row,"after",calculated,"remark",text(body.get("remark"))));return monthlyStatementDetail(statement);
     }
     public Map<String,Object> monthlyStatementDetail(long statementId) {
         monthlyStatementRow(statementId);

@@ -20,10 +20,10 @@ assert.deepEqual(template.errors, [])
 function editor(initial = saved) {
   const calls = []
   let persisted = [...initial]
-  const options = new Function('addMenuPerm', 'roleMenuTree', ...Object.keys(helpers),
+  const options = new Function('addMenuPerm', 'roleMenuTree', 'RoleDataScope', 'PermissionSources', ...Object.keys(helpers),
     parsed.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(
     async body => { calls.push(JSON.parse(JSON.stringify(body))); persisted = [...body.tenantModuleIds] },
-    async () => ({ menus: tree, checkedKeys: [...persisted] }), ...Object.values(helpers))
+    async () => ({ menus: tree, checkedKeys: [...persisted] }), {}, {}, ...Object.values(helpers))
   const vm = new Vue({ ...options, render: new Function(template.render), staticRenderFns: template.staticRenderFns.map(source => new Function(source)) })
   vm.$store = { getters: { tenantAppId: 1 } }
   vm.$message = { success() {} }

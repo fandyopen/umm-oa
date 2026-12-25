@@ -13,19 +13,20 @@
       <a-button icon="reload" @click="load">刷新</a-button>
       <a-button v-if="showModuleAction('finance', 'add')" type="primary" icon="plus" @click="openForm()">登记客户账单</a-button>
     </div>
-    <a-table :data-source="rows" :loading="loading" :pagination="pagination" :scroll="{ x: 1600 }" row-key="id" size="small" @change="pageChanged">
+    <a-table :data-source="rows" :loading="loading" :pagination="pagination" :scroll="{ x: 1920 }" row-key="id" size="small" @change="pageChanged">
       <a-table-column title="客户 / 合同 / 项目" :width="290"><template slot-scope="row"><a @click="showDetail(row)">{{ row.customerName }}</a><div class="muted">{{ row.contractName }} · {{ row.contractCode }}</div><div class="muted">{{ row.projectName || '历史合同级账单' }}</div></template></a-table-column>
       <a-table-column title="服务月份" :width="140"><template slot-scope="row">{{ row.serviceMonth }}<div class="muted">V{{ row.documentVersion || 1 }}<span v-if="row.previousId"> · 原单 #{{ row.previousId }}</span><span v-if="row.status==='draft'"> · 草稿</span></div></template></a-table-column>
       <a-table-column title="账单状态" :width="120"><template slot-scope="row"><a-tag :color="statementColors[row.status]">{{ statementLabels[row.status] || row.status }}</a-tag><pending-workflow :record="row" /><small v-if="row.status==='draft'||row.status==='rejected'" class="muted">下一步：核对后确认</small></template></a-table-column>
-      <a-table-column title="财务核算" :width="110"><template slot-scope="row"><a-tag :color="row.accountingConfirmed?'green':undefined">{{ row.accountingStatus }}</a-tag></template></a-table-column>
-      <a-table-column v-for="col in amountColumns" :key="col.key" :title="col.title" :data-index="col.key" :width="130"><template slot-scope="v">{{ money(v) }}</template></a-table-column>
+      <a-table-column title="财务核算" :width="130"><template slot-scope="row"><a-tag :color="accountingDisplay(row).color">{{ accountingDisplay(row).label }}</a-tag><small v-if="accountingDisplay(row).state==='stale'" class="muted">上次核定，暂停计提</small></template></a-table-column>
+      <a-table-column title="账单金额" data-index="amount" :width="130"><template slot-scope="v">{{ money(v) }}</template></a-table-column>
+      <a-table-column v-for="col in accountingColumns" :key="col.key" :title="col.title" :width="150"><template slot-scope="row"><div class="accounting-cell"><span :class="{'loss-amount':col.key==='grossMargin' && Number(accountingDisplay(row)[col.key])<0}">{{ accountingDisplay(row)[col.key]==null?'待核定':money(accountingDisplay(row)[col.key]) }}</span><small v-if="accountingDisplay(row).state==='estimate'" class="muted">预计</small><small v-else-if="accountingDisplay(row).state==='stale'" class="muted">上次核定</small><small v-if="col.key==='commissionBase' && accountingDisplay(row).state!=='pending'" class="muted">{{ accountingDisplay(row).basisLabel }}</small></div></template></a-table-column>
+      <a-table-column v-for="col in amountColumns.filter(c=>c.key!=='amount')" :key="col.key" :title="col.title" :data-index="col.key" :width="130"><template slot-scope="v">{{ money(v) }}</template></a-table-column>
       <a-table-column title="开票 / 回款" :width="160"><template slot-scope="row"><a-tag>{{ invoiceLabels[row.invoiceStatus] }}</a-tag><a-tag>{{ paymentLabels[row.paymentStatus] }}</a-tag><span v-if="row.status === 'void'">已作废</span></template></a-table-column>
       <a-table-column title="账单附件" :width="120"><template slot-scope="row"><a v-if="filesOf(row.statementAttachment).length" @click="showDetail(row)">查看附件</a><span v-else>—</span></template></a-table-column>
       <a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="操作" fixed="right" :width="215"><template slot-scope="row"><div class="row-actions">
         <business-record-delete kind="statement" :record="row" @deleted="load" /><a @click="showDetail(row)">详情</a><a v-if="showModuleAction('finance','export')" @click="exportStatement(row)">导出结算单</a>
         <a v-if="row.canEdit && showModuleAction('finance', 'edit')" @click="openForm(row)">核对 / 修改</a>
         <a v-if="row.manualEntry&&['draft','rejected','active'].includes(row.status)&&showModuleAction('finance','statement_accounting')" @click="openAccounting(row)">核定毛利／提成</a>
-        <a v-if="row.projectId && showModuleAction('commission')" @click="openDepartmentCommission(row)">部门提成核定</a>
         <a v-if="row.canConfirm && showModuleAction('finance','statement_confirm')" @click="confirmBill(row)">确认账单</a>
         <a v-if="row.canWithdraw" @click="withdrawBill(row)">撤回审批</a>
         <a v-if="row.canReopen && showModuleAction('finance','statement_reopen')" @click="reopenBill(row)">撤回核对</a>
@@ -68,7 +69,7 @@
         <a-alert v-if="!legacyBill && calculation.error" class="notice" type="error" show-icon :message="calculation.error" />
         <a-descriptions v-if="!legacyBill && selectedContract" bordered size="small" :column="2"><a-descriptions-item label="约定服务费／差价">{{ calculation.error ? '待核对' : money(calculation.serviceFeeAmount) }}</a-descriptions-item><a-descriptions-item label="客户结算金额">{{ money(calculation.amount) }}</a-descriptions-item><a-descriptions-item label="预计直接成本"><strong>{{ money(calculation.directCostAmount) }}</strong><template v-if="Number(form.settlementDetails.financePayrollVersion)===1"><div class="muted">工资（实发）：{{ money(calculation.wageCostAmount) }}</div><div class="muted">员工承担个税：{{ money(calculation.employeeIncomeTaxAmount ?? calculation.incomeTaxAmount) }}</div><div class="muted">公司承担个税：{{ money(calculation.companyIncomeTaxAmount) }}</div><div v-if="calculation.personalDeductionAmount" class="muted">其他个人代扣：{{ money(calculation.personalDeductionAmount) }}</div><div class="muted">公司其他成本：{{ money(calculation.otherCostAmount) }}</div></template></a-descriptions-item><a-descriptions-item :label="detail.accountingEstimated ? '预计项目毛利' : '核定项目毛利'"><span :class="{ 'loss-amount': calculation.grossMargin < 0 }">{{ money(calculation.grossMargin) }}</span></a-descriptions-item></a-descriptions>
         <a-alert v-if="!legacyBill && !calculation.error && calculation.grossMargin < 0" class="notice" type="warning" show-icon message="预计项目毛利为负，请核对报价、实际成本和税费。" />
-        <p class="muted">预计直接成本＝工资实发＋员工承担个税＋公司承担个税＋其他个人代扣＋公司其他成本。员工承担个税已含工资，公司承担个税不扣工资、只增加公司成本，均不自动加收客户。提成继续按已配置规则及确认净回款核算。账单确认后才形成正式核定工资，项目原始资料与历史记录保留。</p>
+        <p class="muted">预计直接成本＝工资实发＋员工承担个税＋公司承担个税＋其他个人代扣＋公司其他成本。员工承担个税已含工资，公司承担个税不扣工资、只增加公司成本，均不自动加收客户。新基础方案按已审批账单和财务核定基数计算提成，历史来源保留原规则。账单确认后才形成正式核定工资，项目原始资料与历史记录保留。</p>
         </template>
         <a-form-model-item label="收费到期日" prop="dueDate"><a-date-picker v-model="form.dueDate" value-format="YYYY-MM-DD" class="full" /></a-form-model-item>
         <a-form-model-item label="客户账单"><a-upload :action="uploadUrl" :headers="uploadHeaders" :file-list="files" @change="onUpload"><a-button icon="upload">上传账单</a-button></a-upload></a-form-model-item>
@@ -78,14 +79,22 @@
       <template slot="footer"><a-button :disabled="saving" @click="closeForm">{{ continueInvoice ? '返回开票申请' : '取消' }}</a-button><a-button :loading="saving" @click="save()">保存草稿</a-button><a-button v-if="showModuleAction('finance','statement_confirm')" type="primary" :loading="saving || confirming" @click="save(true)">{{ continueInvoice ? '保存并确认，继续开票' : '保存并确认账单' }}</a-button></template>
     </a-modal>
     <a-modal :visible="!!detail" title="客户账单详情" :footer="null" width="850px" @cancel="detail = null"><template v-if="detail"><pending-workflow :record="detail" />
-      <a-descriptions bordered :column="2" size="small"><a-descriptions-item label="项目">{{ detail.projectName || '历史合同级账单' }}</a-descriptions-item><a-descriptions-item label="预计服务费／差价">{{ detail.manualEntry&&!detail.accountingConfirmed&&!detail.accountingEstimated ? "待核算" : detail.serviceFeeProvided===false ? '未单独核定' : money(detail.serviceFeeAmount) }}</a-descriptions-item><a-descriptions-item label="预计直接成本">{{ detail.manualEntry&&!detail.accountingConfirmed&&!detail.accountingEstimated ? "待核算" : money(detail.directCostAmount) }}</a-descriptions-item><a-descriptions-item :label="detail.accountingEstimated ? '预计项目毛利' : '核定项目毛利'">{{ detail.manualEntry&&!detail.accountingConfirmed&&!detail.accountingEstimated ? "待核算" : money(detail.grossMargin) }}</a-descriptions-item><a-descriptions-item label="客户">{{ detail.customerName }}</a-descriptions-item><a-descriptions-item label="合同">{{ detail.contractName }}</a-descriptions-item><a-descriptions-item label="服务月份">{{ detail.serviceMonth }}</a-descriptions-item><a-descriptions-item label="状态">{{ statementLabels[detail.status] || detail.status }}</a-descriptions-item><a-descriptions-item v-for="col in amountColumns" :key="col.key" :label="col.title">{{ money(detail[col.key]) }}</a-descriptions-item><a-descriptions-item label="预计付款日">{{ detail.dueDate }}</a-descriptions-item><a-descriptions-item label="核对说明">{{ detail.statementSummary || '—' }}</a-descriptions-item></a-descriptions>
-      <a-descriptions v-if="detail.manualEntry" title="财务核算依据" bordered :column="2" size="small" class="notice">
-        <a-descriptions-item label="核算状态">{{ detail.accountingStatus }}</a-descriptions-item>
-        <a-descriptions-item :label="detail.accountingBasisSource==='invoice' ? '实际开票核算基数' : '预计核算基数'">{{ money(detail.accountingBasisAmount) }}</a-descriptions-item>
-        <a-descriptions-item label="项目税费">{{ money(detail.accountingTaxAmount) }}</a-descriptions-item>
-        <a-descriptions-item label="提成基数口径">{{ detail.accountingVersion===2 ? detail.commissionBasis==='service_fee' ? '服务费／差价' : '毛利（正值）' : '历史手工核定' }}</a-descriptions-item>
+      <a-descriptions bordered :column="2" size="small">
+        <a-descriptions-item label="项目">{{ detail.projectName || '历史合同级账单' }}</a-descriptions-item><a-descriptions-item label="客户">{{ detail.customerName }}</a-descriptions-item>
+        <a-descriptions-item label="合同">{{ detail.contractName }}</a-descriptions-item><a-descriptions-item label="服务月份">{{ detail.serviceMonth }}</a-descriptions-item>
+        <a-descriptions-item label="状态">{{ statementLabels[detail.status] || detail.status }}</a-descriptions-item><a-descriptions-item label="预计付款日">{{ detail.dueDate }}</a-descriptions-item>
+        <a-descriptions-item v-for="col in amountColumns" :key="col.key" :label="col.title">{{ money(detail[col.key]) }}</a-descriptions-item>
+        <a-descriptions-item label="服务费／差价">{{ detail.serviceFeeProvided===false?'未单独核定':accountingDisplay(detail).state==='pending'?'待核定':money(detail.serviceFeeAmount) }}</a-descriptions-item>
+        <a-descriptions-item label="公司直接成本">{{ accountingDisplay(detail).state==='pending'?'待核定':money(detail.directCostAmount) }}</a-descriptions-item>
+        <a-descriptions-item label="核对说明">{{ detail.statementSummary || '—' }}</a-descriptions-item>
       </a-descriptions>
-      <a-alert v-if="detail.accountingNeedsReview || detail.accountingEstimated" class="notice" type="warning" show-icon :message="detail.accountingNeedsReview ? '开票金额已变化，请重新核定毛利与提成基数。' : '当前为未开票预计核算，实际开票后须重新核定，暂不进入提成。'" />
+      <a-descriptions title="财务核算依据" bordered :column="2" size="small" class="notice">
+        <a-descriptions-item label="核算状态"><a-tag :color="accountingDisplay(detail).color">{{ accountingDisplay(detail).label }}</a-tag></a-descriptions-item>
+        <a-descriptions-item v-for="col in accountingColumns" :key="col.key" :label="col.title">{{ accountingDisplay(detail)[col.key]==null?'待核定':money(accountingDisplay(detail)[col.key]) }}<small v-if="accountingDisplay(detail).note" class="muted">{{ accountingDisplay(detail).note }}</small></a-descriptions-item>
+        <a-descriptions-item label="项目税费">{{ money(detail.accountingTaxAmount) }}</a-descriptions-item>
+        <a-descriptions-item label="提成基数口径">{{ Number(detail.accountingVersion)>=2 ? detail.commissionBasis==='service_fee' ? '服务费／差价' : '毛利（正值）' : '历史手工核定' }}</a-descriptions-item>
+      </a-descriptions>
+      <a-alert v-if="detail.accountingNeedsReview" class="notice" type="warning" show-icon message="核定资料已变化，请按当前客户账单重新核定毛利与提成基数。" />
       <p class="notice"><a v-for="file in filesOf(detail.statementAttachment)" :key="file.url" :href="file.url" target="_blank" rel="noopener noreferrer" class="attachment">{{ file.name }}</a></p>
       <a-alert v-if="detail.blockedReason" type="info" show-icon :message="detail.blockedReason" />
       <p v-if="!detail.manualEntry && detailPayrollConfig.payrollService===true">员工个税承担方：{{ detailPayrollDetails.companyBearsIncomeTax===true ? '本公司承担，不扣员工工资' : '员工承担，从工资扣除' }}</p>
@@ -116,6 +125,7 @@ import { serviceFeeRuleDefinition } from '../contract/serviceFeeRules.js'
 import { normalizeStatementPayroll, statementSourceCostHint } from './statementPayroll.js'
 import StatementPayrollTable from './modules/StatementPayrollTable.vue'
 import StatementAccountingDialog from './modules/StatementAccountingDialog.vue'
+import { statementAccountingDisplay } from './statementAccounting.js'
 import * as XLSX from 'xlsx'
 import { saveAs } from 'file-saver'
 
@@ -133,7 +143,8 @@ export default {
     query: { keyword: '', customerId: undefined, contractId: undefined, projectId: undefined, serviceMonth: undefined, invoiceStatus: undefined, paymentStatus: undefined, status:undefined },
     statementLabels:{draft:'草稿 / 待核对',rejected:'已退回',approving:'审批中',active:'已确认',void:'已作废'},statementColors:{draft:'orange',rejected:'red',approving:'blue',active:'green'},
     textFields: ['name', 'remark','idNo', 'bankAccount', 'bankName', 'phone'],
-    amountColumns: [{ key: 'amount', title: '账单金额' }, { key: 'commissionableAmount', title: '提成基数' }, { key: 'invoicedAmount', title: '已开票' }, { key: 'netReceivedAmount', title: '净回款' }, { key: 'outstandingAmount', title: '未收金额' }],
+    accountingColumns:[{key:'commissionBase',title:'提成基数'},{key:'basisAmount',title:'核算基数'},{key:'grossMargin',title:'毛利'}],
+    amountColumns: [{ key: 'amount', title: '账单金额' }, { key: 'invoicedAmount', title: '已开票' }, { key: 'netReceivedAmount', title: '净回款' }, { key: 'outstandingAmount', title: '未收金额' }],
     invoiceLabels: { unbilled: '未开票', pending: '开票处理中', partial: '部分开票', billed: '已开票', void: '已作废' }, paymentLabels: { unpaid: '未回款', partial: '部分回款', overdue: '逾期未收齐', paid: '已收齐', void: '已作废' },
     rules: { contractId: [{ required: true, message: '请选择月结合同' }], projectId: [{ required: true, message: '请选择本次服务对应的项目' }], serviceMonth: [{ required: true, message: '请选择服务月份' }], amount:[{required:true,message:'请填写本期含税结算总额'}],dueDate: [{ required: true, message: '请选择预计付款日' }] }
   }),
@@ -158,7 +169,7 @@ export default {
   watch: { '$route.query'() { this.readRoute() } },
   async mounted() { await this.loadOptions(); await this.load(); await this.readRoute() },
   methods: {
-    async openDepartmentCommission(row){if(!await this.checkModuleAction('commission'))return;this.detail=null;this.$router.push({path:'/finance/commission',query:{projectId:String(row.projectId),tab:'departments'}})},
+    accountingDisplay:statementAccountingDisplay,
     async openAccounting(row) {
       const current = (await getMonthlyStatement(row.id)).data
       if (!current?.manualEntry || !['draft', 'rejected', 'active'].includes(current.status)) return this.$message.warning('当前账单不能核定毛利，请刷新后重试')
@@ -172,7 +183,7 @@ export default {
         const response = await accountMonthlyStatement(payload.id, payload)
         this.accounting = null
         await this.load()
-        this.$message.success(response.data?.accountingEstimated ? '预计核算已保存；实际开票后请重新核定，当前不计提成' : '毛利与提成基数已核定，后续按确认净回款及配置比例核算提成')
+        this.$message.success('毛利与提成基数已核定，账单审批通过后即可计算员工提成，无需等待开票或回款')
       } finally {
         this.saving = false
       }
@@ -183,7 +194,8 @@ export default {
     search() { this.pageNum = 1; this.load() }, pageChanged(p) { this.pageNum = p.current; this.pageSize = p.pageSize; this.load() },
     async readRoute() {
       if(this.fixedProjectId)return
-      if(this.$route?.query.statementId){await this.showDetail({id:Number(this.$route.query.statementId)});return}
+      if(['monthly-fulfillment','commission-readiness'].includes(this.$route?.query.from)){for(const key of ['contractId','projectId','serviceMonth'])if(this.$route.query[key])this.$set(this.query,key,key==='serviceMonth'?this.$route.query[key]:Number(this.$route.query[key]));await this.load()}
+      if(this.$route?.query.statementId){const row={id:Number(this.$route.query.statementId)};if(this.$route.query.accounting==='1'&&this.showModuleAction('finance','statement_accounting'))await this.openAccounting(row);else await this.showDetail(row);return}
       if (this.$route?.query.create !== '1' || this.openingRoute) return
       const entryPath=this.$route.path
       this.openingRoute = true
@@ -311,7 +323,7 @@ export default {
       try {
         const data = JSON.parse(event.content || '{}')
         const row = data.after || data
-        if (Number(row.accountingVersion) === 2) return `${row.accountingBasisSource === 'invoice' ? '实际开票' : '预计'}基数 ${this.money(row.accountingBasisAmount)} 元；成本 ${this.money(row.directCostAmount)} 元；税费 ${this.money(row.accountingTaxAmount)} 元；毛利 ${this.money(row.grossMargin)} 元；可结算提成基数 ${this.money(row.commissionableAmount)} 元${data.remark ? '；' + data.remark : ''}`
+        if (Number(row.accountingVersion) >= 2) return `${row.accountingBasisSource === 'statement' ? '客户账单' : row.accountingBasisSource === 'invoice' ? '实际开票' : '历史预计'}基数 ${this.money(row.accountingBasisAmount)} 元；成本 ${this.money(row.directCostAmount)} 元；税费 ${this.money(row.accountingTaxAmount)} 元；毛利 ${this.money(row.grossMargin)} 元；提成基数 ${this.money(row.estimatedCommissionableAmount ?? row.commissionableAmount)} 元${data.remark ? '；' + data.remark : ''}`
         return row.amount != null ? '账单金额 ' + this.money(row.amount) + ' 元；可提成基数 ' + this.money(row.commissionableAmount || 0) + ' 元' : ''
       } catch (_) { return '' }
     }
@@ -319,6 +331,7 @@ export default {
 }
 </script>
 <style scoped>
+.accounting-cell small{display:block;line-height:1.5;margin-top:3px}
 .toolbar { display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0; }
 .toolbar .ant-input-search { width: 230px; }
 .toolbar .ant-select, .toolbar .ant-calendar-picker { width: 170px; }

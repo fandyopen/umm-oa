@@ -9,12 +9,14 @@
     <no-data index v-show="noData" />
     <s-table :customRow="rowClick" class="todo-list" :class="{ 'dashboard-table': simple }" v-show="!noData" :data="loadData" ref="table" :size="simple ? 'small' : 'default'" tableLayout="fixed" :showPagination="!simple" :rowKey="item => item.taskId || item.id" :columns="columns">
       <span slot="action" slot-scope="text, item" class="todo-actions">
-        <a v-if="item.businessType === 'workflowNotice'" @click.stop="openWorkflowNotice(item)">查看业务提醒</a>
+        <a v-if="item.businessType === 'configuredBusinessNotice'" @click.stop="openConfiguredBusinessNotice(item)">查看业务提醒</a>
+        <a v-else-if="item.businessType === 'workflowNotice'" @click.stop="openWorkflowNotice(item)">查看业务提醒</a>
         <a v-else-if="item.businessType === 'workflowExecution'" @click.stop="openWorkflowExecution(item)">进入执行办理</a>
         <a v-else-if="item.nodeType === 'handling'" @click.stop="handleDetail(item, item.businessType === 'lowcode' ? 'LowCodeTodoDetail' : 'WorkflowActionTodoDetail')">进入办理表单</a>
         <a v-else-if="isHrReminder(item)" @click.stop="openHrReminder(item)">进入办理</a>
         <a v-else-if="item.businessType === 'deliveryProject'" @click.stop="openDeliveryReminder(item)">进入项目接单</a>
         <a v-else-if="item.businessType === 'deliveryProjectFollowup'" @click.stop="openDeliveryReminder(item)">进入项目办理</a>
+        <a v-else-if="item.businessType === 'deliveryProjectLaunch'" @click.stop="openProjectLaunchReminder(item)">核对项目并提交办理</a>
         <a v-else-if="item.businessType === 'deliveryProjectSetup'" @click.stop="openProjectSetupReminder(item)">填写项目交接单</a>
         <a v-else-if="item.businessType === 'crmCustomerFollowup'" @click.stop="openCustomerReminder(item)">跟进客户</a>
         <a v-else-if="item.businessType === 'crmOpportunityFollowup'" @click.stop="openOpportunityReminder(item)">跟进商机</a>
@@ -184,6 +186,8 @@ export default {
       else this.refresh(true)
     },
     async handleDetail(row, detailCompName) {
+      if(row.businessType==='configuredBusinessNotice')return this.openConfiguredBusinessNotice(row)
+      if(row.businessType==='deliveryProjectLaunch')return this.openProjectLaunchReminder(row)
       if (row.businessType === 'workflowExecution') return this.openWorkflowExecution(row)
       if (row.nodeType === 'handling' && row.businessPage !== 'business_form' && row.form?.standaloneHandover) return this.openHandoverHandling(row)
       if (row.businessType === 'workflowNotice') return this.openWorkflowNotice(row)
@@ -234,7 +238,9 @@ export default {
     handleProcessHistory,
     // 已读事件
     handleReadClick(item) {
+      if(item.businessType==='deliveryProjectLaunch'){this.$set(item,'isRead',true);return}
       if (item.businessType === 'workflowNotice') return
+      if (item.businessType === 'configuredBusinessNotice') { this.$set(item,'isRead',true);return }
       if (this.isHrReminder(item)) return
       if ([CUSTOMER_FOLLOWUP_TODO, OPPORTUNITY_FOLLOWUP_TODO].includes(item.businessType)) {
         this.$set(item, 'isRead', true)

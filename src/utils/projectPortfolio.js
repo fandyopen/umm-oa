@@ -22,6 +22,49 @@ export function projectSpaceReturn(source, personal = true, routeQuery = {}) {
 
 export function crmWorkspaceLocation(query = {}) { return personalWorkspaceLocation('customer',query) }
 
+// Use only registered menu pages; sales users need not have the project-management menu.
+export function contractProjectsLocation(routes, contractId, perspective) {
+  const id=Number(contractId)
+  if(!Number.isSafeInteger(id)||id<=0)return null
+  const pages=[]
+  const visit=(nodes,parent='')=>(nodes||[]).forEach(node=>{
+    const path=node.path?.startsWith('/')?node.path:`${parent}/${node.path||''}`
+    const component=typeof node.component==='string'?node.component:node.meta?.component
+    pages.push({path,component});visit(node.children,path==='/'?'':path)
+  })
+  visit(routes)
+  const components={overview:'eos/delivery/projects/index',customer:'eos/crm/myDashboard/index',delivery:'eos/delivery/myDashboard/index',recruitment:'eos/recruitment/myDashboard/index'}
+  if(perspective&&!components[perspective])return null
+  for(const component of perspective?[components[perspective]]:Object.values(components)){
+    const page=pages.find(page=>page.component===component)
+    if(page)return component==='eos/delivery/projects/index'
+      ?{path:page.path,query:{contractId:String(id),status:'all'}}
+      :{path:page.path,query:{contractId:String(id),listStatus:'all',...(component==='eos/recruitment/myDashboard/index'?{recruitmentRequired:''}:{})},hash:'#my-projects'}
+  }
+  return null
+}
+
+export function contractHandoverLocation(routes, contractId, draftId) {
+  const id=Number(contractId)
+  if(!Number.isSafeInteger(id)||id<=0)return null
+  if(draftId&&(!Number.isSafeInteger(Number(draftId))||Number(draftId)<=0))return null
+  let target
+  const visit=(nodes,parent='')=>(nodes||[]).forEach(node=>{
+    const path=node.path?.startsWith('/')?node.path:`${parent}/${node.path||''}`
+    const component=typeof node.component==='string'?node.component:node.meta?.component
+    if(component==='eos/delivery/handovers/index')target={path,query:{contractId:String(id),...(draftId?{handoverId:String(draftId),editDraft:'1'}:{create:'1'})}}
+    visit(node.children,path==='/'?'':path)
+  })
+  visit(routes);return target||null
+}
+
+export function handoverProjectCreateLocation(routes, handover) {
+  const id=Number(handover?.id)
+  if(!Number.isSafeInteger(id)||id<=0||!['approved','confirmed'].includes(handover.status))return null
+  const target=contractProjectsLocation(routes,handover.contractId,'overview')
+  return target?{path:target.path,query:{create:'1',contractId:String(handover.contractId),handoverId:String(id)}}:null
+}
+
 export function personalWorkspaceLocation(perspective, query = {}) {
   const mapped = { ...query }
   if (mapped.status && !mapped.listStatus) mapped.listStatus = mapped.status

@@ -4,6 +4,12 @@ export function projectSpaceTab(value, financeVisible = true, recruitment = true
   const tab = aliases[value] || value
   return tabs.has(tab) && (tab !== 'finance' || financeVisible) && (recruitment || !['jobs', 'progress'].includes(tab)) ? tab : 'overview'
 }
+export function authorizedProjectSpaceTab(value, info = {}) {
+  const project = info.project || {}
+  const tab = projectSpaceTab(value, info.financeVisible, project.recruitmentRequired === true)
+  const grants = { handover: info.canViewHandover, changes: info.canViewHandover, jobs: info.canViewJobs, progress: info.canViewPipeline, people: info.canViewPeople || info.canViewPayroll, monthly: project.billingMode === 'monthly' && info.canViewMonthly, files: info.canViewFiles, members: info.canViewMembers }
+  return tab === 'overview' || tab === 'finance' || grants[tab] === true ? tab : 'overview'
+}
 export function projectPayrollMonth(project, candidate) {
   const first = String(project.projectStartDate || '').slice(0, 7)
   const last = String(project.projectEndDate || '').slice(0, 7)
@@ -16,6 +22,7 @@ export function projectSpaceStep(info) {
   if (p.status === 'draft') return { title: '项目草稿尚未提交生效', description: '请返回项目总览，编辑并提交创建审批。', tab: 'overview' }
   if (info.writable === false) return { title: '当前项目仅供查阅', description: info.readOnlyReason, tab: 'overview' }
   if (!p.managerUserId) return { title: '先指定项目负责人', description: '项目负责人接收交接并统筹履约，请先在“修改项目”中指定。', tab: 'overview', action: 'settings', button: '指定项目负责人' }
+  if(info.launch&&['pending','rejected','withdrawn'].includes(p.launchStatus))return {title:{pending:'待负责人提交项目办理',rejected:'项目办理已退回，请核对后重新提交',withdrawn:'项目办理已撤回，可核对后重新提交'}[p.launchStatus],description:info.launch.isManager?(info.launch.configured?'请核对合同、交接资料及项目设置，提交后按配置的流程审批或办理。':'请先在“项目总览 · 提交项目办理”发布并启用流程，再提交。'):info.launch.reason||'等待当前项目负责人核对资料并提交。',tab:'overview',...(info.launch.canSubmit?{action:'launch',button:'核对并提交项目办理'}:{})}
   if (p.recruitmentRequired === true && info.personalView)
     return {
       title: p.canAccept ? '确认接单后推进招聘' : '按岗位推进招聘交付',
@@ -36,6 +43,6 @@ export function projectSpaceStep(info) {
       return { title: p.canAccept ? '等待交付负责人接单' : '完成岗位需求确认与人员分配', description: '岗位和需求人数以已确认 JD 为准，候选人通过招聘流程实际入职后进入台账。', tab: 'jobs', button: '办理项目岗位' }
     return { title: '推进招聘并确认实际入职', description: '在招聘进度办理候选人；正式入职后区分客户聘用与本公司外包人员。', tab: 'progress', button: '进入招聘进度' }
   }
-  if (p.billingMode === 'monthly') return { title: '按月办理项目履约', description: '在月度履约记录当月服务事项；人员与工资沿用现有页面，本月完成后项目继续履约。', tab: 'monthly', button: '办理月度履约' }
+  if (p.billingMode === 'monthly') return { title: '按月办理项目履约', description: '录入当月服务和工资资料，完成本月履约后请财务登记客户月账单，人事根据已完成履约的工资资料生成工资。', tab: 'monthly', button: '办理月度履约' }
   return { title: '交接完成，开始项目履约', description: '在人员台账维护项目外包人员；月度工资提交人事核对，客户账单由财务独立登记。', tab: 'people', button: '进入人员台账' }
 }

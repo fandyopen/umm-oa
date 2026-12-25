@@ -22,6 +22,7 @@ import java.util.UUID;
 
 @Service
 public class LowCodeWorkflowService {
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.workflow.BusinessReminderService reminders;
 
     private static final String PROCESS_PREFIX = "form:";
     private static final String BUSINESS_PREFIX = "business:";
@@ -81,19 +82,18 @@ public class LowCodeWorkflowService {
         com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(processData);
         List<Map<String, Object>> nodes = nodes(processData);
         Map<String, Object> firstNode = firstApproval(nodes, null);
-        if (firstNode == null) {
-            throw new ApiException(400, "请先在流程设计中添加审批节点");
-        }
+        if (firstNode == null && nodes.stream().noneMatch(n->"notify".equals(n.get("type")))) throw new ApiException(400,"请先添加审批、办理或提醒节点");
 
         String instanceId = "lc-" + UUID.randomUUID().toString().replace("-", "");
-        String taskId = taskId(instanceId, value(firstNode.get("id"), "approval"));
-        Assignment assignee = nodeAssignee(firstNode,Map.of("process_key",processKey,"business_id",dataId,"starter_id",starterId,"tenant_id",1L));
         String starterName = starterName(starterId, starterUsername);
         String flowName = value(
                 object(value(form.get("basic_setting"), "{}")).get("flowName"),
                 value(form.get("flow_name"), "流程表单")
         );
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
+        if(firstNode==null)return automaticFlow(processKey,"lowcode",dataId,flowName,starterId,starterName,processData,nodes);
+        String taskId = taskId(instanceId, value(firstNode.get("id"), "approval"));
+        Assignment assignee = nodeAssignee(firstNode,Map.of("process_key",processKey,"business_id",dataId,"starter_id",starterId,"tenant_id",1L));
 
         publishDefinition(processKey, flowName, processData);
         jdbc.update("""
@@ -112,6 +112,8 @@ public class LowCodeWorkflowService {
                 dataId,
                 now
         );
+
+        dispatchNotifications(row("SELECT * FROM oa_process_instance WHERE id=?",instanceId),nodes,null,"entry");
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("instanceId", instanceId);
@@ -175,12 +177,12 @@ public class LowCodeWorkflowService {
         com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(processData);
         List<Map<String, Object>> nodes = nodes(processData);
         Map<String, Object> firstNode = firstApproval(nodes, null);
-        if (firstNode == null) {
-            throw new ApiException(400, "请先在流程设计中添加审批节点");
-        }
+        if (firstNode == null && nodes.stream().noneMatch(n->"notify".equals(n.get("type")))) throw new ApiException(400,"请先添加审批、办理或提醒节点");
 
         String menuName = value(design.get("menu_name"), "业务流程");
         String flowName = menuName + (nodes.stream().anyMatch(n->"approval".equals(n.get("type")))?"审批":"流程");
+        if(firstNode==null&&menuId==341201&&"submit".equals(normalizedAction))throw new ApiException(400,"合同提交须保留审批或办理节点，提醒不能代替审核");
+        if(firstNode==null)return automaticFlow(processKey,businessType,businessId,flowName,starterId,starterName(starterId,starterUsername),processData,nodes);
         String instanceId = "biz-" + UUID.randomUUID().toString().replace("-", "");
         String taskId = taskId(instanceId, value(firstNode.get("id"), "approval"));
         Assignment assignee = nodeAssignee(firstNode,Map.of("process_key",processKey,"business_id",businessId,"starter_id",starterId,"tenant_id",1L));
@@ -208,6 +210,7 @@ public class LowCodeWorkflowService {
                 now
         );
         updateBusinessState(instanceId, "等待审批", taskId, value(firstNode.get("name"), "审批"));
+        dispatchNotifications(row("SELECT * FROM oa_process_instance WHERE id=?",instanceId),nodes,null,"entry");
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("instanceId", instanceId);
@@ -260,7 +263,7 @@ public class LowCodeWorkflowService {
                            i.status AS instance_status, i.start_time, i.end_time
                     FROM oa_process_task t
                     JOIN oa_process_instance i ON i.id = t.instance_id
-                    WHERE t.assignee_id = ? AND t.status = 'done'
+                    WHERE t.assignee_id = ? AND t.status = 'done' AND COALESCE(t.task_kind,'approval')<>'notify'
                       AND (i.process_key LIKE 'form:%' OR i.process_key LIKE 'business:%')
                     ORDER BY t.complete_time DESC,t.id DESC
                     """, userId);
@@ -406,6 +409,8 @@ public class LowCodeWorkflowService {
                     """, now, instanceId);
             updateBusinessState(instanceId, "审批通过", taskId, "");
             handlingService.completed(instanceId);
+            dispatchNotifications(row("SELECT * FROM oa_process_instance WHERE id=?",instanceId),nodes,currentNodeId,taskId+":"+now);
+            reminders.nodeCompleted(instance,row("SELECT * FROM oa_process_task WHERE id=?",taskId),currentNode);
             return existingResult(instance);
         }
 
@@ -423,6 +428,8 @@ public class LowCodeWorkflowService {
                 now
         );
         updateBusinessState(instanceId, "等待审批", nextTaskId, value(nextNode.get("name"), "审批"));
+        if(pass)dispatchNotifications(instance,nodes,currentNodeId,taskId+":"+now);
+        if(pass)reminders.nodeCompleted(instance,row("SELECT * FROM oa_process_task WHERE id=?",taskId),currentNode);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("instanceId", instanceId);
         result.put("taskId", nextTaskId);
@@ -1217,9 +1224,44 @@ public class LowCodeWorkflowService {
         boolean found=after==null;
         for(var node:nodes){if(!found){if(after.equals(value(node.get("id"),"")))found=true;continue;}
             String type=value(node.get("type"),"");
-            if("notify".equals(type)){sendWorkflowNotice(instance,node);continue;}
             if(Set.of("approval","handling").contains(type))return node;
         }return null;
+    }
+    private void dispatchNotifications(Map<String,Object> instance,List<Map<String,Object>> nodes,String after,String visit){
+        boolean found=after==null;
+        for(var node:nodes){
+            if(!found){if(after.equals(value(node.get("id"),"")))found=true;continue;}
+            String type=value(node.get("type"),"");
+            if(Set.of("approval","handling").contains(type))break;
+            if("notify".equals(type)){
+                if(node.get("notice") instanceof Map<?,?>)reminders.nodeReached(instance,node,visit);
+                else sendWorkflowNotice(instance,node); // Frozen legacy flows keep their historical message contract.
+            }
+        }
+    }
+    /** Execute a notification-only workflow atomically, with an automatic audit record and no human todo. */
+    private Map<String,Object> automaticFlow(String processKey,String businessType,long businessId,String flowName,long starter,String starterName,Map<String,Object> processData,List<Map<String,Object>> nodes){
+        String instanceId="auto-"+UUID.randomUUID().toString().replace("-","");
+        String automaticTask=taskId(instanceId,"automatic");Timestamp now=Timestamp.valueOf(LocalDateTime.now());
+        long tenant=number(row("SELECT tenant_id FROM sys_user WHERE user_id=?",starter).get("tenant_id"),1);
+        publishDefinition(processKey,flowName,processData);
+        jdbc.update("INSERT INTO oa_process_instance(id,tenant_id,process_key,business_type,business_id,starter_id,starter_name,status,start_time) VALUES(?,?,?,?,?,?,?,'running',?)",instanceId,tenant,processKey,businessType,businessId,starter,starterName,now);
+        jdbc.update("INSERT INTO oa_process_task(id,instance_id,task_name,assignee_id,assignee_name,status,create_time,task_kind) VALUES(?,?,'系统自动执行（无需办理）',?,'系统','todo',?,'notify')",automaticTask,instanceId,starter,now);
+        if("workflowAction".equals(businessType))actionRequestService.attachWorkflow(businessId,instanceId,automaticTask,"系统自动执行");
+        updateBusinessState(instanceId,"审批通过",automaticTask,"");
+        jdbc.update("UPDATE oa_process_task SET status='done',complete_time=CURRENT_TIMESTAMP WHERE id=?",automaticTask);
+        jdbc.update("UPDATE oa_process_instance SET status='approved',end_time=CURRENT_TIMESTAMP WHERE id=?",instanceId);
+        dispatchNotifications(row("SELECT * FROM oa_process_instance WHERE id=?",instanceId),nodes,null,"automatic");
+        var result=new LinkedHashMap<String,Object>();result.put("status","completed");result.put("instanceId",instanceId);result.put("taskId",automaticTask);result.put("taskName","系统自动执行");
+        if("workflowAction".equals(businessType))result.put("result",actionRequestService.executionResult(businessId));
+        return result;
+    }
+    /** Records an already validated/saved direct business operation without executing it a second time. */
+    public void recordCompletedNotifications(long module,String action,long request,String flowName,long starter,String starterName,Map<String,Object> processData){
+        String instanceId="notice-"+UUID.randomUUID().toString().replace("-","");long tenant=number(row("SELECT tenant_id FROM sys_user WHERE user_id=?",starter).get("tenant_id"),1);
+        jdbc.update("INSERT INTO oa_process_instance(id,tenant_id,process_key,business_type,business_id,starter_id,starter_name,status,start_time,end_time) VALUES(?,?,?,'workflowAction',?,?,?,'approved',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",instanceId,tenant,businessProcessKey(module,action),request,starter,starterName);
+        jdbc.update("UPDATE oa_workflow_request SET process_instance_id=?,process_task_name='仅业务提醒，无需办理' WHERE id=? AND tenant_id=?",instanceId,request,tenant);
+        dispatchNotifications(row("SELECT * FROM oa_process_instance WHERE id=?",instanceId),nodes(processData),null,"completed-operation");
     }
     private void sendWorkflowNotice(Map<String,Object> instance,Map<String,Object> node){
         if(!"workflowAction".equals(instance.get("business_type")))throw new ApiException(400,"业务提醒节点仅支持业务按钮流程");

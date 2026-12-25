@@ -79,10 +79,9 @@ class SplitHandoverIntegrationTest {
         assertEquals("分流成员"+owner,secondRow.get("operatorName"));assertEquals("分流成员"+backoffice,secondRow.get("handlerName"));
         assertEquals("full_risk_transfer",firstRow.get("projectServiceType"));assertEquals("position_outsourcing",secondRow.get("projectServiceType"));
         assertEquals(false,space.approval(second,original).get("canApprove"));
-        login(sales);long revision=((Number)legacy.change(original).get("id")).longValue();
+        login(sales);long revision=((Number)legacy.change(original,Map.of("revision",jdbc.queryForObject("SELECT revision FROM oa_project_handover WHERE id=?",Long.class,original),"title","交接第二版","data",Map.of("partyBName","乙方","requirements","审批后的第二版资料"))).get("id")).longValue();
         var next=db.one("SELECT * FROM oa_project_handover WHERE id=?",revision);
         assertNull(next.get("projectId"));assertEquals(original,((Number)next.get("sourceId")).longValue());assertEquals(2,((Number)next.get("sourceVersionNo")).intValue());
-        space.saveStandaloneHandover(contract,Map.of("id",revision,"revision",next.get("revision"),"title","交接第二版","data",Map.of("partyBName","乙方","requirements","审批后的第二版资料")));
         id=revision;review(true);login(1);
         var available=space.availableHandovers(contract);assertEquals(1,available.size());assertEquals(revision,((Number)available.get(0).get("id")).longValue());assertEquals(2,((Number)available.get(0).get("projectCount")).intValue());
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341802),(?,341802)",owner,stranger);

@@ -16,6 +16,8 @@ import static com.seal.oa.recruitment.RecruitmentService.*;
 public class PersonalWorkspaceService {
     @org.springframework.beans.factory.annotation.Autowired private ContractRelationshipService contractRelationships;
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<CrmContractService> contractReader;
+    @org.springframework.beans.factory.annotation.Autowired private CustomerAccessService customerAccess;
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.workflow.WorkflowHandlingService handling;
     private final JdbcTemplate jdbc;
     private final SystemService system;
     private final ProjectParticipationService participation;
@@ -36,8 +38,8 @@ public class PersonalWorkspaceService {
     private Map<Long,Map<String,Object>> projects(){
         long tenant=tenant(),actor=AuthContext.userId();
         var selected=rows("""
-            SELECT p.id,p.customer_id,p.contract_id,p.code,p.name,p.status,p.previous_status,p.create_time,p.manager_user_id,p.handler_user_id,p.service_type,
-                   c.name AS contract_name,c.code AS contract_code,c.start_date,c.end_date,c.effective_version,v.snapshot_json,
+            SELECT p.id,p.customer_id,p.contract_id,p.code,p.name,p.status,p.previous_status,p.create_time,p.manager_user_id,p.handler_user_id,p.service_type,p.launch_status,p.launch_request_id,
+                   c.name AS contract_name,c.code AS contract_code,c.status AS contract_status,c.deleted AS contract_deleted,c.start_date,c.end_date,c.effective_version,v.snapshot_json,
                    m.name AS customer_name,m.owner_user_id AS sales_user_id,sales.nick_name AS sales_name,manager.nick_name AS manager_name,handler.nick_name AS handler_name,
                    w.status AS workflow_status
             FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id AND c.tenant_id=p.tenant_id
@@ -53,6 +55,7 @@ public class PersonalWorkspaceService {
         var types=new HashMap<String,String>();for(var t:rows("SELECT dict_value,dict_label FROM sys_dict_data WHERE dict_type='crm_contract_service_type' ORDER BY dict_sort,dict_code"))types.put(text(t.get("dictValue")),text(t.get("dictLabel")));
         var result=new LinkedHashMap<Long,Map<String,Object>>();
         for(var p:selected){long id=num(p.get("id"));var roles=relations.getOrDefault(id,Map.of()).getOrDefault(actor,Set.of());if(roles.isEmpty())continue;
+            p.put("executionProgress",handling.projectProgress(id,tenant));
             var snapshot=configuration.snapshot(id,contracts.snapshot(num(p.get("contractId")),num(p.get("effectiveVersion")),contracts.object(p.remove("snapshotJson"))));
             var config=contracts.object(snapshot.get("serviceConfig"));
             p.put("projectStartDate",snapshot.getOrDefault("startDate",p.get("startDate")));p.put("projectEndDate",snapshot.getOrDefault("endDate",p.get("endDate")));
@@ -75,10 +78,19 @@ public class PersonalWorkspaceService {
         String keyword=text(q.get("keyword")).trim().toLowerCase(Locale.ROOT),role=text(q.get("role")),recruitment=text(q.get("recruitmentRequired"));
         return (keyword.isBlank()||List.of("name","code","customerName","contractName","contractCode","managerName","salesName","handlerName","ownerName").stream().anyMatch(k->text(p.get(k)).toLowerCase(Locale.ROOT).contains(keyword)))
             &&(text(q.get("customerId")).isBlank()||text(q.get("customerId")).equals(text(p.get("customerId"))))
+            &&(text(q.get("contractId")).isBlank()||text(q.get("contractId")).equals(text(p.get("contractId"))))
             &&(role.isBlank()||((Set<?>)p.get("roleCodes")).contains(role))
             &&(recruitment.isBlank()||recruitment.equals(Boolean.TRUE.equals(p.get("recruitmentRequired"))?"1":"0"));
     }
     private Map<Long,Map<String,Object>> filtered(Map<Long,Map<String,Object>> projects,Map<String,String> q){var result=new LinkedHashMap<Long,Map<String,Object>>();projects.forEach((id,p)->{if(common(p,q))result.put(id,p);});return result;}
+    public Map<Long,Long> contractProjectCounts(String perspective,Collection<Long> contracts){
+        access(Area.parse(perspective));var counts=new LinkedHashMap<Long,Long>();if(contracts.isEmpty())return counts;
+        long actor=AuthContext.userId();var args=new ArrayList<Object>();args.add(tenant());args.addAll(contracts);
+        var selected=rows("SELECT p.id,p.contract_id FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id AND c.tenant_id=p.tenant_id JOIN oa_merchant m ON m.id=p.customer_id AND m.tenant_id=p.tenant_id WHERE p.tenant_id=? AND p.deleted=0 AND p.contract_id IN ("+String.join(",",Collections.nCopies(contracts.size(),"?"))+")",args.toArray());
+        var relations=participation.relations(selected.stream().map(p->num(p.get("id"))).toList(),tenant(),Set.of(actor));
+        for(var project:selected)if(!relations.getOrDefault(num(project.get("id")),Map.of()).getOrDefault(actor,Set.of()).isEmpty())counts.merge(num(project.get("contractId")),1L,Long::sum);
+        return counts;
+    }
     public Set<Long> contractScope(String perspective,Map<String,String> query){
         var area=Area.parse(perspective);access(area);var q=new LinkedHashMap<>(query);if(area==Area.RECRUITMENT)q.putIfAbsent("recruitmentRequired","1");
         return contractScope(area,filtered(projects(),q).values(),q);
@@ -87,6 +99,21 @@ public class PersonalWorkspaceService {
         var ids=contractRelationships.scope(projects,query,area==Area.CUSTOMER&&text(query.get("role")).isBlank()&&text(query.get("recruitmentRequired")).isBlank());
         // A clickable count must use the contract list's existing read permissions as well.
         return system.hasModuleAccess(AuthContext.userId(),341201)?contractReader.getObject().readableContractIds(ids):ids;
+    }
+    public Set<Long> customerScope(String perspective,Map<String,String> query){
+        var area=Area.parse(perspective);access(area);var q=new LinkedHashMap<>(query);if(area==Area.RECRUITMENT)q.putIfAbsent("recruitmentRequired","1");
+        return customerScope(area,filtered(projects(),q).values(),q);
+    }
+    private Set<Long> customerScope(Area area,Collection<Map<String,Object>> projects,Map<String,String> query){
+        var linked=new HashSet<Long>();projects.forEach(p->linked.add(num(p.get("customerId"))));
+        boolean personal=area==Area.CUSTOMER&&text(query.get("contractId")).isBlank()&&text(query.get("role")).isBlank()&&text(query.get("recruitmentRequired")).isBlank();
+        String keyword=text(query.get("keyword")).trim().toLowerCase(Locale.ROOT);var ids=new LinkedHashSet<Long>();
+        var customers=rows("SELECT id,tenant_id,name,owner_user_id FROM oa_merchant WHERE tenant_id=? AND status='0' AND public_pool='0'",tenant());
+        for(var customer:customerAccess.filterRows(AuthContext.userId(),customers,"ownerUserId")){
+            long id=num(customer.get("id"));boolean matches=(text(query.get("customerId")).isBlank()||num(query.get("customerId"))==id)&&(keyword.isBlank()||text(customer.get("name")).toLowerCase(Locale.ROOT).contains(keyword));
+            if(linked.contains(id)||personal&&num(customer.get("ownerUserId"))==AuthContext.userId()&&matches)ids.add(id);
+        }
+        return ids;
     }
     public Map<String,Object> view(String perspective,Map<String,String> query){
         var area=Area.parse(perspective);access(area);
@@ -99,9 +126,12 @@ public class PersonalWorkspaceService {
         if(!money){cards.put("customerCount",selected.values().stream().map(p->p.get("customerId")).distinct().count());cards.put("contractCount",selected.values().stream().map(p->p.get("contractId")).distinct().count());}
         var contractIds=contractScope(area,selected.values(),q);
         cards.put("contractCount",contractIds.size());
+        cards.put("customerCount",customerScope(area,selected.values(),q).size());
         var contractQuery=new LinkedHashMap<String,Object>();contractQuery.put("ownerUserId",AuthContext.userId());contractQuery.put("contractRelation","portfolio");contractQuery.put("portfolioPerspective",area.code);
-        for(String key:List.of("keyword","customerId","role","recruitmentRequired"))if(query.containsKey(key))contractQuery.put("portfolio"+Character.toUpperCase(key.charAt(0))+key.substring(1),query.get(key));
+        for(String key:List.of("keyword","customerId","contractId","role","recruitmentRequired"))if(query.containsKey(key))contractQuery.put("portfolio"+Character.toUpperCase(key.charAt(0))+key.substring(1),query.get(key));
         result.put("contractQuery",contractQuery);result.put("canViewContracts",system.hasModuleAccess(AuthContext.userId(),341201));
+        var customerQuery=new LinkedHashMap<>(contractQuery);customerQuery.remove("contractRelation");customerQuery.put("customerRelation","portfolio");
+        result.put("customerQuery",customerQuery);result.put("canViewCustomers",system.hasModuleAccess(AuthContext.userId(),340352));
         var list=new ArrayList<Map<String,Object>>();
         if(money)for(Object row:(List<?>)result.get("rows"))list.add(new LinkedHashMap<>(contracts.object(row)));else selected.values().forEach(p->list.add(new LinkedHashMap<>(p)));
         String state=query.getOrDefault("listStatus",query.getOrDefault("status","active"));if(state.isBlank())state="active";

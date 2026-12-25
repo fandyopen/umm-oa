@@ -18,7 +18,7 @@ public class ContractRelationshipService {
         var ids=new LinkedHashSet<Long>();String keyword=text(query.get("keyword")).trim().toLowerCase(Locale.ROOT);
         for(var row:JdbcMaps.camelCase(jdbc.queryForList("SELECT c.id,c.customer_id,c.name,c.code,c.create_by,m.name AS customer_name,m.owner_user_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id WHERE c.tenant_id=? AND c.deleted=0",user.tenantId()))){
             long contract=id(row.get("id"));boolean personal=includePersonal&&(id(row.get("ownerUserId"))==user.userId()||createdBy(row,user.userId(),user.username()));
-            boolean filter=(text(query.get("customerId")).isBlank()||id(query.get("customerId"))==id(row.get("customerId")))&&(keyword.isBlank()||List.of("name","code","customerName").stream().anyMatch(k->text(row.get(k)).toLowerCase(Locale.ROOT).contains(keyword)));
+            boolean filter=(text(query.get("contractId")).isBlank()||id(query.get("contractId"))==contract)&&(text(query.get("customerId")).isBlank()||id(query.get("customerId"))==id(row.get("customerId")))&&(keyword.isBlank()||List.of("name","code","customerName").stream().anyMatch(k->text(row.get(k)).toLowerCase(Locale.ROOT).contains(keyword)));
             if(linked.contains(contract)||personal&&filter)ids.add(contract);
         }
         return ids;

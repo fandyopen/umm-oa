@@ -23,6 +23,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc @Transactional
 class CrmPersonalWorkspaceIntegrationTest {
     @Autowired CrmPersonalWorkspaceService workspace;@Autowired PersonalDashboardService legacy;@Autowired CrmPersonalWorkspaceMigration migration;
+    @Autowired CrmContractService contracts;
+    @Autowired ContractListGuidanceService guidance;@Autowired com.seal.oa.delivery.ProjectSpaceService handovers;@Autowired PersonalWorkspaceService personalProjects;
     @Autowired JdbcTemplate jdbc;@Autowired RecruitmentService db;@Autowired ObjectMapper json;@Autowired SystemService system;@Autowired MockMvc mvc;@Autowired JwtService jwt;
     long actor=96871,other=96872,customer,contract,active,draft,closed;
     @BeforeEach void setup()throws Exception{
@@ -53,6 +55,122 @@ class CrmPersonalWorkspaceIntegrationTest {
     @SuppressWarnings("unchecked") List<Map<String,Object>> rows(Map<String,Object> result){return (List<Map<String,Object>>)result.get("rows");}
     @SuppressWarnings("unchecked") Map<String,Object> summary(Map<String,Object> result){return (Map<String,Object>)result.get("summary");}
     void amount(Map<String,Object> row,String key,int expected){assertEquals(0,new BigDecimal(expected).compareTo(new BigDecimal(row.get(key).toString())),key);}
+    void grantLists(){for(long module:List.of(341201L,340352L))jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,?)",actor,module);}
+    void grantHandovers(){jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341807)",actor);for(String action:List.of("add","edit"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341807,?)",actor,action);}
+    Map<String,Object> guided(long id){var row=contracts.detail(id);guidance.enrich(List.of(row));return row;}
+    Set<Long> ids(List<Map<String,Object>> rows){var ids=new HashSet<Long>();rows.forEach(row->ids.add(((Number)row.get("id")).longValue()));return ids;}
+    @SuppressWarnings("unchecked") Map<String,String> drilldownQuery(Map<String,Object> result,String key){var query=new LinkedHashMap<String,String>();((Map<String,Object>)result.get(key)).forEach((k,v)->query.put(k,String.valueOf(v)));return query;}
+    void assertDrilldown(Map<String,Object> result,String queryKey,String path,String countKey,Set<Long> expected)throws Exception{
+        var request=get(path).header("Authorization","Bearer "+jwt.createToken(actor,"crm-space"+actor));drilldownQuery(result,queryKey).forEach(request::param);
+        var response=json.readTree(mvc.perform(request).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8));login(actor);
+        assertEquals(200,response.path("code").asInt(),response.toString());assertEquals(expected.size(),response.path("total").asInt());assertEquals(expected.size(),((Number)summary(result).get(countKey)).intValue());
+        var found=new HashSet<Long>();response.path("rows").forEach(row->found.add(row.path("id").asLong()));assertEquals(expected,found);
+    }
+    @Test void contractCountIncludesEveryStateAndTransferredCreationsWithoutInflatingFinancials()throws Exception{
+        grantLists();var before=summary(workspace.view(Map.of()));var expected=new HashSet<Long>(Set.of(contract));
+        for(String status:List.of("draft","pending","approved","active","completed","cancelled","void","terminated","rejected")){
+            long id=contract(customer,"RELATION-"+status,false);jdbc.update("UPDATE oa_crm_contract SET status=?,amount=999999 WHERE id=?",status,id);expected.add(id);
+        }
+        long transferredCustomer=db.insert("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES('转交客户',?,'0','0')",other);
+        for(String creator:List.of("crm-space"+actor,String.valueOf(actor))){long id=contract(transferredCustomer,"TRANSFER-"+creator,false);jdbc.update("UPDATE oa_crm_contract SET create_by=? WHERE id=?",creator,id);expected.add(id);}
+        long deleted=contract(customer,"DELETED",false);jdbc.update("UPDATE oa_crm_contract SET deleted=1 WHERE id=?",deleted);
+        contract(transferredCustomer,"SOMEONE-ELSE",false);
+        var result=workspace.view(Map.of("listStatus","completed","startMonth","2026-10","endMonth","2026-10"));
+        for(String key:List.of("signedAmount","settlementAmount","netReceivedAmount","grossMargin"))assertEquals(before.get(key),summary(result).get(key),key);
+        assertDrilldown(result,"contractQuery","/project/crm/contracts","contractCount",expected);
+    }
+    @Test void approvedUnsignedContractCountsBeforeAnyProjectAndIgnoresMoneyPeriod()throws Exception{
+        grantLists();long id=contract(customer,"APPROVED-NO-PROJECT",false);jdbc.update("UPDATE oa_crm_contract SET status='approved',create_by=? WHERE id=?","crm-space"+actor,id);
+        var result=workspace.view(Map.of("keyword","APPROVED-NO-PROJECT","listStatus","cancelled","startMonth","2026-11","endMonth","2026-11"));
+        assertEquals(0,result.get("total"));amount(summary(result),"signedAmount",0);amount(summary(result),"settlementAmount",0);
+        assertDrilldown(result,"contractQuery","/project/crm/contracts","contractCount",Set.of(id));
+    }
+    @Test void contractProjectEntryFiltersListCountsFinancialsAndDrilldownsByContractIdentity()throws Exception{
+        grantLists();long unrelated=contract(customer,"ANOTHER-CONTRACT",true);long extra=project(unrelated,customer,"OTHER-CONTRACT","active");bill(unrelated,extra,"other-contract-charge","2026-10",9999,100);
+        var result=workspace.view(Map.of("contractId",String.valueOf(contract),"listStatus","all"));
+        assertEquals(Set.of(active,draft,closed),ids(rows(result)));assertEquals(3,summary(result).get("projectCount"));amount(summary(result),"settlementAmount",3000);
+        assertDrilldown(result,"contractQuery","/project/crm/contracts","contractCount",Set.of(contract));assertDrilldown(result,"customerQuery","/project/merchant/list","customerCount",Set.of(customer));
+        var absent=workspace.view(Map.of("contractId","999999999","listStatus","all"));assertEquals(0,absent.get("total"));assertEquals(0,summary(absent).get("projectCount"));assertEquals(0,summary(absent).get("contractCount"));assertEquals(0,summary(absent).get("customerCount"));amount(summary(absent),"settlementAmount",0);
+    }
+    @Test void contractListProjectCountMatchesPersonalDestinationIncludingHistoricalStates()throws Exception{
+        grantLists();project(contract,customer,"PAUSED","paused");project(contract,customer,"CANCELLED","cancelled");long deleted=project(contract,customer,"REMOVED","active");jdbc.update("UPDATE oa_delivery_project SET deleted=1 WHERE id=?",deleted);
+        var row=guided(contract);assertEquals("customer",row.get("projectPerspective"));assertEquals(true,row.get("canViewProjects"));assertEquals(5L,row.get("projectCount"));
+        assertEquals(((Number)row.get("projectCount")).intValue(),workspace.view(Map.of("contractId",String.valueOf(contract),"listStatus","all")).get("total"));
+        mvc.perform(get("/project/crm/contracts").param("keyword","CRM-MERGE-C").header("Authorization","Bearer "+jwt.createToken(actor,"crm-space"+actor))).andExpect(jsonPath("$.rows[0].projectCount").value(5)).andExpect(jsonPath("$.rows[0].projectPerspective").value("customer"));login(actor);
+    }
+    @Test void overviewGuidanceUsesTheOverviewDataScopeWhilePersonalFallbackRemainsPersonal(){
+        grantLists();jdbc.update("UPDATE oa_crm_contract SET create_by=? WHERE id=?","crm-space"+actor,contract);jdbc.update("UPDATE oa_merchant SET owner_user_id=? WHERE id=?",other,customer);var personal=guided(contract);assertEquals(1L,personal.get("projectCount"));
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341802)",actor);jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,'view_projects')",actor);
+        var overview=guided(contract);assertEquals("overview",overview.get("projectPerspective"));assertEquals(3L,overview.get("projectCount"));
+        jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=? AND module_id=341802",actor);assertEquals("customer",guided(contract).get("projectPerspective"));
+        jdbc.update("UPDATE sys_role SET data_scope='5' WHERE role_id=?",actor);jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,'view_projects')",actor);
+        assertEquals(1L,guided(contract).get("projectCount"));
+    }
+    @Test void recruitmentDestinationCountsTheContractsNonRecruitmentProjectsWhenItsTypeFilterIsCleared(){
+        grantLists();jdbc.update("DELETE FROM sys_role_module WHERE role_id=? AND module_id=341207",actor);jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341306)",actor);
+        var row=guided(contract);assertEquals("recruitment",row.get("projectPerspective"));assertEquals(3L,row.get("projectCount"));assertEquals(3,personalProjects.view("recruitment",Map.of("contractId",String.valueOf(contract),"listStatus","all","recruitmentRequired","")).get("total"));
+    }
+    @Test void guidanceRequiresSeparateProjectAndHandoverPermissionsAndDoesNotLeakOtherTenants()throws Exception{
+        grantLists();jdbc.update("DELETE FROM sys_role_module WHERE role_id=? AND module_id=341207",actor);var row=guided(contract);assertEquals(false,row.get("canViewProjects"));assertEquals(false,row.get("handoverCreatePermission"));assertEquals(false,row.get("canCreateHandover"));
+        grantHandovers();assertEquals(true,guided(contract).get("canCreateHandover"));long foreignCustomer=db.insert("INSERT INTO oa_merchant(tenant_id,name,owner_user_id,status,public_pool) VALUES(2,'外企业客户',?,'0','0')",actor);long foreign=contract(foreignCustomer,"FOREIGN-GUIDANCE",true);jdbc.update("UPDATE oa_crm_contract SET tenant_id=2 WHERE id=?",foreign);
+        assertFalse(handovers.handoverCreationBlocks(Set.of(foreign)).get(foreign).isBlank());
+    }
+    @Test void createHandoverGuidanceAndBackendBothBlockUnsignedFinishedAndRetiringContracts()throws Exception{
+        grantLists();grantHandovers();assertEquals(true,guided(contract).get("canCreateHandover"));
+        long unsigned=contract(customer,"NOT-SIGNED",false);var row=guided(unsigned);assertEquals(false,row.get("canCreateHandover"));assertEquals("签署生效后可创建交接单",row.get("handoverBlockedReason"));
+        assertEquals(409,assertThrows(ApiException.class,()->handovers.saveStandaloneHandover(unsigned,Map.of("title","不能交接","data",Map.of()))).code());
+        for(String state:List.of("completed","cancelled","void","terminated")){jdbc.update("UPDATE oa_crm_contract SET status=? WHERE id=?",state,contract);assertEquals(false,guided(contract).get("canCreateHandover"),state);}
+        jdbc.update("UPDATE oa_crm_contract SET status='active' WHERE id=?",contract);
+        long request=db.insert("INSERT INTO oa_workflow_request(tenant_id,module_id,action_code,title,status) VALUES(1,341201,'terminate','终止审批','running')");jdbc.update("UPDATE oa_crm_contract SET lifecycle_request_id=? WHERE id=?",request,contract);
+        assertEquals(false,guided(contract).get("canCreateHandover"));assertFalse(((List<?>)handovers.handoverManagementOptions().get("contracts")).stream().anyMatch(c->((Number)((Map<?,?>)c).get("id")).longValue()==contract));
+        assertEquals(409,assertThrows(ApiException.class,()->handovers.saveStandaloneHandover(contract,Map.of("title","不能绕过提示","data",Map.of()))).code());
+    }
+    @Test void existingHandoverDraftsAreCountedOnceAndOnlyEditableCurrentUserDraftsAreOffered()throws Exception{
+        grantLists();grantHandovers();long latest=0;
+        for(int i=0;i<2;i++)latest=db.insert("INSERT INTO oa_project_handover(tenant_id,contract_id,title,version_no,data_json,status,create_by) VALUES(1,?,'已有草稿',0,'{}','draft',?)",contract,actor);
+        db.insert("INSERT INTO oa_project_handover(tenant_id,contract_id,title,version_no,data_json,status,create_by) VALUES(1,?,'他人草稿',0,'{}','draft',?)",contract,other);
+        jdbc.update("UPDATE oa_project_handover SET create_time='2030-01-01' WHERE id=?",latest);
+        var row=guided(contract);assertEquals(2,row.get("handoverDraftCount"));assertEquals(latest,row.get("handoverDraftId"));assertEquals(true,row.get("canCreateHandover"));
+        jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=? AND module_id=341807 AND action_code='edit'",actor);assertEquals(0L,guided(contract).get("handoverDraftId"));
+    }
+    @Test void creatorCanReadTransferredContractButCannotChangeSomeoneElsesCustomer()throws Exception{
+        grantLists();jdbc.update("UPDATE sys_role SET data_scope='5' WHERE role_id=?",actor);jdbc.update("UPDATE oa_merchant SET owner_user_id=? WHERE id=?",other,customer);
+        jdbc.update("UPDATE oa_crm_contract SET create_by=?,status='draft' WHERE id=?","crm-space"+actor,contract);
+        assertEquals(contract,((Number)contracts.detail(contract).get("id")).longValue());
+        assertTrue(contracts.list(Map.of("ownerUserId",String.valueOf(actor))).isEmpty());
+        assertEquals(Set.of(contract),ids(contracts.list(Map.of("ownerUserId",String.valueOf(actor),"contractRelation","owner_or_creator"))));
+        assertEquals(403,assertThrows(ApiException.class,()->contracts.update(contract,Map.of())).code());
+        assertEquals(403,assertThrows(ApiException.class,()->contracts.rename(contract,Map.of("name","越权名称"))).code());
+        assertDrilldown(workspace.view(Map.of()),"contractQuery","/project/crm/contracts","contractCount",Set.of(contract));
+    }
+    @Test void projectKeywordAndRoleFiltersKeepTheSameContractIdsOnDrilldown()throws Exception{
+        grantLists();contract(customer,"UNRELATED-DRAFT",false);
+        for(var filter:List.of(Map.of("keyword","项目A"),Map.of("role","owner"),Map.of("customerId",String.valueOf(customer),"recruitmentRequired","0")))
+            assertDrilldown(workspace.view(filter),"contractQuery","/project/crm/contracts","contractCount",Set.of(contract));
+        assertDrilldown(workspace.view(Map.of("recruitmentRequired","1")),"contractQuery","/project/crm/contracts","contractCount",Set.of());
+    }
+    @Test void linkedProjectDoesNotGrantFullContractOrCustomerReadOutsideDataScope()throws Exception{
+        grantLists();jdbc.update("UPDATE sys_role SET data_scope='5' WHERE role_id=?",actor);jdbc.update("UPDATE oa_merchant SET owner_user_id=? WHERE id=?",other,customer);jdbc.update("UPDATE oa_crm_contract SET create_by=? WHERE id=?","crm-space"+other,contract);
+        var result=workspace.view(Map.of());assertEquals(1,summary(result).get("projectCount"));
+        assertDrilldown(result,"contractQuery","/project/crm/contracts","contractCount",Set.of());
+        assertDrilldown(result,"customerQuery","/project/merchant/list","customerCount",Set.of());
+        assertEquals(403,assertThrows(ApiException.class,()->contracts.detail(contract)).code());
+    }
+    @Test void customerCardIncludesOwnedCustomersBeforeProjectsAndUsesProjectRelationshipFilters()throws Exception{
+        grantLists();long owned=db.insert("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES('尚未建项目客户',?,'0','0')",actor);
+        db.insert("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES('他人客户',?,'0','0')",other);
+        assertDrilldown(workspace.view(Map.of()),"customerQuery","/project/merchant/list","customerCount",Set.of(customer,owned));
+        assertDrilldown(workspace.view(Map.of("role","owner")),"customerQuery","/project/merchant/list","customerCount",Set.of(customer));
+        assertDrilldown(workspace.view(Map.of("keyword","项目A")),"customerQuery","/project/merchant/list","customerCount",Set.of(customer));
+    }
+    @Test void drilldownsEnforceModuleTenantAndCurrentPerson()throws Exception{
+        var result=workspace.view(Map.of());assertEquals(false,result.get("canViewContracts"));assertEquals(false,result.get("canViewCustomers"));
+        mvc.perform(get("/project/crm/contracts").header("Authorization","Bearer "+jwt.createToken(actor,"crm-space"+actor))).andExpect(jsonPath("$.code").value(403));login(actor);
+        grantLists();assertEquals(403,assertThrows(ApiException.class,()->contracts.list(Map.of("ownerUserId",String.valueOf(other),"contractRelation","portfolio"))).code());
+        jdbc.update("UPDATE oa_crm_contract SET tenant_id=2,create_by=? WHERE id=?","crm-space"+actor,contract);
+        assertTrue(contracts.list(Map.of("ownerUserId",String.valueOf(actor),"contractRelation","owner_or_creator")).isEmpty());
+        assertEquals(403,assertThrows(ApiException.class,()->contracts.detail(contract)).code());
+    }
     @Test void oneListIncludesOperationalAndFinancialFieldsAndDeduplicatesResponsibilities(){
         var result=workspace.view(Map.of());assertEquals(3,summary(result).get("projectCount"));assertEquals(1,result.get("total"));amount(summary(result),"settlementAmount",3000);
         var row=rows(result).get(0);assertEquals(active,((Number)row.get("id")).longValue());assertTrue(((Collection<?>)row.get("roleCodes")).containsAll(Set.of("sales","manager","owner")));

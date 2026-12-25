@@ -4,6 +4,7 @@
       ><b>{{ editing ? '修改按钮' : '新增按钮' }}</b></a-divider
     >
     <p class="action-flow-hint">所属页面：{{ moduleName }}</p>
+    <a-alert v-if="editing" class="tw-mb-4" type="info" show-icon :message="permissionCategoryLabel" :description="entryLocation + (entryNote ? '；' + entryNote : '')" />
     <a-alert type="info" show-icon message="新建时可自定义动作编码，也可使用系统建议编码；保存后不可修改。" description="动作编码用于匹配页面按钮、权限及审批历史。填写已删除按钮的原编码可恢复该按钮，恢复后需重新授权并检查审批配置。" class="tw-mb-4" />
     <a-form-model ref="actionForm" :model="form" :rules="rules" :label-col="{ span: 6 }" :wrapper-col="{ span: 16 }">
       <a-form-model-item label="动作编码" prop="actionCode">
@@ -95,6 +96,7 @@ export default {
       editing: false,
       moduleId: undefined,
       moduleName: '',
+      permissionCategoryLabel: '业务操作', entryLocation: '', entryNote: '',
       handlerKeys: [],
       catalogWorkflows: [], catalogLoading: false, selectedWorkflowId: undefined, currentProcessId: '',
       handlerManaged: false,
@@ -126,6 +128,7 @@ export default {
     handleAdd(page) {
       if (!this.canManageStructure) return
       this.editing = false
+      this.permissionCategoryLabel = '业务操作'; this.entryLocation = ''; this.entryNote = ''
       this.selectedExecutionMode = ''
       this.codeManuallyEdited = false
       this.handlerManaged = false
@@ -141,6 +144,9 @@ export default {
     handleUpdate(row) {
       if (!this.canManageStructure && !this.canManageWorkflow) return
       this.editing = true
+      this.permissionCategoryLabel = row.permissionCategoryLabel || '业务操作'
+      this.entryLocation = row.entryLocation || (row.moduleName || '当前页面') + ' → ' + row.actionName
+      this.entryNote = row.entryNote || ''
       this.selectedExecutionMode = ''
       this.handlerManaged = row.handlerManaged === true
       this.approvalPermissionOnly = row.approvalPermissionOnly === true

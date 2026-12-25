@@ -423,13 +423,14 @@ public class CommissionService {
         if(allocated.signum()==0)return BigDecimal.ZERO;
         if("monthly".equals(text(contract(number(r.get("contractId")),false).get("billingMode")))) {
             String key=text(r.get("termKey"));
-            var basis=rows("SELECT amount,commissionable_amount,settlement_details_json FROM oa_crm_contract_monthly_settlement WHERE contract_id=? AND COALESCE(term_key,CONCAT('month-',REPLACE(service_month,'-','')))=? AND status='active'",r.get("contractId"),key);
+            var basis=rows("SELECT b.amount,b.commissionable_amount,b.settlement_details_json FROM oa_crm_contract_monthly_settlement b LEFT JOIN oa_project_commission_selection pc ON pc.project_id=b.project_id AND pc.tenant_id=? WHERE b.contract_id=? AND COALESCE(b.term_key,CONCAT('month-',REPLACE(b.service_month,'-','')))=? AND b.status='active' AND (pc.enabled IS NULL OR pc.enabled=1)",tenant(),r.get("contractId"),key);
             if(basis.isEmpty())return BigDecimal.ZERO;
             BigDecimal billed=money(basis.get(0).get("amount")),commissionable=money(basis.get(0).get("commissionableAmount"));
             Map<String,Object> accounting=text(basis.get(0).get("settlementDetailsJson")).isBlank()?Map.of():object(basis.get(0).get("settlementDetailsJson"));
             if(StatementAccounting.automatic(accounting)) {
                 BigDecimal invoice=StatementAccounting.invoiced(jdbc,r.get("contractId"),key);
-                if(!StatementAccounting.confirmed(accounting,invoice))throw new ApiException(409,"月结账单尚未按实际开票核定，或开票金额已变化，请财务重新核定毛利／提成后再核算");
+                if(!StatementAccounting.confirmed(accounting,invoice,billed))throw new ApiException(409,"月结账单尚未财务核定，或核定资料已变化，请财务核定毛利／提成后再核算");
+                commissionable=StatementAccounting.commissionBase(basis.get(0),accounting);
                 billed=money(accounting.get("accountingBasisAmount"));
                 // If cash exceeds the currently invoiced basis, total commission still cannot exceed its budget.
                 BigDecimal netCash=money(jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM oa_crm_contract_receipt WHERE contract_id=? AND term_key=? AND receipt_date<=?",BigDecimal.class,r.get("contractId"),key,cutoff));
@@ -669,23 +670,168 @@ public class CommissionService {
             long user=number(a.get("userId"));if(self!=null&&self!=user)continue;
             var snapshot=object(a.get("snapshotJson"));snapshot.put("financialAdjustment",true);snapshot.put("automaticAmount",money(lines.stream().filter(l->number(l.get("userId"))==user).map(l->decimal(l.get("amount"))).reduce(BigDecimal.ZERO,BigDecimal::add)));
             evidence.add(List.of("financial-adjustment",a));
-            if(decimal(a.get("deltaAmount")).signum()!=0)lines.add(Map.of("attributionId",0L,"userId",user,"side","manual","amount",a.get("deltaAmount"),"snapshot",snapshot));
+            if("absolute".equals(snapshot.get("entryMode"))){
+                var automatic=new HashMap<Long,BigDecimal>();
+                for(var line:lines)if(number(line.get("userId"))==user&&!"manual".equals(line.get("side")))automatic.merge(number(line.get("attributionId")),money(line.get("amount")),BigDecimal::add);
+                for(var target:list(snapshot.get("sourceAmounts"))){
+                    long source=number(target.get("attributionId"));BigDecimal difference=money(target.get("amount")).subtract(automatic.getOrDefault(source,money(0)));
+                    var detail=new LinkedHashMap<>(object(target.get("snapshot")));detail.put("financialAdjustment",true);detail.put("entryMode","absolute");detail.put("targetAmount",money(target.get("amount")));detail.put("rule",Map.of("name","财务确认提成"));
+                    if(difference.signum()!=0)lines.add(Map.of("attributionId",source,"userId",user,"side","manual","amount",difference,"snapshot",detail));
+                }
+                continue;
+            }
+            var allocations=list(snapshot.get("allocations"));
+            if(allocations.isEmpty()) {
+                if(decimal(a.get("deltaAmount")).signum()!=0)lines.add(Map.of("attributionId",0L,"userId",user,"side","manual","amount",a.get("deltaAmount"),"snapshot",snapshot));
+            } else for(var allocation:allocations) {
+                var detail=new LinkedHashMap<>(object(allocation.get("snapshot")));
+                detail.put("financialAdjustment",true);detail.put("reason",snapshot.get("reason"));detail.put("rule",Map.of("name","财务核对调整"));
+                if(decimal(allocation.get("deltaAmount")).signum()!=0)lines.add(Map.of("attributionId",number(allocation.get("attributionId")),"userId",user,"side","manual","amount",money(allocation.get("deltaAmount")),"snapshot",detail));
+            }
         }
     }
+    @Transactional public Map<String,Object> saveMonthlyEmployeeAmounts(Map<String,Object> body){
+        var command=new LinkedHashMap<>(body);var employee=new LinkedHashMap<String,Object>();employee.put("userId",body.get("userId"));employee.put("sourceAmounts",body.get("sourceAmounts"));command.put("employees",List.of(employee));
+        return saveMonthlyEmployeeAmountsBatch(command);
+    }
+    @Transactional public Map<String,Object> saveMonthlyEmployeeAmountsBatch(Map<String,Object> body){
+        require("adjust");mutex();long id=number(body.get("batchId"));String period=text(body.get("period"));LocalDate cutoff=day(body.get("cutoffDate"));
+        if(!YearMonth.from(cutoff).toString().equals(period)||cutoff.isAfter(today()))throw new ApiException(400,"请选择有效的核算月份和截止日期");
+        if(id>0){batchAccess(id);var saved=batch(id);version(saved,body);expect(saved,"draft","rejected");if(!period.equals(text(saved.get("period"))))throw new ApiException(400,"员工提成与核算月份不一致");}
+        else require("generate");
+        var preview=calculate(cutoff,id);
+        if(text(body.get("editSignature")).isBlank()||!text(body.get("editSignature")).equals(preview.signature()))throw new ApiException(409,"提成资料已变化，请刷新后核对最终金额");
+        var progress=CommissionAccrualView.load(this,period,cutoff,id,preview);var employees=list(body.get("employees"));
+        if(employees.isEmpty()||employees.size()>500)throw new ApiException(400,"请勾选需要修改提成的员工");
+        var seenUsers=new HashSet<Long>();var validated=new ArrayList<Map<String,Object>>();
+        for(var employee:employees){
+            long user=number(employee.get("userId"));if(!seenUsers.add(user))throw new ApiException(400,"勾选的员工重复");
+            var person=departments.internal(this,user);
+            try{validated.add(Map.of("userId",user,"person",person,"targets",finalAmountTargets(employee,user,person,preview,progress)));}
+            catch(ApiException e){throw new ApiException(e.code(),text(person.get("name"))+"："+e.getMessage());}
+        }
+        var command=new LinkedHashMap<String,Object>(Map.of("period",period,"cutoffDate",cutoff.toString(),"allowEmpty",true));if(id>0)command.put("revision",body.get("revision"));
+        var draft=generateDraft(id,command);id=number(draft.get("id"));
+        for(var employee:validated){
+            long user=number(employee.get("userId"));var person=object(employee.get("person"));var targets=list(employee.get("targets"));
+            var automatic=new HashMap<Long,BigDecimal>();for(var line:rows("SELECT attribution_id,SUM(amount) AS amount FROM oa_commission_line WHERE batch_id=? AND user_id=? AND side<>'manual' GROUP BY attribution_id",id,user))automatic.put(number(line.get("attributionId")),money(line.get("amount")));
+            for(var target:targets)if(number(target.get("attributionId"))<0){var mapped=rows("SELECT attribution_id FROM oa_commission_statement_basis WHERE statement_id=? AND tenant_id=?",-number(target.get("attributionId")),tenant());if(mapped.isEmpty())throw new ApiException(409,"账单提成来源已变化，请刷新后重试");target.put("attributionId",mapped.get(0).get("attributionId"));}
+            var manual=targets.stream().filter(t->money(t.get("amount")).compareTo(automatic.getOrDefault(number(t.get("attributionId")),money(0)))!=0).toList();
+            var total=targets.stream().map(t->money(t.get("amount"))).reduce(BigDecimal.ZERO,BigDecimal::add);
+            jdbc.update("DELETE FROM oa_commission_adjustment WHERE batch_id=? AND user_id=?",id,user);
+            if(!manual.isEmpty()){
+                var snapshot=Map.of("entryMode","absolute","name",person.get("name"),"deptName",text(person.get("deptName")),"sourceAmounts",manual,"targetAmount",total);
+                jdbc.update("INSERT INTO oa_commission_adjustment(batch_id,user_id,delta_amount,reason,snapshot_json) VALUES(?,?,?,'',?)",id,user,total.subtract(automatic.values().stream().reduce(BigDecimal.ZERO,BigDecimal::add)),json(snapshot));
+            }
+            history("batch",id,"确认员工最终提成",Map.of("userId",user,"sourceAmounts",targets,"amount",total));
+        }
+        replaceDraftCalculation(id,cutoff);return detail(id);
+    }
+    private List<Map<String,Object>> finalAmountTargets(Map<String,Object> employee,long user,Map<String,Object> person,Calculation preview,List<Map<String,Object>> progress){
+        var allowed=new HashMap<Long,Map<String,Object>>();var required=new HashSet<Long>();
+        for(var source:progress)if(number(source.get("userId"))==user&&source.get("availableAmount")!=null)allowed.put(number(source.get("attributionId")),new LinkedHashMap<>(source));
+        for(var line:preview.lines())if(number(line.get("userId"))==user){long source=number(line.get("attributionId"));allowed.put(source,new LinkedHashMap<>(object(line.get("snapshot"))));required.add(source);}
+        var values=list(employee.get("sourceAmounts"));if(values.isEmpty()||values.size()>1000)throw new ApiException(400,"请填写员工各项目的最终提成");
+        var targets=new ArrayList<Map<String,Object>>();var seen=new HashSet<Long>();
+        for(var input:values){
+            long source=number(input.get("attributionId"));if(!seen.add(source))throw new ApiException(400,"项目提成来源重复");
+            if(source!=0&&!allowed.containsKey(source))throw new ApiException(409,"项目提成来源已变化或尚未核定，请刷新后重试");
+            if(input.get("amount")==null||text(input.get("amount")).isBlank()||decimal(input.get("amount")).scale()>2||decimal(input.get("amount")).abs().compareTo(new BigDecimal("999999999999.99"))>0)throw new ApiException(400,"请填写有效的最终提成金额，最多两位小数");
+            var snapshot=new LinkedHashMap<>(allowed.getOrDefault(source,Map.of()));snapshot.put("name",person.get("name"));snapshot.put("deptName",text(person.get("deptName")));
+            targets.add(new LinkedHashMap<>(Map.of("attributionId",source,"amount",money(input.get("amount")),"snapshot",snapshot)));
+        }
+        if(!seen.containsAll(required))throw new ApiException(409,"项目提成明细已变化，请刷新后完整核对");return targets;
+    }
+    private void replaceDraftCalculation(long id,LocalDate cutoff){
+        var calculated=calculate(cutoff,id);
+        jdbc.update("DELETE FROM oa_commission_line WHERE batch_id=?",id);
+        for(var line:calculated.lines())jdbc.update("INSERT INTO oa_commission_line(batch_id,attribution_id,user_id,side,amount,snapshot_json) VALUES(?,?,?,?,?,?)",id,line.get("attributionId"),line.get("userId"),line.get("side"),line.get("amount"),json(line.get("snapshot")));
+        jdbc.update("UPDATE oa_commission_batch SET signature=?,revision=revision+1 WHERE id=?",calculated.signature(),id);
+    }
+    private LocalDate monthlyCutoff(String period){
+        try{var month=YearMonth.parse(period);if(month.isAfter(YearMonth.from(today())))throw new Exception();return month.atEndOfMonth().isAfter(today())?today():month.atEndOfMonth();}
+        catch(Exception e){throw new ApiException(400,"请选择当前或以前的有效核算月份");}
+    }
+    @Transactional public Map<String,Object> recalculateMonthly(Map<String,Object> body){
+        require("generate");mutex();String period=text(body.get("period"));LocalDate cutoff=monthlyCutoff(period);long id=number(body.get("batchId"));
+        if(id==0){var existing=rows("SELECT id FROM oa_commission_batch WHERE tenant_id=? AND period=? AND status IN ('draft','rejected') ORDER BY id DESC",tenant(),period);if(!existing.isEmpty())id=number(existing.get(0).get("id"));}
+        Map<String,Object> saved=null;if(id>0){batchAccess(id);saved=batch(id);expect(saved,"draft","rejected");if(!period.equals(text(saved.get("period"))))throw new ApiException(400,"核算月份与草稿不一致");}
+        var live=calculate(cutoff,id);
+        if(saved!=null&&cutoff.equals(day(saved.get("cutoffDate")))&&text(saved.get("signature")).equals(live.signature())){
+            try{fresh(id);var result=detail(id);result.put("unchanged",true);return result;}catch(ApiException e){if(e.code()==403)throw e;}
+        }
+        if(id==0&&live.lines().isEmpty())return Map.of("period",period,"empty",true,"unchanged",true);
+        var command=new LinkedHashMap<String,Object>(Map.of("period",period,"cutoffDate",cutoff.toString(),"allowEmpty",true));if(saved!=null)command.put("revision",saved.get("revision"));
+        var result=generateDraft(id,command);result.put("unchanged",false);return result;
+    }
+    @Transactional public Map<String,Object> prepareMonthlySubmission(Map<String,Object> body){
+        require("submit");mutex();String period=text(body.get("period"));LocalDate cutoff=monthlyCutoff(period);long id=number(body.get("batchId"));
+        if(!cutoff.toString().equals(text(body.get("cutoffDate"))))throw new ApiException(409,"核算日期已更新，请刷新后核对提成金额");
+        if(id>0){batchAccess(id);var saved=batch(id);expect(saved,"draft","rejected");version(saved,body);if(!period.equals(text(saved.get("period"))))throw new ApiException(400,"核算月份与草稿不一致");}
+        var view=CommissionMonthlyWorkbench.load(this,period,id>0?id:null);
+        if(id==0&&view.get("batch")!=null)throw new ApiException(409,"本月核算状态已变化，请刷新后再提交");
+        if(!text(view.get("calculationError")).isBlank())throw new ApiException(409,text(view.get("calculationError")));
+        if(text(body.get("editSignature")).isBlank()||!text(body.get("editSignature")).equals(text(view.get("editSignature"))))throw new ApiException(409,"其他人员已修改提成相关资料，请重新计算并核对后提交");
+        var pending=list(view.get("pending")).stream().filter(r->Set.of("plan","basis","statement").contains(text(r.get("kind")))).toList();
+        if(!pending.isEmpty())throw new ApiException(400,text(pending.get(0).get("projectName"))+"："+text(pending.get(0).get("reason")));
+        for(var row:list(view.get("progress")))if(!(row.get("statementId")!=null&&number(row.get("statementId"))==0)&&row.get("availableAmount")==null)throw new ApiException(400,text(row.get("projectName"))+"：请先完成财务核定和提成人员确认");
+        if(list(view.get("previewLines")).isEmpty())throw new ApiException(400,"本月没有可提交的提成明细");
+        var command=new LinkedHashMap<String,Object>(Map.of("period",period,"cutoffDate",cutoff.toString(),"allowEmpty",true));if(id>0)command.put("revision",body.get("revision"));
+        return generateDraft(id,command);
+    }
+    @Transactional public Map<String,Object> saveMonthlyEmployeeDraft(Map<String,Object> body){
+        require("generate");require("adjust");mutex();
+        String period=text(body.get("period"));LocalDate cutoff=day(body.get("cutoffDate"));
+        if(!YearMonth.from(cutoff).toString().equals(period)||cutoff.isAfter(today()))throw new ApiException(400,"请选择有效的核算月份和截止日期");
+        String preview=text(body.get("previewSignature"));
+        if(preview.isBlank()||!preview.equals(calculate(cutoff,0).signature()))throw new ApiException(409,"月度草稿资料已变化，请刷新后重新核对员工提成");
+        var draft=generate(0,Map.of("period",period,"cutoffDate",cutoff.toString(),"allowEmpty",true));
+        var adjustment=new LinkedHashMap<>(body);adjustment.put("revision",draft.get("revision"));
+        if(body.containsKey("allocations")){
+            var mapped=new ArrayList<Map<String,Object>>();
+            for(var input:list(body.get("allocations"))){
+                if(input.get("deltaAmount")==null||decimal(input.get("deltaAmount")).scale()>2||decimal(input.get("deltaAmount")).abs().compareTo(new BigDecimal("999999999999.99"))>0)throw new ApiException(400,"调整金额最多两位小数");
+                if(money(input.get("deltaAmount")).signum()==0)continue;
+                var item=new LinkedHashMap<>(input);long source=number(item.get("attributionId"));
+                if(source<0){var matches=rows("SELECT attribution_id FROM oa_commission_statement_basis WHERE statement_id=? AND tenant_id=?",-source,tenant());if(matches.isEmpty())throw new ApiException(409,"账单提成来源已变化，请刷新后重新核对");item.put("attributionId",matches.get(0).get("attributionId"));}
+                mapped.add(item);
+            }
+            adjustment.put("allocations",mapped);
+        }
+        return adjustEmployee(number(draft.get("id")),adjustment);
+    }
     @Transactional public Map<String,Object> adjustEmployee(long batchId,Map<String,Object> body){
-        require("adjust");mutex();batchAccess(batchId);var batch=batch(batchId);version(batch,body);expect(batch,"draft","rejected");fresh(batchId);
+        require("adjust");mutex();batchAccess(batchId);var batch=batch(batchId);version(batch,body);expect(batch,"draft","rejected");
+        boolean stale=false;try{fresh(batchId);}catch(ApiException e){if(e.code()==403)throw e;stale=true;}
         long user=number(body.get("userId"));var person=departments.internal(this,user);
         var desired=money(body.get("amount"));if(body.get("amount")==null||decimal(body.get("amount")).scale()>2||desired.abs().compareTo(new BigDecimal("999999999999.99"))>0)throw new ApiException(400,"请填写最多两位小数的调整后提成金额，扣回可填负数");
         var automatic=moneyValue("SELECT COALESCE(SUM(amount),0) FROM oa_commission_line WHERE batch_id=? AND user_id=? AND side<>'manual'",batchId,user);
-        String reason=required(body.get("reason"),1000);var old=rows("SELECT * FROM oa_commission_adjustment WHERE batch_id=? AND user_id=?",batchId,user);
+        String reason=text(body.get("reason")).trim();if(reason.length()>1000)throw new ApiException(400,"调整说明最多1000字");var old=rows("SELECT * FROM oa_commission_adjustment WHERE batch_id=? AND user_id=?",batchId,user);
         var snap=new LinkedHashMap<String,Object>();snap.put("name",person.get("name"));snap.put("deptName",text(person.get("deptName")));snap.put("rule",Map.of("name","财务逐人核对调整"));snap.put("reason",reason);snap.put("targetAmount",desired);snap.put("automaticAmount",automatic);snap.put("customerName","");snap.put("jobTitle","本期提成修正");snap.put("talentName","");snap.put("eligible",desired);snap.put("reserved",0);snap.put("share",100);
         BigDecimal delta=desired.subtract(automatic);
+        if(body.containsKey("allocations")) {
+            var allocations=new ArrayList<Map<String,Object>>();var seen=new HashSet<Long>();BigDecimal assigned=BigDecimal.ZERO;
+            for(var input:list(body.get("allocations"))) {
+                long target=number(input.get("attributionId"));
+                if(target<0||!seen.add(target))throw new ApiException(400,"调整来源重复或无效");
+                if(input.get("deltaAmount")==null||decimal(input.get("deltaAmount")).scale()>2||decimal(input.get("deltaAmount")).abs().compareTo(new BigDecimal("999999999999.99"))>0)throw new ApiException(400,"调整金额最多两位小数");
+                BigDecimal amount=money(input.get("deltaAmount"));assigned=assigned.add(amount);
+                var source=target==0?List.<Map<String,Object>>of():rows("SELECT snapshot_json FROM oa_commission_line WHERE batch_id=? AND user_id=? AND attribution_id=? AND side<>'manual' ORDER BY id",batchId,user,target);
+                if(target>0&&source.isEmpty())throw new ApiException(400,"只能调整该员工本批已有的项目或合同来源");
+                var sourceSnapshot=target==0?new LinkedHashMap<String,Object>(snap):object(source.get(0).get("snapshotJson"));
+                sourceSnapshot.put("name",person.get("name"));sourceSnapshot.put("deptName",text(person.get("deptName")));
+                allocations.add(Map.of("attributionId",target,"deltaAmount",amount,"snapshot",sourceSnapshot));
+            }
+            if(assigned.compareTo(delta)!=0)throw new ApiException(400,"来源调整合计与员工最终提成不一致，请重新核对");
+            snap.put("allocations",allocations);
+        }
         jdbc.update("DELETE FROM oa_commission_adjustment WHERE batch_id=? AND user_id=?",batchId,user);
         jdbc.update("INSERT INTO oa_commission_adjustment(batch_id,user_id,delta_amount,reason,snapshot_json) VALUES(?,?,?,?,?)",batchId,user,delta,reason,json(snap));
         jdbc.update("DELETE FROM oa_commission_line WHERE batch_id=? AND user_id=? AND side='manual'",batchId,user);
-        if(delta.signum()!=0)jdbc.update("INSERT INTO oa_commission_line(batch_id,attribution_id,user_id,side,amount,snapshot_json) VALUES(?,0,?,'manual',?,?)",batchId,user,delta,json(snap));
-        var calc=calculate(day(batch.get("cutoffDate")),batchId,frozenScope(batch));
-        jdbc.update("UPDATE oa_commission_batch SET signature=?,revision=revision+1 WHERE id=?",calc.signature(),batchId);
+        var manual=new ArrayList<Map<String,Object>>();appendAdjustments(batchId,user,manual,new ArrayList<>());
+        for(var line:manual)jdbc.update("INSERT INTO oa_commission_line(batch_id,attribution_id,user_id,side,amount,snapshot_json) VALUES(?,?,?,'manual',?,?)",batchId,line.get("attributionId"),user,line.get("amount"),json(line.get("snapshot")));
+        String signature=stale?"draft-needs-recalculation":calculate(day(batch.get("cutoffDate")),batchId,frozenScope(batch)).signature();
+        jdbc.update("UPDATE oa_commission_batch SET signature=?,revision=revision+1 WHERE id=?",signature,batchId);
         history("batch",batchId,"财务逐人核对修正",Map.of("userId",user,"before",old,"automaticAmount",automatic,"adjustedAmount",desired,"delta",delta,"reason",reason));return detail(batchId);
     }
     public List<Map<String,Object>> batches() {
@@ -731,20 +877,24 @@ public class CommissionService {
         return b;
     }
     @Transactional public Map<String,Object> generate(long id,Map<String,Object>b) {
-        require("generate");mutex();
+        require("generate");return generateDraft(id,b);
+    }
+    private Map<String,Object> generateDraft(long id,Map<String,Object>b) {
+        mutex();
         YearMonth period;try{period=YearMonth.parse(text(b.get("period")));}catch(Exception e){throw new ApiException(400,"核算月份格式错误");}
         LocalDate cutoff=day(b.get("cutoffDate"));
         if(!YearMonth.from(cutoff).equals(period) || cutoff.isAfter(today())) throw new ApiException(400,"截止日期须属于核算月份且不能晚于今天");
-        String reason=required(b.get("reason"),1000);
-        if(id>0){batchAccess(id);var old=batch(id);version(old,b);expect(old,"draft","rejected");}
+        String reason=text(b.get("reason")).trim();if(reason.length()>1000)throw new ApiException(400,"核算说明最多1000字");
+        if(id>0){batchAccess(id);var old=batch(id);version(old,b);expect(old,"draft","rejected");if(!period.toString().equals(old.get("period")))throw new ApiException(400,"重算不能更改核算月份");}
         if(count("SELECT COUNT(*) FROM oa_commission_batch WHERE tenant_id=? AND id<>? AND status IN ('draft','approving')",tenant(),id)>0)
             throw new ApiException(409,"已有未完成的核算草稿或审批，请先批准、退回重算或作废后再生成");
         var latest=jdbc.queryForObject("SELECT MAX(cutoff_date) FROM oa_commission_batch WHERE tenant_id=? AND id<>? AND status IN ('approved','linked')",java.sql.Date.class,tenant(),id);
         if(latest!=null && cutoff.isBefore(latest.toLocalDate())) throw new ApiException(409,"核算截止日不能早于已批准批次，历史更正请在后续批次调整");
         if(count("SELECT COUNT(*) FROM oa_commission_allocation x WHERE x.tenant_id=? AND x.allocation_date>? AND EXISTS(SELECT 1 FROM oa_commission_line l JOIN oa_commission_batch b ON b.id=l.batch_id WHERE l.attribution_id=x.attribution_id AND b.status IN ('approved','linked'))",tenant(),cutoff)>0)
             throw new ApiException(409,"已核算业务的分摊在截止日后有调整，请使用调整日或之后的截止日重新核算");
+        CustomerStatementCommission.prepare(this,cutoff);
         var calc=calculate(cutoff,id);
-        if(calc.lines().isEmpty()) throw new ApiException(409,"没有可结算差额；销售请核对合同归属及实际回款，交付还需核对分摊与入职或验收条件");
+        if(calc.lines().isEmpty()&&!Boolean.TRUE.equals(b.get("allowEmpty"))) throw new ApiException(409,"没有可结算差额；销售请核对合同归属及实际回款，交付还需核对分摊与入职或验收条件");
         String scopeJson=json(attributions().stream().filter(a->!day(a.get("basisDate")).isAfter(cutoff)).map(a->a.get("id")).toList());
         if(id==0) id=insert("INSERT INTO oa_commission_batch(tenant_id,period,cutoff_date,signature,reason,create_by,scope_json) VALUES(?,?,?,?,?,?,?)",tenant(),period.toString(),cutoff,calc.signature(),reason,actor(),scopeJson);
         else {
@@ -770,6 +920,7 @@ public class CommissionService {
         mutex();long id=number(c.payload().get("batchId"));batchAccess(id);var b=batch(id);
         if(c.requestId()==0){expect(b,"draft","rejected");version(b,c.payload());}
         else if(!"approving".equals(b.get("status")) || number(b.get("workflowRequestId"))!=c.requestId()) throw new ApiException(409,"审批申请已变化");
+        if(count("SELECT COUNT(*) FROM oa_commission_line WHERE batch_id=?",id)==0)throw new ApiException(400,"当前核算没有提成明细，请先录入或计算员工提成再提交");
         fresh(id);
     }
     public void submitted(WorkflowActionContext c) {

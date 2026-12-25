@@ -58,13 +58,17 @@ export function withModuleContexts(definitions, actions = {}) {
         // An unresolved context is not a permission denial. Clicking still requires a successful check.
         return !this.moduleContexts[key] || (action === 'view' ? this.canViewModule(key) : this.canModule(key, action))
       },
-      async checkModuleAction({ module: key, action = 'view', label }) {
+      async checkModuleAction(request) {
+        const options = typeof request === 'string' ? { module: request } : request || {}
+        const { module: key, action = 'view' } = options
         const component = bindings[key]
-        const moduleName = definitions[key].label || this.moduleContexts[key]?.moduleName || key
+        const moduleName = definitions[key]?.label || this.moduleContexts[key]?.moduleName || key || '所选模块'
+        const label = options.label || moduleName
         const unavailable = reason => {
           this.$message.warning(label + '暂不可用：' + reason)
           return false
         }
+        if (!Object.prototype.hasOwnProperty.call(bindings, key)) return unavailable('未声明对应的业务模块，请刷新后重试。')
         try {
           await resolver.ensure([component], this.moduleContextCandidates(key), { retryMissing: true })
         } catch (error) {

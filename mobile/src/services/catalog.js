@@ -117,6 +117,7 @@ export function actionAllowed(session, meta, action) {
   const config = (session.moduleActions || []).find((a) => String(a.moduleId) === String(meta.moduleId) && a.actionCode === action)
   if (!config || String(config.status) !== '0') return false
   const permissions = session.permissions || []
+  const independentRead = ['access', 'view_projects', 'view_department', 'view_business', 'view_profit', 'view_commission', 'salary_view', 'contact', 'preview', 'reconcile', 'export', 'download', 'workforce_export', 'view_space', 'view_handover', 'view_workforce', 'view_payroll', 'view_jobs', 'view_pipeline', 'view_monthly', 'view_files', 'view_members'].includes(action)
   const permission =
     (config && config.permissionCode) ||
     (String(meta.perms || '').endsWith(':list') ? meta.perms.slice(0, -5) + ':' + action : `module:${meta.moduleId}:${action}`)
@@ -124,7 +125,7 @@ export function actionAllowed(session, meta, action) {
     permissions.includes('*:*:*') ||
     permissions.includes(permission) ||
     permissions.includes(`module:${meta.moduleId}:${action}`) ||
-    (!((Number(meta.moduleId) === 341802 && action === 'service_void') || (Number(meta.moduleId) === 341400 && ['void','statement_void'].includes(action)) || (Number(meta.moduleId) === 341409 && action === 'void_project')) && permissions.includes(`module:${meta.moduleId}:manage`))
+    (!independentRead && !((Number(meta.moduleId) === 341802 && action === 'service_void') || (Number(meta.moduleId) === 341400 && ['void','statement_void'].includes(action)) || (Number(meta.moduleId) === 341409 && action === 'void_project')) && permissions.includes(`module:${meta.moduleId}:manage`))
   )
 }
 export function moduleVisible(session, meta) {

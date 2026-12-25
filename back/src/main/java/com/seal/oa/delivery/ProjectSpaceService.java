@@ -16,6 +16,8 @@ import static com.seal.oa.recruitment.RecruitmentService.*;
 /** Projects adopt an approved handover version; payroll and customer billing remain project-specific. */
 @Service
 public class ProjectSpaceService {
+    @org.springframework.beans.factory.annotation.Autowired private ProjectLaunchService launch;
+    @org.springframework.beans.factory.annotation.Autowired private ProjectSpaceOperationNotifications operationNotices;
     public static final long MODULE=341802;
     public static final long HANDOVER_MODULE=341807;
     @org.springframework.beans.factory.annotation.Autowired private ProjectHandoverLinks handoverLinks;
@@ -52,10 +54,29 @@ public class ProjectSpaceService {
         if(lock&&!handoverLinks.link(project).isEmpty()&&num(handoverLinks.link(project).get("handoverId"))==id)throw new ApiException(409,"项目采用的交接版本已锁定，请在项目交接管理中发起新版本审批");
         return db.one("SELECT h.* FROM oa_project_handover h WHERE h.id=? AND h.project_id=?"+(lock?" FOR UPDATE":""),id,project);
     }
+    private String handoverStateBlock(Map<String,Object> contract){
+        if(num(contract.get("deleted"))!=0)return "合同已删除，不能创建交接单";
+        if(Set.of("completed","cancelled","void","terminated").contains(text(contract.get("status"))))return "合同已结案、取消、作废或终止，不能创建交接单";
+        if(num(contract.get("effectiveVersion"))<=0)return "签署生效后可创建交接单";
+        if("running".equals(contract.get("lifecycleStatus")))return "合同作废或终止正在审批，暂不能创建交接单";
+        return "";
+    }
+    public Map<Long,String> handoverCreationBlocks(Collection<Long> contracts){
+        var result=new LinkedHashMap<Long,String>();if(contracts.isEmpty())return result;
+        long actor=AuthContext.userId(),tenant=system.requireCurrentUser().tenantId();
+        if(!system.hasModuleAccess(actor,HANDOVER_MODULE)||!system.hasModuleAction(actor,HANDOVER_MODULE,"add")){contracts.forEach(id->result.put(id,"没有项目交接的新建权限"));return result;}
+        var scope=scopes.resolve(actor);var related=new HashSet<Long>(db.jdbc().queryForList("SELECT DISTINCT contract_id FROM oa_project_handover WHERE tenant_id=? AND (operator_user_id=? OR manager_approver_id=? OR create_by=?)",Long.class,tenant,actor,actor,actor));
+        var args=new ArrayList<Object>();args.add(tenant);args.addAll(contracts);
+        for(var c:db.rows("SELECT c.id,c.status,c.deleted,c.effective_version,m.owner_user_id,u.dept_id AS sales_dept_id,w.status AS lifecycle_status FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN sys_user u ON u.user_id=m.owner_user_id AND u.tenant_id=c.tenant_id LEFT JOIN oa_workflow_request w ON w.id=c.lifecycle_request_id AND w.tenant_id=c.tenant_id WHERE c.tenant_id=? AND c.id IN ("+String.join(",",Collections.nCopies(contracts.size(),"?"))+")",args.toArray())){
+            boolean allowed=scope.all()||num(c.get("ownerUserId"))==actor||!scope.selfOnly()&&scope.deptIds().contains(num(c.get("salesDeptId")))||related.contains(num(c.get("id")));
+            result.put(num(c.get("id")),allowed?handoverStateBlock(c):"该合同不在你的项目交接数据范围内");
+        }
+        contracts.forEach(id->result.putIfAbsent(id,"合同不存在或无权访问"));return result;
+    }
     private Map<String,Object> contractContext(long contractId){
-        long tenant=system.requireCurrentUser().tenantId();var contract=db.one("SELECT c.id,c.tenant_id,c.name,c.code,c.customer_id,c.status,c.deleted,c.effective_version,c.start_date,c.end_date,c.service_type,v.snapshot_json,m.name AS customer_name,m.owner_user_id,sales.nick_name AS sales_name,sales.dept_id AS sales_dept_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN sys_user sales ON sales.user_id=m.owner_user_id AND sales.tenant_id=m.tenant_id LEFT JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version WHERE c.id=? AND c.tenant_id=?",contractId,tenant);
+        long tenant=system.requireCurrentUser().tenantId();var contract=db.one("SELECT c.id,c.tenant_id,c.name,c.code,c.customer_id,c.status,c.deleted,c.effective_version,c.start_date,c.end_date,c.service_type,(SELECT w.status FROM oa_workflow_request w WHERE w.id=c.lifecycle_request_id AND w.tenant_id=c.tenant_id) AS lifecycle_status,v.snapshot_json,m.name AS customer_name,m.owner_user_id,sales.nick_name AS sales_name,sales.dept_id AS sales_dept_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN sys_user sales ON sales.user_id=m.owner_user_id AND sales.tenant_id=m.tenant_id LEFT JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version WHERE c.id=? AND c.tenant_id=?",contractId,tenant);
         var scope=scopes.resolve(AuthContext.userId());long user=AuthContext.userId();boolean allowed=scope.all()||num(contract.get("ownerUserId"))==user||(!scope.selfOnly()&&scope.deptIds().contains(num(contract.get("salesDeptId"))))||db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_handover WHERE contract_id=? AND tenant_id=? AND (operator_user_id=? OR manager_approver_id=? OR create_by=?)",Integer.class,contractId,tenant,user,user,user)>0;if(!allowed)throw new ApiException(403,"该合同不在你的项目交接数据范围内");
-        if(num(contract.get("effectiveVersion"))<=0||num(contract.get("deleted"))!=0||Set.of("completed","cancelled","void","terminated").contains(text(contract.get("status"))))throw new ApiException(409,"请选择仍有效且已签署的合同");
+        String blocked=handoverStateBlock(contract);if(!blocked.isBlank())throw new ApiException(409,blocked);
         var signed=configuration.snapshot(contractId,num(contract.get("effectiveVersion")),db.object(contract.get("snapshotJson")));signed=projectConfiguration.snapshot(0,signed);
         var context=new LinkedHashMap<String,Object>();context.put("id",0L);context.put("tenantId",tenant);context.put("contractId",contractId);context.put("contractVersion",contract.get("effectiveVersion"));context.put("contractName",contract.get("name"));context.put("contractCode",contract.get("code"));context.put("customerId",contract.get("customerId"));context.put("customerName",contract.get("customerName"));context.put("salesName",contract.get("salesName"));context.put("managerUserId",0L);context.put("managerName","");context.put("projectStartDate",signed.getOrDefault("startDate",contract.get("startDate")));context.put("projectEndDate",signed.getOrDefault("endDate",contract.get("endDate")));context.put("serviceType",signed.getOrDefault("serviceType",contract.get("serviceType")));context.put("serviceTypeLabel",signed.getOrDefault("serviceTypeLabel",contract.get("serviceType")));
         var company=db.one("SELECT name,industry,address,tax_number FROM oa_merchant WHERE id=? AND tenant_id=?",contract.get("customerId"),tenant);context.put("industry",company.get("industry"));context.put("defaults",signed);return context;
@@ -63,7 +84,7 @@ public class ProjectSpaceService {
     private boolean hasHandoverAccess(long contractId){try{contractContext(contractId);return true;}catch(ApiException e){if(e.code()==403)return false;throw e;}}
     public Map<String,Object> handoverManagementOptions(){
         if(!system.hasModuleAccess(AuthContext.userId(),HANDOVER_MODULE))throw new ApiException(403,"没有项目交接管理权限");var tenant=system.requireCurrentUser().tenantId();
-        var contracts=db.rows("SELECT c.id,c.name,c.code,c.customer_id,c.effective_version,c.start_date,c.end_date,c.service_type,m.name AS customer_name,m.owner_user_id,u.dept_id AS sales_dept_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN sys_user u ON u.user_id=m.owner_user_id AND u.tenant_id=m.tenant_id WHERE c.tenant_id=? AND c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','cancelled','void','terminated') ORDER BY c.create_time DESC,c.id DESC",tenant).stream().filter(c->{try{var context=contractContext(num(c.get("id")));c.put("defaults",cleanData(new LinkedHashMap<>(),context));c.put("serviceTypeLabel",context.get("serviceTypeLabel"));return true;}catch(ApiException e){if(e.code()==403)return false;throw e;}}).toList();
+        var contracts=db.rows("SELECT c.id,c.name,c.code,c.customer_id,c.effective_version,c.start_date,c.end_date,c.service_type,m.name AS customer_name,m.owner_user_id,u.dept_id AS sales_dept_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN sys_user u ON u.user_id=m.owner_user_id AND u.tenant_id=m.tenant_id WHERE c.tenant_id=? AND c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','cancelled','void','terminated') ORDER BY c.create_time DESC,c.id DESC",tenant).stream().filter(c->{try{var context=contractContext(num(c.get("id")));c.put("defaults",cleanData(new LinkedHashMap<>(),context));c.put("serviceTypeLabel",context.get("serviceTypeLabel"));return true;}catch(ApiException e){if(e.code()==403||e.code()==409)return false;throw e;}}).toList();
         return Map.of("contracts",contracts,"serviceTypes",serviceTypes(),"handoverFields",List.of("positions","socialInsurance","housingFund","commercialInsurance","settlementNote","invoiceFields","requirements","agreements","risks"));
     }
     private List<Map<String,Object>> serviceTypes(){
@@ -109,9 +130,12 @@ public class ProjectSpaceService {
                 .filter(r->text(query.get("executionStatus")).isBlank()||text(query.get("executionStatus")).equals(db.object(r.get("executionProgress")).get("status")))
                 .filter(r->{String keyword=text(query.get("keyword")).toLowerCase(Locale.ROOT);return List.of("title","projectName","projectCode","customerName","contractName").stream().anyMatch(k->text(r.get(k)).toLowerCase(Locale.ROOT).contains(keyword));}).toList();
     }
+    public Map<String,Object> standaloneHandoverFields(long contractId,Map<String,Object> body){
+        var context=contractContext(contractId);return Map.of("title",required(body.get("title"),200,"交接主题／项目范围"),"data",cleanData(db.object(body.get("data")),context));
+    }
     @Transactional public Map<String,Object> saveStandaloneHandover(long contractId,Map<String,Object> body){
-        long id=num(body.get("id"));String action=id==0?"add":"edit";if(!system.hasModuleAction(AuthContext.userId(),HANDOVER_MODULE,action))throw new ApiException(403,"没有项目交接新建／修改权限");var context=contractContext(contractId);if(id>0){var old=db.one("SELECT * FROM oa_project_handover WHERE id=? AND contract_id=? AND tenant_id=? AND deleted=0 FOR UPDATE",id,contractId,system.requireCurrentUser().tenantId());db.revision(old,body);if(!Set.of("draft","rejected","withdrawn").contains(text(old.get("status"))))throw new ApiException(409,"已提交的交接单不能直接修改，请按流程退回或发起新版本");}
-        String title=required(body.get("title"),200,"交接主题／项目范围");var data=cleanData(db.object(body.get("data")),context);long rowId=id;
+        long id=num(body.get("id"));String action=id==0?"add":"edit";if(!system.hasModuleAction(AuthContext.userId(),HANDOVER_MODULE,action))throw new ApiException(403,"没有项目交接新建／修改权限");var fields=standaloneHandoverFields(contractId,body);if(id>0){var old=db.one("SELECT * FROM oa_project_handover WHERE id=? AND contract_id=? AND tenant_id=? AND deleted=0 FOR UPDATE",id,contractId,system.requireCurrentUser().tenantId());db.revision(old,body);if(!Set.of("draft","rejected","withdrawn").contains(text(old.get("status"))))throw new ApiException(409,"已提交的交接单不能直接修改，请按流程退回或发起新版本");}
+        String title=text(fields.get("title"));var data=db.object(fields.get("data"));long rowId=id;
         if(id==0)rowId=db.insert("INSERT INTO oa_project_handover(tenant_id,project_id,contract_id,title,version_no,data_json,create_by) VALUES(?,NULL,?,?,0,?,?)",system.requireCurrentUser().tenantId(),contractId,title,db.json(data),AuthContext.userId());
         else db.jdbc().update("UPDATE oa_project_handover SET title=?,data_json=?,status='draft',revision=revision+1 WHERE id=?",title,db.json(data),id);
         long savedId=rowId;return handoverManagementList().stream().filter(r->num(r.get("id"))==savedId).findFirst().orElseThrow(()->new ApiException(409,"交接单保存成功，请刷新查看"));
@@ -163,9 +187,15 @@ public class ProjectSpaceService {
         });return rows;
     }
     public Map<String,Object> view(long id){
-        var p=project(id,false);var out=new LinkedHashMap<String,Object>();out.put("project",p);out.put("handovers",versions(id,p));
+        var p=project(id,false);var out=new LinkedHashMap<String,Object>();out.put("project",p);
+        projects.requireSpaceView(p,"view_space");
+        boolean handoverVisible=projects.canSpaceView(p,"view_handover");
+        out.put("canViewHandover",handoverVisible);out.put("handovers",handoverVisible?versions(id,p):List.of());
+        for(var entry:Map.of("canViewJobs","view_jobs","canViewMonthly","view_monthly","canViewFiles","view_files","canViewMembers","view_members").entrySet())
+            out.put(entry.getKey(),projects.canSpaceView(p,entry.getValue()));
+        out.put("launch",launch.permissions(p));
         out.put("canEstimate",system.hasModuleAccess(AuthContext.userId(),ProjectEstimateService.MODULE));
-        out.put("internalMembers",internalMembers(p));
+        if(Boolean.TRUE.equals(out.get("canViewMembers")))out.put("internalMembers",internalMembers(p));
         var contract=db.one("SELECT c.effective_version,v.snapshot_json FROM oa_crm_contract c JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version WHERE c.id=?",p.get("contractId"));
         var signed=configuration.snapshot(num(p.get("contractId")),num(contract.get("effectiveVersion")),db.object(contract.get("snapshotJson")));
         signed=projectConfiguration.snapshot(id,signed);
@@ -188,20 +218,27 @@ public class ProjectSpaceService {
         boolean workforceAccess=false;
         try{projects.workforceProject(id);workforceAccess=true;}catch(ApiException ex){if(ex.code()!=403)throw ex;}
         out.put("writable",writable);out.put("readOnlyReason",writable?"":"项目已暂停、结束，或合同／项目操作正在办理，仅可查看已有资料。");
-        out.put("canEditProject",allowed("edit")&&!Set.of("draft","completed","cancelled").contains(text(p.get("status")))&&!"running".equals(p.get("workflowStatus")));
-        out.put("canEditHandover",false);out.put("canSubmitHandover",false);out.put("canConfirmHandover",false);out.put("canManageMembers",writable&&allowed("space_members")&&manages(p));out.put("canManageFiles",writable&&allowed("space_files"));
-        out.put("canViewPeople",workforceAccess&&allowed("workforce"));out.put("canManagePeople",writable&&workforceAccess&&allowed("workforce"));
+        out.put("canEditProject",allowed("access")&&allowed("edit")&&!Set.of("draft","completed","cancelled").contains(text(p.get("status")))&&!"running".equals(p.get("workflowStatus")));
+        out.put("canEditHandover",false);out.put("canSubmitHandover",false);out.put("canConfirmHandover",false);out.put("canManageMembers",writable&&projects.canSpaceOperate(p,"space_members"));out.put("canManageFiles",writable&&projects.canSpaceOperate(p,"space_files"));
+        out.put("canViewPeople",projects.canSpaceView(p,"view_workforce"));out.put("canManagePeople",writable&&workforceAccess&&projects.canSpaceOperate(p,"workforce"));
         out.put("payrollEnabled",Boolean.TRUE.equals(db.object(signed.get("serviceConfig")).get("payrollService")));
-        out.put("canViewPayroll",workforceAccess&&allowed("payroll_source")&&(!Boolean.TRUE.equals(p.get("recruitmentRequired"))||"company".equals(db.object(p.get("serviceConfig")).get("employmentEmployer"))));out.put("canManagePayroll",writable&&workforceAccess&&allowed("payroll_source")&&Boolean.TRUE.equals(out.get("payrollEnabled")));
-        out.put("canManageRecruitment",writable&&allowed("jobs"));out.put("canViewPipeline",system.hasModuleAction(AuthContext.userId(),341303L,"access"));out.put("canOnboard",writable&&workforceAccess&&allowed("recruit_staff"));out.put("personalView",!allowed("access"));
+        out.put("canViewPayroll",projects.canSpaceView(p,"view_payroll")&&(!Boolean.TRUE.equals(p.get("recruitmentRequired"))||"company".equals(db.object(p.get("serviceConfig")).get("employmentEmployer"))));out.put("canManagePayroll",writable&&workforceAccess&&projects.canSpaceOperate(p,"payroll_source")&&Boolean.TRUE.equals(out.get("payrollEnabled")));
+        out.put("canManageRecruitment",writable&&projects.canSpaceOperate(p,"jobs"));out.put("canViewPipeline",projects.canSpaceView(p,"view_pipeline"));out.put("canUseRecruitmentModule",system.hasModuleAccess(AuthContext.userId(),341303L));out.put("canOnboard",writable&&workforceAccess&&projects.canSpaceOperate(p,"recruit_staff")&&projects.canSpaceOperate(p,"workforce"));out.put("personalView",!allowed("access"));
         out.put("financeVisible",system.hasModuleAction(AuthContext.userId(),341400L,"access"));
         out.put("legacyFormCount",db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_service_form WHERE project_id=?",Integer.class,id));
-        out.put("files",db.rows("SELECT f.*,u.nick_name AS operator_name FROM oa_project_space_file f LEFT JOIN sys_user u ON u.user_id=f.create_by WHERE f.project_id=? ORDER BY f.create_time DESC,f.id DESC",id));
-        if(allowed("handover_save")||allowed("space_members"))out.put("internalPeople",db.rows("SELECT u.user_id AS id,u.nick_name AS name,d.dept_name FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND "+MemberIdentity.internalCondition("u")+" ORDER BY u.nick_name,u.user_id",p.get("tenantId")));
+        if(Boolean.TRUE.equals(out.get("canViewFiles")))out.put("files",db.rows("SELECT f.*,u.nick_name AS operator_name FROM oa_project_space_file f LEFT JOIN sys_user u ON u.user_id=f.create_by WHERE f.project_id=? ORDER BY f.create_time DESC,f.id DESC",id));
+        if(Boolean.TRUE.equals(out.get("canManageMembers")))out.put("internalPeople",db.rows("SELECT u.user_id AS id,u.nick_name AS name,d.dept_name FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND "+MemberIdentity.internalCondition("u")+" ORDER BY u.nick_name,u.user_id",p.get("tenantId")));
+        if(!Boolean.TRUE.equals(out.get("canViewJobs")))p.remove("jobs");
+        if(!Boolean.TRUE.equals(out.get("canViewMembers")))p.remove("members");
+        out.put("canViewLegacyForms",workforceAccess&&(allowed("workforce")||allowed("service_followup")||allowed("service_void")));
+        if(!handoverVisible)out.remove("defaults");
+        out.put("readOnlyAccess",!Boolean.TRUE.equals(out.get("canEditProject"))&&!Boolean.TRUE.equals(out.get("canManagePeople"))&&!Boolean.TRUE.equals(out.get("canManagePayroll"))&&!Boolean.TRUE.equals(out.get("canManageRecruitment"))&&!Boolean.TRUE.equals(out.get("canManageFiles"))&&!Boolean.TRUE.equals(out.get("canManageMembers"))&&!projects.canSpaceOperate(p,"monthly_manage")&&!projects.canSpaceOperate(p,"month_complete")&&!Boolean.TRUE.equals(db.object(out.get("launch")).get("canSubmit")));
+        p.put("canAccept",Boolean.TRUE.equals(p.get("canAccept"))&&projects.canSpaceOperate(p,"accept"));
         return out;
     }
     public Map<String,Object> approval(long project,long record){
         var p=project(project,false);var h=handover(project,record,false);
+        projects.requireSpaceView(p,"view_handover");
         var tasks=db.rows("SELECT t.id,t.assignee_id,t.status,i.status AS instance_status FROM oa_workflow_request w JOIN oa_process_instance i ON i.id=w.process_instance_id AND i.business_id=w.id AND i.tenant_id=w.tenant_id JOIN oa_process_task t ON t.instance_id=i.id WHERE w.id=? AND w.tenant_id=? AND w.handler_key IN ('delivery.space.handover','delivery.handover.review','delivery.handover.submit','delivery.handover.assign') ORDER BY CASE WHEN t.status='todo' AND i.status='running' THEN 0 ELSE 1 END,t.create_time DESC,t.id DESC",h.get("workflowRequestId"),p.get("tenantId"));
         if(tasks.isEmpty())throw new ApiException(409,"该交接版本没有可查看的审批流程，请刷新后重试");
         var task=tasks.get(0);
@@ -365,8 +402,8 @@ public class ProjectSpaceService {
     }
     private void todo(long user,long project,String title,String task){db.jdbc().update("INSERT INTO oa_todo(tenant_id,user_id,title,business_type,business_id,task_id,status) VALUES(?,?,?,'deliveryProjectFollowup',?,?,'todo')",system.requireCurrentUser().tenantId(),user,title,project,task);}
     private void internal(long user,long tenant){db.one("SELECT u.user_id FROM sys_user u WHERE u.user_id=? AND u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND "+MemberIdentity.internalCondition("u"),user,tenant);}
-    @Transactional public void members(long project,Map<String,Object> body){require("space_members");var p=project(project,true);if(!manages(p))throw new ApiException(403,"仅项目负责人或超级管理员可维护成员");var selected=new LinkedHashSet<Long>();for(Object v:db.array(body.get("userIds"))){long user=num(v);internal(user,num(p.get("tenantId")));selected.add(user);}if(selected.size()>50)throw new ApiException(400,"项目协作成员最多50名");db.jdbc().update("DELETE FROM oa_delivery_project_member WHERE project_id=? AND member_role='collaborator'",project);for(long user:selected)db.jdbc().update("INSERT INTO oa_delivery_project_member(project_id,user_id,member_role) SELECT ?,?,'collaborator' WHERE NOT EXISTS(SELECT 1 FROM oa_delivery_project_member WHERE project_id=? AND user_id=?)",project,user,project,user);event(project,"space_members","更新项目协作成员",Map.of("userIds",selected));}
-    @Transactional public void file(long project,Map<String,Object> body){require("space_files");project(project,true);String url=required(body.get("url"),1000,"文件地址");if(!url.startsWith("/profile/")||url.contains("..")||url.contains("\\"))throw new ApiException(400,"请选择通过平台上传的文件");db.insert("INSERT INTO oa_project_space_file(project_id,file_name,file_url,create_by) VALUES(?,?,?,?)",project,required(body.get("name"),255,"文件名称"),url,AuthContext.userId());event(project,"space_file","上传项目文件："+limited(body.get("name"),200,"名称"),Map.of());}
+    @Transactional public void members(long project,Map<String,Object> body){require("space_members");var p=project(project,true);if(!manages(p))throw new ApiException(403,"仅项目负责人或超级管理员可维护成员");var notice=operationNotices.before("space_members");var selected=new LinkedHashSet<Long>();for(Object v:db.array(body.get("userIds"))){long user=num(v);internal(user,num(p.get("tenantId")));selected.add(user);}if(selected.size()>50)throw new ApiException(400,"项目协作成员最多50名");db.jdbc().update("DELETE FROM oa_delivery_project_member WHERE project_id=? AND member_role='collaborator'",project);for(long user:selected)db.jdbc().update("INSERT INTO oa_delivery_project_member(project_id,user_id,member_role) SELECT ?,?,'collaborator' WHERE NOT EXISTS(SELECT 1 FROM oa_delivery_project_member WHERE project_id=? AND user_id=?)",project,user,project,user);event(project,"space_members","更新项目协作成员",Map.of("userIds",selected));operationNotices.completed(notice,project,"space_members","项目协作成员已更新："+p.get("name"),Map.of("projectId",project));}
+    @Transactional public void file(long project,Map<String,Object> body){require("space_files");var p=project(project,true);projects.requireSpaceOperation(p,"space_files");var notice=operationNotices.before("space_files");String url=required(body.get("url"),1000,"文件地址");if(!url.startsWith("/profile/")||url.contains("..")||url.contains("\\"))throw new ApiException(400,"请选择通过平台上传的文件");db.insert("INSERT INTO oa_project_space_file(project_id,file_name,file_url,create_by) VALUES(?,?,?,?)",project,required(body.get("name"),255,"文件名称"),url,AuthContext.userId());event(project,"space_file","上传项目文件："+limited(body.get("name"),200,"名称"),Map.of());operationNotices.completed(notice,project,"space_files","项目文件已更新："+p.get("name"),Map.of("projectId",project));}
     public List<Map<String,Object>> assignees(String instance,String task){
         var user=system.requireCurrentUser();var rows=db.rows("SELECT t.assignee_id FROM oa_process_instance i JOIN oa_process_task t ON t.instance_id=i.id JOIN oa_workflow_request r ON r.id=i.business_id AND r.tenant_id=i.tenant_id WHERE i.id=? AND t.id=? AND i.tenant_id=? AND i.status='running' AND t.status='todo' AND r.handler_key='delivery.space.handover'",instance,task,user.tenantId());
         if(rows.isEmpty()||(num(rows.get(0).get("assigneeId"))!=user.userId()&&!system.hasModuleAction(user.userId(),341600L,"approve")))throw new ApiException(403,"仅当前审批人可选择办事负责人");

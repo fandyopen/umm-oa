@@ -72,6 +72,29 @@ class PersonalWorkspaceIntegrationTest {
     void monthsDoNotHideUnbilledProjectsAndUnknownCostsRemainUnknown(String area){
         var result=workspace.view(area,Map.of("startMonth","2026-11","endMonth","2026-11"));assertEquals(1,result.get("total"));assertEquals(3,summary(result).get("projectCount"));amount(rows(result).get(0),"settlementAmount",0);assertNull(rows(result).get(0).get("grossMargin"));assertEquals(true,rows(result).get(0).get("costPending"));
     }
+    @ParameterizedTest @ValueSource(strings={"customer","delivery","recruitment"})
+    void projectFiltersAndWorkflowProgressStayIndependentFromContractStatus(String area){
+        jdbc.update("UPDATE oa_crm_contract SET status='terminated' WHERE id=?",contract);
+        jdbc.update("UPDATE oa_delivery_project SET status='paused' WHERE id=?",active);
+        var result=workspace.view(area,Map.of("listStatus","paused"));var row=rows(result).get(0);
+        assertEquals("paused",row.get("lifecycleStatus"));assertEquals("terminated",row.get("contractStatus"));assertTrue(row.containsKey("executionProgress"));
+        assertEquals(0,workspace.view(area,Map.of()).get("total"));
+        jdbc.update("UPDATE oa_crm_contract SET status='completed' WHERE id=?",contract);
+        jdbc.update("UPDATE oa_delivery_project SET status='active' WHERE id=?",active);
+        long module=area.equals("customer")?341207:area.equals("delivery")?341804:341306;
+        jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=? AND module_id=? AND action_code='view_business'",actor,module);
+        result=workspace.view(area,Map.of());assertEquals(1,result.get("total"));row=rows(result).get(0);
+        assertEquals("active",row.get("lifecycleStatus"));assertEquals("completed",row.get("contractStatus"));assertFalse(row.containsKey("costAmount"));
+        jdbc.update("UPDATE oa_crm_contract SET deleted=1 WHERE id=?",contract);
+        assertEquals(1,((Number)rows(workspace.view(area,Map.of())).get(0).get("contractDeleted")).intValue());
+    }
+    @ParameterizedTest @ValueSource(strings={"delivery","recruitment"})
+    void contractDrilldownRetainsOnlyTheChosenContractsRelatedProjects(String area)throws Exception{
+        long unrelated=contract(customer,"UNRELATED-CONTRACT",true);long extra=project(unrelated,customer,"UNRELATED","active");bill(unrelated,extra,"unrelated-charge","2026-10",9999,100);
+        var result=workspace.view(area,Map.of("contractId",String.valueOf(contract),"listStatus","all","recruitmentRequired",""));
+        assertEquals(3,result.get("total"));assertTrue(rows(result).stream().allMatch(row->((Number)row.get("contractId")).longValue()==contract));amount(summary(result),"settlementAmount",3000);
+        assertEquals(0,workspace.view(area,Map.of("contractId","999999999","listStatus","all")).get("total"));
+    }
     @Test void recruitmentDefaultsToRecruitingAndExplicitClearIncludesOtherRelatedProjects()throws Exception{
         jdbc.update("UPDATE oa_delivery_project SET service_settings_json='{}',service_settings_version=0 WHERE id=?",active);
         assertEquals(0,workspace.view("recruitment",Map.of()).get("total"));assertEquals(2,summary(workspace.view("recruitment",Map.of())).get("projectCount"));

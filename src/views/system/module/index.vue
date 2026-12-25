@@ -13,13 +13,13 @@
         type="info"
         show-icon
         message="模块管理维护的是与“角色权限 → 角色模块”同源的数据树。"
-        description="目录和页面维护导航，按钮统一维护操作权限与流程配置；在按钮修改页开启流程设计后，可为该按钮设计审批流程。"
+        description="页面入口、普通查看、敏感数据、业务操作分别授权。旧业务按钮自动归类并保留原有授权与流程；项目空间可以独立配置查看和操作，无需显示项目总览。"
       />
 
       <a-table row-key="key" :loading="loading" :columns="columns" :data-source="filteredTree" :expanded-row-keys="expandedRowKeys" :pagination="false" @expand="handleExpand">
         <span slot="name" slot-scope="text, record">
           <icon-font v-if="record.nodeType === 'module' && record.icon" :type="record.icon" class="module-icon" />
-          <a-tag v-if="record.nodeType === 'action'" :color="record.approvalPermissionOnly ? undefined : 'green'">{{ record.approvalPermissionOnly ? '审批授权' : '按钮' }}</a-tag>
+          <a-tag v-if="record.nodeType === 'action'" :color="record.permissionCategory === 'view' ? 'blue' : record.permissionCategory === 'sensitive' ? 'orange' : 'green'">{{ record.permissionCategoryLabel || '业务操作' }}</a-tag>
           <span>{{ record.nodeType === 'action' ? record.actionName : record.moduleName }}</span>
           <span v-if="record.nodeType === 'action'" class="module-code">{{ record.actionCode }}</span>
         </span>
@@ -31,6 +31,7 @@
         <span slot="identity" slot-scope="text, record">
           <code>{{ record.nodeType === 'action' ? record.actionCode : record.path }}</code>
         </span>
+        <span slot="entryLocation" slot-scope="text, record">{{ record.entryLocation || (record.nodeType === 'action' ? record.moduleName + ' → ' + record.actionName : '—') }}<small v-if="record.entryNote" class="module-entry-note">{{ record.entryNote }}</small></span>
         <span slot="permissionCode" slot-scope="text, record">
           {{ record.nodeType === 'action' ? record.permissionCode : record.perms }}
         </span>
@@ -46,7 +47,8 @@
           <span v-else>—</span>
         </span>
         <span slot="operation" slot-scope="text, record">
-          <template v-if="record.nodeType === 'module' && canManageStructure">
+          <span v-if="record.permissionGroup">独立授权，不显示菜单</span>
+          <template v-else-if="record.nodeType === 'module' && canManageStructure">
             <a @click="$refs.moduleForm.handleUpdate(record)">修改</a>
             <a-divider type="vertical" />
             <a @click="$refs.moduleForm.handleAdd(record)">新增下级</a>
@@ -97,10 +99,12 @@ export default {
       loading: false,
       canManageStructure: false,
       canManageWorkflow: false,
+      actionPermissionGroupId: null,
       columns: [
         { title: '模块 / 按钮', dataIndex: 'moduleName', scopedSlots: { customRender: 'name' }, width: 220 },
         { title: '类型', scopedSlots: { customRender: 'type' }, width: 90 },
         { title: '路径 / 动作编码', scopedSlots: { customRender: 'identity' } },
+        { title: '业务位置 / 实际操作', scopedSlots: { customRender: 'entryLocation' }, width: 300 },
         { title: '权限标识', scopedSlots: { customRender: 'permissionCode' }, ellipsis: true },
         { title: '状态', scopedSlots: { customRender: 'status' }, width: 90 },
         { title: '流程状态', scopedSlots: { customRender: 'workflow' } },
@@ -157,7 +161,7 @@ export default {
     filterNodes(nodes, keyword) {
       return (nodes || []).reduce((result, node) => {
         const children = this.filterNodes(node.children, keyword)
-        const values = [node.moduleName, node.path, node.permissionCode, node.actionName, node.actionCode]
+        const values = [node.moduleName, node.path, node.permissionCode, node.actionName, node.actionCode, node.entryLocation, node.permissionCategoryLabel]
         const matched = values.some(value =>
           String(value || '')
             .toLowerCase()
@@ -180,8 +184,9 @@ export default {
       this.expandedRowKeys = this.allExpanded ? [] : this.collectKeys(this.filteredTree)
     },
     typeLabel(record) {
+      if (record.permissionGroup) return '授权分组'
       if (record.nodeType === 'action') {
-        return '按钮'
+        return record.permissionCategoryLabel || '业务操作'
       }
       return record.menuType === 'M' ? '目录' : '页面'
     },
@@ -192,11 +197,12 @@ export default {
       return record.menuType === 'M' ? 'blue' : 'cyan'
     },
     openActionForm(record, create = false) {
+      this.actionPermissionGroupId = record.permissionGroupId || record.moduleId
       if (create) this.$refs.actionForm.handleAdd(record)
       else this.$refs.actionForm.handleUpdate(record)
     },
     handleActionSaved(record) {
-      this.loadTree({ preserveExpansion: true, expandModuleId: record.moduleId })
+      this.loadTree({ preserveExpansion: true, expandModuleId: this.actionPermissionGroupId || record.moduleId })
     },
     openFlowDesign(record) {
       this.$router.push({
@@ -249,6 +255,8 @@ export default {
   color: #8c8c8c;
   font-family: monospace;
 }
+
+.module-entry-note { display:block; color:#8590a2; font-size:12px; line-height:1.5; }
 
 .module-muted {
   color: #bfbfbf;

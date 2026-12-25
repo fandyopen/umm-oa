@@ -9,6 +9,45 @@ const read = name => compiler.parseComponent(fs.readFileSync(new URL('../../src/
 const workspace = read('DeliveryWorkspace')
 const people = read('DeliveryPeople')
 
+test('new projects offer the shared basic commission schemes without requiring one',async()=>{
+  const schemes=[{code:'company-base',name:'公司基础方案',config:{salesRate:30,pmRate:15,commercialRate:5,backofficeRate:1}}]
+  const {vm}=component(workspace,{deliveryRequest:async()=>({data:{contracts:[],commissionSchemes:schemes}})})
+  await vm.openForm('add');assert.equal(vm.form.commissionSchemeCode,undefined)
+  vm.form.commissionSchemeCode='company-base';assert.equal(vm.selectedCommissionScheme.name,'公司基础方案')
+  vm.form.commissionSchemeCode=undefined;assert.equal(vm.selectedCommissionScheme,undefined)
+  assert.match(workspace.template.content,/label="提成方案"/);assert.match(workspace.template.content,/不选择则本项目不设提成/);assert.doesNotMatch(workspace.template.content,/label="提成方案" required/)
+  vm.$destroy()
+})
+test('reopening a project draft preserves its scheme and changing contracts does not choose a default',async()=>{
+  const {vm}=component(workspace,{deliveryRequest:async()=>({data:{contracts:[{id:7,name:'合同',projectEndDate:'2027-12-31'}],commissionSchemes:[]}})})
+  await vm.openForm('add',{id:24,status:'draft',contractId:7,draftPayload:{commissionSchemeCode:'company-base',contractId:7}})
+  assert.equal(vm.form.commissionSchemeCode,'company-base');await vm.selectProjectContract(7);assert.equal(vm.form.commissionSchemeCode,'company-base');vm.$destroy()
+})
+test('editing reloads a legacy project scheme and clearing it sends an explicit null',async()=>{
+  const calls=[],project={id:24,revision:3,contractId:7,name:'旧项目',managerUserId:8,targetDate:'2027-12-31',serviceType:'outsourcing',commissionSchemeCode:'old-company-base',commissionSchemeName:'原基础方案',commissionSchemeSnapshot:{code:'old-company-base',config:{salesRate:30,pmRate:0,commercialRate:5,backofficeRate:1}}}
+  const {vm}=component(workspace,{deliveryRequest:async path=>{calls.push(path);return {data:path==='/projects/24'?project:{contracts:[{id:7}],managers:[{id:8}],commissionSchemes:[]}}}})
+  await vm.openForm('edit',{id:24})
+  assert.deepEqual(calls,['/projects/24','/options']);assert.equal(vm.form.commissionSchemeCode,'old-company-base');assert.equal(vm.form.revision,3)
+  assert.equal(vm.selectedCommissionScheme.config.salesRate,30);assert.equal(vm.commissionSchemeOptions[0].disabled,true)
+  assert.doesNotMatch(workspace.template.content,/v-if="formMode === 'add'" label="提成方案"/)
+  let saved;vm.submit=async(action,payload)=>{saved=JSON.parse(JSON.stringify({action,payload}));return true}
+  vm.form.commissionSchemeCode=undefined;await vm.save();assert.equal(saved.action,'edit');assert.equal(saved.payload.commissionSchemeCode,null)
+  vm.$destroy()
+})
+test('project-space settings read back schemes, display the saved version and save only on confirmation',async()=>{
+  const parsed=compiler.parseComponent(fs.readFileSync(new URL('../../src/views/eos/delivery/space/modules/ProjectSettingsDialog.vue',import.meta.url),'utf8'))
+  assert.deepEqual(compiler.compile(parsed.template.content).errors,[])
+  const project={id:24,revision:3,contractId:7,name:'旧项目',managerUserId:8,targetDate:'2027-12-31',serviceType:'outsourcing',commissionSchemeCode:'old-company-base',commissionSchemeName:'原基础方案',commissionSchemeSnapshot:{code:'old-company-base',config:{salesRate:30,pmRate:0,commercialRate:5,backofficeRate:1}}}
+  const dependencies={ProjectServiceSettings:{},withModuleContexts:()=>({}),deliveryRequest:async()=>({data:{managers:[{id:8}],commissionSchemes:[{code:'new-company-base',name:'新基础方案',config:{salesRate:15,pmRate:15,commercialRate:0,backofficeRate:1}}]}})}
+  const options=new Function(...Object.keys(dependencies),parsed.script.content.replace(/^import .*$/gm,'').replace('export default','return'))(...Object.values(dependencies))
+  const vm=new Vue({...options,propsData:{visible:false,project}});const calls=[];vm.$message={success:()=>{},warning:assert.fail};vm.submitConfiguredAction=async(...args)=>{calls.push(JSON.parse(JSON.stringify(args)));return {data:{status:'completed'}}}
+  await vm.open();assert.equal(vm.form.commissionSchemeCode,'old-company-base');assert.equal(vm.commissionSchemeOptions.find(r=>r.code==='old-company-base').disabled,true);assert.equal(vm.selectedCommissionScheme.config.salesRate,30)
+  vm.close();assert.equal(calls.length,0)
+  vm.form.commissionSchemeCode='new-company-base';assert.equal(vm.selectedCommissionScheme.config.pmRate,15);await vm.save();assert.equal(calls[0][0],'edit');assert.equal(calls[0][1].commissionSchemeCode,'new-company-base')
+  vm.form.commissionSchemeCode=undefined;await vm.save();assert.equal(calls[1][1].commissionSchemeCode,null)
+  vm.$destroy()
+})
+
 test('staffing loads the dedicated complete project choices without overview pagination',async()=>{
   const calls=[];const options=Array.from({length:230},(_,i)=>({id:i+1,name:'履约项目'+i}))
   const {vm}=component(workspace,{deliveryRequest:async path=>{calls.push(path);return {data:options}}})
@@ -40,6 +79,19 @@ function component(parsed, overrides = {}) {
   return { vm, messages }
 }
 
+test('creating from an approved handover preselects that handover and consumes the one-time route action',async()=>{
+ const {vm,messages}=component(workspace,{deliveryModules:{projects:{component:'eos/delivery/projects/index'}}});let replaced
+ Object.defineProperty(vm,'$route',{value:{path:'/delivery/projects',meta:{component:'eos/delivery/projects/index'},query:{create:'1',contractId:'20',handoverId:'7'}}});vm.$router={replace:async target=>{replaced=target}}
+ vm.openForm=async()=>{vm.form={};return true};vm.selectProjectContract=async id=>{vm.form.contractId=id;vm.availableHandovers=[{id:7,title:'已审批交接单'}]}
+ await vm.readRoute();assert.equal(vm.form.contractId,20);assert.equal(vm.form.handoverId,7);assert.equal(replaced.query.create,undefined);assert.equal(replaced.query.handoverId,undefined);assert.equal(replaced.query.contractId,'20');assert.equal(messages.length,0);vm.$destroy()
+})
+
+test('an unavailable or unapproved handover is not silently attached to the new project',async()=>{
+ const {vm,messages}=component(workspace,{deliveryModules:{projects:{component:'eos/delivery/projects/index'}}})
+ Object.defineProperty(vm,'$route',{value:{path:'/delivery/projects',meta:{component:'eos/delivery/projects/index'},query:{create:'1',contractId:'20',handoverId:'7'}}});vm.$router={replace:async()=>{}};vm.openForm=async()=>true;vm.selectProjectContract=async()=>{vm.availableHandovers=[]}
+ await vm.readRoute();assert.equal(vm.form.handoverId,undefined);assert.equal(messages[0].type,'warning');vm.$destroy()
+})
+
 test('project status choices separate lifetime from recruitment progress and filter cards send both dimensions', async () => {
   const calls=[]
   const {vm}=component(workspace,{deliveryRequest:async(path,query)=>{calls.push({...query});return {rows:[],total:0}}})
@@ -59,12 +111,32 @@ test('saving a project draft does not submit creation approval or require a mana
 
 test('monthly fulfillment template compiles and its confirmation never submits project conclusion', async () => {
   const source=read('ProjectMonthlyFulfillment');assert.deepEqual(compiler.compile(source.template.content).errors,[])
-  const deps={withModuleContexts:()=>({}),BusDetail:{}}
+  const deps={withModuleContexts:()=>({}),BusDetail:{},workforceRequest:async()=>({data:{ready:true,missing:[]}})}
   const options=new Function(...Object.keys(deps),source.script.content.replace(/^import .*$/gm,'').replace('export default','return'))(...Object.values(deps))
   let confirmation,submitted
   const ctx={project:{id:41,name:'月结项目'},$antdconfirm:value=>{confirmation=value},submitConfiguredAction:async(...args)=>{submitted=args;return undefined}}
-  options.methods.complete.call(ctx,{id:8,serviceMonth:'2026-12',revision:3});assert.equal(submitted,undefined);assert.match(confirmation.content,/整个项目继续履约/)
+  await options.methods.complete.call(ctx,{id:8,serviceMonth:'2026-12',revision:3});assert.equal(submitted,undefined);assert.match(confirmation.content,/整个项目继续履约/)
   await confirmation.onOk();assert.equal(submitted[0],'month_complete');assert.deepEqual(submitted[1],{projectId:41,fulfillmentId:8,revision:3,title:'月结项目 2026-12月度履约确认'});assert.equal(submitted[1].status,undefined)
+})
+
+test('monthly confirmation lists every unfinished item before offering final confirmation',async()=>{
+ const source=read('ProjectMonthlyFulfillment'),missing=[{key:'payrollService',label:'本月工资资料',description:'尚未录入本月工资资料',nextStep:'由项目负责人录入并保存工资资料'},{key:'socialInsuranceService',label:'代缴社保',description:'尚未勾选已办理',nextStep:'在月度履约修改'}]
+ let checkedPath
+ const deps={withModuleContexts:()=>({}),BusDetail:{},workforceRequest:async(project,path)=>{assert.equal(project,41);checkedPath=path;return {data:{ready:false,missing}}}}
+ const options=new Function(...Object.keys(deps),source.script.content.replace(/^import .*$/gm,'').replace('export default','return'))(...Object.values(deps))
+ const ctx={project:{id:41},$antdconfirm:()=>assert.fail('unfinished services cannot open final confirmation'),submitConfiguredAction:()=>assert.fail('precheck must not submit workflow')}
+ await options.methods.complete.call(ctx,{id:8,serviceMonth:'2026-12',revision:3});assert.equal(checkedPath,'/monthly-fulfillments/8/completion-check');assert.equal(ctx.completionReview.check.missing.length,2);assert.equal(ctx.checkingId,null)
+})
+
+test('completed month guides to a bill with the exact project and month and reuses an existing bill',async()=>{
+ const source=read('ProjectMonthlyFulfillment'),deps={withModuleContexts:()=>({}),BusDetail:{}}
+ const options=new Function(...Object.keys(deps),source.script.content.replace(/^import .*$/gm,'').replace('export default','return'))(...Object.values(deps))
+ let target,grant
+ const ctx={project:{id:41,contractId:27},checkModuleAction:async value=>{grant=value;return true},$router:{push:value=>{target=value}}}
+ await options.methods.openBill.call(ctx,{id:8,serviceMonth:'2026-12',statementId:0})
+ assert.equal(grant.module,'finance');assert.equal(grant.action,'add');assert.equal(target.path,'/finance/statements');assert.deepEqual(target.query,{create:'1',projectId:'41',contractId:'27',serviceMonth:'2026-12',from:'monthly-fulfillment'})
+ await options.methods.openBill.call(ctx,{id:8,serviceMonth:'2026-12',statementId:56});assert.equal(target.query.statementId,'56');assert.equal(target.query.create,undefined)
+ ctx.checkModuleAction=async()=>false;target=null;await options.methods.openBill.call(ctx,{serviceMonth:'2026-12',statementId:0});assert.equal(target,null)
 })
 
 test('lifecycle labels are independent from monthly form progress and preserve terminal or paused states',()=>{
@@ -377,7 +449,7 @@ test('automatic project loads in overview and remains editable through configure
   const project = { id: 8, revision: 0, name: contract.name, serviceType: 'recruitment', contractId: 12, managerUserId: 7, targetDate: '2027-01-01', status: 'unassigned' }
   const { vm } = component(workspace, { deliveryRequest: async path => path === '/projects'
     ? { summary: { unassigned: 1 }, rows: [project],total:1 }
-    : { data: { contracts: [contract], managers: [{ id: 7, name: '项目经理' }], currentUserId: 7 } } })
+    : path === '/projects/8' ? { data: project } : { data: { contracts: [contract], managers: [{ id: 7, name: '项目经理' }], currentUserId: 7 } } })
   vm.mode = 'overview'
   await vm.load()
   assert.equal(vm.rows[0].id, 8)
@@ -402,7 +474,7 @@ test('automatic project loads in overview and remains editable through configure
 })
 
 test('editing a legacy project leaves manager empty until explicitly selected and requires it before submission', async () => {
-  const { vm, messages } = component(workspace, { deliveryRequest: async () => ({ data: { contracts: [{ id: 12 }], managers: [{ id: 7, name: '项目人员' }], currentUserId: 7 } }) })
+  const { vm, messages } = component(workspace, { deliveryRequest: async path => path === '/projects/8' ? {data:project} : ({ data: { contracts: [{ id: 12 }], managers: [{ id: 7, name: '项目人员' }], currentUserId: 7 } }) })
   const project = { id: 8, revision: 0, name: '签约后待安排', serviceType: 'recruitment', contractId: 12, targetDate: '2027-01-01', managerUserId: null }
   await vm.openForm('edit', project)
   assert.equal(vm.form.managerUserId, undefined)

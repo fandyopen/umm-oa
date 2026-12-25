@@ -37,6 +37,8 @@ public final class WorkflowHandlingForm {
     public static void validateProcess(Map<String,Object> process) {
         if(!(process.get("nodes") instanceof List<?> nodes)) return;
         for(Object item:nodes) {
+            if(item instanceof Map<?,?> rawNode && "notify".equals(rawNode.get("type"))){var notification=new LinkedHashMap<String,Object>();rawNode.forEach((k,v)->notification.put(String.valueOf(k),v));BusinessReminderService.validateShape(BusinessReminderService.notificationConfiguration(notification));}
+            if(item instanceof Map<?,?> n && n.get("completionNotice") instanceof Map<?,?> rawNotice){var notice=new LinkedHashMap<String,Object>();rawNotice.forEach((k,v)->notice.put(String.valueOf(k),v));BusinessReminderService.validateShape(notice);}
             if(!(item instanceof Map<?,?> raw) || !"handling".equals(raw.get("type"))) continue;
             var node=new LinkedHashMap<String,Object>();raw.forEach((k,v)->node.put(String.valueOf(k),v));
             if(generic(node)) {

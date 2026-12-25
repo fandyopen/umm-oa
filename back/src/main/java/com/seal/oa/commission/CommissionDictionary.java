@@ -39,7 +39,7 @@ public class CommissionDictionary implements ApplicationRunner {
         if(rows.size()!=1)throw new ApiException(400,"提成规则不存在、已删除或停用，请在基础数据字典中维护");
         var r=rows.get(0);return new LinkedHashMap<>(Map.of("code",code,"name",r.get("dictLabel"),"version",r.get("revision"),"config",object(r.get("configJson"))));
     }
-    public List<Map<String,Object>> options(){return JdbcMaps.camelCase(jdbc.queryForList("SELECT d.dict_value AS code,d.dict_label AS name,c.revision,c.config_json FROM sys_dict_data d JOIN oa_commission_dictionary c ON c.rule_code=d.dict_value WHERE d.dict_type=? AND d.status='0' ORDER BY d.dict_sort,d.dict_code",TYPE)).stream().peek(r->r.put("config",object(r.remove("configJson")))).toList();}
+    public List<Map<String,Object>> options(){return JdbcMaps.camelCase(jdbc.queryForList("SELECT d.dict_value AS code,d.dict_label AS name,c.revision,c.config_json FROM sys_dict_data d JOIN oa_commission_dictionary c ON c.rule_code=d.dict_value WHERE d.dict_type=? AND d.status='0' ORDER BY d.dict_sort,d.dict_code",TYPE)).stream().peek(r->{r.put("config",object(r.remove("configJson")));String type=ProjectNetProfitFormula.type(r);r.put("netProfitType",type);r.put("netProfitFormula",ProjectNetProfitFormula.formula(type));}).toList();}
     public void decorate(Map<String,Object> row){if(!TYPE.equals(row.get("dictType")))return;var found=JdbcMaps.camelCase(jdbc.queryForList("SELECT config_json,revision FROM oa_commission_dictionary WHERE rule_code=?",row.get("dictValue")));if(!found.isEmpty()){row.put("commissionConfig",object(found.get(0).get("configJson")));row.put("commissionRevision",found.get(0).get("revision"));}}
     public void validate(Map<String,Object> body,boolean editing){
         if(!TYPE.equals(body.get("dictType")))return;
@@ -49,7 +49,10 @@ public class CommissionDictionary implements ApplicationRunner {
         if(!editing&&(!old.isEmpty()||jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type=? AND dict_value=?",Integer.class,TYPE,code)>0))throw new ApiException(409,"规则编码已存在或曾被使用，请为新规则使用新编码");
         if(editing&&!old.isEmpty()&&CommissionService.number(body.get("commissionRevision"))!=CommissionService.number(old.get(0).get("revision")))throw new ApiException(409,"提成规则已修改，请重新打开后保存");
         if(!(body.get("commissionConfig") instanceof Map<?,?> raw))throw new ApiException(400,"请完善提成规则计算配置");
-        var input=new LinkedHashMap<String,Object>();raw.forEach((k,v)->input.put(k.toString(),v));body.put("commissionConfig",DepartmentCommissionCalculator.normalize(input));
+        var input=new LinkedHashMap<String,Object>();raw.forEach((k,v)->input.put(k.toString(),v));
+        if(!input.containsKey("netProfitType")){var prior=old.isEmpty()?Map.<String,Object>of():object(old.get(0).get("configJson"));String type=ProjectNetProfitFormula.type(Map.of("code",code,"config",prior));if(type.isBlank()&&ProjectNetProfitFormula.LABELS.containsKey(CommissionService.text(input.get("template"))))type=CommissionService.text(input.get("template"));if(!type.isBlank())input.put("netProfitType",type);}
+        if(CommissionService.text(input.get("netProfitType")).isBlank())throw new ApiException(400,"请选择项目净利润公式类型");
+        body.put("commissionConfig",DepartmentCommissionCalculator.validateFourRates(input));
     }
     public void saved(Map<String,Object> body){
         if(!TYPE.equals(body.get("dictType")))return;String code=body.get("dictValue").toString();

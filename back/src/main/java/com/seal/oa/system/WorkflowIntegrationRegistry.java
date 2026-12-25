@@ -7,7 +7,7 @@ import java.util.Set;
 public final class WorkflowIntegrationRegistry {
     private static final Map<Long, Set<String>> ACTIONS = Map.ofEntries(
             Map.entry(341807L, Set.of("submit")),
-            Map.entry(341802L, Set.of("add", "edit", "assign", "accept", "jobs", "followup", "status", "handover_submit", "recruit_staff", "month_complete")),
+            Map.entry(341802L, Set.of("add", "edit", "assign", "accept", "jobs", "unlink_job", "assign_job", "launch_submit", "followup", "service_followup", "status", "handover_submit", "recruit_staff", "month_complete", "workforce", "payroll_source", "monthly_manage", "space_files", "space_members")),
             Map.entry(340352L, Set.of("track")),
             Map.entry(340590L, Set.of("add", "edit")),
             Map.entry(341201L, Set.of("submit", "sign", "void", "terminate")),

@@ -14,6 +14,7 @@ import java.util.*;
 @RestController
 @RequestMapping("/mobile")
 public class MobileController {
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.workflow.BusinessReminderService reminders;
     private final ActivityController activity;
     private final SystemService system;
     private final JdbcTemplate jdbc;
@@ -41,13 +42,16 @@ public class MobileController {
     @GetMapping("/tasks/{kind}/{key}")
     @com.seal.oa.workflow.PendingWorkflowView({"task"}) public Map<String,Object> detail(@PathVariable String kind, @PathVariable String key) {
         system.requireCurrentUser();
-        return ApiResult.ok(find(kind,key));
+        var task=find(kind,key);
+        if("configuredBusinessNotice".equals(task.get("businessType"))){var notice=reminders.read(((Number)task.get("id")).longValue(),false);task.put("form",Map.of("title",notice.get("title"),"message",notice.get("message")));}
+        return ApiResult.ok(task);
     }
 
     @PostMapping("/tasks/{kind}/{key}/read")
     public Map<String,Object> read(@PathVariable String kind, @PathVariable String key) {
         var user = system.requireCurrentUser();
-        find(kind,key); // A guessed key can never mark another user's message.
+        var task=find(kind,key); // A guessed key can never mark another user's message.
+        if("configuredBusinessNotice".equals(task.get("businessType")))reminders.read(((Number)task.get("id")).longValue());
         try { jdbc.update("""
             INSERT INTO oa_mobile_message_read (tenant_id,user_id,message_key,read_time)
             SELECT ?,?,?,CURRENT_TIMESTAMP WHERE NOT EXISTS (

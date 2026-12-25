@@ -704,25 +704,28 @@ class CustomerFinanceIntegrationTest {
         assertEquals(2,details.path("serviceConfig").path("serviceFeePercent").asInt());
     }
 
-    @Test void manualAccountingUsesTheLiveInvoiceBasisAndNeverTrustsSubmittedProfit() {
+    @Test void manualAccountingUsesConfirmedBillWithoutWaitingForInvoiceAndIgnoresForgedProfit() {
         var row=manualAccountingStatement();long statement=number(row.get("id"));
         var input=accountingInput(row,94000,1000);input.put("grossMargin",999999);input.put("commissionableAmount",999999);
         var forecast=finance.accountMonthlyStatement(statement,input);
-        assertEquals(true,forecast.get("accountingEstimated"));assertEquals(false,forecast.get("accountingConfirmed"));
-        assertEquals(new BigDecimal("5000.00"),forecast.get("grossMargin"));assertEquals(new BigDecimal("0.00"),forecast.get("commissionableAmount"));
+        assertEquals(false,forecast.get("accountingEstimated"));assertEquals(true,forecast.get("accountingConfirmed"));
+        assertEquals(new BigDecimal("5000.00"),forecast.get("grossMargin"));assertEquals(new BigDecimal("5000.00"),forecast.get("commissionableAmount"));
+        assertEquals(new BigDecimal("100000.00"),forecast.get("savedAccountingBasisAmount"));assertEquals(new BigDecimal("5000.00"),forecast.get("savedGrossMargin"));assertEquals(new BigDecimal("5000.00"),forecast.get("savedCommissionableAmount"));
         var staleInput=accountingInput(forecast,45000,0);
         accountingInvoice(forecast,50000,"confirmed",text(forecast.get("termKey")));
-        assertThrows(ApiException.class,()->finance.accountMonthlyStatement(statement,staleInput));
+        var saved=finance.accountMonthlyStatement(statement,staleInput);assertEquals(new BigDecimal("55000.00"),saved.get("commissionableAmount"));
         var current=finance.monthlyStatementDetail(statement);
-        assertEquals(true,current.get("accountingNeedsReview"));assertNull(current.get("grossMargin"));
+        assertEquals(false,current.get("accountingNeedsReview"));assertEquals(new BigDecimal("55000.00"),current.get("grossMargin"));
+        assertEquals(new BigDecimal("100000.00"),current.get("savedAccountingBasisAmount"));assertEquals(new BigDecimal("55000.00"),current.get("savedCommissionableAmount"));
         var actual=finance.accountMonthlyStatement(statement,accountingInput(current,45000,0));
-        assertEquals("invoice",actual.get("accountingBasisSource"));assertEquals(true,actual.get("accountingConfirmed"));
-        assertEquals(new BigDecimal("50000.00"),actual.get("accountingBasisAmount"));
-        assertEquals(new BigDecimal("5000.00"),actual.get("grossMargin"));assertEquals(new BigDecimal("5000.00"),actual.get("commissionableAmount"));
+        assertEquals("statement",actual.get("accountingBasisSource"));assertEquals(true,actual.get("accountingConfirmed"));
+        assertEquals(new BigDecimal("100000.00"),actual.get("accountingBasisAmount"));
+        assertEquals(new BigDecimal("55000.00"),actual.get("grossMargin"));assertEquals(new BigDecimal("55000.00"),actual.get("commissionableAmount"));
         accountingInvoice(actual,10000,"confirmed",text(actual.get("termKey")));
         var changed=finance.monthlyStatementDetail(statement);
-        assertEquals(false,changed.get("accountingConfirmed"));assertEquals(true,changed.get("accountingNeedsReview"));
-        assertEquals(new BigDecimal("0.00"),changed.get("commissionableAmount"));
+        assertEquals(true,changed.get("accountingConfirmed"));assertEquals(false,changed.get("accountingNeedsReview"));
+        assertEquals(new BigDecimal("55000.00"),changed.get("commissionableAmount"));
+        jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET amount=110000 WHERE id=?",statement);assertEquals(true,finance.monthlyStatementDetail(statement).get("accountingNeedsReview"));
     }
 
     @Test void accountingExcludesUnissuedAndOtherSourcesAndSupportsLossAndServiceFeeBasis() {
@@ -732,9 +735,10 @@ class CustomerFinanceIntegrationTest {
         accountingInvoice(row,40000,"confirmed",term);accountingInvoice(row,-5000,"confirmed",term);
         row=finance.monthlyStatementDetail(statement);
         assertEquals(new BigDecimal("35000.00"),row.get("invoicedAmount"));
-        var loss=finance.accountMonthlyStatement(statement,accountingInput(row,40000,1000));
+        var loss=finance.accountMonthlyStatement(statement,accountingInput(row,105000,1000));
         assertEquals(new BigDecimal("-6000.00"),loss.get("grossMargin"));assertEquals(new BigDecimal("0.00"),loss.get("commissionableAmount"));
-        var feeInput=accountingInput(loss,30000,0);feeInput.put("commissionBasis","service_fee");
+        assertEquals(new BigDecimal("-6000.00"),loss.get("savedGrossMargin"));assertEquals(new BigDecimal("0.00"),loss.get("savedCommissionableAmount"));
+        var feeInput=accountingInput(loss,95000,0);feeInput.put("commissionBasis","service_fee");
         assertThrows(ApiException.class,()->finance.accountMonthlyStatement(statement,feeInput));
         feeInput.put("serviceFeeAmount",2000);
         var fee=finance.accountMonthlyStatement(statement,feeInput);

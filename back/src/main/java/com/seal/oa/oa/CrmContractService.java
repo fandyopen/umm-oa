@@ -77,7 +77,7 @@ public class CrmContractService {
         String account=owner>0?contractRelationships.username(owner):"";
         Set<Long> portfolio=Set.of();if(relation.equals("portfolio")){
             if(owner!=AuthContext.userId())throw new ApiException(403,"我的看板仅支持本人关联合同范围");
-            var filters=new LinkedHashMap<String,String>();for(String key:List.of("keyword","customerId","role","recruitmentRequired")){String value=query.get("portfolio"+Character.toUpperCase(key.charAt(0))+key.substring(1));if(value!=null)filters.put(key,value);}
+            var filters=new LinkedHashMap<String,String>();for(String key:List.of("keyword","customerId","contractId","role","recruitmentRequired")){String value=query.get("portfolio"+Character.toUpperCase(key.charAt(0))+key.substring(1));if(value!=null)filters.put(key,value);}
             portfolio=personalWorkspace.getObject().contractScope(query.getOrDefault("portfolioPerspective","customer"),filters);
         }
         final Set<Long> linked=portfolio;

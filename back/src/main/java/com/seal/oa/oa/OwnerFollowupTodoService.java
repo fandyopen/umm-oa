@@ -11,6 +11,7 @@ import java.util.UUID;
 /** 调用方在业务事务内锁定源记录；客户与商机共用首次跟进待办规则。 */
 @Service
 public class OwnerFollowupTodoService {
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.workflow.BusinessReminderService reminders;
     private final JdbcTemplate jdbc;
 
     public OwnerFollowupTodoService(JdbcTemplate jdbc) {
@@ -30,6 +31,9 @@ public class OwnerFollowupTodoService {
         if (followed) {
             close(type, businessId, "done");
             return;
+        }
+        if(!reminders.business(type,Long.parseLong(String.valueOf(tenantId)),businessId,Long.parseLong(String.valueOf(owner)),title,businessId+":"+owner)){
+            close(type,businessId,"cancelled");return;
         }
         jdbc.update("""
                 UPDATE oa_todo SET status = 'cancelled'

@@ -76,7 +76,27 @@ class HandoverWorkflowIntegrationTest {
         assertEquals(false,projectView.get("canSubmitHandover"));
         assertTrue(((List<Map<String,Object>>)projectView.get("internalMembers")).stream().anyMatch(member->((Number)member.get("userId")).longValue()==backoffice));
         login(sales);
-        var change=handovers.change(id);assertNotEquals(id,change.get("id"));assertEquals("confirmed",status());
+        var change=handovers.change(id,Map.of("revision",revision(),"title","保存后的交接变更","data",db.object(jdbc.queryForObject("SELECT data_json FROM oa_project_handover WHERE id=?",String.class,id))));assertNotEquals(id,change.get("id"));assertEquals("confirmed",status());
+    }
+    @Test void savingAChangeValidatesEverythingBeforeCreatingOneVersionAndPreservesTheApprovedOriginal(){
+        login(sales);jdbc.update("UPDATE oa_project_handover SET status='approved' WHERE id=?",id);var original=jdbc.queryForMap("SELECT * FROM oa_project_handover WHERE id=?",id);
+        int before=jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover",Integer.class);
+        assertThrows(ApiException.class,()->handovers.change(id,Map.of("revision",revision(),"title","","data",Map.of())));
+        assertEquals(before,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover",Integer.class));
+        assertThrows(ApiException.class,()->handovers.change(id,Map.of("revision",revision()+1,"title","过期版本","data",Map.of())));
+        assertThrows(ApiException.class,()->handovers.change(id,Map.of("revision",revision(),"title","不合法内容","data",Map.of("requirements","长".repeat(12001)))));
+        assertEquals(before,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover",Integer.class));
+        var body=Map.<String,Object>of("revision",revision(),"title","确认后的新主题","data",Map.of("requirements","确认后才保存的内容","changeSummary","调整服务要求"));
+        var saved=handovers.change(id,body);long created=((Number)saved.get("id")).longValue();var row=db.one("SELECT * FROM oa_project_handover WHERE id=?",created);
+        assertEquals("draft",row.get("status"));assertEquals("确认后的新主题",row.get("title"));assertEquals("确认后才保存的内容",db.object(row.get("dataJson")).get("requirements"));assertEquals(2,((Number)row.get("sourceVersionNo")).intValue());assertNull(row.get("projectId"));assertNull(row.get("workflowRequestId"));
+        assertEquals(original,jdbc.queryForMap("SELECT * FROM oa_project_handover WHERE id=?",id));assertEquals(before+1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover",Integer.class));
+        assertThrows(ApiException.class,()->handovers.change(id,body));assertEquals(before+1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover",Integer.class));
+    }
+    @Test void failedChangePermissionOrContractEligibilityDoesNotCreateADraft(){
+        jdbc.update("UPDATE oa_project_handover SET status='approved' WHERE id=?",id);int before=jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover",Integer.class);
+        var body=Map.<String,Object>of("revision",revision(),"title","变更","data",Map.of());login(stranger);assertEquals(403,assertThrows(ApiException.class,()->handovers.change(id,body)).code());
+        login(sales);jdbc.update("UPDATE oa_crm_contract SET status='completed' WHERE id=?",contract);assertEquals(409,assertThrows(ApiException.class,()->handovers.change(id,body)).code());
+        assertEquals(before,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover",Integer.class));
     }
     @Test void duplicateSubmissionMissingStaffAndCrossContractHandlingAreRejected(){
         start();assertThrows(ApiException.class,()->handovers.submit(id,Map.of("revision",revision())));

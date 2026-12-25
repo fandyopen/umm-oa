@@ -14,6 +14,17 @@ public class WorkflowHandlingService {
     public WorkflowHandlingService(JdbcTemplate jdbc,ObjectMapper json) {this.jdbc=jdbc;this.json=json;}
 
     public Map<String,Object> projectProgress(long project,long tenant) {
+        var launches=jdbc.queryForList("SELECT p.status AS project_status,p.launch_status,p.launch_request_id,w.status AS workflow_status,w.process_instance_id,t.task_kind FROM oa_delivery_project p LEFT JOIN oa_workflow_request w ON w.id=p.launch_request_id AND w.tenant_id=p.tenant_id LEFT JOIN oa_process_task t ON t.id=w.process_task_id AND t.instance_id=w.process_instance_id WHERE p.id=? AND p.tenant_id=?",project,tenant);
+        if(!launches.isEmpty()){
+            var launch=launches.get(0);String state=String.valueOf(launch.get("launch_status"));
+            if("running".equals(state))return "handling".equals(launch.get("task_kind"))?Map.of("status","handling","label","项目办理中"):Map.of("status","approving","label","项目待审批");
+            if("rejected".equals(state))return Map.of("status","rejected","label","项目办理已退回");
+            if("withdrawn".equals(state))return Map.of("status","withdrawn","label","项目办理已撤回");
+            if("approved".equals(state)){
+                var executions=jdbc.queryForList("SELECT status FROM oa_todo WHERE tenant_id=? AND business_type='workflowExecution' AND task_id=? ORDER BY id DESC LIMIT 1",tenant,"workflow-execution:"+launch.get("process_instance_id"));
+                return !executions.isEmpty()&&"todo".equals(executions.get(0).get("status"))?Map.of("status","pending","label","项目待执行"):Map.of("status","done","label","项目办理完成");
+            }
+        }
         var assignments=jdbc.queryForList("""
                 SELECT e.payload_json FROM oa_delivery_project_event e JOIN oa_delivery_project p ON p.id=e.project_id
                 WHERE e.project_id=? AND p.tenant_id=? AND e.event_type='executor_assign'
@@ -38,9 +49,10 @@ public class WorkflowHandlingService {
                 LEFT JOIN oa_process_task t ON t.id=w.process_task_id AND t.instance_id=w.process_instance_id
                 WHERE p.id=? AND p.tenant_id=? AND w.handler_key IN ('delivery.project.add','delivery.project.assign_manager')
                 """,project,tenant);
-        if(flows.isEmpty())return Map.of();
+        if(flows.isEmpty())return launches.isEmpty()||"draft".equals(launches.get(0).get("project_status"))?Map.of():Map.of("status","pending_submit","label","待提交项目办理");
         var flow=flows.get(0);
         if("running".equals(flow.get("status")))return "handling".equals(flow.get("task_kind"))?Map.of("status","handling","label","待办理"):Map.of("status","approving","label","待审批");
+        if(!launches.isEmpty()&&"pending".equals(launches.get(0).get("launch_status")))return Map.of("status","pending_submit","label","待提交项目办理");
         if(Set.of("approved","completed").contains(String.valueOf(flow.get("status"))))return Map.of("status","flow_completed","label","流程已完成");
         return Map.of();
     }
@@ -88,7 +100,7 @@ public class WorkflowHandlingService {
                 }
             }
         }
-        boolean projectAssignment=Set.of("delivery.project.add","delivery.project.assign_manager","delivery.handover.review","delivery.space.handover").contains(String.valueOf(request.get("handler_key")));
+        boolean projectAssignment=Set.of("delivery.project.add","delivery.project.launch_submit","delivery.project.assign_manager","delivery.handover.review","delivery.space.handover").contains(String.valueOf(request.get("handler_key")));
         if(project>0 && projectAssignment) {
             if(jdbc.queryForObject("SELECT COUNT(*) FROM oa_delivery_project WHERE id=? AND tenant_id=?",Integer.class,project,tenant)!=1)
                 throw new ApiException(409,"执行人对应项目不存在");

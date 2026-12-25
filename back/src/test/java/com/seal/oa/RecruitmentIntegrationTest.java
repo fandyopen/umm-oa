@@ -582,6 +582,8 @@ class RecruitmentIntegrationTest {
         JsonNode task=call(admin,post(base+"/talents/"+id+"/tasks"),Map.of("ownerUserId",901,"title","确认求职意向","dueDate",today.toString()),200).path("data");
         assertEquals(1,call(reviewer,get(base+"/talents/"+id),null,200).path("data").path("tasks").size());
         jdbc.update("INSERT INTO sys_role_module_action (role_id,module_id,action_code) VALUES (991,341302,'contact')");
+        call(reviewer,post(base+"/tasks/"+task.path("id").asLong()+"/complete"),Map.of("result","只有查看联系方式权限不能修改跟进"),403);
+        jdbc.update("INSERT INTO sys_role_module_action (role_id,module_id,action_code) VALUES (991,341302,'followup')");
         call(reviewer,post(base+"/tasks/"+task.path("id").asLong()+"/complete"),Map.of("result","候选人确认可推荐"),200);
         t=call(admin,get(base+"/talents/"+id),null,200).path("data");assertFalse(t.path("lastContactTime").isNull());assertEquals("done",t.path("tasks").get(0).path("status").asText());
         call(admin,post(base+"/talents/"+id+"/requests/handover"),Map.of("revision",t.path("revision").asInt(),"ownerUserId",901,"collaborators",List.of(),"reason","交由新顾问负责"),200);

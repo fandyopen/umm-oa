@@ -21,6 +21,7 @@ import java.util.Set;
 /** 独立流程目录与原按钮入口共用发布表和按钮绑定，不替换原有配置方式。 */
 @Service
 public class WorkflowCatalogService {
+    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.workflow.BusinessReminderService reminders;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final SystemService system;
@@ -106,6 +107,12 @@ public class WorkflowCatalogService {
         result.put("workflowId", id);
         result.put("menuId", entry.get("moduleId"));
         result.put("flowName", entry.get("flowName"));
+        var entryBinding=rows("SELECT module_id,action_code FROM oa_module_action_flow WHERE process_design_id=? AND tenant_app_id=1",id);
+        if(!entryBinding.isEmpty()) {
+            var bound=new LinkedHashMap<String,Object>(entryBinding.get(0));
+            BusinessPermissionPolicy.describe(bound);
+            result.put("entryLocation",bound.getOrDefault("entryLocation",""));
+        }
         result.put("workflowRevision", entry.get("revision"));
         result.put("draft", draft);
         result.put("approvalEnabled", enabled(draft ? entry.get("draftApprovalEnabled") : entry.get("approvalEnabled")));
@@ -119,13 +126,15 @@ public class WorkflowCatalogService {
         checkRevision(entry, body.get("workflowRevision"));
         boolean draft = enabled(body.get("draft"));
         boolean approval = !body.containsKey("approvalEnabled") || enabled(body.get("approvalEnabled"));
-        Map<String, Object> process = object(body.get("processData"));
+        Map<String, Object> process = reminders.editableProcess(object(body.get("processData")),tenant());
         if (draft) {
             jdbc.update("UPDATE oa_workflow_catalog SET draft_data=?,draft_approval_enabled=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",
                     json(process), approval ? 1 : 0, id);
         } else {
             validateProcess(process);
+            reminders.validateProcess(process,tenant());
             Map<String, Object> binding = bindingFor(id);
+            if(!binding.isEmpty())com.seal.oa.delivery.ProjectSpaceOperationNotifications.validateDesign(number(entry.get("moduleId")),text(binding.get("actionCode")),process);
             if(number(entry.get("moduleId"))==341807&&!binding.isEmpty()&&Set.of("submit","assign").contains(text(binding.get("actionCode"))))com.seal.oa.delivery.HandoverSplitDefinition.validate(process,text(binding.get("actionCode")));
             if (!binding.isEmpty() && approval) requireIntegrated(number(entry.get("moduleId")), text(binding.get("actionCode")));
             Map<String, Object> module = requireModule(number(entry.get("moduleId")), false);
@@ -154,6 +163,7 @@ public class WorkflowCatalogService {
         Map<String, Object> used = bindingFor(id);
         if (!used.isEmpty() && (!text(used.get("actionCode")).equals(code) || number(used.get("moduleId")) != moduleId)) throw new ApiException(409, "该流程已关联其他按钮，请复制新建流程后关联");
         if (rows("SELECT id FROM oa_process_design WHERE id=? AND tenant_id=? AND status='published'", id, tenant()).isEmpty()) throw new ApiException(400, "请先设计并发布流程，再关联按钮");
+        com.seal.oa.delivery.ProjectSpaceOperationNotifications.validateDesign(moduleId,code,object(rows("SELECT process_data FROM oa_process_design WHERE id=? AND tenant_id=?",id,tenant()).get(0).get("processData")));
         jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1,update_time=CURRENT_TIMESTAMP WHERE module_id=? AND action_code=?", moduleId, code);
         bindings.saveBinding(1, moduleId, code, id, enabled(entry.get("approvalEnabled")), AuthContext.username());
         jdbc.update("DELETE FROM biz_record WHERE tenant_id=? AND module='lowcode:button-flow-draft' AND business_key=?", tenant(), "1:" + moduleId + ":" + code);
@@ -209,7 +219,7 @@ public class WorkflowCatalogService {
         if (!(process.get("nodes") instanceof List<?> nodes) || nodes.isEmpty() || !(process.get("edges") instanceof List<?> edges) || edges.isEmpty()) throw new ApiException(400, "请配置完整审批流程后发布");
         long starts = nodes.stream().map(this::object).filter(node -> "start".equals(text(node.get("type")))).count();
         long ends = nodes.stream().map(this::object).filter(node -> "end".equals(text(node.get("type")))).count();
-        if (starts != 1 || ends != 1 || nodes.stream().map(this::object).noneMatch(node -> Set.of("approval","handling").contains(text(node.get("type"))))) throw new ApiException(400, "流程须包含开始、审批或办理、结束节点");
+        if (starts != 1 || ends != 1 || nodes.stream().map(this::object).noneMatch(node -> Set.of("approval","handling","notify").contains(text(node.get("type"))))) throw new ApiException(400, "流程须包含开始、审批／办理／提醒、结束节点");
         for (Object node : nodes) {
             Map<String, Object> item = object(node);
             if ("approval".equals(text(item.get("type"))) && text(item.get("approver")).isBlank()) throw new ApiException(400, "请为审批节点设置审批人");

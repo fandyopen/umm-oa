@@ -9,7 +9,7 @@
     </div>
     <a-alert v-if="error" type="error" show-icon :message="error" />
     <a-spin :spinning="loading">
-      <div class="metrics"><div v-for="m in metrics" :key="m.key"><span>{{ m.label }}</span><strong :class="{loss:Number(summary[m.key])<0}">{{ m.count ? summary[m.key] || 0 : money(summary[m.key]) }}</strong></div></div>
+      <div class="metrics"><div v-for="m in metrics" :key="m.key"><span>{{ m.label }}</span><button v-if="perspective==='customer' && m.key==='projectCount'" class="metric-link" type="button" aria-label="查看部门全部关联项目" @click="$refs.projects.showAll()">{{ summary[m.key] || 0 }}</button><strong v-else :class="{loss:Number(summary[m.key])<0}">{{ m.count ? summary[m.key] || 0 : money(summary[m.key]) }}</strong></div></div>
       <p class="muted">按{{ departmentName }}及下属内部部门、当前账号数据范围统计，包含零业绩人员。点击人员可查看关联项目。部门汇总按项目去重，同一项目多人参与时不重复累加；人员行各自展示关联项目的完整毛利，不作为个人分成。</p>
       <a-alert v-if="!canViewProfit" class="notice" type="info" show-icon message="当前角色未授权查看成本与毛利，可在本部门看板的按钮权限中配置“查看成本与预计毛利”。" />
       <div class="table-wrap"><a-table row-key="userId" :data-source="people" :columns="columns" :pagination="{pageSize:10,showSizeChanger:true}" size="middle">
@@ -20,14 +20,16 @@
       </a-table></div>
       <p class="muted">毛利沿用财务账单的核算结果，缺少成本依据显示待核对；个人提成按核算月份统计，草稿及审批中列为待审批，通过后才计入已核算，纳入工资不等于实际发放。跨多个项目的合同级提成只计个人汇总，未明确项目时不重复摊入各项目。</p>
     </a-spin>
+    <department-project-list v-if="perspective==='customer'" ref="projects" :filters="query" />
     <a-drawer :visible="!!selected" :title="selected ? selected.userName + '的关联项目' : ''" width="min(1400px,96vw)" destroy-on-close @close="selected=null"><personal-dashboard v-if="selected" :perspective="perspective" :department-user-id="selected.userId" :subject-name="selected.userName" :initial-period="{startMonth:query.startMonth,endMonth:query.endMonth,customerId:query.customerId}" /></a-drawer>
   </div>
 </template>
 <script>
 import { getDepartmentDashboard } from '/src/api/personalDashboard.js'
 import PersonalDashboard from './PersonalDashboard.vue'
+import DepartmentProjectList from './DepartmentProjectList.vue'
 export default {
-  name: 'DepartmentProfitBoard', components: { PersonalDashboard }, props: { perspective: {type:String,required:true} },
+  name: 'DepartmentProfitBoard', components: { PersonalDashboard, DepartmentProjectList }, props: { perspective: {type:String,required:true} },
   data:()=>({query:{},people:[],members:[],customers:[],summary:{},canViewProfit:false,canViewCommission:false,loading:false,error:'',selected:null,requestVersion:0}),
   computed:{
     departmentName(){return {customer:'拓展客户部',delivery:'项目部',recruitment:'招聘交付部'}[this.perspective] || '项目部'},
@@ -46,4 +48,5 @@ export default {
 </script>
 <style scoped>
 .department-profit{min-width:0}.filters{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0 18px}.filters .ant-select{width:180px}.filters .ant-input{width:160px}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}.metrics>div{display:flex;flex-direction:column;gap:12px;border:1px solid var(--umm-border-color,#e5e6eb);border-radius:8px;padding:16px;min-width:0}.metrics strong{font-size:23px;overflow-wrap:anywhere}.metrics span,.muted{color:var(--umm-text-secondary,#86909c);font-size:12px}.muted{line-height:1.8}.loss{color:#f5222d}.notice{margin:14px 0}.table-wrap{max-width:100%;overflow-x:auto}.table-wrap /deep/ table{min-width:1050px}.table-wrap /deep/ th,.table-wrap /deep/ td{white-space:normal;overflow-wrap:anywhere}@media(max-width:900px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.metric-link{align-self:flex-start;padding:0;border:0;background:transparent;color:var(--umm-primary-color,#0eaa9b);font-size:23px;font-weight:600;cursor:pointer}.metric-link:hover{text-decoration:underline}
 </style>

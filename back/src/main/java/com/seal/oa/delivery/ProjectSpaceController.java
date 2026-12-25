@@ -17,7 +17,7 @@ public class ProjectSpaceController {
     @PostMapping("/handovers/{id}/assign") public Map<String,Object> assignHandover(@PathVariable long id,@RequestBody Map<String,Object> b){throw new com.seal.oa.common.ApiException(409,"请在项目列表中分配项目负责人并提交审批");}
     @PostMapping("/handovers/{id}/handle") public Map<String,Object> handleHandover(@PathVariable long id,@RequestBody Map<String,Object> b){return ApiResult.ok(handovers.handle(id,b));}
     @GetMapping("/handovers/{id}/projects") public Map<String,Object> handlingProjects(@PathVariable long id){return ApiResult.ok(handovers.handlingProjects(id));}
-    @PostMapping("/handovers/{id}/change") public Map<String,Object> changeHandover(@PathVariable long id){return ApiResult.ok(handovers.change(id));}
+    @PostMapping("/handovers/{id}/change") public Map<String,Object> changeHandover(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(handovers.change(id,body));}
     @GetMapping("/handovers/assignees") public Map<String,Object> handoverPeople(@RequestParam String instanceId,@RequestParam String taskId,@RequestParam(defaultValue="false") boolean project){return ApiResult.ok(Map.of("rows",handovers.people(instanceId,taskId,project)));}
     @GetMapping("/contracts/{contractId}/handovers/available") public Map<String,Object> availableHandovers(@PathVariable long contractId){return ApiResult.ok(space.availableHandovers(contractId));}
     @GetMapping("/projects/{id}/space") @com.seal.oa.workflow.PendingWorkflowView({"project:project","job:project.jobs","handover:handovers"}) public Map<String,Object> view(@PathVariable long id){return ApiResult.ok(space.view(id));}

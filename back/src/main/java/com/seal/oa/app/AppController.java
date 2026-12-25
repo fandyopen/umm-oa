@@ -146,7 +146,7 @@ public class AppController {
     @RequiresModuleAction(moduleId = 340597L, action = "access")
     public Map<String, Object> modulePermissionTree(@RequestParam Map<String, String> query) {
         List<Map<String, Object>> modules = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT module_id, parent_id, module_name
+                SELECT module_id, parent_id, module_name,component
                 FROM sys_module WHERE status = '0'
                 ORDER BY parent_id, module_sort, module_id
                 """));
@@ -155,6 +155,8 @@ public class AppController {
             Map<String, Object> node = new LinkedHashMap<>();
             node.put("id", module.get("moduleId"));
             node.put("label", module.get("moduleName"));
+            node.put("isPage", !List.of("Layout", "ParentView").contains(String.valueOf(module.get("component"))));
+            node.put("permissionGroup", ((Number)module.get("moduleId")).longValue()==com.seal.oa.system.ProjectSpacePermissions.MODULE);
             node.put("children", new ArrayList<Map<String, Object>>());
             nodes.put(((Number) module.get("moduleId")).longValue(), node);
         }
@@ -186,6 +188,9 @@ public class AppController {
             List<Map<String, Object>> children =
                     (List<Map<String, Object>>) node.get("children");
             for (Map<String, Object> action : moduleActionService.actions(moduleId)) {
+                long groupId = com.seal.oa.system.ProjectSpacePermissions.group(moduleId, String.valueOf(action.get("actionCode")));
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> groupedChildren = (List<Map<String, Object>>) nodes.getOrDefault(groupId, node).get("children");
                 Map<String, Object> actionNode = new LinkedHashMap<>();
                 actionNode.put(
                         "id",
@@ -198,8 +203,10 @@ public class AppController {
                 actionNode.put("moduleId", moduleId);
                 actionNode.put("actionCode", action.get("actionCode"));
                 actionNode.put("isAction", true);
+                for (String field : List.of("permissionCategory", "permissionCategoryLabel", "readOnlySelectable", "entryLocation", "entryNote"))
+                    if (action.containsKey(field)) actionNode.put(field, action.get(field));
                 actionNode.put("children", List.of());
-                children.add(actionNode);
+                groupedChildren.add(actionNode);
             }
         }
 
@@ -236,6 +243,7 @@ public class AppController {
 
         Map<String, Object> result = ApiResult.ok();
         result.put("menus", roots);
+        result.put("permissionModel", "separate-read-write");
         result.put("checkedKeys", checkedKeys);
         result.put("superAdmin", roleKeys.contains("admin"));
         result.put("dataScope", roleKeys.contains("admin") ? "1" : jdbc.queryForObject("SELECT data_scope FROM sys_role WHERE role_id=?", String.class, roleId));

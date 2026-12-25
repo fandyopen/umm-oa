@@ -17,7 +17,7 @@ public class ProjectParticipationService {
     private final DataScopeService scopes;
     public ProjectParticipationService(JdbcTemplate jdbc,ObjectMapper json,SystemService system,DataScopeService scopes){this.jdbc=jdbc;this.json=json;this.system=system;this.scopes=scopes;}
     private long id(Object value){try{return Long.parseLong(String.valueOf(value));}catch(Exception e){return 0;}}
-    public boolean personalAccess(long user){return List.of(DELIVERY,CUSTOMER,RECRUITMENT,341802L,341207L,341804L,341306L).stream().anyMatch(module->system.hasModuleAccess(user,module));}
+    public boolean personalAccess(long user){return List.of(DELIVERY,CUSTOMER,RECRUITMENT,341802L,341207L,341804L,341306L,ProjectSpacePermissions.MODULE).stream().anyMatch(module->system.hasModuleAccess(user,module));}
     private void add(Map<Long,Map<Long,Set<String>>> out,long project,long user,String role,Set<Long> subjects){
         if(user>0&&(subjects==null||subjects.contains(user)))out.computeIfAbsent(project,k->new LinkedHashMap<>()).computeIfAbsent(user,k->new LinkedHashSet<>()).add(role);
     }

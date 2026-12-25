@@ -1,5 +1,5 @@
 <template>
-  <app-shell title="审批详情" back>
+  <app-shell :title="task && task.businessType==='configuredBusinessNotice' ? '业务提醒' : '审批详情'" back>
     <view v-if="error" class="error" @click="load">{{ error }}</view>
     <view v-if="task">
       <view class="card">
@@ -37,7 +37,7 @@
       </view>
       <view v-else class="notice">
         {{
-          kind === 'todo'
+          task.businessType==='configuredBusinessNotice' ? '这是一条业务进展提醒，已标记为已读。' : kind === 'todo'
             ? businessLink
               ? '请打开关联业务完成办理，业务完成后提醒会自动关闭。'
               : '此业务需要在平台端工作台办理，可在这里查看提醒和审批记录。'
@@ -77,6 +77,7 @@ export default {
       if (!this.task) return null
       const form = this.task.form || {}
       if (this.task.businessType === 'deliveryProject' && positiveId(this.task.businessId)) return { module: 'myProjects', id: this.task.businessId }
+      if(this.task.businessType==='deliveryProjectLaunch'&&positiveId(this.task.businessId))return {module:'myProjects',id:this.task.businessId}
       if (form.deliveryProject && positiveId(form.projectId)) return { module: 'myProjects', id: form.projectId }
       if (positiveId(form.contractId)) return { module: 'contracts', id: form.contractId }
       if (positiveId(form.customerId)) return { module: 'customers', id: form.customerId }

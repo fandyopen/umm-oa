@@ -203,6 +203,59 @@ public class HrPayrollService {
         return d.one("SELECT * FROM oa_hr_payroll WHERE id=?" + (lock ? " FOR UPDATE" : ""), id);
     }
 
+    List<Map<String,Object>> pendingCommissions(String month) {
+        var visible=new ArrayList<Map<String,Object>>();
+        for(var row:d.rows("SELECT b.id,b.period,COUNT(l.id) AS line_count,COALESCE(SUM(l.amount),0) AS amount FROM oa_commission_batch b JOIN oa_commission_line l ON l.batch_id=b.id WHERE b.tenant_id=? AND b.period=? AND b.status='approved' AND b.payroll_id IS NULL GROUP BY b.id,b.period ORDER BY b.id",d.system.requireCurrentUser().tenantId(),month)) {
+            boolean allowed=true;
+            for(long user:d.jdbc.queryForList("SELECT DISTINCT user_id FROM oa_commission_line WHERE batch_id=?",Long.class,row.get("id"))) {
+                try { d.employee(user); }
+                catch(ApiException e) { if(e.code()==403||e.code()==400){allowed=false;break;}throw e; }
+            }
+            if(allowed)visible.add(row);
+        }
+        return visible;
+    }
+
+    void commissionMutex() {
+        d.jdbc.queryForObject("SELECT tenant_id FROM sys_tenant WHERE tenant_id=? FOR UPDATE",Long.class,d.system.requireCurrentUser().tenantId());
+    }
+
+    void consumeCommissions(long payrollId,boolean automatic) {
+        var payrollBatch=batch(payrollId,true);
+        if(!"regular".equals(payrollBatch.get("batchType")))throw new ApiException(400,"提成只能同步到内部常规工资");
+        d.expect(payrollBatch,"draft","rejected");
+        if(optionalId(payrollBatch.get("published"))!=0||paidForBatch(payrollId).signum()>0)throw new ApiException(409,"工资已发布或发生付款，不能同步提成");
+        access(payrollId);
+        for(var source:pendingCommissions(text(payrollBatch.get("period")))) {
+            long sourceId=id(source.get("id"));
+            var locked=d.one("SELECT * FROM oa_commission_batch WHERE id=? AND tenant_id=? FOR UPDATE",sourceId,d.system.requireCurrentUser().tenantId());
+            if(!"approved".equals(locked.get("status"))||optionalId(locked.get("payrollId"))>0)continue;
+            var totals=new TreeMap<Long,BigDecimal>();
+            for(var line:d.rows("SELECT user_id,SUM(amount) AS amount FROM oa_commission_line WHERE batch_id=? GROUP BY user_id",sourceId))totals.put(id(line.get("userId")),optionalMoney(line.get("amount")));
+            boolean negative=false;
+            for(var entry:totals.entrySet()) {
+                var target=d.rows("SELECT net_amount FROM oa_hr_payroll_item WHERE payroll_id=? AND user_id=?",payrollId,entry.getKey());
+                BigDecimal current=target.isEmpty()?BigDecimal.ZERO:optionalMoney(target.get(0).get("netAmount"));
+                if(current.add(entry.getValue()).signum()<0)negative=true;
+            }
+            if(negative) {
+                if(automatic)continue;
+                throw new ApiException(409,"提成核算 #"+sourceId+" 含超出本月可扣工资的扣回，请使用补发／扣回处理");
+            }
+            mergeCommissionBatch(text(payrollBatch.get("period")),sourceId,totals,0);
+            d.jdbc.update("UPDATE oa_commission_line SET payroll_item_id=(SELECT i.id FROM oa_hr_payroll_item i WHERE i.payroll_id=? AND i.user_id=oa_commission_line.user_id) WHERE batch_id=?",payrollId,sourceId);
+            d.jdbc.update("UPDATE oa_commission_batch SET status='linked',payroll_id=?,revision=revision+1 WHERE id=?",payrollId,sourceId);
+            d.jdbc.update("INSERT INTO oa_commission_history(tenant_id,entity_type,entity_id,action,detail_json,operator_id) VALUES(?,'batch',?,'人事读取已批准提成',?,?)",d.system.requireCurrentUser().tenantId(),sourceId,d.json(Map.of("payrollId",payrollId,"automatic",automatic)),AuthContext.userId());
+        }
+    }
+
+    @Transactional public Map<String,Object> syncCommissions(long payrollId,Map<String,Object> body) {
+        d.require(PAYROLL,"generate");commissionMutex();
+        d.revision(batch(payrollId,true),body);
+        consumeCommissions(payrollId,false);
+        return detail(payrollId,false);
+    }
+
     void access(long id) {
         var b=batch(id,false);
         if ("project".equals(b.get("batchType"))) {
@@ -292,6 +345,7 @@ public class HrPayrollService {
             throw new ApiException(403, "财务可复核审批中的工资，批准后才允许发放");
         var items = items(id);
         b.put("rows", items);
+        if(!finance&&"regular".equals(b.get("batchType"))&&d.allowed(PAYROLL,"generate"))b.put("pendingCommissions",pendingCommissions(text(b.get("period"))));
         if (!finance && Set.of("draft", "rejected").contains(text(b.get("status"))) && d.allowed(PAYROLL, "edit")) {
             var changes = accountChanges(id);
             b.put("accountChanges", changes);
@@ -420,6 +474,7 @@ public class HrPayrollService {
     @Transactional
     public Map<String, Object> generate(Map<String, Object> b) {
         d.require(PAYROLL, "generate");
+        commissionMutex();
         String period = period(b.get("period"));
         long source = id(b.get("attendanceId"));
         var a = d.one("SELECT * FROM oa_hr_attendance_batch WHERE id=? FOR UPDATE", source);
@@ -447,6 +502,7 @@ public class HrPayrollService {
                         d.json(rules),
                         AuthContext.userId());
         fill(batch, period, rows, rules);
+        consumeCommissions(batch,true);
         d.history("payroll", batch, null, "生成工资草稿", Map.of("attendanceId", source, "rules", rules));
         return detail(batch, false);
     }

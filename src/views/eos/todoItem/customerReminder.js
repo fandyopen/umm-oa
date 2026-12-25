@@ -4,6 +4,7 @@ import { hrModules } from './hrReminder.js'
 import request from '/src/utils/axios/request.js'
 import BusDetail from './todo/busDetail.vue'
 import { handoverHandlingLocation } from '/src/utils/handoverWorkflow.js'
+import { projectSpaceLocation } from '/src/utils/projectPortfolio.js'
 
 export const CUSTOMER_FOLLOWUP_TODO = 'crmCustomerFollowup'
 export const OPPORTUNITY_FOLLOWUP_TODO = 'crmOpportunityFollowup'
@@ -11,6 +12,17 @@ export const OPPORTUNITY_FOLLOWUP_TODO = 'crmOpportunityFollowup'
 export default {
   mixins: [withModuleContexts({ customer: crmModules.customer, opportunity: crmModules.opportunity, handovers: { component: 'eos/delivery/handovers/index', label: '项目交接' }, myProjects: { component: 'eos/recruitment/myProjects/index', label: '我的项目' }, delivery: { component: 'eos/delivery/projects/index', label: '项目总览' }, ...hrModules })],
   methods: {
+    async openConfiguredBusinessNotice(row) {
+      const {data}=await request({url:`/workflow/business-notices/${row.id}/read`,method:'post'})
+      this.$info({title:data.title||'业务提醒',content:data.message||'相关业务已更新，请按权限查看。',okText:data.link?.path?'查看关联业务':'知道了',onOk:()=>data.link?.path?this.$router.push(data.link).catch(error=>{if(error.name!=='NavigationDuplicated')this.$message.warning('当前账号无法打开该业务，请检查页面权限')}):undefined})
+      this.$emit('read');if(this.refresh)this.refresh()
+    },
+    async openProjectLaunchReminder(row) {
+      const id=Number(row.businessId)
+      if(!Number.isSafeInteger(id)||id<=0)return this.$message.warning('项目编号无效，请刷新待办')
+      await this.$router.push(projectSpaceLocation(id,'delivery','overview')).catch(error=>{if(error.name!=='NavigationDuplicated')throw error})
+      this.$emit('read')
+    },
     async openWorkflowExecution(row) {
       const { data: task } = await request({ url: `/workflow/executions/${row.id}`, method: 'get' })
       this.$createAntdDrawer({ drawerProps: { title: '业务执行', width: 'min(1200px,96vw)' }, content: { template: BusDetail, props: { todoItem: task, row: task.form || {}, detailCompName: task.businessType === 'lowcode' ? 'LowCodeTodoDetail' : 'WorkflowActionTodoDetail', isOnlyShowProcess: true }, on: { getList: () => { if (this.refresh) this.refresh() }, close: () => this.$emit('close') } } })

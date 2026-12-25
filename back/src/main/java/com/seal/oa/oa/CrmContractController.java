@@ -15,6 +15,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/project/crm/contracts")
 public class CrmContractController {
+    @org.springframework.beans.factory.annotation.Autowired private ContractListGuidanceService guidance;
     private final CrmContractService contracts;
     private final CrmContractWorkflowService workflow;
     private final CustomerFinanceService finance;
@@ -40,7 +41,9 @@ public class CrmContractController {
         int page = positive(query.get("pageNum"), 1);
         int size = Math.min(positive(query.get("pageSize"), 20), 200);
         long offset = (long) (page - 1) * size;
-        Map<String, Object> result = ApiResult.page(rows.subList((int) Math.min(offset, rows.size()), (int) Math.min(offset + size, rows.size())), rows.size());
+        var pageRows=rows.subList((int) Math.min(offset, rows.size()), (int) Math.min(offset + size, rows.size()));
+        guidance.enrich(pageRows);
+        Map<String, Object> result = ApiResult.page(pageRows, rows.size());
         result.put("summary", contracts.summary(rows));
         result.put("people",contracts.responsiblePeople());
         return result;

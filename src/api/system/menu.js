@@ -1,5 +1,9 @@
 import request from '/src/utils/axios/request.js'
 
+export function getPermissionSources(account) {
+  return request({ url: '/system/permissions/sources', method: 'get', params: { account } })
+}
+
 // 查询模块管理树（包含页面和按钮动作）
 export function getModuleManagementTree() {
   return request({
