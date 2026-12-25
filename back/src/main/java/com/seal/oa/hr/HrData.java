@@ -86,6 +86,7 @@ public class HrData {
                 ("outsourced".equals(row.get("workforceType"))
                     ? !externalEmployeeAccess(user) : !scope.canAccess(AuthContext.userId(), row.get("deptId"), user)))
             throw new ApiException(403, "员工不在数据范围内");
+        if(row.get("deptId")==null){row.put("deptName",com.seal.oa.system.CompanyDirectMembership.LABEL);row.put("workforceType","internal");}
         return row;
     }
 

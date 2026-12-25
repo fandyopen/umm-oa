@@ -81,6 +81,7 @@ export function convertCell(value, f) {
     return match[1] + '-' + match[2].padStart(2, '0') + '-' + match[3].padStart(2, '0')
   }
   const text = String(value).trim()
+  if(f.key === 'deptName' && ['公司直属','公司直属成员','公司直属人员','公司直属员工'].includes(text))return '公司直属'
   if (f.key === 'email' && text && (text.length > 128 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text))) throw new Error('邮箱格式错误或超过128个字符')
   return text
 }

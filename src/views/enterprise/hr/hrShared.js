@@ -15,7 +15,7 @@ export const statusNames = {
   monthly: '月度汇总',
   daily: '每日考勤',
   leave: '请假记录',
-  regular: '内部常规工资',
+  regular: '内部工资（含提成）',
   project: '项目工资',
   supplement: '差额批次',
   commission: '提成批次',

@@ -12,6 +12,7 @@
   >
     <a-alert v-if="catalog.error" type="error" :message="catalog.error" class="tw-mb-4"><a-button slot="description" size="small" @click="loadCatalog">重试加载模板</a-button></a-alert>
     <a-alert v-if="schema.note" :message="schema.note" type="info" show-icon class="tw-mb-4" />
+    <a-alert v-if="type==='employee'" message="公司直属成员不挂具体部门：部门列填写“公司直属”，也支持“公司直属成员／公司直属人员／公司直属员工”。其他员工请填写当前部门名称；导入不会调整员工的部门归属。" type="info" show-icon class="tw-mb-4" />
     <a-alert v-if="salaryImportNotice" :message="salaryImportNotice" type="warning" show-icon class="tw-mb-4" />
     <a-alert v-if="notice" :message="notice" type="info" show-icon class="tw-mb-4" />
     <div class="excel-tools">
@@ -184,7 +185,7 @@ export default {
                 : f.key === 'sex'
                   ? normalizeEmployeeSex(value)
                 : convertCell(value, f)
-            if (converted === '' && f.required) errors.push('第' + (this.headerRow + i + 1) + '行缺少' + f.label)
+            if (converted === '' && f.required) errors.push('第' + (this.headerRow + i + 1) + (this.type==='employee' && f.key==='deptName' ? '行部门为空；公司直属成员请填写“公司直属”，其他员工请填写当前部门名称' : '行缺少' + f.label))
             if (converted !== '') row[f.key] = converted
           } catch (error) {
             errors.push('第' + (this.headerRow + i + 1) + '行：' + error.message)

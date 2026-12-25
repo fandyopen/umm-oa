@@ -225,6 +225,7 @@ public class HrEmployeeService {
                                 + " ORDER BY CASE WHEN e.entry_date IS NULL THEN 1 ELSE 0 END, e.entry_date DESC, u.user_id DESC",
                         args.toArray())
                 .stream()
+                .peek(r->{if(r.get("deptId")==null){r.put("deptName",com.seal.oa.system.CompanyDirectMembership.LABEL);r.put("workforceType","internal");}})
                 .filter(
                         r ->
                                 text(q.get("keyword")).isEmpty()
@@ -572,18 +573,23 @@ public class HrEmployeeService {
         String department = text(row.get("deptName"));
         if (phone.isEmpty() || name.isEmpty() || department.isEmpty())
             throw new ApiException(400, "员工档案导入必须填写手机号、姓名和部门");
-        var users = d.rows("SELECT user_id,nick_name,dept_id FROM sys_user WHERE phonenumber=? AND del_flag IN ('0','2')",
-                phone);
+        var users = d.rows("SELECT user_id,nick_name,dept_id FROM sys_user WHERE phonenumber=? AND tenant_id=? AND del_flag IN ('0','2')",
+                phone,d.system.requireCurrentUser().tenantId());
         if (users.isEmpty()) return 0;
         if (users.size() > 1) throw new ApiException(400, "手机号对应多个成员，无法唯一匹配：" + phone);
         var user = users.get(0);
         if (!name.equals(text(user.get("nickName"))))
             throw new ApiException(400, "姓名与手机号对应的成员不一致：" + phone);
-        long deptId = id(user.get("deptId"));
-        var departments = d.rows("SELECT dept_id,dept_name FROM sys_dept WHERE dept_id=? AND status='0' AND del_flag='0'",
-                deptId);
-        if (departments.isEmpty() || !department.equals(text(departments.get(0).get("deptName"))))
-            throw new ApiException(400, "部门不存在、已停用或与该成员当前部门不一致：" + department);
+        boolean companyDirect=com.seal.oa.system.CompanyDirectMembership.isLabel(department);
+        if(user.get("deptId")==null){
+            if(!companyDirect)throw new ApiException(400,"该成员为公司直属成员，请在部门列填写“公司直属”；如需变更归属，请先在组织机构调整："+phone);
+        }else{
+            if(companyDirect)throw new ApiException(400,"该成员当前归属具体部门，不能通过导入改为公司直属；请先在组织机构调整："+phone);
+            var departments = d.rows("SELECT dept_id,dept_name FROM sys_dept WHERE dept_id=? AND tenant_id=? AND status='0' AND del_flag='0'",
+                    id(user.get("deptId")),d.system.requireCurrentUser().tenantId());
+            if (departments.isEmpty() || !department.equals(text(departments.get(0).get("deptName"))))
+                throw new ApiException(400, "部门不存在、已停用或与该成员当前部门不一致：" + department);
+        }
         long userId = id(user.get("userId"));
         ensure(userId);
         d.employee(userId);

@@ -54,6 +54,31 @@ class MemberImportIntegrationTest {
         for(var r:rows) { assertEquals(dept,((Number)r.get("deptId")).longValue()); assertEquals(name,r.get("deptName")); }
         assertEquals(0,count("13981100001"));
     }
+    @Test void companyDirectLabelsNormalizeWithoutCreatingDepartmentsAndSurviveSavedApprovalPayload(){
+        long before=jdbc.queryForObject("SELECT COUNT(*) FROM sys_dept",Long.class);int index=0;
+        for(String label:List.of("公司直属","公司直属成员","公司直属人员","公司直属员工")){
+            String phone="1398120000"+(++index);
+            var prepared=service.prepare(341001,body(row(phone," "+label+" ")),operator,false);
+            assertEquals(true,prepared.get(0).get("companyDirect"));assertNull(prepared.get(0).get("deptId"));assertEquals("公司直属",prepared.get(0).get("deptName"));assertEquals("公司直属",prepared.get(0).get("department"));assertEquals(0,count(phone));
+            assertEquals(1,service.execute(341001,Map.of("rows",prepared),operator,true));
+            var account=jdbc.queryForMap("SELECT user_id,dept_id FROM sys_user WHERE phonenumber=?",phone);assertNull(account.get("dept_id"));
+            assertTrue(jdbc.queryForObject("SELECT employee_no FROM oa_hr_employee WHERE user_id=?",String.class,account.get("user_id")).matches("UMM[0-9]{6}"));
+        }
+        assertEquals(before,jdbc.queryForObject("SELECT COUNT(*) FROM sys_dept",Long.class));
+    }
+    @Test void companyDirectDoesNotAcceptConflictingDepartmentsOrMutableSavedOwnership(){
+        var conflict=row("13981200010",String.valueOf(dept));conflict.put("companyDirect",true);assertTrue(invalid(body(conflict)).getMessage().contains("不能同时"));
+        var labelWithId=row("13981200011","公司直属人员");labelWithId.put("deptId",dept);invalid(body(labelWithId));
+        var normalized=service.prepare(341001,body(row("13981200012","公司直属人员")),operator,false).get(0);
+        normalized.put("companyDirect",false);assertThrows(ApiException.class,()->service.execute(341001,body(normalized),operator,true));assertEquals(0,count("13981200012"));
+        assertTrue(invalid(body(row("13981200013","公司直署"))).getMessage().contains("部门不存在"));
+        assertTrue(invalid(body(row("13981200014",""))).getMessage().contains("公司直属"));
+    }
+    @Test void companyDirectInvitationUsesTheExistingWorkflowAction(){
+        jdbc.update("UPDATE sys_module_action SET flow_design_enabled=0 WHERE module_id=341001 AND action_code='invite'");
+        var result=actions.execute(Map.of("moduleId",341001,"actionCode","invite","payload",body(row("13981200015","公司直属人员"))));
+        assertEquals("completed",result.get("status"));assertEquals(1,count("13981200015"));assertNull(jdbc.queryForMap("SELECT dept_id FROM sys_user WHERE phonenumber='13981200015'").get("dept_id"));
+    }
     @Test void rejectsUnknownNamesBlankDepartmentsAndInvalidIdsWithPhysicalRow() {
         for(Object value:List.of("部门打错了","","999999999999999999999999","-100")) {
             String message=invalid(body(row("13981100003",value))).getMessage();

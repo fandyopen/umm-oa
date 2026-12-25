@@ -24,14 +24,18 @@ public class MemberImportService {
         this.employees = employees;
     }
 
-    public List<Map<String, Object>> prepare(long moduleId, Map<String, Object> payload,
-                                             String operator, boolean savedRequest) {
+    private SystemService.UserAccount requireImportOperator(long moduleId,String operator){
         var account = system.findLoginUser(operator).filter(user -> "0".equals(user.status()))
                 .orElseThrow(() -> new ApiException(401, "申请人不存在或已停用"));
         if (!Set.of(341001L, 340782L).contains(moduleId)
                 || !system.hasModuleAccess(account.userId(), moduleId)
                 || !system.hasModuleAction(account.userId(), moduleId, "invite"))
             throw new ApiException(403, "没有该模块的邀请成员权限");
+        return account;
+    }
+    public List<Map<String, Object>> prepare(long moduleId, Map<String, Object> payload,
+                                             String operator, boolean savedRequest) {
+        var account=requireImportOperator(moduleId,operator);
         if (!(payload.get("rows") instanceof List<?> rows) || rows.isEmpty() || rows.size() > 200)
             throw new ApiException(400, "每次导入1至200名成员");
         List<Map<String, Object>> normalized = new ArrayList<>();
@@ -57,28 +61,37 @@ public class MemberImportService {
                 if (remark.length() > 500) throw new ApiException(400, "备注不能超过500字");
                 String department = text(row.containsKey("department") ? row.get("department")
                         : row.containsKey("deptName") ? row.get("deptName") : row.get("deptId"));
-                if (department.isEmpty()) throw new ApiException(400, "请填写部门ID或部门名称");
-                boolean id = department.matches("[0-9]+");
-                Object lookup = department;
-                if (id) {
-                    try { lookup = Long.parseLong(department); }
-                    catch (NumberFormatException ex) { throw new ApiException(400, "部门ID无效：" + department); }
+                boolean directFlag=CompanyDirectMembership.requested(row.get("companyDirect"));
+                boolean companyDirect=CompanyDirectMembership.isLabel(department)||directFlag;
+                Object deptId=null;String deptName=CompanyDirectMembership.LABEL;
+                if(companyDirect){
+                    if(!department.isEmpty()&&!CompanyDirectMembership.isLabel(department))throw new ApiException(400,"公司直属成员不能同时填写其他部门");
+                    if(row.get("deptId")!=null&&!text(row.get("deptId")).isEmpty())throw new ApiException(400,"公司直属成员不能同时填写部门ID");
+                    if(savedRequest&&(!directFlag||!CompanyDirectMembership.LABEL.equals(department)||!deptName.equals(text(row.get("deptName")))||row.get("deptId")!=null))throw new ApiException(409,"公司直属归属信息已变化，请重新校验后提交");
+                }else{
+                    if (department.isEmpty()) throw new ApiException(400, "请填写部门ID或部门名称；公司直属成员请填写“公司直属”");
+                    boolean id = department.matches("[0-9]+");
+                    Object lookup = department;
+                    if (id) {
+                        try { lookup = Long.parseLong(department); }
+                        catch (NumberFormatException ex) { throw new ApiException(400, "部门ID无效：" + department); }
+                    }
+                    var departments = jdbc.queryForList("SELECT dept_id,dept_name FROM sys_dept WHERE tenant_id=? AND status='0' AND del_flag='0' AND "
+                            + (id ? "dept_id=?" : "dept_name=?"), account.tenantId(), lookup);
+                    // The database may use case-insensitive collation; names must match exactly after trimming.
+                    if (!id) departments.removeIf(dept -> !department.equals(text(dept.get("dept_name"))));
+                    if (departments.isEmpty()) throw new ApiException(400, "部门不存在、已停用或不属于当前企业：" + department);
+                    if (departments.size() > 1) throw new ApiException(400, "部门名称重名，请改填部门ID：" + department);
+                    var dept = departments.get(0);deptId=dept.get("dept_id");deptName=text(dept.get("dept_name"));
+                    if (savedRequest && (!id || !deptName.equals(text(row.get("deptName")))))
+                        throw new ApiException(409, "部门信息已变化，请重新校验后提交");
                 }
-                var departments = jdbc.queryForList("SELECT dept_id,dept_name FROM sys_dept WHERE tenant_id=? AND status='0' AND del_flag='0' AND "
-                        + (id ? "dept_id=?" : "dept_name=?"), account.tenantId(), lookup);
-                // The database may use case-insensitive collation; names must match exactly after trimming.
-                if (!id) departments.removeIf(dept -> !department.equals(text(dept.get("dept_name"))));
-                if (departments.isEmpty()) throw new ApiException(400, "部门不存在、已停用或不属于当前企业：" + department);
-                if (departments.size() > 1) throw new ApiException(400, "部门名称重名，请改填部门ID：" + department);
-                var dept = departments.get(0);
-                String deptName = text(dept.get("dept_name"));
-                if (savedRequest && (!id || !deptName.equals(text(row.get("deptName")))))
-                    throw new ApiException(409, "部门信息已变化，请重新校验后提交");
                 Map<String, Object> member = new LinkedHashMap<>();
                 member.put("rowNumber", line);
                 member.put("nickName", name); member.put("phonenumber", phone); member.put("email", email);
-                member.put("department", String.valueOf(dept.get("dept_id")));
-                member.put("deptId", dept.get("dept_id")); member.put("deptName", deptName);
+                member.put("department", companyDirect?CompanyDirectMembership.LABEL:String.valueOf(deptId));
+                member.put("deptId", deptId); member.put("deptName", deptName);
+                if(companyDirect)member.put("companyDirect",true);
                 member.put("tenantId_", account.tenantId()); member.put("sex", sex); member.put("remark", remark);
                 for (String key : List.of("dingtalkUserId", "entryDate", "regularDate", "employmentType",
                         "workProvince", "workCity", "emergencyContact", "emergencyPhone", "contractStart",
@@ -111,6 +124,7 @@ public class MemberImportService {
     }
 
     public List<Map<String, Object>> preview(long moduleId, Map<String, Object> payload, String operator) {
+        requireImportOperator(moduleId,operator);
         if (!(payload.get("rows") instanceof List<?> rows) || rows.isEmpty() || rows.size() > 200)
             throw new ApiException(400, "每次导入1至200名成员");
         List<Map<String, Object>> result = new ArrayList<>();
@@ -178,7 +192,7 @@ public class MemberImportService {
         String reason = switch (delFlag) {
             case "1" -> "该手机号关联的账号已移除，当前员工列表中不可见";
             case "2" -> "该手机号属于离职成员，可在离职成员列表查看";
-            default -> "该手机号已关联现有成员";
+            default -> "该手机号已存在，已关联现有成员";
         };
         throw new ApiException(400, reason + "（成员编号 " + userId + "），不能重复邀请");
     }

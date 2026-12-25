@@ -4,7 +4,7 @@
     <a-modal :body-style="{maxHeight:'72vh',overflowY:'auto'}" :style="{top:'24px'}" :visible="visible" title="接收项目工资资料" :footer="null" width="min(1320px,96vw)" :mask-closable="!busy" :closable="!busy" @cancel="close">
       <a-alert class="notice" type="info" show-icon message="项目录入员工工资 → 完成本月履约并移交人事 → 人事生成工资草稿、核对并审批 → 财务发放和发布工资条。客户账单及回款不作为生成项目工资的前提。" />
       <div class="toolbar"><label>工资月份 <a-month-picker v-model="serviceMonth" value-format="YYYY-MM" :allow-clear="false" :disabled="!!busy" @change="load" /></label><a-input-search v-model="keyword" allow-clear placeholder="搜索客户、项目或负责人" style="width:250px" /><a-button icon="reload" :loading="loading" :disabled="!!busy" @click="load">刷新</a-button></div>
-      <p class="note">本入口处理项目外包员工工资。内部员工工资、销售／PM等人员的已批准提成，请使用 <a @click="openRegular">生成内部员工工资</a>。</p>
+      <p class="note">本入口处理项目外包员工工资。内部员工工资、销售／PM等人员的已批准提成，请使用 <a @click="openRegular">生成内部工资（含提成）</a>。</p>
       <a-alert v-if="error" type="error" show-icon class="notice" message="项目工资来源加载失败" :description="error"><template slot="action"><a-button size="small" @click="load">重新加载</a-button></template></a-alert>
       <template v-else>
         <div v-if="!loading" class="summary"><span>待接收 <strong>{{ summary.readyCount || 0 }}</strong> 份</span><span>已生成工资 <strong>{{ summary.generatedCount || 0 }}</strong> 份</span><span>待项目处理 <strong>{{ summary.blockedCount || 0 }}</strong> 项</span><span>无需项目工资 {{ summary.notRequiredCount || 0 }} 项</span></div>

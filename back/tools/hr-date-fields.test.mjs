@@ -81,3 +81,27 @@ test('generating payroll after clearing the list filter still uses a valid month
   const template = compiler.parseComponent(read('PayrollWorkspace.vue')).template.content
   assert.match(template, /v-model="generateForm.period"[^>]*:allow-clear="false"/)
 })
+
+test('internal commission guidance opens the selected month only after checking commission access', async () => {
+  const destinations=[],checks=[]
+  const vm={period:'2026-12',detail:null,generateVisible:true,generateForm:{period:'2026-11'},checkModuleAction:async request=>{checks.push(request);return false},$router:{push:async target=>destinations.push(target)}}
+  const open=member('PayrollWorkspace.vue','methods','openCommission')
+  await open.call(vm);assert.equal(vm.generateVisible,true);assert.equal(destinations.length,0)
+  vm.checkModuleAction=async()=>true
+  await open.call(vm);assert.equal(vm.generateVisible,false);assert.deepEqual(destinations[0],{path:'/finance/commission',query:{period:'2026-11'}})
+  await open.call(vm);assert.deepEqual(destinations[1],{path:'/finance/commission',query:{period:'2026-12'}})
+  assert.equal(checks[0].module,'commission')
+})
+
+test('viewing internal payroll filters the existing list without generating a wage table', async () => {
+  let loaded=0
+  const vm={period:'2026-12',batchType:'project',detail:{id:23,batchType:'project'},load:async()=>{loaded++}}
+  await member('PayrollWorkspace.vue','methods','viewRegularPayroll').call(vm)
+  assert.equal(vm.batchType,'regular');assert.equal(vm.detail,null);assert.equal(vm.period,'2026-12');assert.equal(loaded,1)
+})
+
+test('internal wage generation remains permission-checked before opening or loading the dialog', async () => {
+  const vm={generateVisible:false,guard:async()=>false,loadGenerateData:async()=>{throw new Error('Unauthorized generation dialog')}}
+  await member('PayrollWorkspace.vue','methods','openGenerate').call(vm,'generate')
+  assert.equal(vm.generateVisible,false)
+})

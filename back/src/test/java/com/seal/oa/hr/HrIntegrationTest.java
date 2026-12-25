@@ -1698,6 +1698,29 @@ class HrIntegrationTest {
         assertNotEquals("不能导入", employees.detail(user).get("emergencyContact"));
     }
 
+    @Test void companyDirectEmployeesExportAndReimportWithoutARealDepartmentOrManualEmployeeNumber(){
+        jdbc.update("UPDATE sys_user SET dept_id=NULL WHERE user_id=?",user);
+        String original=employeeNo(user);
+        assertEquals("公司直属",employees.detail(user).get("deptName"));
+        var list=employees.list(Map.of()).stream().filter(r->((Number)r.get("userId")).longValue()==user).findFirst().orElseThrow();assertEquals("公司直属",list.get("deptName"));assertEquals("internal",list.get("workforceType"));
+        var exported=reports.employees(Map.of()).stream().filter(r->((Number)r.get("userId")).longValue()==user).findFirst().orElseThrow();assertEquals("公司直属",exported.get("deptName"));
+        for(String label:List.of("公司直属","公司直属成员","公司直属人员","公司直属员工")){
+            var row=profileImportRow(Map.of("deptName",label,"employeeNo","UMM000000","emergencyContact","已更新"+label));
+            assertTrue(employees.importProfiles(Map.of("rows",List.of(row))).isEmpty());assertEquals("已更新"+label,employees.detail(user).get("emergencyContact"));assertEquals(original,employeeNo(user));assertNull(jdbc.queryForMap("SELECT dept_id FROM sys_user WHERE user_id=?",user).get("dept_id"));
+        }
+    }
+
+    @Test void profileImportCannotTransferExistingPeopleThroughCompanyDirectAliases(){
+        var row=profileImportRow(Map.of("deptName","公司直属人员"));
+        assertTrue(assertThrows(ApiException.class,()->employees.importProfiles(Map.of("rows",List.of(row)))).getMessage().contains("组织机构调整"));
+        assertEquals(dept,jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE user_id=?",Long.class,user));
+        jdbc.update("UPDATE sys_user SET dept_id=NULL WHERE user_id=?",user);
+        row.put("deptName",jdbc.queryForObject("SELECT dept_name FROM sys_dept WHERE dept_id=?",String.class,dept));
+        assertTrue(assertThrows(ApiException.class,()->employees.importProfiles(Map.of("rows",List.of(row)))).getMessage().contains("公司直属"));
+        row.put("deptName","");assertThrows(ApiException.class,()->employees.importProfiles(Map.of("rows",List.of(row))));
+        assertNull(jdbc.queryForMap("SELECT dept_id FROM sys_user WHERE user_id=?",user).get("dept_id"));
+    }
+
     @Test
     void profileImportIgnoresManuallyChangedEmployeeNumbers() {
         String original = employeeNo(user);

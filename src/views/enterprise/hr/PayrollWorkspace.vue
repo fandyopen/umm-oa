@@ -3,18 +3,22 @@
     <div class="hr-heading">
       <div>
         <h2>{{ financeMode ? '工资发放与对账' : '工资核算与审批' }}</h2>
-        <p>{{ financeMode ? '复核审批中的工资，批准后单个或批量登记实际付款、失败重试及差额扣回。' : '自动引用员工档案中的生效薪资与已确认考勤，核对调整后提交审批。' }}</p>
+        <p>{{ financeMode ? '复核审批中的工资，批准后单个或批量登记实际付款、失败重试及差额扣回。' : '内部员工工资合并生效薪资、已确认考勤及已批准提成，核对后提交审批。' }}</p>
       </div>
-      <a-space
-        ><hr-template-downloads /><project-payroll-sources ref="projectSources" v-if="!financeMode &amp;&amp; allowed('generate')" :period="period" @generated="projectGenerated" @view="open" @regular="openRegularPayroll" /><a-button v-if="!financeMode" icon="setting" @click="openRules">计薪规则</a-button><a-button v-if="!financeMode && allowed('generate')" type="primary" @click="openGenerate('generate')">生成工资草稿</a-button
+      <div class="hr-payroll-actions"
+        ><hr-template-downloads /><project-payroll-sources ref="projectSources" v-if="!financeMode &amp;&amp; allowed('generate')" :period="period" @generated="projectGenerated" @view="open" @regular="openRegularPayroll" /><a-button v-if="!financeMode" icon="setting" @click="openRules">计薪规则</a-button><a-button v-if="!financeMode && allowed('generate')" type="primary" @click="openGenerate('generate')">生成内部工资（含提成）</a-button
         ><a-button v-if="!financeMode && allowed('generate')" @click="openGenerate('supplement')">补发 / 扣回</a-button
-        ><a-button icon="download" @click="downloadBlank">下载{{ financeMode ? '发放回执' : '工资调整' }}模板</a-button></a-space
+        ><a-button icon="download" @click="downloadBlank">下载{{ financeMode ? '发放回执' : '工资调整' }}模板</a-button></div
       >
     </div>
+    <a-alert v-if="!financeMode" class="internal-payroll-guide" type="info" show-icon message="内部员工提成随内部工资一起发放">
+      <template slot="description"><p>财务完成月度提成审批 → 人事点击“生成内部工资（含提成）”自动带入当月已批准、未入薪的提成 → 核对工资与个税 → 提交工资审批。已有内部工资草稿时，可在工资表中“同步已批准提成”。</p><a-space><a-button v-if="showModuleAction('commission')" type="link" size="small" @click="openCommission">去提成核算</a-button><a-button type="link" size="small" @click="viewRegularPayroll">查看内部工资</a-button></a-space></template>
+    </a-alert>
     <div class="hr-toolbar">
-      <a-select v-model="batchType" allow-clear placeholder="全部工资类型" style="width:170px" @change="load"><a-select-option value="regular">内部常规工资</a-select-option><a-select-option value="project">项目工资</a-select-option><a-select-option value="supplement">差额批次</a-select-option></a-select><a-month-picker v-model="period" format="YYYY-MM" value-format="YYYY-MM" placeholder="工资月份（留空查全部）" @change="load" /><a-button icon="reload" @click="load">刷新</a-button
+      <a-select v-model="batchType" allow-clear placeholder="全部工资类型" style="width:195px" @change="load"><a-select-option value="regular">内部工资（含提成）</a-select-option><a-select-option value="project">项目工资</a-select-option><a-select-option value="supplement">差额批次</a-select-option></a-select><a-month-picker v-model="period" format="YYYY-MM" value-format="YYYY-MM" placeholder="工资月份（留空查全部）" @change="load" /><a-button icon="reload" @click="load">刷新</a-button
       ><a-button v-if="allowed('export')" icon="export" @click="exportSummary">导出月度工资汇总</a-button>
     </div>
+    <a-alert v-if="!financeMode && batchType==='regular' && !loading && !batches.length" type="info" show-icon class="internal-payroll-guide" message="当前筛选下尚无内部工资表" description="点击上方“生成内部工资（含提成）”，选择已确认的月度考勤；系统会一并带入本月已批准、尚未入薪的提成。" />
     <a-table :loading="loading" :data-source="batches" row-key="id" :pagination="{ pageSize: 10 }"
       ><a-table-column title="批次" data-index="id" /><a-table-column title="工资月份" data-index="period" /><a-table-column title="类型" data-index="batchType"
         ><template slot-scope="v, r">{{ statusNames[v] }}{{ r.mergedIntoPayrollId ? '（并入记录）' : '' }}</template></a-table-column
@@ -126,9 +130,10 @@
         ></a-table
       >
     </template>
-    <a-modal v-model="generateVisible" :title="generateMode === 'supplement' ? '创建补发或扣回批次' : '按考勤核算工资'" :confirm-loading="busy" :ok-button-props="{ props: { disabled: generateLoading || generateLoadFailed } }" width="700px" @ok="generate"
+    <a-modal v-model="generateVisible" :title="generateMode === 'supplement' ? '创建补发或扣回批次' : generateMode === 'recalculate' ? '重新核算内部工资（含提成）' : '生成内部工资（含提成）'" :confirm-loading="busy" :ok-button-props="{ props: { disabled: generateLoading || generateLoadFailed } }" width="700px" @ok="generate"
       ><a-alert type="info" show-icon message="公司计薪规则按工资月份自动引用，无须每月重复填写。薪资使用本月月底之前最新已确认标准；月中入离职或多段任职仍需要已确认的每日考勤。" class="tw-mb-4" /><a-form-model layout="vertical"
-        ><a-form-model-item label="工资月份"><a-month-picker v-model="generateForm.period" :allow-clear="false" :disabled="generateMode === 'recalculate' || busy" format="YYYY-MM" value-format="YYYY-MM" @change="loadGenerateData" class="tw-w-full" /></a-form-model-item
+        ><a-alert v-if="generateMode !== 'supplement'" type="info" show-icon class="tw-mb-4" message="本月已批准、尚未入薪的提成会自动合并到内部工资，无须另建提成工资表。草稿及审批中的提成需先完成提成审批。"
+        /><a-form-model-item label="工资月份"><a-month-picker v-model="generateForm.period" :allow-clear="false" :disabled="generateMode === 'recalculate' || busy" format="YYYY-MM" value-format="YYYY-MM" @change="loadGenerateData" class="tw-w-full" /></a-form-model-item
         ><a-form-model-item v-if="generateMode !== 'supplement'" label="已确认月度考勤"
           ><a-select v-model="generateForm.attendanceId"
             ><a-select-option v-for="a in attendanceBatches" :key="a.id" :value="a.id">{{ a.period }} · 批次 #{{ a.id }}</a-select-option></a-select
@@ -457,9 +462,13 @@ export default {
     openRules() {
       this.$refs.payrollRules.open()
     },
-    openCommission() {
-      this.$router.push('/finance/commission')
+    async openCommission() {
+      if(!await this.checkModuleAction({module:'commission',label:'查看提成核算'}))return
+      const month=this.generateVisible?this.generateForm.period:this.detail?.period || this.period
+      this.generateVisible=false
+      return this.$router.push({path:'/finance/commission',query:month?{period:month}:{}})
     },
+    viewRegularPayroll() { this.batchType='regular';this.detail=null;return this.load() },
     async rulesSaved() {
       if (this.generateVisible && this.generateMode !== 'supplement') await this.loadGenerateData()
       if (this.detail) await this.open(this.detail.id)
@@ -810,3 +819,6 @@ export default {
 }
 </script>
 <style src="./hr.css"></style>
+<style scoped>
+.hr-payroll-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px}.internal-payroll-guide{margin-bottom:16px}.internal-payroll-guide p{margin:0 0 4px}@media(max-width:800px){.hr-payroll-actions{justify-content:flex-start}}
+</style>
