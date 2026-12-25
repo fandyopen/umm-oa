@@ -12,11 +12,13 @@ const parsed=compiler.parseComponent(read('src/views/eos/components/DepartmentPr
 function list(fetcher=async()=>({data:{}}),filters={}){
   const dependencies={getCrmDepartmentProjects:fetcher,projectStatuses,statusInfo,projectLifecycleStatus,formatTime,displayContractStatus,projectSpaceLocation}
   const options=new Function(...Object.keys(dependencies),parsed.script.content.replace(/^import .*$/gm,'').replace('export default','return'))(...Object.values(dependencies))
-  return new Vue({...options,created:undefined,propsData:{filters:Vue.observable({...filters})}})
+  const vm=new Vue({...options,created:undefined,propsData:{options:{users:[{id:31,name:'销售1',deptId:326},{id:32,name:'销售2',deptId:327}]}}})
+  Object.assign(vm.query,filters)
+  return vm
 }
 
-test('department projects use their department endpoint and preserve the shared department and period scope',async()=>{
-  const requests=[],vm=list(async q=>{requests.push(q);return {data:{rows:[{id:24}],total:21,canViewProfit:true,canViewCommission:false}}},{deptId:326,userId:31,customerId:5,startMonth:'2026-11',endMonth:'2026-12',status:'cancelled',tenantId:2})
+test('department projects use their own department and period filters',async()=>{
+  const requests=[],vm=list(async q=>{requests.push(q);return {data:{rows:[{id:24}],total:21,canViewProfit:true,canViewCommission:false}}},{deptId:326,userId:31,customerId:5,startMonth:'2026-11',endMonth:'2026-12'})
   await vm.load()
   assert.equal(requests[0].deptId,326);assert.equal(requests[0].userId,31);assert.equal(requests[0].customerId,5)
   assert.equal(requests[0].startMonth,'2026-11');assert.equal(requests[0].status,'active');assert.equal(requests[0].tenantId,undefined)
@@ -24,26 +26,26 @@ test('department projects use their department endpoint and preserve the shared 
   vm.$destroy()
 })
 
-test('project search and pagination are independent of the shared personnel filters',async()=>{
+test('project search and pagination preserve their scope and reset clears only the project card',async()=>{
   const requests=[],vm=list(async q=>{requests.push(q);return {data:{}}},{deptId:326,userId:31})
   vm.query.keyword='合同333';vm.query.pageNum=4;await vm.search()
   assert.equal(requests.at(-1).pageNum,1);assert.equal(requests.at(-1).keyword,'合同333')
   await vm.changePage({current:3,pageSize:20});assert.equal(requests.at(-1).pageNum,3);assert.equal(requests.at(-1).userId,31)
-  await vm.reset();assert.equal(requests.at(-1).keyword,'');assert.equal(requests.at(-1).status,'active');assert.equal(requests.at(-1).deptId,326)
+  await vm.reset();assert.equal(requests.at(-1).keyword,'');assert.equal(requests.at(-1).status,'active');assert.equal(requests.at(-1).deptId,undefined)
   vm.$destroy()
 })
 
-test('changing the shared department or month resets project pagination',async()=>{
+test('changing the project department clears its previous person and resets project pagination',async()=>{
   const requests=[],vm=list(async q=>{requests.push(q);return {data:{}}},{deptId:326,startMonth:'2026-11'})
-  vm.query.pageNum=8;vm.$set(vm.filters,'startMonth','2026-12');await Vue.nextTick();await Vue.nextTick()
-  assert.equal(vm.query.pageNum,1);assert.equal(requests.at(-1).startMonth,'2026-12');vm.$destroy()
+  vm.query.pageNum=8;vm.query.userId=31;vm.query.deptId=327;vm.query.startMonth='2026-12';await vm.changeDepartment()
+  assert.equal(vm.query.pageNum,1);assert.equal(requests.at(-1).startMonth,'2026-12');assert.equal(requests.at(-1).userId,undefined);assert.deepEqual(vm.filteredMembers.map(u=>u.id),[32]);vm.$destroy()
 })
 
-test('the department project count opens all statuses while retaining the department and month',async()=>{
+test('the department project count can locate the same scope in the independent project card',async()=>{
   const requests=[],vm=list(async q=>{requests.push(q);return {data:{}}},{deptId:326,userId:31,endMonth:'2026-12'})
-  vm.query.keyword='旧搜索';vm.query.recruitmentRequired='1';await vm.showAll()
+  vm.query.keyword='旧搜索';vm.query.recruitmentRequired='1';await vm.showAll({deptId:326,userId:31,endMonth:'2026-12',tenantId:2})
   assert.equal(requests.at(-1).status,'all');assert.equal(requests.at(-1).keyword,'');assert.equal(requests.at(-1).recruitmentRequired,undefined)
-  assert.equal(requests.at(-1).userId,31);assert.equal(requests.at(-1).endMonth,'2026-12');vm.$destroy()
+  assert.equal(requests.at(-1).userId,31);assert.equal(requests.at(-1).endMonth,'2026-12');assert.equal(requests.at(-1).tenantId,undefined);vm.$destroy()
 })
 
 test('stale department project responses cannot restore old rows or profit permissions',async()=>{

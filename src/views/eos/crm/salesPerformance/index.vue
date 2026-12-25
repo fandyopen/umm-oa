@@ -40,7 +40,7 @@
         </div>
         <div class="scope-note">统计范围：拓展客户部及其下属部门，当前 {{ people.length }} 位在职人员（含零业绩）；客户与风险不受成果日期限制。客户连续 3 天（72 小时）未跟进提示停滞，商机按 {{ rules.stagnantOpportunityDays }} 天未推进提示。更新于 {{ asOf || '—' }}。</div>
         <a-tabs v-model="tab">
-          <a-tab-pane key="profit" tab="人员项目收益"><department-profit-board v-if="tab === 'profit'" perspective="customer" /></a-tab-pane>
+          <a-tab-pane key="profit" tab="人员项目收益"><department-profit-board v-if="tab === 'profit'" perspective="customer" @projects="showDepartmentProjects" /></a-tab-pane>
           <a-tab-pane key="people" tab="人员跟进情况">
             <a-table row-key="userId" :data-source="people" :columns="peopleColumns" :scroll="{ x: 1915 }" :pagination="{ pageSize: 10, showSizeChanger: true }" size="middle">
               <template slot="person" slot-scope="_, row"
@@ -119,6 +119,7 @@
         <a-alert type="info" show-icon message="保存后立即重算超期与商机停滞。客户3天未跟进是独立的固定观察指标，不受本表时限修改影响；重新分配后重新起算。" />
       </a-modal>
     </a-card>
+    <a-card :bordered="false" class="department-project-card"><department-project-list ref="departmentProjects" :options="options" /></a-card>
   </page-header-wrapper>
 </template>
 
@@ -128,6 +129,7 @@ import { getSalesMonitor, getSalesMonitorDetails, saveSalesPerformanceRules } fr
 import { commission } from '/src/api/eos/crm/commission.js'
 import MonitorRecords from './MonitorRecords.vue'
 import DepartmentProfitBoard from '/src/views/eos/components/DepartmentProfitBoard.vue'
+import DepartmentProjectList from '/src/views/eos/components/DepartmentProjectList.vue'
 import { metrics, salesRankings, moneyMetrics, currentMetrics, rankedPeople, formatTime, money } from './metrics.js'
 const dates = period => ({
   startDate: moment()
@@ -138,7 +140,7 @@ const dates = period => ({
 const personMetrics = ['customers', 'newCustomers', 'contacted', 'followups', 'activeOpportunities', 'pendingContracts', 'signedContracts', 'signedAmount', 'receivedAmount', 'stagnant', 'overdue', 'stagnantOpportunities']
 export default {
   name: 'CrmSalesPerformance',
-  components: { MonitorRecords, DepartmentProfitBoard },
+  components: { MonitorRecords, DepartmentProfitBoard, DepartmentProjectList },
   data: () => ({
     metrics,
     personMetrics,
@@ -219,6 +221,7 @@ export default {
     this.refresh()
   },
   methods: {
+    showDepartmentProjects(filters) { return this.$refs.departmentProjects.showAll(filters) },
     formatTime,
     display(key, value) {
       return moneyMetrics.includes(key) ? money(value) : Number(value || 0).toLocaleString('zh-CN')
@@ -369,6 +372,7 @@ export default {
 </script>
 
 <style lang="less" scoped>
+.department-project-card { margin-top: 16px; }
 .heading {
   display: flex;
   justify-content: space-between;
