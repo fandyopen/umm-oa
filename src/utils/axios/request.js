@@ -84,7 +84,7 @@ request.interceptors.response.use(res => {
   // Module metadata is prefetched silently; the initiating action supplies the precise message.
   // Session expiration still follows the normal logout flow below.
   if (code !== 200 && code !== 401 && res.config.silentError) {
-    return Promise.reject(Object.assign(new Error(res.data.msg || msg), { code }))
+    return Promise.reject(Object.assign(new Error(res.data.msg || msg), { code, ...(res.config.preserveErrorData ? { data: res.data.data } : {}) }))
   }
   if (code === 401) {
     // notification.open({

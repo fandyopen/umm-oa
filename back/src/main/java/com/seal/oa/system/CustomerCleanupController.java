@@ -10,6 +10,8 @@ import java.util.Map;
 @RequestMapping("/system/customer-cleanup")
 @RequiresModuleAction(moduleId=341511L,action="access")
 public class CustomerCleanupController {
+    @ExceptionHandler(CustomerCleanupBlockedException.class)
+    public Map<String,Object> blocked(CustomerCleanupBlockedException exception){var result=new java.util.LinkedHashMap<String,Object>(com.seal.oa.common.ApiResult.error(exception.code(),exception.getMessage()));result.put("data",exception.details());return result;}
     private final CustomerCleanupService service;
     public CustomerCleanupController(CustomerCleanupService service) { this.service=service; }
     @GetMapping("/customers") public Map<String,Object> search(@RequestParam(defaultValue="") String keyword) { return ApiResult.ok(service.search(keyword)); }

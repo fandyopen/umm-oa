@@ -17,7 +17,7 @@
     <a-alert v-if="notice" :message="notice" type="info" show-icon class="tw-mb-4" />
     <div class="excel-tools">
       <a-button icon="download" :loading="catalog.loading" :disabled="!catalog.ready" @click="download">下载模板</a-button
-      ><a-upload :before-upload="read" :show-upload-list="false" accept=".xlsx,.xls,.csv"
+      ><a-upload :before-upload="beforeRead" :show-upload-list="false" accept=".xlsx,.xls,.csv"
         ><a-button icon="upload" :disabled="!catalog.ready">{{ ['monthly', 'daily', 'leave'].includes(type) ? '选择钉钉导出表或模板' : '选择导入文件' }}</a-button></a-upload
       ><span>{{ fileName }}</span>
     </div>
@@ -120,6 +120,10 @@ export default {
       } catch (error) {
         this.$message.error(error.message || '模板下载失败')
       }
+    },
+    beforeRead(file) {
+      this.read(file)
+      return false
     },
     async read(file) {
       if (!templateState.ready) {

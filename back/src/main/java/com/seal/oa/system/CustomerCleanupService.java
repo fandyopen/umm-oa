@@ -87,15 +87,22 @@ public class CustomerCleanupService {
             if("cleanup".equals(mode)) {
                 adjustShared(p,operationId,user.userId());
                 for(var entry:p.deleted.entrySet()) for(var row:entry.getValue()) {
-                    if("oa_workflow_action_submission".equals(entry.getKey()))
-                        jdbc.update("DELETE FROM oa_workflow_action_submission WHERE user_id=? AND submission_key=?",row.get("user_id"),row.get("submission_key"));
-                    else jdbc.update("DELETE FROM "+entry.getKey()+" WHERE id=?",row.get("id"));
+                    try{
+                        if("oa_workflow_action_submission".equals(entry.getKey()))
+                            jdbc.update("DELETE FROM oa_workflow_action_submission WHERE user_id=? AND submission_key=?",row.get("user_id"),row.get("submission_key"));
+                        else jdbc.update("DELETE FROM "+entry.getKey()+" WHERE id=?",row.get("id"));
+                    }catch(org.springframework.dao.DataIntegrityViolationException exception){
+                        throw new CustomerCleanupBlockedException(id,"delete",constraintBlockers(p,entry.getKey(),row));
+                    }
                 }
                 jdbc.update("UPDATE oa_merchant SET cooperation_positions=0,referral_count=0,hire_count=0,contract_amount=0,received_amount=0,last_followup_time=NULL,contract_expire_date=NULL,last_payment_date=NULL,update_time=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?",id,user.tenantId());
                 Plan residual=plan(id,user.tenantId());
                 if(residual.total()>0 || residual.shared.values().stream().anyMatch(rows -> !rows.isEmpty()))
-                    throw new ApiException(409,"仍有未清理的关联，本次操作已回滚，请重新预览");
-            } else jdbc.update("DELETE FROM oa_merchant WHERE id=? AND tenant_id=?",id,user.tenantId());
+                    throw new CustomerCleanupBlockedException(id,"verify",residualBlockers(residual));
+            } else {
+                try{jdbc.update("DELETE FROM oa_merchant WHERE id=? AND tenant_id=?",id,user.tenantId());}
+                catch(org.springframework.dao.DataIntegrityViolationException exception){throw new CustomerCleanupBlockedException(id,"delete",constraintBlockers(p,"oa_merchant",p.customer));}
+            }
             var result=new LinkedHashMap<String,Object>();
             result.put("id",operationId); result.put("operation",mode); result.put("deleted",summary(p).get("tables"));
             result.put("deletedCount",p.total()); result.put("customerDeleted","delete".equals(mode)); result.put("remainingCount",0);
@@ -189,11 +196,16 @@ public class CustomerCleanupService {
         var requests=p.select("oa_workflow_request",r -> {
             JsonNode payload=parse(r.get("payload_json"));
             if(has(sharedRequests,r,"id")&&!"running".equals(r.get("status")))return false;
+            // Completed shared payroll/commission approvals contain frozen customer snapshots.
+            // Those snapshots are audit history, not independent customer-owned records.
+            if(matches(r,"module_id",341410))return has(requestIds,r,"id")||eraseBatches.contains(payload.path("batchId").asText(""));
+            if(matches(r,"module_id",341005)||matches(r,"module_id",341409))return has(requestIds,r,"id")||erasePayrolls.contains(payload.path("payrollId").asText(""));
             return has(requestIds,r,"id") || references(payload,references)
                     || (matches(r,"module_id",341400) && references(payload,Map.of("recordId",financeIds)))
                     || (matches(r,"module_id",341301) && references(payload,Map.of("entityId",jobIds)));
         });
         requestIds.addAll(ids(requests));
+        p.shared.put("oa_workflow_request",p.select("oa_workflow_request",r->has(sharedRequests,r,"id")&&!has(requestIds,r,"id")));
         var forms=p.select("oa_form_submission",r -> references(parse(r.get("data_json")),references));var formIds=ids(forms);
         var collections=p.select("oa_finance_collection",r -> matches(r,"customer_id",customerId)); var collectionIds=ids(collections);
         var instances=p.select("oa_process_instance",r -> has(idsOf(requests,"process_instance_id"),r,"id")
@@ -323,9 +335,35 @@ public class CustomerCleanupService {
         p.deleted.forEach((table,rows) -> { if(!rows.isEmpty()) tables.add(Map.of("table",table,"label",DataTableRegistry.describe(table,table).label(),"count",rows.size())); });
         var customer=new LinkedHashMap<String,Object>();
         for(String key:List.of("id","name","serial","owner_user_name","status"))customer.put(key,p.customer.get(key));
-        return Map.of("customer",customer,"signature",fingerprint(p),"tables",tables,"total",p.total(),"payroll",payrollSummary(p),
+        var retained=new ArrayList<Map<String,Object>>();p.shared.forEach((table,rows)->{if(!rows.isEmpty())retained.add(Map.of("table",table,"label",DataTableRegistry.describe(table,table).label(),"count",rows.size(),"reason","共享提成、工资或审批历史保留，仅清理本客户的业务来源"));});
+        return Map.of("customer",customer,"signature",fingerprint(p),"tables",tables,"total",p.total(),"payroll",payrollSummary(p),"retainedTables",retained,
                 "amounts",Map.of("financeRecords",p.deleted.get("oa_finance_record").stream().map(r -> money(r.get("amount"))).reduce(BigDecimal.ZERO,BigDecimal::add),
                         "netReceipts",p.deleted.get("oa_crm_contract_receipt").stream().map(r -> money(r.get("amount"))).reduce(BigDecimal.ZERO,BigDecimal::add)));
+    }
+    private List<Map<String,Object>> residualBlockers(Plan p){
+        var result=new ArrayList<Map<String,Object>>();
+        p.deleted.forEach((table,rows)->{if(!rows.isEmpty())result.add(blocker(table,rows,"清理后仍发现属于该客户的关联记录","本次已回滚；请按表和记录编号核对关联清理范围后重新预览"));});
+        p.shared.forEach((table,rows)->{if(!rows.isEmpty())result.add(blocker(table,rows,"仍存在未正确解除的共享业务关联","本次已回滚；请核对共享工资、提成来源及审批历史的关联处理"));});
+        return result;
+    }
+    private Map<String,Object> blocker(String table,List<Map<String,Object>> rows,String reason,String next){
+        return new LinkedHashMap<>(Map.of("table",table,"label",DataTableRegistry.describe(table,table).label(),"count",rows.size(),"recordIds",rows.stream().map(row->str(row.get("id"))).filter(value->!value.isBlank()).limit(20).toList(),"reason",reason,"nextStep",next));
+    }
+    private List<Map<String,Object>> constraintBlockers(Plan p,String target,Map<String,Object> deleted){
+        var result=new ArrayList<Map<String,Object>>();
+        try(var connection=jdbc.getDataSource().getConnection();var keys=connection.getMetaData().getExportedKeys(connection.getCatalog(),connection.getSchema(),target)){
+            while(keys.next()){
+                String table=keys.getString("FKTABLE_NAME"),field=keys.getString("FKCOLUMN_NAME"),parentField=keys.getString("PKCOLUMN_NAME");
+                if(!table.matches("[A-Za-z0-9_]+")||!field.matches("[A-Za-z0-9_]+"))continue;
+                Object value=deleted.get(parentField.toLowerCase(Locale.ROOT));if(value==null)continue;
+                boolean tenant=false;try(var columns=connection.getMetaData().getColumns(connection.getCatalog(),connection.getSchema(),table,null)){while(columns.next())if("tenant_id".equalsIgnoreCase(columns.getString("COLUMN_NAME")))tenant=true;}
+                String filter=field+"=?"+(tenant?" AND tenant_id=?":"");Object[] args=tenant?new Object[]{value,p.tenant}:new Object[]{value};
+                long count=jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE "+filter,Long.class,args);if(count==0)continue;
+                var row=new LinkedHashMap<String,Object>();row.put("table",table);row.put("label",DataTableRegistry.describe(table,table).label());row.put("count",count);row.put("recordIds",List.of());row.put("field",field);row.put("targetTable",target);row.put("targetField",parentField);row.put("targetId",str(value));row.put("reason","该表通过 "+field+" 关联待删除的 "+target+"."+parentField+"，数据库外键阻止删除");row.put("nextStep","本次已回滚；请先清理该关联表的对应记录，或补齐整链清理范围后重新预览");result.add(row);
+            }
+        }catch(java.sql.SQLException|org.springframework.dao.DataAccessException ignored){/* Keep the attempted table visible even if foreign-key metadata is unavailable. */}
+        if(result.isEmpty())result.add(blocker(target,List.of(deleted),"数据库约束阻止删除该记录；尚未取得关联外键详情","本次已回滚；请按表和记录编号核对数据库关联后重新预览"));
+        return result;
     }
     private String fingerprint(Plan p) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(encode(List.of(p.customer,p.deleted,p.shared)).getBytes(StandardCharsets.UTF_8))); }

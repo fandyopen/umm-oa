@@ -15,6 +15,16 @@
           <a-table-column title="负责人" data-index="owner_user_name" :width="120" />
           <a-table-column title="操作" :width="120"><template slot-scope="row"><a-button type="link" :disabled="busy || previewing || searching" @click="select(row)">预览清理范围</a-button></template></a-table-column>
         </a-table>
+        <section v-if="blockedFailure" class="cleanup-blockers">
+          <a-alert type="error" show-icon message="清理失败，本次删除已全部回滚" :description="blockedFailure.message" />
+          <p class="help">以下是本次实际阻塞的表和关联。重新预览不会再次执行删除，请核对原因后处理。</p>
+          <a-table :data-source="blockedFailure.blockers" :pagination="false" :row-key="(r,i)=>r.table+':'+(r.field || '')+':'+i" size="small" :scroll="{x:1050}">
+            <a-table-column title="阻塞内容／数据表" :width="240"><template slot-scope="_,r"><strong>{{ r.label }}</strong><div><code>{{ r.table }}</code></div></template></a-table-column>
+            <a-table-column title="关联数量" data-index="count" :width="90" />
+            <a-table-column title="记录／关联字段" :width="260"><template slot-scope="_,r"><span v-if="(r.recordIds || []).length">记录：{{ r.recordIds.join('、') }}</span><div v-if="r.field"><code>{{ r.field }}</code> → <code>{{ r.targetTable }}.{{ r.targetField }}</code><small>关联值：{{ r.targetId }}</small></div><span v-if="!(r.recordIds || []).length && !r.field">—</span></template></a-table-column>
+            <a-table-column title="拦截原因／下一步"><template slot-scope="_,r"><div>{{ r.reason }}</div><small>{{ r.nextStep }}</small></template></a-table-column>
+          </a-table>
+        </section>
         <a-spin :spinning="previewing">
           <section v-if="preview" class="preview">
             <h3>当前客户：{{ preview.customer.name }} <small>（ID：{{ preview.customer.id }}）</small></h3>
@@ -28,6 +38,7 @@
               <a-table-column title="数据表" data-index="table" />
               <a-table-column title="删除数量" data-index="count" :width="100" />
             </a-table>
+            <a-collapse v-if="(preview.retainedTables || []).length" class="shared"><a-collapse-panel key="retained" header="保留的共享数据和审批历史"><a-table :data-source="preview.retainedTables" :pagination="false" row-key="table" size="small"><a-table-column title="保留内容" data-index="label" /><a-table-column title="数据表" data-index="table" /><a-table-column title="记录数" data-index="count" :width="90" /><a-table-column title="保留原因" data-index="reason" /></a-table></a-collapse-panel></a-collapse>
             <a-alert v-if="!preview.total" type="success" show-icon message="没有待清理的业务关联，可以彻底删除客户档案。" />
             <div v-if="preview.payroll.sharedBatches || preview.payroll.items.length" class="shared">
               <h4>共享提成与工资处理</h4>
@@ -84,7 +95,7 @@ import { searchCleanupCustomers, previewCustomerCleanup, cleanCustomerRelations,
 
 export default {
   name: 'CustomerChainCleanup',
-  data: () => ({ keyword: '', customers: [], searched: false, searching: false, previewing: false, busy: false, preview: null, result: null, confirmation: '', form: {}, history: [], historyDetail: null, historyLoading: false, searchVersion: 0 }),
+  data: () => ({ keyword: '', customers: [], searched: false, searching: false, previewing: false, busy: false, preview: null, result: null, blockedFailure: null, confirmation: '', form: {}, history: [], historyDetail: null, historyLoading: false, searchVersion: 0 }),
   methods: {
     error(e) { this.$message.error(e.message || '操作失败，请刷新后重试') },
     money(v) { return Number(v || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) },
@@ -97,6 +108,7 @@ export default {
       this.searching = true
       this.preview = null
       this.result = null
+      this.blockedFailure = null
       try { const response = await searchCleanupCustomers(key); if (version === this.searchVersion) { this.customers = response.data || []; this.searched = true } }
       catch (e) { this.error(e) }
       finally { if (version === this.searchVersion) this.searching = false }
@@ -104,6 +116,7 @@ export default {
     async select(row) {
       if (this.busy || this.previewing || this.searching) return
       this.previewing = true
+      if(this.blockedFailure && Number(this.blockedFailure.customerId)!==Number(row.id))this.blockedFailure=null
       this.preview = null
       this.result = null
       try { this.preview = (await previewCustomerCleanup(row.id)).data }
@@ -126,12 +139,15 @@ export default {
         const action = operation === 'delete' ? deleteCleanedCustomer : cleanCustomerRelations
         const response = await action(customer.id, { ...this.form, signature })
         this.result = response.data
+        this.blockedFailure = null
         this.confirmation = ''
         this.preview = null
         if (!this.result.customerDeleted) this.preview = (await previewCustomerCleanup(customer.id)).data
         else this.customers = this.customers.filter(row => row.id !== customer.id)
         this.$message.success(this.result.customerDeleted ? '客户已彻底删除' : '清理完成，客户档案已保留')
       } catch (e) {
+        const details=e.data || e.response?.data?.data
+        if(details?.type==='customerCleanupBlocked')this.blockedFailure={...details,message:e.message || '请查看下方阻塞表和关联详情',blockers:details.blockers || []}
         this.error(e)
         if (e.code === 409) {
           this.confirmation = ''
@@ -163,6 +179,7 @@ export default {
 }
 </script>
 <style scoped>
+.cleanup-blockers{margin:20px 0;padding:16px;background:#fff7f6;border:1px solid #ffccc7;border-radius:8px}.cleanup-blockers small{display:block;margin-top:5px;color:#7b8798}.cleanup-blockers code{overflow-wrap:anywhere}
 .customer-cleanup h2 { margin-bottom: 8px; }
 .help { color: #7b8798; line-height: 1.8; }
 .search-bar { display: flex; margin: 8px 0 16px; max-width: 600px; }

@@ -44,3 +44,10 @@ test('company-direct import hints and organization import pages compile',()=>{
     const parsed=compiler.parseComponent(read(file));assert.deepEqual(compiler.compile(parsed.template.content).errors,[],file)
   }
 })
+
+test('selecting an Excel file synchronously disables the upload components default HTTP request',()=>{
+  const vm=importer(),selected=[],file={name:'员工信息.xlsx'}
+  vm.read=value=>{selected.push(value);return Promise.resolve(false)}
+  assert.equal(vm.beforeRead(file),false,'Ant Design Vue 1.x uploads when a Promise resolves to false')
+  assert.deepEqual(selected,[file]);vm.$destroy()
+})
