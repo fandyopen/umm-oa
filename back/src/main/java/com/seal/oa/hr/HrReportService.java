@@ -30,7 +30,7 @@ public class HrReportService {
         return employees.list(filters).stream()
                 .map(
                         row -> {
-                            var e = new LinkedHashMap<>(employees.detail(id(row.get("userId"))));
+                            var e = new LinkedHashMap<>(employees.exportDetail(id(row.get("userId"))));
                             if (Boolean.TRUE.equals(e.get("salaryVisible"))) {
                                 List<Map<String, Object>> salaries = (List<Map<String, Object>>) e.get("salaries");
                                 if (!salaries.isEmpty()) {
@@ -39,7 +39,7 @@ public class HrReportService {
                                         e.put(key, latest.get(key));
                                     e.put("salaryStatus", latest.get("status"));
                                 }
-                                    }
+                            }
                             for (String key :
                                     List.of(
                                             "salaries",
@@ -58,8 +58,7 @@ public class HrReportService {
 
     public List<Map<String, Object>> salaries(Map<String, String> filters) {
         d.require(EMPLOYEES, "export");
-        if (!d.allowed(EMPLOYEES, "salary_view") && !d.allowed(EMPLOYEES, "salary_manage"))
-            d.require(EMPLOYEES, "salary_view");
+        boolean sensitive = d.allowed(EMPLOYEES, "salary_export");
         var result = new ArrayList<Map<String, Object>>();
         for (var employee : employees.list(filters)) {
             for (var salary :
@@ -70,6 +69,8 @@ public class HrReportService {
                 row.put("employeeNo", employee.get("employeeNo"));
                 row.put("employeeName", employee.get("nickName"));
                 row.put("deptName", employee.get("deptName"));
+                if (!sensitive) for (String key : List.of("effectiveDate", "payType", "baseAmount", "allowance", "reason"))
+                    row.put(key, EmployeeProfileFields.MASK);
                 result.add(row);
             }
         }

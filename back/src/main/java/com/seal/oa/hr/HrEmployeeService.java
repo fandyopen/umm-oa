@@ -73,7 +73,8 @@ public class HrEmployeeService {
                 || start != null && end != null && end.isBefore(start))
             throw new ApiException(400, "日期先后顺序不正确");
         employmentTypes.normalize(row.get("employmentType"), "");
-        workLocations.validate(text(row.get("workProvince")), text(row.get("workCity")));
+        if (!text(row.get("workProvince")).isEmpty() || !text(row.get("workCity")).isEmpty())
+            workLocations.validate(text(row.get("workProvince")), text(row.get("workCity")));
         limited(row.get("emergencyContact"), 100);
         limited(row.get("emergencyPhone"), 32);
         limited(row.get("accountName"), 100);
@@ -81,6 +82,13 @@ public class HrEmployeeService {
         limited(row.get("bankAccount"), 100);
         limited(row.get("socialInsurance"), 100);
         limited(row.get("housingFund"), 100);
+        limited(row.get("positionName"), 200);
+        limited(row.get("idCard"), 32);
+        limited(row.get("salaryDescription"), 4000);
+        for (String key : List.of("baseAmount", "allowance")) {
+            if (!text(row.get(key)).isEmpty() && currency(row.get(key), salaryFieldLabel(key)).signum() < 0)
+                throw new ApiException(400, "工资标准与补贴不能为负数");
+        }
     }
 
     @Transactional
@@ -93,6 +101,7 @@ public class HrEmployeeService {
         LocalDate end = nullableDate(row.get("contractEnd"));
         String employmentType = employmentTypes.normalize(row.get("employmentType"), "");
         String province = text(row.get("workProvince")), city = text(row.get("workCity"));
+        if (province.isEmpty() && city.isEmpty()) { province = "广东省"; city = "广州市"; }
         d.jdbc.update("UPDATE oa_hr_employee SET dingtalk_user_id=?,entry_date=?,regular_date=?,employment_type=?,"
                         + "emergency_contact=?,emergency_phone=?,contract_start=?,contract_end=?,work_province=?,work_city=?,"
                         + "account_name=?,bank_name=?,bank_account=?,social_insurance=?,housing_fund=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE user_id=?",
@@ -101,6 +110,7 @@ public class HrEmployeeService {
                 province, city, limited(row.get("accountName"), 100), limited(row.get("bankName"), 200),
                 limited(row.get("bankAccount"), 100), limited(row.get("socialInsurance"), 100),
                 limited(row.get("housingFund"), 100), user);
+        saveImportedExtras(user, row);
         if (entry != null) d.insert("INSERT INTO oa_hr_employment_period(user_id,entry_date,exit_date) VALUES(?,?,?)",
                 user, entry, null);
         d.history("employee", user, user, "导入新成员员工档案", Map.of());
@@ -151,14 +161,15 @@ public class HrEmployeeService {
     public Map<String, Object> accounts(long user, Map<String, Object> b) {
         d.require(EMPLOYEES, "salary_manage");
         var old = d.employee(user);
+        b = EmployeeProfileFields.withoutMasks(b);
         d.revision(old, b);
         d.jdbc.update(
                 "UPDATE oa_hr_employee SET"
                     + " account_name=?,bank_name=?,bank_account=?,revision=revision+1,update_time=CURRENT_TIMESTAMP"
                     + " WHERE user_id=?",
-                limited(b.get("accountName"), 100),
-                limited(b.get("bankName"), 200),
-                limited(b.get("bankAccount"), 100),
+                limited(b.getOrDefault("accountName", old.get("accountName")), 100),
+                limited(b.getOrDefault("bankName", old.get("bankName")), 200),
+                limited(b.getOrDefault("bankAccount", old.get("bankAccount")), 100),
                 user);
         d.history("employee", user, user, "维护发薪账户", Map.of());
         return detail(user);
@@ -241,16 +252,22 @@ public class HrEmployeeService {
     }
 
     public Map<String, Object> detail(long user) {
+        return detail(user, d.allowed(EMPLOYEES, "salary_view"));
+    }
+
+    Map<String, Object> exportDetail(long user) {
+        d.require(EMPLOYEES, "export");
+        return detail(user, d.allowed(EMPLOYEES, "salary_export"));
+    }
+
+    private Map<String, Object> detail(long user, boolean sensitive) {
         d.require(EMPLOYEES, "access");
         var row = new LinkedHashMap<>(d.employee(user));
         employmentTypes.describe(row);
-        boolean sensitive =
-                d.allowed(EMPLOYEES, "salary_view") || d.allowed(EMPLOYEES, "salary_manage");
-        if (!sensitive) {
-            row.remove("accountName");
-            row.remove("bankName");
-            row.remove("bankAccount");
-        }
+        row.put("baseAmount", row.get("importedBaseAmount"));
+        row.put("allowance", row.get("importedAllowance"));
+        row.put("salaryImportPending", sensitive && (row.get("importedBaseAmount") != null || row.get("importedAllowance") != null));
+        if (!sensitive) EmployeeProfileFields.mask(row);
         row.put("salaryVisible", sensitive);
         row.put("projectAssignments", d.rows("SELECT a.*,p.name AS project_name,m.name AS customer_name FROM oa_project_employee a JOIN oa_delivery_project p ON p.id=a.project_id JOIN oa_merchant m ON m.id=p.customer_id WHERE a.user_id=? AND p.tenant_id=? ORDER BY a.create_time DESC,a.id DESC",user,d.system.requireCurrentUser().tenantId()).stream()
                 .filter(a -> d.scope.resolve(AuthContext.userId()).all() || optionalId(d.one("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",a.get("projectId")).get("managerUserId"))==AuthContext.userId() || user==AuthContext.userId()).toList());
@@ -270,6 +287,13 @@ public class HrEmployeeService {
                 if (snapshot != null) salary.put("confirmedSalary", d.object(snapshot));
             }
         }
+        if (sensitive && !((List<?>) row.get("salaries")).isEmpty()) {
+            var latest = ((List<Map<String, Object>>) row.get("salaries")).get(0);
+            row.put("baseAmount", latest.get("baseAmount"));
+            row.put("allowance", latest.get("allowance"));
+        }
+        row.remove("importedBaseAmount");
+        row.remove("importedAllowance");
         row.put("salaryHistory", sensitive
                 ? d.rows("SELECT action,detail_json,create_time FROM oa_hr_history WHERE"
                         + " entity_type='salary' AND user_id=? ORDER BY id DESC", user).stream()
@@ -296,6 +320,7 @@ public class HrEmployeeService {
 
     @Transactional
     public Map<String, Object> save(long user, Map<String, Object> b) {
+        b = EmployeeProfileFields.withoutMasks(b);
         d.require(EMPLOYEES, "edit");
         var old = d.employee(user);
         d.revision(old, b);
@@ -313,9 +338,10 @@ public class HrEmployeeService {
         if (!Set.of("", "0", "1", "2").contains(sex)) throw new ApiException(400, "性别须为0、1或2");
         String remark = limited(b.getOrDefault("remark", old.get("remark")), 500);
         boolean accountsEditable = d.allowed(EMPLOYEES, "salary_manage");
-        for (String field : List.of("accountName", "bankName", "bankAccount")) {
+        for (String field : EmployeeProfileFields.SALARY) {
+            if (PROFILE_SALARY_FIELDS.contains(field)) continue;
             if (b.containsKey(field) && !text(b.get(field)).equals(text(old.get(field))) && !accountsEditable)
-                throw new ApiException(403, "修改发薪账户需要员工档案的薪资及账户维护权限");
+                throw new ApiException(403, "修改薪资信息需要员工档案的薪资及账户维护权限");
         }
         String employmentType =
                 employmentTypes.normalize(
@@ -334,8 +360,8 @@ public class HrEmployeeService {
                 > 0) throw new ApiException(409, "工号或钉钉人员ID已绑定其他员工");
         LocalDate entry = nullableDate(b.get("entryDate")),
                 regular = nullableDate(b.get("regularDate")),
-                start = nullableDate(b.get("contractStart")),
-                end = nullableDate(b.get("contractEnd"));
+                start = nullableDate(b.getOrDefault("contractStart", old.get("contractStart"))),
+                end = nullableDate(b.getOrDefault("contractEnd", old.get("contractEnd")));
         if (entry != null && regular != null && regular.isBefore(entry)
                 || start != null && end != null && end.isBefore(start))
             throw new ApiException(400, "日期先后顺序不正确");
@@ -389,6 +415,10 @@ public class HrEmployeeService {
                 limited(b.getOrDefault("socialInsurance", old.get("socialInsurance")), 100),
                 limited(b.getOrDefault("housingFund", old.get("housingFund")), 100),
                 user);
+        d.jdbc.update("UPDATE oa_hr_employee SET position_name=?,id_card=?,salary_description=? WHERE user_id=?",
+                limited(b.getOrDefault("positionName", old.get("positionName")), 200),
+                limited(b.getOrDefault("idCard", old.get("idCard")), 32),
+                limited(b.getOrDefault("salaryDescription", old.get("salaryDescription")), 4000), user);
         d.jdbc.update("UPDATE sys_user SET email=?,sex=?,remark=?,update_time=CURRENT_TIMESTAMP WHERE user_id=?",
                 email, sex.isEmpty() ? "2" : sex, remark, user);
         if (accountsEditable)
@@ -422,7 +452,8 @@ public class HrEmployeeService {
         d.require(EMPLOYEES, "edit");
         Set<String> seen = new HashSet<>();
         List<Map<String, Object>> invitations = new ArrayList<>();
-        for (var row : d.records(b.get("rows"))) {
+        for (var sourceRow : d.records(b.get("rows"))) {
+            var row = EmployeeProfileFields.withoutMasks(sourceRow);
             String phone = text(row.get("phonenumber"));
             if (phone.isEmpty() || text(row.get("employeeName")).isEmpty() || text(row.get("deptName")).isEmpty())
                 throw new ApiException(400, "员工档案导入必须填写手机号、姓名和部门");
@@ -462,26 +493,38 @@ public class HrEmployeeService {
 
     private void importProfileSalary(long user, Map<String, Object> row) {
         d.require(EMPLOYEES, "salary_manage");
-        for (String field : PROFILE_SALARY_FIELDS) {
-            if (text(row.get(field)).isEmpty()) throw new ApiException(400, "薪资字段填写不完整，缺少" + salaryFieldLabel(field));
-        }
-
-        LocalDate effectiveDate = date(row.get("effectiveDate"));
         List<Map<String, Object>> latestRows = d.rows(
                 "SELECT * FROM oa_hr_salary WHERE user_id=? ORDER BY effective_date DESC,id DESC LIMIT 1",
                 user);
         Map<String, Object> standard = new LinkedHashMap<>();
-        if (latestRows.isEmpty()) {
-            standard.put("effectiveDate", effectiveDate.toString());
-        } else {
-            standard.putAll(latestRows.get(0));
+        if (latestRows.isEmpty() && (text(row.get("effectiveDate")).isEmpty() || text(row.get("payType")).isEmpty())) {
+            savePendingSalary(user, row);
+            return;
         }
-        standard.put("effectiveDate", effectiveDate.toString());
-        standard.put("payType", row.get("payType"));
-        standard.put("baseAmount", row.get("baseAmount"));
-        standard.put("allowance", row.get("allowance"));
+        if (!latestRows.isEmpty()) standard.putAll(latestRows.get(0));
+        for (String field : PROFILE_SALARY_FIELDS) {
+            if (!text(row.get(field)).isEmpty()) standard.put(field, row.get(field));
+            if (text(standard.get(field)).isEmpty()) throw new ApiException(400, "薪资字段填写不完整，缺少" + salaryFieldLabel(field));
+        }
         standard.put("reason", text(row.get("reason")).isEmpty() ? "员工信息导入" : row.get("reason"));
         salary(user, standard);
+    }
+
+    private void saveImportedExtras(long user, Map<String, Object> row) {
+        d.jdbc.update("UPDATE oa_hr_employee SET position_name=?,id_card=?,salary_description=? WHERE user_id=?",
+                limited(row.get("positionName"), 200), limited(row.get("idCard"), 32),
+                limited(row.get("salaryDescription"), 4000), user);
+        if (hasImportedSalary(row)) savePendingSalary(user, row);
+    }
+
+    private void savePendingSalary(long user, Map<String, Object> row) {
+        for (String field : List.of("baseAmount", "allowance")) {
+            if (text(row.get(field)).isEmpty()) continue;
+            var value = currency(row.get(field), salaryFieldLabel(field));
+            if (value.signum() < 0) throw new ApiException(400, "工资标准与补贴不能为负数");
+            d.jdbc.update("UPDATE oa_hr_employee SET " + ("baseAmount".equals(field) ? "imported_base_amount" : "imported_allowance") + "=? WHERE user_id=?", value, user);
+        }
+        d.history("employee", user, user, "导入薪资资料，待完善首次定薪", Map.of());
     }
 
     private String salaryFieldLabel(String field) {
@@ -658,6 +701,7 @@ public class HrEmployeeService {
                         editId)
                 > 0) throw new ApiException(409, "该生效日期已有薪资标准，历史记录不能覆盖");
         String reason = required(b.get("reason"), "定薪或调薪原因", 1000);
+        d.jdbc.update("UPDATE oa_hr_employee SET imported_base_amount=NULL,imported_allowance=NULL WHERE user_id=?", user);
         if (editId > 0) {
             if ("confirmed".equals(previous.get("status"))) {
                 var approved = new LinkedHashMap<>(previous);

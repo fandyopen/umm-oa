@@ -18,7 +18,7 @@ export const getBusinessTemplateSchema = async type => {
 }
 
 export async function fetchFixedTemplate(path) {
-  const normalized = path === 'employee-import' ? 'hr/employee' : String(path).replace(/\/?$/, '')
+  const normalized = ['employee-import', 'hr/employeeReport'].includes(path) ? 'hr/employee' : String(path).replace(/\/?$/, '')
   const response = await fetch(staticTemplateUrl(normalized + '.xlsx'), { cache: 'no-store' })
   if (!response.ok) throw new Error('模板下载失败，请重试')
   const blob = await response.blob()

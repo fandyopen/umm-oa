@@ -6,6 +6,17 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WorkflowHandlingFormTest {
+    @Test void automaticCompletionRequiresAnExplicitStartToEndConnection() {
+        var start=Map.of("id","s","type","start");var end=Map.of("id","e","type","end");
+        var nodes=List.of(start,end);
+        assertTrue(WorkflowHandlingForm.startEndOnly(Map.of("nodes",nodes,"edges",List.of(Map.of("source","s","target","e")))));
+        for(var process:List.<Map<String,Object>>of(Map.of(),Map.of("nodes",List.of()),Map.of("nodes",nodes),
+                Map.of("nodes",nodes,"edges",List.of()),Map.of("nodes",nodes,"edges",List.of(Map.of("source","e","target","s"))),
+                Map.of("nodes",List.of(start,Map.of("id","s","type","end")),"edges",List.of(Map.of("source","s","target","s"))),
+                Map.of("nodes",List.of(start,Map.of("id","a","type","approval"),end),"edges",List.of(Map.of("source","s","target","e")))))
+            assertFalse(WorkflowHandlingForm.startEndOnly(process));
+    }
+
     Map<String,Object> node(List<Map<String,Object>> fields) {
         return Map.of("type","handling","businessPage","business_form","assigneeSource","role","approver","operator","handlingFields",fields);
     }

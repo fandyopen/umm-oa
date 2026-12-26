@@ -10,7 +10,7 @@
       <button type="button" :disabled="!canMove(1)" @click="moveNode(1)">下移</button>
       <button type="button" class="danger" :disabled="!canDelete" @click="removeNode">删除节点</button>
     </div>
-    <p class="property-hint">审批节点作出决定；办理节点填写业务表单；提醒节点仅发送业务提醒，无需人员操作，发送后继续流转。</p>
+    <p class="property-hint">仅保留开始和结束节点时，提交后直接执行，无需审批。审批节点作出决定；办理节点仍需填写业务表单并提交；提醒节点仅发送业务提醒，发送后继续流转。</p>
     <div class="process-body">
       <div class="process-canvas">
         <div class="canvas-title">审批流程</div>
@@ -34,7 +34,9 @@
         <div class="panel-title">节点属性</div>
         <template v-if="selectedNode">
           <label>节点名称</label>
-          <input v-model.trim="selectedNode.name" :disabled="selectedNode.type === 'start' || selectedNode.type === 'end'" />
+          <input v-model.trim="selectedNode.name" />
+          <p v-if="selectedNode.type === 'start'" class="property-hint">这里表示当前操作的发起人。名称可修改，在开始和结束之间添加并配置业务节点。</p>
+          <p v-if="selectedNode.type === 'end'" class="property-hint">所有中间节点完成后结束本条流程。结束节点名称可修改。</p>
 
           <label>节点类型</label>
           <input :value="nodeTypeName(selectedNode.type)" disabled />
@@ -183,6 +185,10 @@ export default {
       if (Array.isArray(conf?.nodes) && conf.nodes.length >= 2) {
         return conf.nodes.map(node => {
           const copy = { ...node, completionNotice: { enabled: false, recipientFields: [], userIds: [], ...(node.completionNotice || {}) }, editableFields: Array.isArray(node.editableFields) ? [...node.editableFields] : [] }
+          if (this.handoverMode && this.handoverAction === 'submit') {
+            if (node.type === 'start' && node.name === '销售提交') copy.name = '发起人'
+            if (node.type === 'end' && node.name === '审批结束') copy.name = '流程结束'
+          }
           if (node.type === 'notify') copy.notice = { enabled: true, recipientFields: [...(node.notice?.recipientFields || node.recipientFields || [])], userIds: [...(node.notice?.userIds || node.userIds || [])] }
           if (node.type === 'handling') {
             copy.businessPage = 'business_form'

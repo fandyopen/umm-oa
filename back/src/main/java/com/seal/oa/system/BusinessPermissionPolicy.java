@@ -14,7 +14,7 @@ public final class BusinessPermissionPolicy {
             "view_files", "view_members");
 
     public static String category(long module, String action) {
-        if (Set.of("export", "download", "workforce_export").contains(action)) return "export";
+        if (Set.of("export", "salary_export", "download", "workforce_export").contains(action)) return "export";
         if (SENSITIVE.contains(action)) return "sensitive";
         if (READ.contains(action)) return "view";
         if (ModuleActionService.isApprovalPermissionOnly(module, action)) return "approval";
@@ -38,6 +38,8 @@ public final class BusinessPermissionPolicy {
         row.put("permissionCategory", category);
         row.put("permissionCategoryLabel", label(category));
         row.put("readOnlySelectable", "view".equals(category));
+        if (module == 341002 && Set.of("salary_view", "salary_export").contains(action))
+            row.put("entryNote", "开户人、开户银行、银行卡号、社保（五险）、公积金、合同开始/结束日期、工资标准、月固定补贴、薪资说明。查看与导出分别勾选，未授权显示***，普通编辑或管理权限不包含此授权。");
         if (module == 341802) {
             String location = switch (action) {
                 case "recruit_staff" -> "项目空间 → 人员台账 → 录入 / 导入项目员工 → 确定；招聘项目的办理外包入职、派驻已有外包员工 → 确定";

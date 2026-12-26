@@ -18,9 +18,10 @@ export function delSaasRole(roleId) {
 }
 
 // 删除角色组 saas版
-export function delRoleGroup(groupId) {
+export function delRoleGroup(groupId, targetGroupId) {
   return request({
     url: '/system/role_group/group_remove/' + groupId,
-    method: 'delete'
+    method: 'delete',
+    params: targetGroupId === undefined ? undefined : { targetGroupId }
   })
 }

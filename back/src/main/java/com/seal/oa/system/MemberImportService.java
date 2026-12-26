@@ -44,7 +44,8 @@ public class MemberImportService {
         for (int i = 0; i < rows.size(); i++) {
             int line = i + 2;
             try {
-                if (!(rows.get(i) instanceof Map<?, ?> row)) throw new ApiException(400, "成员数据格式错误");
+                if (!(rows.get(i) instanceof Map<?, ?> rawRow)) throw new ApiException(400, "成员数据格式错误");
+                var row = com.seal.oa.hr.EmployeeProfileFields.withoutMasks(rawRow);
                 if (!text(row.get("importError")).isEmpty())
                     throw new ApiException(400, "请移除预览中有错误的行后再提交");
                 try { line = Math.max(2, Math.min(100000, Integer.parseInt(text(row.get("rowNumber"))))); }
@@ -95,20 +96,20 @@ public class MemberImportService {
                 member.put("tenantId_", account.tenantId()); member.put("sex", sex); member.put("remark", remark);
                 for (String key : List.of("dingtalkUserId", "entryDate", "regularDate", "employmentType",
                         "workProvince", "workCity", "emergencyContact", "emergencyPhone", "contractStart",
-                        "contractEnd", "accountName", "bankName", "bankAccount", "socialInsurance", "housingFund")) {
+                        "contractEnd", "accountName", "bankName", "bankAccount", "socialInsurance", "housingFund", "positionName", "idCard", "salaryDescription", "baseAmount", "allowance")) {
                     if (row.containsKey(key) && !text(row.get(key)).isEmpty()) member.put(key, row.get(key));
                 }
                 boolean hasArchiveFields = List.of("dingtalkUserId", "entryDate", "regularDate", "employmentType",
                         "workProvince", "workCity", "emergencyContact", "emergencyPhone", "contractStart",
-                        "contractEnd", "accountName", "bankName", "bankAccount", "socialInsurance", "housingFund").stream()
+                        "contractEnd", "accountName", "bankName", "bankAccount", "socialInsurance", "housingFund", "positionName", "idCard", "salaryDescription", "baseAmount", "allowance").stream()
                         .anyMatch(key -> !text(row.get(key)).isEmpty());
                 if (hasArchiveFields) {
                     if (!system.hasModuleAction(account.userId(), 341002L, "edit"))
                         throw new ApiException(403, "填写员工档案字段需要员工档案编辑权限");
-                    boolean hasBankFields = List.of("accountName", "bankName", "bankAccount").stream()
+                    boolean hasBankFields = com.seal.oa.hr.EmployeeProfileFields.SALARY.stream()
                             .anyMatch(key -> !text(row.get(key)).isEmpty());
                     if (hasBankFields && !system.hasModuleAction(account.userId(), 341002L, "salary_manage"))
-                        throw new ApiException(403, "填写发薪账户需要薪资及账户维护权限");
+                        throw new ApiException(403, "填写薪资信息需要薪资及账户维护权限");
                     employees.getObject().validateImportedProfile(row);
                 }
                 validatePhoneAvailability(phone);
@@ -162,7 +163,7 @@ public class MemberImportService {
             long user = members.invite(row, operator);
             if (user > 0 && List.of("dingtalkUserId", "entryDate", "regularDate", "employmentType",
                     "workProvince", "workCity", "emergencyContact", "emergencyPhone", "contractStart",
-                    "contractEnd", "accountName", "bankName", "bankAccount", "socialInsurance", "housingFund").stream()
+                    "contractEnd", "accountName", "bankName", "bankAccount", "socialInsurance", "housingFund", "positionName", "idCard", "salaryDescription", "baseAmount", "allowance").stream()
                     .anyMatch(key -> !text(row.get(key)).isEmpty()))
                 employees.getObject().applyImportedProfile(user, row);
         }

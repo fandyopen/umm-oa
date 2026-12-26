@@ -82,7 +82,7 @@ public class LowCodeWorkflowService {
         com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(processData);
         List<Map<String, Object>> nodes = nodes(processData);
         Map<String, Object> firstNode = firstApproval(nodes, null);
-        if (firstNode == null && nodes.stream().noneMatch(n->"notify".equals(n.get("type")))) throw new ApiException(400,"请先添加审批、办理或提醒节点");
+        requireExecutableProcess(processData, nodes, firstNode);
 
         String instanceId = "lc-" + UUID.randomUUID().toString().replace("-", "");
         String starterName = starterName(starterId, starterUsername);
@@ -177,7 +177,7 @@ public class LowCodeWorkflowService {
         com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(processData);
         List<Map<String, Object>> nodes = nodes(processData);
         Map<String, Object> firstNode = firstApproval(nodes, null);
-        if (firstNode == null && nodes.stream().noneMatch(n->"notify".equals(n.get("type")))) throw new ApiException(400,"请先添加审批、办理或提醒节点");
+        requireExecutableProcess(processData, nodes, firstNode);
 
         String menuName = value(design.get("menu_name"), "业务流程");
         String flowName = menuName + (nodes.stream().anyMatch(n->"approval".equals(n.get("type")))?"审批":"流程");
@@ -1239,7 +1239,13 @@ public class LowCodeWorkflowService {
             }
         }
     }
-    /** Execute a notification-only workflow atomically, with an automatic audit record and no human todo. */
+    private void requireExecutableProcess(Map<String,Object> processData,List<Map<String,Object>> nodes,Map<String,Object> firstNode) {
+        if (firstNode == null && nodes.stream().noneMatch(n -> "notify".equals(n.get("type")))
+                && !com.seal.oa.workflow.WorkflowHandlingForm.startEndOnly(processData))
+            throw new ApiException(400,"请配置完整流程：开始直接连接结束，或添加审批、办理、提醒节点");
+    }
+
+    /** Complete a start/end or notification-only workflow atomically, retaining its execution history. */
     private Map<String,Object> automaticFlow(String processKey,String businessType,long businessId,String flowName,long starter,String starterName,Map<String,Object> processData,List<Map<String,Object>> nodes){
         String instanceId="auto-"+UUID.randomUUID().toString().replace("-","");
         String automaticTask=taskId(instanceId,"automatic");Timestamp now=Timestamp.valueOf(LocalDateTime.now());

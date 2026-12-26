@@ -242,6 +242,19 @@ class WorkflowCatalogIntegrationTest {
         assertEquals("notify",detail.path("processData").path("nodes").get(1).path("type").asText());
         assertTrue(detail.path("processData").path("nodes").get(1).path("notice").path("userIds").isArray());
     }
+    @Test void aStartEndOnlyFlowCanBePublishedButDisconnectedNodesAreRejected()throws Exception{
+        String id=create();
+        var nodes=List.of(Map.of("id","s","type","start"),Map.of("id","e","type","end"));
+        var process=Map.of("nodes",nodes,"edges",List.of(Map.of("source","s","target","e")));
+        call(put("/system/workflows/catalog/"+id),Map.of("workflowRevision",0,"draft",false,"approvalEnabled",true,"processData",process),200);
+        associate(id,"add","",1,200);assertEquals("active",row(id).path("state").asText());
+        var detail=call(post("/activiti/mongo/detailProcess"),Map.of("menuId",340590,"actionCode","add"),200);
+        assertEquals(2,detail.path("processData").path("nodes").size());
+        String broken=create();
+        call(put("/system/workflows/catalog/"+broken),Map.of("workflowRevision",0,"draft",false,"approvalEnabled",true,
+                "processData",Map.of("nodes",nodes,"edges",List.of(Map.of("source","e","target","s")))),400);
+    }
+
     String create() throws Exception { return call(post("/system/workflows/catalog"),Map.of("moduleId",340590,"flowName","目录测试审批"),200).path("data").path("id").asText(); }
     void save(String id,long revision,boolean draft,String name) throws Exception { call(put("/system/workflows/catalog/"+id),saveBody(revision,draft,name),200); }
     Map<String,Object> saveBody(long revision,boolean draft,String name) { return Map.of("workflowRevision",revision,"draft",draft,"approvalEnabled",true,"processData",process(name)); }

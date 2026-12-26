@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS oa_finance_record (
     create_token VARCHAR(64) NOT NULL UNIQUE,
     create_by VARCHAR(64),
     create_user_id BIGINT,
+    context_json LONGTEXT,
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     confirm_by VARCHAR(64),
     confirm_time DATETIME,

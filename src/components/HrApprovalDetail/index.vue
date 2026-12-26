@@ -105,6 +105,7 @@ export default {
     },
     display(key) {
       const value = this.detail[key]
+      if (value === '***') return '***'
       if (key === 'status') return statusNames[value] || value
       if (key === 'eventType') return eventNames[value] || value
       if (key === 'payType') return value === 'daily' ? '日薪' : '月薪'

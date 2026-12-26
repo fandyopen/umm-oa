@@ -3,7 +3,7 @@
     "employee": {
       "name": "员工信息导入模板",
       "title": "导入员工信息",
-      "note": "员工档案导入与通讯录邀请共用此模板。手机号、姓名、部门必填。员工档案导入按手机号更新已有成员；未匹配手机号时新增成员并提交通讯录邀请审批。员工编号由系统生成，仅供查看，导入时忽略。空白字段保留原值。任职状态可填写在职、待离职、已离职；从在职转为已离职须填写离职日期，重新入职须将任职状态设为在职并填写晚于原离职日期的新入职日期。待离职状态的变化仍须通过人事异动流程办理。用工类型填写“填写说明”列出的名称或编码；日期须为真实日期。工作地使用完整省份、城市名称，如广东省/广州市，省市须匹配。修改发薪账户和薪资标准都需要薪资及账户维护权限。薪资字段全空表示不修改；填写任一薪资字段时，生效日期、计薪方式、工资标准和月固定补贴必须完整填写，系统以“员工信息导入”记录薪资原因。已有薪资标准时更正最新记录并重新提交审批，不新增版本；没有记录时新增待审批草稿。新增成员尚未建立员工档案时，薪资字段跳过，不影响成员档案及邀请导入；成员通过审批并建立档案后，可重新导入该文件处理薪资。邮箱、性别、社保（五险）、公积金、钉钉人员ID和备注选填；邮箱填写时须为有效邮箱，最多128个字符。",
+      "note": "员工档案、员工信息导出和通讯录批量邀请共用22列及顺序。模板仅含空白数据行。手机号、姓名、部门必填；员工编号由系统生成，导入时忽略。部门须与当前组织架构名称一致，无部门可填“无部门”或“公司直属”。职位、身份证号、薪资说明均可导入导出。空白字段及***保留原值。薪资查看与薪资导出分别授权；未授权的账户、社保、公积金、合同日期、工资、补贴及薪资说明显示***。填写这些字段需薪资及账户维护权限。员工信息表不要求薪资生效日期及计薪方式：有薪资记录时更正最新记录并沿用原设置，保存为待审批草稿；无记录时工资和补贴暂存，后续在薪资标准中补齐首次定薪。新增成员先提交邀请审批，通过后保留档案和待完善薪资资料；不自动生效、不参与工资计算。任职状态支持在职、待离职、已离职；离职需填写离职日期，重新入职须填写新的入职日期，待离职变更仍通过人事异动办理。身份证号、手机号、银行卡号请使用文本格式，日期应为真实日期。",
       "fields": [
         {
           "key": "employeeNo",
@@ -21,20 +21,54 @@
         {
           "key": "deptName",
           "label": "部门",
-          "aliases": ["部门ID/部门", "部门ID", "部门名称"],
+          "aliases": [
+            "部门ID/部门",
+            "部门ID",
+            "部门名称"
+          ],
           "type": "text",
           "required": true
+        },
+        {
+          "key": "positionName",
+          "label": "职位",
+          "type": "text",
+          "required": false,
+          "aliases": [
+            "岗位",
+            "职务"
+          ]
         },
         {
           "key": "phonenumber",
           "label": "手机",
-          "aliases": ["手机号码", "手机号"],
+          "aliases": [
+            "手机号码",
+            "手机号"
+          ],
           "type": "text",
           "required": true
         },
         {
-          "key": "email",
-          "label": "邮箱",
+          "key": "idCard",
+          "label": "身份证号",
+          "type": "text",
+          "required": false,
+          "aliases": [
+            "身份证",
+            "身份证号码",
+            "证件号码"
+          ]
+        },
+        {
+          "key": "emergencyPhone",
+          "label": "紧急联系电话",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "sex",
+          "label": "性别",
           "type": "text",
           "required": false
         },
@@ -63,119 +97,79 @@
           "required": false
         },
         {
-          "key": "employmentType",
-          "label": "用工类型",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "workProvince",
-          "label": "工作省份",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "workCity",
-          "label": "工作城市",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "emergencyContact",
-          "label": "紧急联系人",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "emergencyPhone",
-          "label": "紧急联系电话",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "sex",
-          "label": "性别",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "effectiveDate",
-          "label": "薪资生效日期",
-          "type": "date",
-          "required": false
-        },
-        {
-          "key": "payType",
-          "label": "计薪方式（monthly或daily）",
-          "type": "text",
-          "required": false,
-          "aliases": ["计薪方式", "计薪方式(monthly或daily)"]
-        },
-        {
-          "key": "baseAmount",
-          "label": "工资标准",
-          "type": "number",
-          "required": false
-        },
-        {
-          "key": "allowance",
-          "label": "月固定补贴",
-          "type": "number",
-          "required": false
-        },
-        {
-          "key": "contractStart",
-          "label": "合同开始日期",
-          "type": "date",
-          "required": false
-        },
-        {
-          "key": "contractEnd",
-          "label": "合同结束日期",
-          "type": "date",
-          "required": false
-        },
-        {
           "key": "accountName",
           "label": "开户人",
           "type": "text",
-          "required": false
+          "required": false,
+          "salarySensitive": true
         },
         {
           "key": "bankName",
           "label": "开户银行",
           "type": "text",
-          "required": false
+          "required": false,
+          "salarySensitive": true
         },
         {
           "key": "bankAccount",
           "label": "银行卡号",
           "type": "text",
-          "required": false
+          "required": false,
+          "salarySensitive": true
         },
         {
           "key": "socialInsurance",
           "label": "社保（五险）",
           "type": "text",
-          "required": false
+          "required": false,
+          "salarySensitive": true
         },
         {
           "key": "housingFund",
           "label": "公积金",
           "type": "text",
-          "required": false
+          "required": false,
+          "salarySensitive": true
         },
         {
-          "key": "dingtalkUserId",
-          "label": "钉钉人员ID",
-          "type": "text",
-          "required": false
+          "key": "contractStart",
+          "label": "合同开始日期",
+          "type": "date",
+          "required": false,
+          "salarySensitive": true
         },
         {
-          "key": "remark",
-          "label": "备注",
+          "key": "contractEnd",
+          "label": "合同结束日期",
+          "type": "date",
+          "required": false,
+          "salarySensitive": true
+        },
+        {
+          "key": "baseAmount",
+          "label": "工资标准",
+          "type": "number",
+          "required": false,
+          "salarySensitive": true
+        },
+        {
+          "key": "allowance",
+          "label": "月固定补贴",
+          "type": "number",
+          "required": false,
+          "salarySensitive": true
+        },
+        {
+          "key": "salaryDescription",
+          "label": "薪资说明",
           "type": "text",
-          "required": false
+          "required": false,
+          "salarySensitive": true,
+          "aliases": [
+            "薪资",
+            "薪资备注",
+            "工资说明"
+          ]
         }
       ]
     },
@@ -721,7 +715,7 @@
     "employeeReport": {
       "name": "员工花名册",
       "schemaRef": "employee",
-      "note": "按当前筛选和数据范围导出。表头和列顺序与员工信息导入模板相同，可修改后导回；员工编号仅供查看，导入时忽略。任职状态和离职日期支持导入；薪资列仅在有薪资查看或维护权限时导出，修改发薪账户或薪资标准需要薪资及账户维护权限。"
+      "note": "与员工信息导入共用22列及顺序，按当前筛选及数据范围导出全部人员。查看薪资信息与导出薪资信息分别授权，无对应权限时相关10列为***；***重新导入时忽略，不覆盖真实数据。"
     },
     "salaryReport": {
       "name": "员工薪资标准报表",
@@ -1399,6 +1393,23 @@
     "reason": [
       "定薪调薪原因",
       "调薪原因"
+    ],
+    "positionName": [
+      "职位",
+      "岗位",
+      "职务"
+    ],
+    "idCard": [
+      "身份证号",
+      "身份证",
+      "身份证号码",
+      "证件号码"
+    ],
+    "salaryDescription": [
+      "薪资说明",
+      "薪资",
+      "薪资备注",
+      "工资说明"
     ]
   }
 }

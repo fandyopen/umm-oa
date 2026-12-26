@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS oa_delivery_project (
     previous_status VARCHAR(32),
     target_date DATE NOT NULL,
     requirements VARCHAR(4000),
+    service_settings_json LONGTEXT,
+    service_settings_version INT NOT NULL DEFAULT 0,
     revision INT NOT NULL DEFAULT 0,
     workflow_request_id BIGINT,
     create_by BIGINT NOT NULL,
@@ -62,5 +64,6 @@ SELECT 341803,1,341800,'交付人员','DeliveryPeople','people','eos/delivery/pe
 WHERE NOT EXISTS(SELECT 1 FROM sys_module WHERE module_id=341803);
 
 INSERT INTO sys_module(module_id,tenant_id,parent_id,module_name,route_name,path,component,icon,module_sort,hidden,perms,has_flow,no_cache,status)
-SELECT 341305,1,341300,'我的项目','RecruitmentMyProjects','my-projects','eos/recruitment/myProjects/index','iconfont-zixiangmukanban',0,0,'recruit:myproject:list',0,1,'0'
+SELECT 341305,1,341800,'我的项目','DeliveryMyProjects','my-projects','eos/recruitment/myProjects/index','iconfont-zixiangmukanban',2,0,'recruit:myproject:list',0,1,'0'
 WHERE NOT EXISTS(SELECT 1 FROM sys_module WHERE module_id=341305);
+UPDATE sys_module SET parent_id=341800,module_name='我的项目',route_name='DeliveryMyProjects',path='my-projects',component='eos/recruitment/myProjects/index',module_sort=2,hidden=0,status='0' WHERE module_id=341305;

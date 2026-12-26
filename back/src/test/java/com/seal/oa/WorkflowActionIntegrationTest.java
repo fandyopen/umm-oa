@@ -515,6 +515,36 @@ class WorkflowActionIntegrationTest {
         assertEquals(324L,jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE user_name='13985500102'",Long.class));
     }
 
+    @Test void enabledStartEndFlowImportsMembersImmediatelyAndRetriesDoNotDuplicate()throws Exception{
+        String token=login("13610316814");
+        updateButton(token,"invite",Map.of("flowDesignEnabled",true),200);
+        var process=Map.of("nodes",java.util.List.of(Map.of("id","start","type","start"),Map.of("id","end","type","end")),
+                "edges",java.util.List.of(Map.of("source","start","target","end")));
+        mockMvc.perform(post("/activiti/mongo/setProcess").header("Authorization","Bearer "+token)
+                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
+                        "menuId",341001,"actionCode","invite","approvalEnabled",true,"processData",process))))
+                .andExpect(jsonPath("$.code").value(200));
+        var payload=Map.of("memberImport",true,"rows",java.util.List.of(
+                Map.of("employeeName","无需审批导入","phonenumber","13985500301","deptName","综合部"),
+                Map.of("employeeName","直属无需审批","phonenumber","13985500302","deptName","公司直属")));
+        String body=objectMapper.writeValueAsString(Map.of("moduleId",341001,"actionCode","invite","payload",payload,
+                "submissionKey","no_approval_import_001"));
+        JsonNode first=null;
+        for(int attempt=0;attempt<2;attempt++){
+            var result=mockMvc.perform(post("/workflow/action/execute").header("Authorization","Bearer "+token)
+                    .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(jsonPath("$.code").value(200)).andExpect(jsonPath("$.data.status").value("completed")).andReturn();
+            var data=objectMapper.readTree(result.getResponse().getContentAsByteArray()).path("data");
+            if(first==null)first=data;else assertEquals(first.path("requestId"),data.path("requestId"));
+        }
+        assertUserCount("13985500301",1);assertUserCount("13985500302",1);
+        assertEquals(324L,jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE phonenumber='13985500301'",Long.class));
+        org.junit.jupiter.api.Assertions.assertNull(jdbc.queryForMap("SELECT dept_id FROM sys_user WHERE phonenumber='13985500302'").get("dept_id"));
+        assertEquals("approved",jdbc.queryForObject("SELECT status FROM oa_workflow_request WHERE id=?",String.class,first.path("requestId").asLong()));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE process_instance_id=?",Integer.class,first.path("instanceId").asText()));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_process_task WHERE instance_id=? AND status='todo'",Integer.class,first.path("instanceId").asText()));
+    }
+
     private void updateButton(String token, String actionCode, Map<String, Object> body, int code) throws Exception {
         mockMvc.perform(put("/system/module/341001/actions/" + actionCode).header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)))

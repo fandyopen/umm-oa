@@ -2,7 +2,7 @@
 // Requires @oai/artifact-tool; the production backend only serves the generated resources.
 import fs from 'node:fs/promises'
 import path from 'node:path'
-const { Workbook, SpreadsheetFile } = await import(process.env.ARTIFACT_TOOL_MODULE || '@oai/artifact-tool')
+const { Workbook, SpreadsheetFile, FileBlob } = await import(process.env.ARTIFACT_TOOL_MODULE || '@oai/artifact-tool')
 const root = path.resolve(process.argv[2] || 'public/templates')
 const previewDir = process.argv[3]
 const catalog = JSON.parse(await fs.readFile(path.join(root, 'hr/catalog.json'), 'utf8'))
@@ -42,8 +42,9 @@ function dataSheet(book, name, schema, showGridLines = true) {
   if (payType >= 0) sheet.getRange(`${col(payType)}2:${col(payType)}501`).dataValidation = { rule: { type: 'list', values: ['monthly', 'daily'] } }
   sheet.freezePanes.freezeRows(1)
 }
-function instructions(book, schemas) {
-  const sheet = book.worksheets.add('填写说明')
+function instructions(book, schemas, existing = null) {
+  const sheet = existing || book.worksheets.add('填写说明')
+  if (existing) sheet.getUsedRange().clear({ applyTo: 'contents' })
   sheet.showGridLines = true
   const rows = [
     ['模板 / 报表', '说明', '字段', '要求'],
@@ -80,13 +81,28 @@ async function save(book, relative, previewName) {
     await fs.writeFile(path.join(previewDir, previewName + '.png'), new Uint8Array(await preview.arrayBuffer()))
     console.log((await book.inspect({ kind: 'region', sheetId: '数据', range: 'A1:H2', maxChars: 1500 })).ndjson)
   }
+  await fs.unlink(path.join(root, relative + '.inspect.ndjson')).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+  })
   console.log('Created ' + relative)
 }
 if (!process.argv.includes('--business-only')) {
   for (const type of hrType ? [hrType] : types) {
-    const book = Workbook.create()
-    dataSheet(book, '数据', schemaFor(type))
-    instructions(book, [schemaFor(type)])
+    const employee = ['employee', 'employeeReport'].includes(type)
+    const reference = process.argv.find(arg => arg.startsWith('--employee-reference='))?.slice('--employee-reference='.length) || path.join(root, 'hr/employee.xlsx')
+    const book = employee ? await SpreadsheetFile.importXlsx(await FileBlob.load(reference)) : Workbook.create()
+    if (employee) {
+      const sheet = book.worksheets.getItem('数据')
+      const schema = schemaFor(type)
+      const last = col(schema.fields.length - 1)
+      if (JSON.stringify(sheet.getRange(`A1:${last}1`).values[0]) !== JSON.stringify(schema.fields.map(f => f.label))) throw new Error('员工参考表头与字段定义不一致，请指定 --employee-reference=参考文件')
+      sheet.getRange(`A2:${last}501`).clear({ applyTo: 'contents' })
+      schema.fields.forEach((f, c) => sheet.getRange(`${col(c)}2:${col(c)}501`).setNumberFormat(['text', 'date'].includes(f.type) ? '@' : '0.00'))
+      instructions(book, [schema], book.worksheets.getItem('填写说明'))
+    } else {
+      dataSheet(book, '数据', schemaFor(type))
+      instructions(book, [schemaFor(type)])
+    }
     await save(book, `hr/${type}.xlsx`, ['salary', 'employee', 'payment'].includes(type) ? type : null)
   }
   const pack = Workbook.create()

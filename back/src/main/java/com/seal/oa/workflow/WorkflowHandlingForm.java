@@ -9,6 +9,18 @@ import java.util.*;
 public final class WorkflowHandlingForm {
     private WorkflowHandlingForm() {}
 
+    /** An explicitly connected start/end design means that no human work is required. */
+    public static boolean startEndOnly(Map<String,Object> process) {
+        if (!(process.get("nodes") instanceof List<?> nodes) || nodes.size() != 2
+                || !(nodes.get(0) instanceof Map<?,?> start) || !(nodes.get(1) instanceof Map<?,?> end)
+                || !"start".equals(start.get("type")) || !"end".equals(end.get("type"))
+                || !(start.get("id") instanceof String startId) || startId.isBlank()
+                || !(end.get("id") instanceof String endId) || endId.isBlank() || startId.equals(endId)
+                || !(process.get("edges") instanceof List<?> edges) || edges.size() != 1
+                || !(edges.get(0) instanceof Map<?,?> edge)) return false;
+        return startId.equals(edge.get("source")) && endId.equals(edge.get("target"));
+    }
+
     public static boolean generic(Map<String,Object> node) {
         return "handling".equals(node.get("type")) && "business_form".equals(node.get("businessPage"));
     }

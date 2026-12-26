@@ -38,12 +38,12 @@ test('rejects invalid sheet structure and oversized batches while reporting row 
 })
 test('member invitation and employee import share one employee information template', () => {
   const book = XLSX.read(fs.readFileSync(new URL('../../public/templates/hr/employee.xlsx', import.meta.url)), { type: 'buffer', cellNF: true, sheetStubs: true })
-  assert.equal(book.Sheets['数据'].D1.v, '部门')
+  assert.equal(book.Sheets['数据'].C1.v, '部门')
   assert.equal(book.Sheets['数据'].E1.v, '手机')
   assert.equal(book.Sheets['数据'].D501.z, '@')
   assert.equal(schema.fields.find(field => field.key === 'deptName').required, true)
   const guide = JSON.stringify(XLSX.utils.sheet_to_json(book.Sheets['填写说明'], { header: 1 }))
-  assert.match(guide, /通讯录邀请共用此模板/)
+  assert.match(guide, /通讯录批量邀请共用22列/)
 })
 test('member import preview and approval views compile', () => {
   for (const path of ['src/views/enterprise/components/memberElement/index.vue', 'src/views/workflow/todoDetail.vue']) {
@@ -55,4 +55,18 @@ test('member import preview and approval views compile', () => {
       assert.match(source, /import-error-cell/)
     }
   }
+})
+
+test('employee invitation preserves Excel dates, decimal salary, ID text and masked fields', () => {
+  const fields = schema.fields
+  const record = { employeeName: '日期测试', deptName: '测试部门', phonenumber: '13900000099', positionName: '项目经理', idCard: '001234567890123456', entryDate: 46331, baseAmount: 6200.25, allowance: 0, bankAccount: '***', contractStart: '***', salaryDescription: '***' }
+  const bytes = file(fields.map(f => f.label), [fields.map(f => record[f.key] ?? '')])
+  const [row] = parseMemberImport(bytes, schema)
+  const date = (XLSX.SSF || XLSX.default?.SSF).parse_date_code(46331)
+  assert.equal(row.entryDate, `${date.y}-${String(date.m).padStart(2, '0')}-${String(date.d).padStart(2, '0')}`)
+  assert.equal(row.idCard, '001234567890123456')
+  assert.equal(row.baseAmount, '6200.25')
+  assert.equal(row.allowance, '0')
+  assert.equal(row.importError, undefined)
+  for (const key of ['bankAccount', 'contractStart', 'salaryDescription']) assert.equal(row[key], undefined)
 })

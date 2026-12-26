@@ -63,29 +63,21 @@
         </div>
         <div class="menu-content" v-if="gvalue === '角色'">
           <div v-userPerms="{ bindingPerms: 'roleManage' }" class="menu-type">
-            创建的角色
-            <a-popover placement="bottom" v-model="popoverVisible" trigger="click">
-              <template slot="content">
-                <div class="operation">
-                  <div class="operation-item" @click="createRoleGroup">创建角色组</div>
-                  <div class="operation-item" @click="createRole">创建角色</div>
-                </div>
-              </template>
-              <a-icon type="plus" />
-            </a-popover>
+            角色分组
+            <a-button type="link" size="small" @click="createRoleGroup()">新建一级分组</a-button>
             <!-- 创建角色组弹窗 -->
-            <a-modal width="450px" :visible="crg_Visible" @ok="crg_handleOk" @cancel="crg_handleCancel">
-              <p>角色组名称</p>
-              <a-input placeholder="输入角色组名称" allowClear v-model="roleGroupName" />
+            <a-modal :title="roleGroupParentName ? '新增子分组' : '新增角色分组'" width="450px" :visible="crg_Visible" :confirm-loading="savingRoleGroup" @ok="crg_handleOk" @cancel="crg_handleCancel">
+              <p v-if="roleGroupParentName">上级分组：{{ roleGroupParentName }}</p><p>角色组名称</p>
+              <a-input placeholder="输入角色组名称" :max-length="100" allowClear v-model="roleGroupName" @pressEnter="crg_handleOk" />
             </a-modal>
             <!-- 创建角色弹窗 -->
-            <a-modal width="450px" :visible="cr_Visible" @ok="cr_handleOk" @cancel="cr_handleCancel">
+            <a-modal title="新建角色" width="450px" :visible="cr_Visible" :confirm-loading="savingRole" destroy-on-close @ok="cr_handleOk" @cancel="cr_handleCancel">
               <p>角色名称</p>
-              <a-input placeholder="输入角色名称" allowClear v-model="roleName" />
+              <a-input ref="roleNameInput" placeholder="输入角色名称，回车创建" :max-length="64" allowClear v-model="roleName" @pressEnter="cr_handleOk" />
               <p class="tw-mt-4">数据范围</p>
               <role-data-scope v-model="roleDataScope" />
-              <p>目标分组</p>
-              <a-select placeholder="选择角色组" allowClear class="tw-w-full" @change="handleChange">
+              <p>所属分组</p>
+              <a-select v-model="selectRoleGroup" placeholder="选择角色组" class="tw-w-full">
                 <a-select-option v-for="item in RoleGroupMenu" :value="item.id" :key="item.id"> {{ item.value }} </a-select-option>
               </a-select>
             </a-modal>
@@ -96,32 +88,20 @@
               <role-data-scope v-model="editRoleDataScope" />
             </a-modal>
             <!-- 修改角色组名称弹窗 -->
-            <a-modal title="修改角色组名称" width="450px" :visible="editRoleGroupVisible" @ok="editRoleGroupHandleOk" @cancel="editRoleGroupHandleCancel">
-              <a-input placeholder="输入新的角色组名称" allowClear v-model="editRoleGroupName" @pressEnter="editRoleGroupHandleOk" />
+            <a-modal title="修改角色组名称" width="450px" :visible="editRoleGroupVisible" :confirm-loading="savingRoleGroup" @ok="editRoleGroupHandleOk" @cancel="editRoleGroupHandleCancel">
+              <a-alert v-if="editRoleGroupUngrouped" type="info" show-icon message="保存后会建立普通分组，当前未分组角色整体归入其中，角色和权限保持不变。" class="tw-mb-3" />
+              <a-input :max-length="100" placeholder="输入新的角色组名称" allowClear v-model="editRoleGroupName" @pressEnter="editRoleGroupHandleOk" />
             </a-modal>
           </div>
-          <div class="roleMenu" v-if="RoleMenuTree.length > 0">
-            <a-tree :defaultExpandedKeys="selectedKeysRole" @select="onSelectRole" :selectedKeys="selectedKeysRole">
-              <a-tree-node :selectable="false" v-for="item in RoleMenuTree" :key="item.groupId">
-                <span slot="title" class="role-tree-title role-tree-title-group">
-                  <span class="role-tree-label" :title="item.groupName">{{ item.groupName }}</span>
-                  <span class="role-tree-actions">
-                    <a-icon v-if="!item.ungrouped" v-userPerms="{ bindingPerms: 'roleManage' }" type="edit" title="修改角色组名称" @click.stop="openEditRoleGroup(item)" />
-                    <a-icon v-if="!item.ungrouped" v-userPerms="{ bindingPerms: 'roleManage' }" type="delete" title="删除角色组" @click.stop="deleteRoleGroup(item.groupId, item.groupName)" />
-                  </span>
-                </span>
-                <a-tree-node :key="ritem.roleId" is-leaf v-for="ritem in item.roles">
-                  <span slot="title" class="role-tree-title role-tree-title-role">
-                    <span class="role-tree-label" :title="ritem.roleName">{{ ritem.roleName }}</span>
-                    <span class="role-tree-actions">
-                      <a-icon v-userPerms="{ bindingPerms: 'roleManage' }" type="edit" title="修改角色名称" @click.stop="openEditRole(ritem)" />
-                      <a-icon v-userPerms="{ bindingPerms: 'roleManage' }" type="delete" title="删除角色" @click.stop="deleteRole(ritem.roleId, ritem.roleName)" />
-                    </span>
-                  </span>
-                </a-tree-node>
-              </a-tree-node>
-            </a-tree>
-          </div>
+          <a-modal title="移出未分组角色" :visible="deleteUngroupedVisible" :confirm-loading="savingRoleGroup" @ok="deleteUngroupedConfirm" @cancel="deleteUngroupedVisible = false">
+            <a-alert type="info" show-icon message="未分组是系统收纳区。选择接收分组后，角色将整体移入该组，此节点自动消失；角色、成员和权限均保留。" class="tw-mb-3" />
+            <a-select v-model="ungroupedTargetId" placeholder="选择接收分组" class="tw-w-full">
+              <a-select-option v-for="group in realRoleGroupOptions" :key="group.groupId" :value="group.groupId">{{ group.pathName }}</a-select-option>
+              <a-select-option value="__NEW__">新建接收分组</a-select-option>
+            </a-select>
+            <a-input v-if="ungroupedTargetId === '__NEW__'" v-model="ungroupedTargetName" :max-length="100" placeholder="输入新分组名称" class="tw-mt-3" />
+          </a-modal>
+          <role-group-tree :groups="RoleMenuTree" :selected-role-id="roleMenuId" @select-role="selectRole" @create-role="createRole" @add="createRoleGroup" @edit="openEditRoleGroup" @delete="requestDeleteRoleGroup" @edit-role="openEditRole" @delete-role="role => deleteRole(role.roleId, role.roleName)" />
         </div>
         <div class="menu-content" v-if="gvalue === '管理员'">
           <div class="menu-type">超级管理员</div>
@@ -170,6 +150,8 @@ import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { hasModuleAction } from '/src/utils/modulePermission.js'
 import MemberElement from '../components/memberElement/index.vue'
 import DepartmentTree from '/src/components/DepartmentTree/index.vue'
+import RoleGroupTree from '/src/components/RoleGroupTree/index.vue'
+import { roleGroupOptions } from '/src/utils/roleGroups.js'
 import RoleElement from '../components/roleElement/index.vue'
 import RoleDataScope from '/src/components/RoleDataScope/index.vue'
 import AdminElement from '../components/adminElement/index.vue'
@@ -180,7 +162,7 @@ import { delSaasRole, delRoleGroup } from '/src/api/system/role.js'
 export default {
   mixins: [withModuleContexts({ members: { component: 'enterprise/Contacts/contactsOp', label: '组织机构' }, employees: { component: 'enterprise/hr/employees', label: '员工档案' } })],
   name: 'ContactsOp',
-  components: { MemberElement, DepartmentTree, RoleElement, RoleDataScope, AdminElement },
+  components: { MemberElement, DepartmentTree, RoleGroupTree, RoleElement, RoleDataScope, AdminElement },
   data() {
     return {
       // 岗位
@@ -202,6 +184,7 @@ export default {
       memberTitle: '',
       /* 部门 */
       treeData: [],
+      companyDeptId: null,
       editDepartmentVisible: false,
       editDepartmentId: null,
       editDepartmentName: '',
@@ -231,16 +214,23 @@ export default {
       editRoleGroupVisible: false,
       editRoleGroupId: null,
       editRoleGroupName: '',
-      /* 气泡弹窗 */
-      popoverVisible: false,
       /* 角色组树菜单 */
       RoleMenuTree: [],
       /* 角色树选中 */
       selectedKeysRole: [],
       /* 新建角色组名称 */
       roleGroupName: null,
+      roleGroupParentId: 0,
+      roleGroupParentName: '',
+      roleGroupParentUngrouped: false,
+      editRoleGroupUngrouped: false,
+      savingRoleGroup: false,
+      deleteUngroupedVisible: false,
+      ungroupedTargetId: null,
+      ungroupedTargetName: '',
       /* 新建角色 */
       roleName: null,
+      savingRole: false,
       /* 角色组菜单 */
       RoleGroupMenu: [],
       rtitle: '',
@@ -371,7 +361,8 @@ export default {
       this.editDepartmentVisible = true
     },
     openCreateDepartment() {
-      this.departmentForm = { deptName: '', deptType: 'internal', parentId: 322, parentDeptName: '' }
+      if (!this.companyDeptId) return this.$message.warning('公司组织信息尚未加载，请刷新后重试')
+      this.departmentForm = { deptName: '', deptType: 'internal', parentId: this.companyDeptId, parentDeptName: '' }
       this.createDepartmentVisible = true
     },
     openCreateChildDepartment(department) {
@@ -391,7 +382,9 @@ export default {
       if (!deptName) return this.$message.warning('部门名称不能为空')
       this.savingDepartment = true
       try {
-        const res = await addSystemDepchild({ parentId: this.departmentForm.parentId || 322, deptName, deptType: this.departmentForm.deptType || 'internal' })
+        const parentId = this.departmentForm.parentId || this.companyDeptId
+        if (!parentId) return this.$message.warning('公司组织信息尚未加载，请刷新后重试')
+        const res = await addSystemDepchild({ parentId, deptName, deptType: this.departmentForm.deptType || 'internal' })
         if (res.code !== 200) return
         this.createDepartmentVisible = false
         await this.initTreeMenuList(true)
@@ -478,7 +471,10 @@ export default {
         this.handleMemberMenu({ key: '全部成员' })
       }
       return getTreeMenu().then(res => {
-        this.treeData = res.data
+        const roots = res.data || []
+        const company = roots.find(node => node.companyRoot === true)
+        this.companyDeptId = Number(res.companyDeptId || company?.id) || null
+        this.treeData = company ? company.children || [] : roots
       })
     },
     /* 添加子部门成功回调 */
@@ -486,21 +482,32 @@ export default {
       this.initTreeMenuList(true)
     },
     /* 新增角色组 */
-    createRoleGroup() {
+    createRoleGroup(parent = null) {
+      this.roleGroupParentId = Number(parent?.groupId) || 0
+      this.roleGroupParentName = parent?.groupName || ''
+      this.roleGroupParentUngrouped = !!parent?.ungrouped
       this.crg_Visible = true
-      this.popoverVisible = false
       this.roleGroupName = null
     },
     /* 新增角色 */
-    createRole() {
+    createRole(group = null) {
       this.roleDataScope = '5'
+      this.roleName = ''
+      this.selectRoleGroup = Number(group?.groupId) || 0
+      const groups = roleGroupOptions(this.RoleMenuTree)
+      if (!groups.some(g => Number(g.groupId) === 0)) groups.push({ groupId: 0, pathName: '未分组角色' })
+      this.RoleGroupMenu = groups.map(g => ({ id: g.groupId, value: g.pathName }))
       this.cr_Visible = true
-      this.popoverVisible = false
-      this.roleName = null
-      this.selectRoleGroup = null
-      getRoleByAdmin().then(res => {
-        this.RoleGroupMenu = res.data.roleGroups.map(({ groupId, groupName }) => ({ id: groupId, value: groupName }))
-      })
+      this.$nextTick(this.focusRoleName)
+    },
+    focusRoleName() {
+      // The modal renders its input through a portal on the following update.
+      this.$nextTick(() => { if (this.cr_Visible) this.$refs.roleNameInput?.focus() })
+    },
+    selectRole(role) {
+      this.selectedKeysRole = [role.roleId]
+      this.rtitle = role.roleName
+      this.roleMenuId = role.roleId
     },
     /* 角色树菜单选中回调 */
     onSelectRole(keys, { selected, node }) {
@@ -543,24 +550,24 @@ export default {
     },
     /* 打开角色组名称修改 */
     openEditRoleGroup(group) {
+      this.editRoleGroupUngrouped = !!group.ungrouped
       this.editRoleGroupId = group.groupId
       this.editRoleGroupName = group.groupName
       this.editRoleGroupVisible = true
     },
     /* 提交角色组名称修改 */
-    editRoleGroupHandleOk() {
+    async editRoleGroupHandleOk() {
+      if (this.savingRoleGroup) return
       const groupName = (this.editRoleGroupName || '').trim()
-      if (!groupName) {
-        return this.$message.warning('角色组名称不能为空')
-      }
-      updateRoleGroup({ groupId: this.editRoleGroupId, groupName }).then(res => {
-        if (res.code === 200) {
-          this.editRoleGroupVisible = false
-          this.initRoleList(this.roleMenuId)
-          this.editRoleGroupName = ''
-          return this.$message.success('角色组名称修改成功')
-        }
-      })
+      if (!groupName) return this.$message.warning('角色组名称不能为空')
+      this.savingRoleGroup = true
+      try {
+        const res = await updateRoleGroup({ groupId: this.editRoleGroupId, groupName, fromUngrouped: this.editRoleGroupUngrouped })
+        if (res.code !== 200) return
+        this.editRoleGroupVisible = false
+        await this.initRoleList(this.roleMenuId)
+        this.$message.success('角色组名称修改成功')
+      } finally { this.savingRoleGroup = false }
     },
     editRoleGroupHandleCancel() {
       this.editRoleGroupVisible = false
@@ -578,18 +585,43 @@ export default {
           }
           delSaasRole(id).then(res => {
             if (res.code === 200) {
-              this.initRoleList()
+              this.initRoleList(this.roleMenuId)
               return this.$message.success('删除成功')
             }
           })
         }
       })
     },
+    requestDeleteRoleGroup(group) {
+      if (!group.ungrouped) return this.deleteRoleGroup(group.groupId, group.groupName)
+      this.ungroupedTargetId = this.realRoleGroupOptions[0]?.groupId || '__NEW__'
+      this.ungroupedTargetName = ''
+      this.deleteUngroupedVisible = true
+    },
+    async deleteUngroupedConfirm() {
+      if (this.savingRoleGroup) return
+      if (!this.ungroupedTargetId) return this.$message.warning('请选择接收分组')
+      if (this.ungroupedTargetId === '__NEW__' && !(this.ungroupedTargetName || '').trim()) return this.$message.warning('请输入接收分组名称')
+      this.savingRoleGroup = true
+      try {
+        let target = this.ungroupedTargetId
+        if (target === '__NEW__') {
+          const created = await updateRoleGroup({ groupName: this.ungroupedTargetName.trim(), parentId: 0 })
+          if (created.code !== 200) return
+          target = created.data
+        }
+        const response = await delRoleGroup(0, target)
+        if (response.code !== 200) return
+        this.deleteUngroupedVisible = false
+        await this.initRoleList(this.roleMenuId)
+        this.$message.success('角色已移入接收分组，原未分组节点已清空')
+      } finally { this.savingRoleGroup = false }
+    },
     /* 删除角色组 */
     deleteRoleGroup(id, name) {
       this.$antdconfirm({
         title: '删除确认',
-        content: `删除“${name}”角色组后，组内角色及其权限会保留，并移至“未分组角色”。是否继续？`,
+        content: `删除“${name}”角色组后，子分组会上移一级，组内角色移至上级分组（顶级角色移至未分组）。角色、成员及权限均保留。是否继续？`,
         onOk: () => {
           if (id === null) {
             return this.$message.warning('请选择角色组')
@@ -605,48 +637,48 @@ export default {
     },
     /* 查询角色组和角色 */
     initRoleList(preferredRoleId = null) {
-      getRoleByAdmin().then(res => {
+      return getRoleByAdmin().then(res => {
         this.RoleMenuTree = res.data.roleGroups
         const roles = this.RoleMenuTree.reduce((items, group) => items.concat(group.roles || []), [])
-        const selectedRole = roles.find(role => role.roleId === preferredRoleId) || roles[0]
+        const selectedRole = roles.find(role => String(role.roleId) === String(preferredRoleId)) || roles[0]
         this.selectedKeysRole = selectedRole ? [selectedRole.roleId] : []
         this.rtitle = selectedRole ? selectedRole.roleName : ''
         this.roleMenuId = selectedRole ? selectedRole.roleId : null
       })
     },
     /* 创建角色组提交 */
-    crg_handleOk() {
-      if (this.isEmpty(this.roleGroupName)) {
-        return this.$message.warning('角色组名称不能为空')
-      } else {
-        updateRoleGroup({ groupName: this.roleGroupName }).then(res => {
-          if (res.code === 200) {
-            this.initRoleList()
-            this.crg_Visible = false
-            return this.$message.success('新增成功')
-          }
-        })
-      }
+    async crg_handleOk() {
+      if (this.savingRoleGroup) return
+      const groupName = (this.roleGroupName || '').trim()
+      if (!groupName) return this.$message.warning('角色组名称不能为空')
+      this.savingRoleGroup = true
+      try {
+        const res = await updateRoleGroup({ groupName, parentId: this.roleGroupParentId, parentUngrouped: this.roleGroupParentUngrouped })
+        if (res.code !== 200) return
+        await this.initRoleList(this.roleMenuId)
+        this.crg_Visible = false
+        this.$message.success('角色分组创建成功')
+      } finally { this.savingRoleGroup = false }
     },
     /* 关闭 */
     crg_handleCancel() {
       this.crg_Visible = false
     },
     /* 创建角色提交 */
-    cr_handleOk() {
-      if (!this.isEmpty(this.roleName) && !this.isEmpty(this.selectRoleGroup)) {
-        insertRole({ roleName: this.roleName, groupId: this.selectRoleGroup, dataScope: this.roleDataScope }).then(res => {
-          if (res.code === 200) {
-            this.initRoleList(res.data)
-            this.cr_Visible = false
-            this.roleName = null
-            this.selectRoleGroup = null
-            return this.$message.success('新增成功')
-          }
-        })
-      } else {
-        return this.$message.warning('角色和分组不能为空')
-      }
+    async cr_handleOk(event) {
+      if (this.savingRole || event?.isComposing || event?.target?.composing) return
+      const roleName = (this.roleName || '').trim()
+      if (!roleName || this.selectRoleGroup === null || this.selectRoleGroup === undefined) return this.$message.warning('角色和分组不能为空')
+      this.savingRole = true
+      try {
+        const res = await insertRole({ roleName, groupId: this.selectRoleGroup, dataScope: this.roleDataScope })
+        if (res.code !== 200) return
+        this.cr_Visible = false
+        this.roleName = null
+        this.selectRoleGroup = null
+        await this.initRoleList(res.data)
+        this.$message.success('角色创建成功')
+      } finally { this.savingRole = false }
     },
     /* 修改角色名称回调 */
     modifySuccess() {
@@ -658,11 +690,13 @@ export default {
     },
     /* 关闭 */
     cr_handleCancel() {
+      if (this.savingRole) return
       this.cr_Visible = false
       this.selectRoleGroup = null
     }
   },
   computed: {
+    realRoleGroupOptions() { return roleGroupOptions(this.RoleMenuTree).filter(g => !g.ungrouped) },
     canManageDepartments() {
       return hasModuleAction(this.$store.getters.permissions || [], this.moduleContexts.members, 'manage')
     }

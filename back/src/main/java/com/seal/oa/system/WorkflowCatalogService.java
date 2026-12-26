@@ -219,7 +219,10 @@ public class WorkflowCatalogService {
         if (!(process.get("nodes") instanceof List<?> nodes) || nodes.isEmpty() || !(process.get("edges") instanceof List<?> edges) || edges.isEmpty()) throw new ApiException(400, "请配置完整审批流程后发布");
         long starts = nodes.stream().map(this::object).filter(node -> "start".equals(text(node.get("type")))).count();
         long ends = nodes.stream().map(this::object).filter(node -> "end".equals(text(node.get("type")))).count();
-        if (starts != 1 || ends != 1 || nodes.stream().map(this::object).noneMatch(node -> Set.of("approval","handling","notify").contains(text(node.get("type"))))) throw new ApiException(400, "流程须包含开始、审批／办理／提醒、结束节点");
+        if (starts != 1 || ends != 1) throw new ApiException(400, "流程须包含一个开始节点和一个结束节点");
+        if (nodes.stream().map(this::object).noneMatch(node -> Set.of("approval","handling","notify").contains(text(node.get("type"))))
+                && !com.seal.oa.workflow.WorkflowHandlingForm.startEndOnly(process))
+            throw new ApiException(400, "无审批、办理或提醒节点时，开始节点须直接连接结束节点");
         for (Object node : nodes) {
             Map<String, Object> item = object(node);
             if ("approval".equals(text(item.get("type"))) && text(item.get("approver")).isBlank()) throw new ApiException(400, "请为审批节点设置审批人");

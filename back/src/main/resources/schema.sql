@@ -215,6 +215,7 @@ CREATE TABLE sys_dept_module (
 CREATE TABLE sys_role_group (
     group_id BIGINT PRIMARY KEY,
     tenant_id BIGINT NOT NULL DEFAULT 1,
+    parent_id BIGINT NOT NULL DEFAULT 0,
     group_name VARCHAR(100) NOT NULL,
     sort INT NOT NULL DEFAULT 0,
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP

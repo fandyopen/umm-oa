@@ -44,6 +44,80 @@ class HrIntegrationTest {
     long user, dept;
 
     @Test
+    void salaryExportPermissionUpgradeAddsAnExplicitActionWithoutGrantingItToRoles() {
+        jdbc.update("DELETE FROM sys_role_module_action WHERE module_id=341002 AND action_code='salary_export'");
+        jdbc.update("DELETE FROM sys_module_action WHERE module_id=341002 AND action_code='salary_export'");
+        jdbc.update("DELETE FROM sys_permission_migration WHERE migration_key='hr_salary_field_permissions_v1'");
+        moduleActions.bootstrap();
+        moduleActions.bootstrap();
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id=341002 AND action_code='salary_export'", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sys_role_module_action WHERE module_id=341002 AND action_code='salary_export'", Integer.class));
+        jdbc.update("UPDATE sys_module_action SET action_name='自定义薪资导出',status='1' WHERE module_id=341002 AND action_code='salary_export'");
+        moduleActions.bootstrap();
+        assertEquals("自定义薪资导出", jdbc.queryForObject("SELECT action_name FROM sys_module_action WHERE module_id=341002 AND action_code='salary_export'", String.class));
+        assertEquals("1", jdbc.queryForObject("SELECT status FROM sys_module_action WHERE module_id=341002 AND action_code='salary_export'", String.class));
+    }
+
+    @Test
+    void employeeSalaryViewingAndExportingRequireSeparateExplicitGrants() {
+        employees.importProfiles(Map.of("rows", List.of(profileImportRow(Map.of(
+                "positionName", "测试职位", "idCard", "440101199001010018", "salaryDescription", "底薪另加绩效",
+                "socialInsurance", "已交", "housingFund", "已交", "contractStart", "2026-01-01", "contractEnd", "2027-01-01")))));
+        long salaryId = id(employees.salary(user, Map.of("effectiveDate", "2026-01-01", "payType", "monthly",
+                "baseAmount", 6000, "allowance", 200, "reason", "初始定薪")).get("id"));
+        jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES(99531,'薪资字段测试','salary_fields_test','5')");
+        jdbc.update("DELETE FROM sys_user_role WHERE user_id=?", user);
+        jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,99531)", user);
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(99531,341002)");
+        for (String action : List.of("edit", "export", "manage", "salary_manage"))
+            jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99531,341002,?)", action);
+        AuthContext.set(new AuthContext.CurrentUser(user, "test"));
+        var hidden = employees.detail(user);
+        for (String field : EmployeeProfileFields.SALARY) assertEquals("***", hidden.get(field), field);
+        assertEquals("测试职位", hidden.get("positionName"));
+        assertEquals("440101199001010018", hidden.get("idCard"));
+        assertTrue(((List<?>) hidden.get("salaries")).isEmpty());
+        assertEquals("***", ((Map<?, ?>) controller.salaryDetail(salaryId).get("data")).get("baseAmount"));
+        for (String field : EmployeeProfileFields.SALARY) assertEquals("***", reports.employees(Map.of()).get(0).get(field), field);
+        var masked = new LinkedHashMap<>(reports.employees(Map.of()).get(0));
+        masked.put("emergencyPhone", "02012345678");
+        employees.importProfiles(Map.of("rows", List.of(masked)));
+        assertEquals("TEST-ACCOUNT", jdbc.queryForObject("SELECT bank_account FROM oa_hr_employee WHERE user_id=?", String.class, user));
+        assertEquals("底薪另加绩效", jdbc.queryForObject("SELECT salary_description FROM oa_hr_employee WHERE user_id=?", String.class, user));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_salary WHERE id=?", Integer.class, salaryId));
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99531,341002,'salary_view')");
+        assertEquals("TEST-ACCOUNT", employees.detail(user).get("bankAccount"));
+        assertEquals("***", reports.employees(Map.of()).get(0).get("bankAccount"));
+        jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=99531 AND action_code='salary_view'");
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99531,341002,'salary_export')");
+        assertEquals("***", employees.detail(user).get("bankAccount"));
+        var exported = reports.employees(Map.of()).get(0);
+        assertEquals("TEST-ACCOUNT", exported.get("bankAccount"));
+        assertEquals("底薪另加绩效", exported.get("salaryDescription"));
+        assertEquals(6000, new BigDecimal(String.valueOf(exported.get("baseAmount"))).intValue());
+    }
+
+    @Test
+    void employeeImportStoresPendingFirstSalaryAndCorrectsExistingSalaryWithoutDateColumns() {
+        employees.importProfiles(Map.of("rows", List.of(profileImportRow(Map.of("baseAmount", 6800, "allowance", 300,
+                "positionName", "人事专员", "idCard", "440101199001010018", "salaryDescription", "底薪6800加补贴300")))));
+        var pending = employees.detail(user);
+        assertEquals(true, pending.get("salaryImportPending"));
+        assertEquals(6800, new BigDecimal(String.valueOf(pending.get("baseAmount"))).intValue());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_salary WHERE user_id=?", Integer.class, user));
+        long salaryId = id(employees.salary(user, Map.of("effectiveDate", "2026-02-01", "payType", "monthly",
+                "baseAmount", 6800, "allowance", 300, "reason", "完善首次定薪")).get("id"));
+        assertEquals(false, employees.detail(user).get("salaryImportPending"));
+        employees.importProfiles(Map.of("rows", List.of(profileImportRow(Map.of("baseAmount", 7000, "allowance", 0)))));
+        var salary = jdbc.queryForMap("SELECT effective_date,pay_type,base_amount,allowance,status FROM oa_hr_salary WHERE id=?", salaryId);
+        assertEquals("2026-02-01", String.valueOf(salary.get("effective_date")));
+        assertEquals("monthly", salary.get("pay_type"));
+        assertEquals(7000, new BigDecimal(String.valueOf(salary.get("base_amount"))).intValue());
+        assertEquals("draft", salary.get("status"));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_salary WHERE user_id=?", Integer.class, user));
+    }
+
+    @Test
     void attendanceActionMigrationRestoresMissingActionsBeforeGrantingPermissions() {
         jdbc.update("DELETE FROM sys_role_module_action WHERE module_id=341004 AND action_code IN ('generate','edit')");
         jdbc.update("DELETE FROM sys_module_action WHERE module_id=341004 AND action_code IN ('generate','edit')");
@@ -1635,11 +1709,11 @@ class HrIntegrationTest {
     }
 
     @Test
-    void profileImportRequiresCompleteSalaryFieldsAndSkipsSalaryUntilNewMemberHasAnArchive() {
+    void profileImportTemporarilyStoresSalaryWithoutRequiringLifecycleColumns() {
         var partial = profileImportRow(Map.of("baseAmount", 3200));
-        assertEquals(400, assertThrows(ApiException.class,
-                () -> employees.importProfiles(Map.of("rows", List.of(partial)))).code());
+        employees.importProfiles(Map.of("rows", List.of(partial)));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_salary WHERE user_id=?", Integer.class, user));
+        assertEquals(true, employees.detail(user).get("salaryImportPending"));
 
         String phone = "139" + String.format("%08d", Math.floorMod(System.nanoTime(), 100_000_000L));
         var newMember = new LinkedHashMap<String, Object>();
@@ -1656,8 +1730,13 @@ class HrIntegrationTest {
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE phonenumber=?", Integer.class, phone));
         newMember.put("rowNumber", 2);
         var invitation = memberImports.prepare(341001L, Map.of("rows", List.of(newMember)), "13610316814", false).get(0);
-        for (String salaryField : List.of("effectiveDate", "payType", "baseAmount", "allowance", "reason"))
+        for (String salaryField : List.of("effectiveDate", "payType", "reason"))
             assertFalse(invitation.containsKey(salaryField));
+        assertEquals(3200, invitation.get("baseAmount"));
+        memberImports.execute(341001L, Map.of("rows", List.of(invitation)), "13610316814", true);
+        long newUser = jdbc.queryForObject("SELECT user_id FROM sys_user WHERE phonenumber=?", Long.class, phone);
+        assertEquals(3200, new BigDecimal(String.valueOf(employees.detail(newUser).get("baseAmount"))).intValue());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_salary WHERE user_id=?", Integer.class, newUser));
     }
 
     Map<String, Object> profileImportRow(Map<String, Object> changes) {
@@ -1925,7 +2004,7 @@ class HrIntegrationTest {
         var rows = reports.employees(Map.of("memberScope", "active"));
         assertEquals(1, rows.size());
         assertEquals(user, id(rows.get(0).get("userId")));
-        for (String field : List.of("accountName", "bankName", "bankAccount")) assertFalse(rows.get(0).containsKey(field));
+        for (String field : EmployeeProfileFields.SALARY) assertEquals("***", rows.get(0).get(field));
         jdbc.update("DELETE FROM sys_role_module_action WHERE role_id=99402 AND action_code='export'");
         assertEquals(403, assertThrows(ApiException.class, () -> reports.employees(Map.of("memberScope", "active"))).code());
     }
@@ -1976,9 +2055,11 @@ class HrIntegrationTest {
             jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99401,341002,?)", code);
         AuthContext.set(new AuthContext.CurrentUser(user, "test"));
         var hidden = reports.employees(Map.of()).stream().filter(r -> id(r.get("userId")) == user).findFirst().orElseThrow();
-        for (String field : List.of("accountName", "bankName", "bankAccount")) assertFalse(hidden.containsKey(field));
+        for (String field : EmployeeProfileFields.SALARY) assertEquals("***", hidden.get(field));
         assertEquals(403, assertThrows(ApiException.class, () -> employees.importProfiles(Map.of("rows", List.of(profileImportRow(Map.of("bankAccount", "002222")))))).code());
         jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99401,341002,'salary_view')");
+        assertEquals("***", reports.employees(Map.of()).stream().filter(r -> id(r.get("userId")) == user).findFirst().orElseThrow().get("bankName"));
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99401,341002,'salary_export')");
         var visible = reports.employees(Map.of()).stream().filter(r -> id(r.get("userId")) == user).findFirst().orElseThrow();
         assertEquals("实际银行", visible.get("bankName"));
         employees.importProfiles(Map.of("rows", List.of(profileImportRow(Map.of("bankAccount", visible.get("bankAccount"), "emergencyContact", "只修改普通档案")))));

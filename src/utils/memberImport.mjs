@@ -26,11 +26,17 @@ export function parseMemberImport(bytes, schema) {
         return
       }
       const value = values[field.column]
-      if (typeof value === 'number' && !Number.isSafeInteger(value)) {
+      if (field.salarySensitive && String(value ?? '').trim() === '***') return
+      if (typeof value === 'number' && field.type !== 'number' && field.type !== 'money' && !Number.isSafeInteger(value)) {
         if (!rowError) rowError = '第' + row.rowNumber + '行：' + field.label + '请使用文本格式填写'
         return
       }
-      row[field.key] = value === null || value === undefined ? '' : String(value).trim()
+      if (field.type === 'date' && typeof value === 'number') {
+        const date = (XLSX.SSF || XLSX.default?.SSF).parse_date_code(value)
+        if (!date) {
+          if (!rowError) rowError = '第' + row.rowNumber + '行：' + field.label + '不是有效日期'
+        } else row[field.key] = date.y + '-' + String(date.m).padStart(2, '0') + '-' + String(date.d).padStart(2, '0')
+      } else row[field.key] = value === null || value === undefined ? '' : String(value).trim()
     })
     if (rowError) row.importError = rowError
     rows.push(row)

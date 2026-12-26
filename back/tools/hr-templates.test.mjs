@@ -9,7 +9,7 @@ const XLSXStyle=require('xlsx-js-style')
 const read=path=>fs.readFileSync(new URL('../../'+path,import.meta.url),'utf8')
 const load=(file,deps,names)=>{const source=read(file).replace(/^import .*$/gm,'').replace(/export /g,'');return new Function(...Object.keys(deps),source+';return {'+names.join(',')+'}')( ...Object.values(deps))}
 const catalog=JSON.parse(read('public/templates/hr/catalog.json'))
-const templatesModule=load('src/views/enterprise/hr/templates.js',{XLSX,Vue:require('vue'),saveAs:()=>{},getHrTemplateCatalog:async()=>({data:catalog}),downloadFixedTemplate:()=>{}},['templateState','loadTemplateCatalog','buildWorkbook','convertCell','suggestColumn','normalizeEmploymentStatus','normalizeEmployeeSex','importableRows'])
+const templatesModule=load('src/views/enterprise/hr/templates.js',{XLSX,Vue:require('vue'),saveAs:()=>{},getHrTemplateCatalog:async()=>({data:catalog}),downloadFixedTemplate:()=>{}},['templateState','loadTemplateCatalog','buildWorkbook','convertCell','suggestColumn','normalizeEmploymentStatus','normalizeEmployeeSex','importableRows','fillEmployeeTemplate'])
 await templatesModule.loadTemplateCatalog()
 const {buildWorkbook,convertCell,suggestColumn,normalizeEmploymentStatus,normalizeEmployeeSex,importableRows}=templatesModule
 const {groups:templateGroups}=catalog
@@ -64,31 +64,30 @@ test('salary exports can be imported with the same headers and raw pay types',()
   }
 })
 
-test('employee roster exports workplace, payroll account and latest salary fields for archive reimport',()=>{
-  const record={employeeNo:'000012',revision:3,email:'employee@example.com',employmentStatus:'active',emergencyContact:'测试联系人',emergencyPhone:'01001234567',workProvince:'广东省',workCity:'广州市',contractStart:'2026-11-01',contractEnd:'2027-10-31',sex:'1',remark:'备注内容',dingtalkUserId:'ding-001',effectiveDate:'2026-10-01',payType:'monthly',baseAmount:6200,allowance:500,reason:'岗位调整',salaryStatus:'confirmed',accountName:'测试开户人',bankName:'测试开户银行',bankAccount:'001234567890123456789'}
-  const exportedRecord=reports.employeeRecords([record])[0]
-  assert.equal(exportedRecord.sex,'女')
-  const book=buildWorkbook([{type:'employeeReport',records:[exportedRecord]}])
-  const restored=XLSX.read(XLSX.write(book,{type:'buffer',bookType:'xlsx'}),{type:'buffer',cellNF:true})
-  const matrix=XLSX.utils.sheet_to_json(restored.Sheets['数据'],{header:1})
-  for(const key of ['email','employmentStatus','emergencyContact','emergencyPhone','workProvince','workCity','contractStart','contractEnd','sex','remark','dingtalkUserId','effectiveDate','payType','baseAmount','allowance','reason','salaryStatus','accountName','bankName','bankAccount']) {
-    const field=templates.employee.fields.find(field=>field.key===key)
-    const header=suggestColumn(matrix[0],field)
-    assert.equal(header,field.label)
-    const value=convertCell(matrix[1][matrix[0].indexOf(header)],field)
-    const actual = key === 'sex'
-      ? normalizeEmployeeSex(value)
-      : key === 'employmentStatus'
-        ? normalizeEmploymentStatus(value)
-        : key === 'salaryStatus'
-          ? '已确认'
-          : value
-    assert.equal(actual, key === 'salaryStatus' ? '已确认' : record[key])
+test('employee exports preserve the agreed 22 columns and roundtrip protected text values',()=>{
+  const labels=['员工编号','姓名','部门','职位','手机','身份证号','紧急联系电话','性别','任职状态','入职日期','转正日期','离职日期','开户人','开户银行','银行卡号','社保（五险）','公积金','合同开始日期','合同结束日期','工资标准','月固定补贴','薪资说明']
+  assert.deepEqual(templates.employee.fields.map(f=>f.label),labels)
+  const record={employeeNo:'UMM000012',employeeName:'测试人员',deptName:'测试部门',positionName:'项目PM',phonenumber:'13900000001',idCard:'001234567890123456',emergencyPhone:'02012345678',sex:'1',employmentStatus:'active',entryDate:'2026-01-01',contractStart:'2026-01-01',contractEnd:'2027-01-01',baseAmount:6200,allowance:0,salaryDescription:'6200底薪+绩效',bankAccount:'001234567890123456789'}
+  const exported=reports.employeeRecords([record])[0]
+  const book=XLSXStyle.readFile(new URL('../../public/templates/hr/employee.xlsx',import.meta.url),{cellStyles:true,cellNF:true})
+  templatesModule.fillEmployeeTemplate(XLSXStyle,book,templates.employee.fields,[exported])
+  const restored=XLSX.read(XLSXStyle.write(book,{type:'buffer',bookType:'xlsx'}),{type:'buffer'})
+  const matrix=XLSX.utils.sheet_to_json(restored.Sheets['数据'],{header:1,defval:''})
+  assert.deepEqual(matrix[0],labels)
+  for(const field of templates.employee.fields){
+    const value=matrix[1][labels.indexOf(field.label)]
+    assert.equal(convertCell(value,field),exported[field.key]??'')
   }
-  const email=templates.employee.fields.find(f=>f.key==='email')
-  assert.equal(convertCell(' employee@example.com ',email),'employee@example.com')
-  assert.equal(convertCell('',email),'')
-  assert.throws(()=>convertCell('invalid-email',email),/邮箱格式/)
+  const masked={...exported,...Object.fromEntries(templates.employee.fields.filter(f=>f.salarySensitive).map(f=>[f.key,'***']))}
+  const maskedBook=XLSXStyle.readFile(new URL('../../public/templates/hr/employee.xlsx',import.meta.url),{cellStyles:true,cellNF:true})
+  templatesModule.fillEmployeeTemplate(XLSXStyle,maskedBook,templates.employee.fields,[masked])
+  const maskedRestored=XLSX.read(XLSXStyle.write(maskedBook,{type:'buffer',bookType:'xlsx'}),{type:'buffer'})
+  const maskedMatrix=XLSX.utils.sheet_to_json(maskedRestored.Sheets['数据'],{header:1,defval:''})
+  assert.equal(templates.employee.fields.filter(f=>f.salarySensitive).length,10)
+  for(const field of templates.employee.fields.filter(f=>f.salarySensitive)){
+    assert.equal(maskedMatrix[1][labels.indexOf(field.label)],'***')
+    assert.equal(convertCell('***',field),'')
+  }
 })
 
 test('employee contract dates match import labels and previous roster headers without mixing start and end',()=>{
@@ -126,8 +125,9 @@ test('member invitation uses the employee import schema without credentials or r
   assert.ok(schema.fields.find(f=>f.key==='deptName').required)
   assert.ok(schema.fields.find(f=>f.key==='phonenumber').required)
   assert.equal(schema.fields.find(f=>f.key==='employeeNo').importable,false)
-  for(const key of ['effectiveDate','payType','baseAmount','allowance','reason']) assert.ok(schema.fields.some(field=>field.key===key))
-  assert.equal(schema.fields.find(f=>f.key==='salaryStatus').importable,false)
+  for(const key of ['positionName','idCard','baseAmount','allowance','salaryDescription']) assert.ok(schema.fields.some(field=>field.key===key))
+  for(const key of ['effectiveDate','payType','reason']) assert.ok(!schema.fields.some(field=>field.key===key))
+  assert.ok(!schema.fields.some(f=>f.key==='salaryStatus'))
   assert.ok(!schema.fields.some(f=>['password','roleIds','tenantId_'].includes(f.key)))
 })
 test('employee import and roster export share one ordered archive schema',()=>{
@@ -137,7 +137,7 @@ test('employee import and roster export share one ordered archive schema',()=>{
   assert.ok(templates.employee.fields.some(f=>f.key==='employmentStatus'))
   assert.ok(templates.employee.fields.some(f=>f.key==='exitDate'))
   assert.equal(templates.employee.fields.find(f=>f.key==='employeeNo').importable,false)
-  assert.equal(templates.employee.fields.find(f=>f.key==='salaryStatus').importable,false)
+  assert.ok(!templates.employee.fields.some(f=>f.key==='salaryStatus'))
   assert.deepEqual(importableRows(templates.employee,[{employeeNo:'UMM000001',employeeName:'员工',baseAmount:6200,salaryStatus:'confirmed'}]),[
     {employeeName:'员工',baseAmount:6200}
   ])

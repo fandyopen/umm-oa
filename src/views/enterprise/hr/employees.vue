@@ -15,7 +15,7 @@
         <a-select v-model="query.workforceType" allow-clear placeholder="内部 / 项目员工" class="tw-w-[160px]" @change="load"><a-select-option value="internal">内部员工</a-select-option><a-select-option value="outsourced">项目员工</a-select-option></a-select><a-input-search v-model="query.assignmentKeyword" placeholder="所属客户 / 项目" class="tw-w-[200px]" @search="load" /><a-input-search v-model="query.keyword" placeholder="手机号 / 姓名 / 员工编号" class="tw-w-[280px]" @search="load" /><a-select v-model="query.status" allow-clear placeholder="任职状态" class="tw-w-[140px]" @change="load"
           ><a-select-option value="active">在职</a-select-option><a-select-option value="leaving">待离职</a-select-option><a-select-option value="departed">已离职</a-select-option></a-select
         ><a-button icon="reload" @click="load">刷新</a-button>
-        <a-button v-if="showModuleAction('employees', 'export') && (showModuleAction('employees', 'salary_view') || showModuleAction('employees', 'salary_manage'))" icon="export" @click="exportSalaries">导出薪资标准</a-button>
+        <a-button v-if="showModuleAction('employees', 'export')" icon="export" @click="exportSalaries">导出薪资标准</a-button>
         <a-button v-if="showModuleAction('employees', 'export')" icon="export" @click="exportEmployees">导出员工信息</a-button>
         <a-button v-if="showModuleAction('employees', 'salary_submit')" icon="check-square" :disabled="!selectedRowKeys.length" :loading="batchSubmitting" @click="batchSubmitSalary">批量提交薪资审批<span v-if="selectedRowKeys.length">（{{ selectedRowKeys.length }}）</span></a-button>
       </div>
@@ -51,7 +51,8 @@
             ><a-alert type="info" show-icon message="历史成员的入职日期需补录，不使用账号创建日期代替。账号启停与任职状态分别管理。" class="tw-mb-4" /><a-form-model layout="vertical" :model="employee"
               ><div class="hr-form-grid">
                 <a-form-model-item v-for="field in profileFields" :key="field.key" :label="field.label"
-                  ><a-date-picker v-if="field.date" v-model="employee[field.key]" format="YYYY-MM-DD" value-format="YYYY-MM-DD" class="tw-w-full" />
+                  ><a-input v-if="employee[field.key] === '***'" value="***" disabled />
+                  <a-date-picker v-else-if="field.date" v-model="employee[field.key]" :disabled="field.salary && !canModule('employees', 'salary_manage')" format="YYYY-MM-DD" value-format="YYYY-MM-DD" class="tw-w-full" />
                   <template v-else-if="field.key === 'employmentType'">
                     <a-select
                       v-model="employee.employmentType"
@@ -74,17 +75,20 @@
                   <a-select v-else-if="field.key === 'workCity'" v-model="employee.workCity" show-search option-filter-prop="children" placeholder="请选择工作城市" :disabled="!workCities.length">
                     <a-select-option v-for="city in workCities" :key="city" :value="city">{{ city }}</a-select-option>
                   </a-select>
-                  <a-input v-else v-model="employee[field.key]" :max-length="field.max || 100" :disabled="field.key === 'employeeNo'"
+                  <a-textarea v-else-if="field.key === 'salaryDescription'" v-model="employee.salaryDescription" :max-length="4000" :disabled="!canModule('employees', 'salary_manage')" />
+                  <a-input v-else v-model="employee[field.key]" :max-length="field.max || 100" :disabled="field.key === 'employeeNo' || field.salary && !canModule('employees', 'salary_manage')"
                 /></a-form-model-item></div></a-form-model
             ><a-alert v-if="locationsError" type="error" :message="locationsError" class="tw-mb-4"><a slot="description" @click="loadLocations">点击重新加载工作地选项</a></a-alert><a-button v-if="showModuleAction('employees', 'edit')" type="primary" :loading="saving" @click="save">保存档案</a-button></a-tab-pane
           >
-          <a-tab-pane v-if="employee.salaryVisible" key="salary" tab="薪资标准"
-            ><a-alert type="info" show-icon message="工资取所属月份月底之前最新已确认的薪资标准。同月多条取最后生效的一条。已确认标准可修改并重新提交，生效前继续使用原标准；调薪请新增生效版本。" class="tw-mb-4" /><a-space class="tw-mb-4"
+          <a-tab-pane key="salary" tab="薪资标准">
+            <a-alert v-if="!employee.salaryVisible" type="info" message="***（需单独配置“查看薪资信息”权限）" />
+            <template v-else><a-alert v-if="employee.salaryImportPending" type="warning" show-icon message="导入的工资和补贴已暂存，尚未参与核算。请点击新增定薪，补齐生效日期和计薪方式后提交审批。" class="tw-mb-4" />
+            <a-alert type="info" show-icon message="工资取所属月份月底之前最新已确认的薪资标准。同月多条取最后生效的一条。已确认标准可修改并重新提交，生效前继续使用原标准；调薪请新增生效版本。" class="tw-mb-4" /><a-space class="tw-mb-4"
               ><a-button
                 v-if="showModuleAction('employees', 'salary_manage')"
                 type="primary"
                 @click="
-                  salaryForm = { effectiveDate: null, payType: 'monthly', allowance: 0 }
+                  salaryForm = { effectiveDate: null, payType: 'monthly', baseAmount: employee.salaryImportPending ? employee.baseAmount : null, allowance: employee.salaryImportPending ? employee.allowance : 0 }
                   salaryVisible = true
                 "
                 >新增定薪 / 调薪</a-button
@@ -112,13 +116,13 @@
                   <div v-else-if="record.detail.approvedSalary">生效标准：{{ record.detail.approvedSalary.baseAmount }} 元，补贴 {{ record.detail.approvedSalary.allowance }} 元</div>
                 </a-timeline-item></a-timeline>
               </a-collapse-panel>
-            </a-collapse></a-tab-pane
+            </a-collapse></template></a-tab-pane
           >
-          <a-tab-pane v-if="employee.salaryVisible" key="payAccount" tab="发薪账户"
+          <a-tab-pane key="payAccount" tab="发薪账户"
             ><a-form-model layout="vertical"
               ><div class="hr-form-grid">
-                <a-form-model-item label="开户人"><a-input v-model="employee.accountName" /></a-form-model-item><a-form-model-item label="开户银行"><a-input v-model="employee.bankName" /></a-form-model-item
-                ><a-form-model-item label="银行卡号"><a-input v-model="employee.bankAccount" /></a-form-model-item></div></a-form-model
+                <a-form-model-item label="开户人"><a-input v-model="employee.accountName" :disabled="!employee.salaryVisible || !canModule('employees', 'salary_manage')" /></a-form-model-item><a-form-model-item label="开户银行"><a-input v-model="employee.bankName" :disabled="!employee.salaryVisible || !canModule('employees', 'salary_manage')" /></a-form-model-item
+                ><a-form-model-item label="银行卡号"><a-input v-model="employee.bankAccount" :disabled="!employee.salaryVisible || !canModule('employees', 'salary_manage')" /></a-form-model-item></div></a-form-model
             ><a-button v-if="showModuleAction('employees', 'salary_manage')" type="primary" :loading="saving" @click="save">保存发薪账户</a-button></a-tab-pane
           >
           <a-tab-pane key="history" tab="任职历史"
@@ -189,6 +193,8 @@ export default {
     eventNames,
     profileFields: [
       { key: 'employeeNo', label: '员工编号（系统自动生成）', max: 9 },
+      { key: 'positionName', label: '职位', max: 200 },
+      { key: 'idCard', label: '身份证号', max: 32 },
       { key: 'dingtalkUserId', label: '钉钉人员ID', max: 128 },
       { key: 'email', label: '邮箱', max: 128 },
       { key: 'entryDate', label: '入职日期', date: true },
@@ -198,8 +204,11 @@ export default {
       { key: 'workCity', label: '工作地 · 城市' },
       { key: 'emergencyContact', label: '紧急联系人' },
       { key: 'emergencyPhone', label: '紧急联系电话', max: 32 },
-      { key: 'contractStart', label: '合同开始日期', date: true },
-      { key: 'contractEnd', label: '合同结束日期', date: true }
+      { key: 'socialInsurance', label: '社保（五险）', salary: true },
+      { key: 'housingFund', label: '公积金', salary: true },
+      { key: 'contractStart', label: '合同开始日期', date: true, salary: true },
+      { key: 'contractEnd', label: '合同结束日期', date: true, salary: true },
+      { key: 'salaryDescription', label: '薪资说明', max: 4000, salary: true }
     ]
   }),
   computed: {
@@ -272,7 +281,7 @@ export default {
       // Define optional fields before Vue observes the object so selecting an empty date updates immediately.
       for (const field of this.profileFields) {
         const value = employee[field.key]
-        form[field.key] = field.date ? (value ? String(value).slice(0, 10) : null) : value ?? ''
+        form[field.key] = value === '***' ? '***' : field.date ? (value ? String(value).slice(0, 10) : null) : value ?? ''
       }
       form.employmentType = employee.employmentType || undefined
       this.employee = form

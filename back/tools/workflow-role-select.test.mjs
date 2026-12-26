@@ -91,3 +91,21 @@ test('unavailable roles are excluded and loading failures can be retried without
   assert.deepEqual(vm.roleOptions.map(role => role.value), ['sales_manager'])
   vm.$destroy()
 })
+
+test('handover uses editable start and end names and preserves the configured middle roles', async () => {
+  const vm = designer()
+  const conf = { nodes: [{ id:'start', type:'start', name:'销售提交' }, { id:'review', type:'approval', name:'部门审批', approver:'sales_manager' }, { id:'end', type:'end', name:'审批结束' }] }
+  vm.handoverMode = true
+  vm.handoverAction = 'submit'
+  const normalized = vm.normalize(conf)
+  assert.equal(normalized[0].name,'发起人')
+  assert.equal(normalized.at(-1).name,'流程结束')
+  vm.nodes = normalized
+  vm.nodes[0].name='交接申请开始';vm.nodes.at(-1).name='交接审批完成'
+  const saved = (await vm.getData()).formData
+  assert.equal(saved.nodes[0].name,'交接申请开始')
+  assert.equal(saved.nodes.at(-1).name,'交接审批完成')
+  assert.equal(saved.nodes[1].approver,'sales_manager')
+  assert.deepEqual(saved.edges,[{source:'start',target:'review'},{source:'review',target:'end'}])
+  vm.$destroy()
+})

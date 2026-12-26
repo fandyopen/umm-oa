@@ -97,7 +97,7 @@ public class ModuleActionService {
                     new ActionDefinition("assign_job", "分配职位负责人", "delivery.project.assign_job"))),
             Map.entry(341600L, List.of(new ActionDefinition("approve", "代审批"))),
             Map.entry(340773L, List.of(new ActionDefinition("design", "流程设计"))),
-            Map.entry(341002L, List.of(EDIT, EXPORT, new ActionDefinition("salary_view", "查看薪资与发薪账户"), new ActionDefinition("salary_manage", "维护薪资与发薪账户"), new ActionDefinition("salary_submit", "提交薪资审批", "hr.salary.submit"), new ActionDefinition("approve", "薪资审批权限"))),
+            Map.entry(341002L, List.of(EDIT, EXPORT, new ActionDefinition("salary_view", "查看薪资信息"), new ActionDefinition("salary_export", "导出薪资信息"), new ActionDefinition("salary_manage", "维护薪资与发薪账户"), new ActionDefinition("salary_submit", "提交薪资审批", "hr.salary.submit"), new ActionDefinition("approve", "薪资审批权限"))),
             Map.entry(341003L, List.of(EDIT, EXPORT, new ActionDefinition("submit", "提交人事异动", "hr.change.submit"), new ActionDefinition("approve", "人事异动审批权限"), new ActionDefinition("handover", "办理离职交接"))),
             Map.entry(341004L, List.of(EDIT, EXPORT, new ActionDefinition("generate", "生成正常考勤"), new ActionDefinition("import", "导入考勤"), new ActionDefinition("confirm", "确认考勤"))),
             Map.entry(341005L, List.of(EDIT, EXPORT, new ActionDefinition("generate", "生成或重算工资"), new ActionDefinition("rule_manage", "维护公司计薪规则"), new ActionDefinition("submit", "提交工资审批", "hr.payroll.submit"), new ActionDefinition("approve", "工资审批权限"), new ActionDefinition("publish", "发布工资条"), new ActionDefinition("pay", "登记工资发放"))),
@@ -211,6 +211,11 @@ public class ModuleActionService {
         mergeDuplicateHrRole();
         applyDefaultRoleActions("hr_archive_actions_v1",19L,341002L,List.of("edit","export","salary_view","salary_manage","salary_submit"));
         migrateSalaryActionLabels();
+        jdbc.update("UPDATE sys_module_action SET action_name='查看薪资信息' WHERE module_id=341002 AND action_code='salary_view' AND action_name='查看薪资与发薪账户'");
+        if (!migrationApplied("hr_salary_field_permissions_v1")) {
+            insertAction(341002L, new ActionDefinition("salary_export", "导出薪资信息"), "module:341002:salary_export");
+            jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES ('hr_salary_field_permissions_v1')");
+        }
         migrateApprovalPermissionLabels();
         applyDefaultRoleActions("hr_change_actions_v1",19L,341003L,List.of("edit","export","submit","handover"));
         applyDefaultRoleActions("hr_attendance_actions_v1",19L,341004L,List.of("import","confirm","export"));

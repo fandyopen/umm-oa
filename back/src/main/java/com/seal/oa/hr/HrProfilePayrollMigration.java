@@ -22,6 +22,11 @@ public class HrProfilePayrollMigration implements ApplicationRunner {
         ensureColumn("oa_hr_employee", "work_city", "VARCHAR(64) NOT NULL DEFAULT '广州市'");
         ensureColumn("oa_hr_employee", "social_insurance", "VARCHAR(100)");
         ensureColumn("oa_hr_employee", "housing_fund", "VARCHAR(100)");
+        ensureColumn("oa_hr_employee", "position_name", "VARCHAR(200)");
+        ensureColumn("oa_hr_employee", "id_card", "VARCHAR(32)");
+        ensureColumn("oa_hr_employee", "salary_description", "VARCHAR(4000)");
+        ensureColumn("oa_hr_employee", "imported_base_amount", "DECIMAL(18,2)");
+        ensureColumn("oa_hr_employee", "imported_allowance", "DECIMAL(18,2)");
         ensureColumn("oa_hr_payroll_item", "tax_entered", "INT NOT NULL DEFAULT 0");
         ensureColumn("oa_hr_payroll_item", "tax_reason", "VARCHAR(1000)");
         ensureColumn("oa_hr_payroll_item", "tax_operator_id", "BIGINT");

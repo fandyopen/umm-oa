@@ -19,6 +19,11 @@ CREATE TABLE IF NOT EXISTS oa_hr_employee (
     bank_account VARCHAR(100),
     social_insurance VARCHAR(100),
     housing_fund VARCHAR(100),
+    position_name VARCHAR(200),
+    id_card VARCHAR(32),
+    salary_description VARCHAR(4000),
+    imported_base_amount DECIMAL(18,2),
+    imported_allowance DECIMAL(18,2),
     revision INT NOT NULL DEFAULT 0,
     update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

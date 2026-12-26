@@ -85,7 +85,7 @@ export default {
         return column !== '' && column !== undefined && row[Number(column)] !== '' && row[Number(column)] !== null && row[Number(column)] !== undefined
       }))
       return hasSalaryData
-        ? '已填写薪资列：已有员工将更正其最新薪资标准并进入审批；新成员暂未建立员工档案，薪资列会跳过，不影响成员导入，待邀请通过后可重新导入此文件。'
+        ? '已填写薪资列：已有标准时沿用原生效日期和计薪方式，更正为待审批草稿；没有标准时暂存工资和补贴，后续完善首次定薪。新成员邀请通过后保存待完善资料，不影响人员导入。'
         : ''
     },
     previewColumns() {

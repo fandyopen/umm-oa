@@ -143,6 +143,11 @@ public class HrController {
         d.employee(HrData.id(row.get("userId")));
         var approved = d.rows("SELECT snapshot_json FROM oa_hr_salary_effective WHERE salary_id=?", id);
         if (!approved.isEmpty()) row.put("confirmedSalary", d.object(approved.get(0).get("snapshotJson")));
+        if (!d.allowed(EMPLOYEES, "salary_view")) {
+            EmployeeProfileFields.mask(row);
+            row.put("reason", EmployeeProfileFields.MASK);
+            row.remove("confirmedSalary");
+        }
         return ApiResult.ok(row);
     }
 

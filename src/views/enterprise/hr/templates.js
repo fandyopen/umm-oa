@@ -1,9 +1,10 @@
 import * as XLSX from 'xlsx'
+import * as XLSXStyle from 'xlsx-js-style'
 import { saveAs } from 'file-saver'
 import { loadEmploymentTypes } from './employmentTypes.js'
 
 import Vue from 'vue'
-import { getHrTemplateCatalog, downloadFixedTemplate } from '/src/api/system/templates.js'
+import { getHrTemplateCatalog, downloadFixedTemplate, fetchFixedTemplate } from '/src/api/system/templates.js'
 
 export const templateState = Vue.observable({ templates: {}, groups: [], aliases: {}, ready: false, loading: false, error: '' })
 let catalogRequest
@@ -64,6 +65,7 @@ export function importableRows(schema, rows) {
   return rows.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => keys.has(key))))
 }
 export function convertCell(value, f) {
+  if (f.salarySensitive && String(value ?? '').trim() === '***') return ''
   if (value === undefined || value === null || value === '') return ''
   if (f.type === 'number') {
     const number = Number(String(value).replace(/,/g, '').trim())
@@ -81,7 +83,7 @@ export function convertCell(value, f) {
     return match[1] + '-' + match[2].padStart(2, '0') + '-' + match[3].padStart(2, '0')
   }
   const text = String(value).trim()
-  if(f.key === 'deptName' && ['公司直属','公司直属成员','公司直属人员','公司直属员工'].includes(text))return '公司直属'
+  if(f.key === 'deptName' && ['公司直属','公司直属成员','公司直属人员','公司直属员工','无部门'].includes(text))return '公司直属'
   if (f.key === 'email' && text && (text.length > 128 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text))) throw new Error('邮箱格式错误或超过128个字符')
   return text
 }
@@ -153,7 +155,29 @@ export async function exportTemplate(type, records = [], filename) {
   const schema = templateState.templates[type]
   if (!schema) throw new Error('未知报表类型：' + type)
   if (!records.length) return downloadFixedTemplate('hr/' + encodeURIComponent(type), filename || schema.name)
+  if (['employee', 'employeeReport'].includes(type)) {
+    const blob = await fetchFixedTemplate('hr/employee')
+    const book = XLSXStyle.read(await blob.arrayBuffer(), { type: 'array', cellStyles: true, cellNF: true })
+    fillEmployeeTemplate(XLSXStyle, book, schema.fields, records)
+    saveAs(new Blob([XLSXStyle.write(book, { type: 'array', bookType: 'xlsx', compression: true })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), (filename || schema.name) + '.xlsx')
+    return
+  }
   return exportWorkbook([{ type, records }], filename || schema.name)
+}
+export function fillEmployeeTemplate(excel, book, fields, records) {
+  const sheet = book.Sheets['数据']
+  const headers = excel.utils.sheet_to_json(sheet, { header: 1, blankrows: false })[0] || []
+  if (JSON.stringify(headers) !== JSON.stringify(fields.map(f => f.label))) throw new Error('员工模板版本已更新，请刷新后重新导出')
+  records.forEach((row, r) => fields.forEach((field, c) => {
+    const address = excel.utils.encode_cell({ r: r + 1, c })
+    const value = row[field.key] ?? ''
+    const text = ['text', 'date'].includes(field.type) || value === '***'
+    sheet[address] = { ...(sheet[address] || {}), t: text ? 's' : typeof value === 'number' ? 'n' : 's', v: text ? String(value) : value, z: text ? '@' : '0.00' }
+    delete sheet[address].f
+  }))
+  sheet['!ref'] = excel.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(1, records.length), c: fields.length - 1 } })
+  sheet['!autofilter'] = { ref: sheet['!ref'] }
+  return book
 }
 export function downloadTemplatePack() {
   return downloadFixedTemplate('hr/all', '人事考勤与薪资模板大全')

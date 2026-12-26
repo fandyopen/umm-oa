@@ -90,7 +90,7 @@
     </div>
     <a-modal :visible="importPreviewVisible" title="通讯录导入预览" :width="1050" :confirm-loading="!!moduleActionBusy.submitMemberImport" :ok-button-props="{ props: { disabled: !importRows.length || importRows.some(row => row.importError) } }" ok-text="确认提交" @ok="submitMemberImport" @cancel="importPreviewVisible = false">
       <a-alert :type="importRows.some(row => row.importError) ? 'warning' : 'info'" show-icon :message="'共 ' + importRows.length + ' 行；' + importRows.filter(row => !row.importError).length + ' 行可导入，' + importRows.filter(row => row.importError).length + ' 行有问题。请移除错误行后再提交；新成员仍按邀请审批流程处理。'" class="tw-mb-4" />
-      <a-alert v-if="importSalaryWarning" type="warning" show-icon message="文件含薪资信息：新成员尚未建立员工档案，本次邀请会跳过薪资字段，不影响成员导入；邀请通过后可重新导入此文件处理薪资。" class="tw-mb-4" />
+      <a-alert v-if="importSalaryWarning" type="warning" show-icon message="文件含薪资信息：邀请通过后保存为待完善薪资资料，不自动生效。请在员工档案补齐首次定薪资料并提交审批；员工编号由系统生成。" class="tw-mb-4" />
       <a-table class="import-preview-table" :columns="importColumns" :data-source="importRows" row-key="rowNumber" :pagination="{ pageSize: 8 }" :scroll="{ x: importTableWidth }" size="small">
         <span slot="importError" slot-scope="text" class="import-error-cell">{{ text || '可导入' }}</span>
         <span slot="importRowAction" slot-scope="_, row">
@@ -156,7 +156,7 @@
         <div v-if="current[0] === '批量导入成员'">
           <div class="manual-tip">
             <li class="tip-item">请下载<span class="Download_tem" @click="downloadTem">员工信息导入模板</span>，按格式修改后导入</li>
-            <li class="tip-item">部门可填ID或完整名称，公司直属成员填“公司直属”（兼容“公司直属人员／成员／员工”）；名称错误、停用或重名时整批不导入，重名请填写部门ID。</li>
+            <li class="tip-item">部门可填ID或完整名称，无部门人员填“无部门”或“公司直属”；名称错误、停用或重名时整批不导入，重名请填写部门ID。</li>
             <li class="tip-item">员工编号由系统自动生成，格式为 UMM 加 6 位数字。每次最多200名成员，先校验预览再确认；任一行错误整批不导入，沿用邀请成员审批流程。</li>
           </div>
           <div class="upload-wrapper">

@@ -12,7 +12,7 @@
                   <span class="folderIcon">
                     <a-icon type="folder" theme="filled" />
                   </span>
-                  <span class="menuName">{{ item.groupName }}</span>
+                  <span class="menuName">{{ item.pathName || item.groupName }}</span>
                   <span class="circleIcon">
                     <a-icon type="check-circle" theme="filled" />
                   </span>
@@ -53,6 +53,7 @@
 </template>
 
 <script lang="jsx">
+import { roleGroupOptions } from '/src/utils/roleGroups.js'
 import { STable } from '/src/components/index.js'
 import MemberSelect from '../memberSelect/index.vue'
 import { getRoleMemberList, addRoleinMember, deleteRoleinMember, updateRole, getRoleListClass } from '/src/api/enterprise/index.js'
@@ -127,6 +128,7 @@ export default {
     /* 调整部门btn */
     adjustConfirm(v) {
       if (v === 1) {
+        if (this.groupId === null || this.groupId === undefined) return this.$message.warning('请选择目标分组')
         updateRole({ groupId: this.groupId, roleId: this.roleId }).then(res => {
           if (res.code === 200) {
             this.adjustVisible = false
@@ -143,7 +145,11 @@ export default {
     adjustCallback() {
       /* 查询角色组 */
       getRoleListClass().then(res => {
-        this.roleGroupTree = res.data
+        const groups = roleGroupOptions(res.data)
+        if (!groups.some(g => Number(g.groupId) === 0)) groups.push({ groupId: 0, pathName: '未分组角色' })
+        this.roleGroupTree = groups
+        this.groupId = null
+        this.current = -1
       })
     },
     /* 搜索 */

@@ -1,8 +1,11 @@
 CREATE TABLE IF NOT EXISTS oa_project_handover (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    project_id BIGINT NOT NULL,
+    tenant_id BIGINT NOT NULL,
+    project_id BIGINT NULL,
+    contract_id BIGINT NOT NULL,
+    title VARCHAR(200) NOT NULL DEFAULT '',
     version_no INT NOT NULL,
-    data_json TEXT NOT NULL,
+    data_json LONGTEXT NOT NULL,
     status VARCHAR(24) NOT NULL DEFAULT 'draft',
     revision INT NOT NULL DEFAULT 0,
     workflow_request_id BIGINT,
@@ -13,7 +16,8 @@ CREATE TABLE IF NOT EXISTS oa_project_handover (
     create_by BIGINT NOT NULL,
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(project_id,version_no),
-    FOREIGN KEY(project_id) REFERENCES oa_delivery_project(id) ON DELETE CASCADE
+    FOREIGN KEY(project_id) REFERENCES oa_delivery_project(id) ON DELETE CASCADE,
+    FOREIGN KEY(contract_id) REFERENCES oa_crm_contract(id)
 );
 CREATE TABLE IF NOT EXISTS oa_project_space_file (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,

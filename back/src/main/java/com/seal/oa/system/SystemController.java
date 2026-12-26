@@ -43,19 +43,25 @@ public class SystemController {
     private final SystemService systemService;
     private final DataScopeService dataScopeService;
     private final HrMemberService hrMemberService;
+    private final CompanyDepartmentService companyDepartments;
+    private final RoleGroupService roleGroups;
 
     public SystemController(
             JdbcTemplate jdbc,
             PasswordEncoder passwordEncoder,
             SystemService systemService,
             DataScopeService dataScopeService,
-            HrMemberService hrMemberService
+            HrMemberService hrMemberService,
+            CompanyDepartmentService companyDepartments,
+            RoleGroupService roleGroups
     ) {
         this.jdbc = jdbc;
         this.passwordEncoder = passwordEncoder;
         this.systemService = systemService;
         this.dataScopeService = dataScopeService;
         this.hrMemberService = hrMemberService;
+        this.companyDepartments = companyDepartments;
+        this.roleGroups = roleGroups;
     }
 
     @GetMapping("/system/user/list")
@@ -386,12 +392,17 @@ public class SystemController {
             @ModuleActionRequirement(moduleId = 341001L, action = "access")
     })
     public Map<String, Object> departments() {
+        long tenant = systemService.requireCurrentUser().tenantId();
+        long companyRoot = companyDepartments.root(tenant);
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT dept_id, tenant_id, parent_id, ancestors, dept_name, dept_type, order_num,
                        leader, phone, email, status
-                FROM sys_dept WHERE del_flag = '0' ORDER BY parent_id, order_num
-                """));
-        return ApiResult.ok(buildDeptTree(rows));
+                FROM sys_dept WHERE tenant_id=? AND del_flag = '0' ORDER BY parent_id, order_num
+                """, tenant));
+        rows.forEach(row -> row.put("companyRoot", ((Number)row.get("deptId")).longValue()==companyRoot));
+        var result = ApiResult.ok(buildDeptTree(rows));
+        result.put("companyDeptId", companyRoot);
+        return result;
     }
 
     @GetMapping("/system/dept/list/page")
@@ -427,15 +438,19 @@ public class SystemController {
 
     @PostMapping("/system/dept")
     @RequiresModuleAction(moduleId = 340782L, action = "manage")
+    @Transactional
     public Map<String, Object> createDepartment(@RequestBody Map<String, Object> body) {
-        long parentId = longValue(body.get("parentId"), 322L);
+        long tenant = systemService.requireCurrentUser().tenantId();
+        long companyRoot = companyDepartments.root(tenant);
+        long parentId = longValue(body.get("parentId"), companyRoot);
+        if(parentId==0)parentId=companyRoot;
         List<Map<String, Object>> parents = jdbc.queryForList(
-                "SELECT ancestors,dept_type FROM sys_dept WHERE dept_id = ? AND del_flag = '0'",
-                parentId
+                "SELECT ancestors,dept_type FROM sys_dept WHERE dept_id = ? AND tenant_id=? AND del_flag = '0' FOR UPDATE",
+                parentId, tenant
         );
         if (parents.isEmpty()) throw new ApiException(400, "上级部门不存在或已删除");
         String parentAncestors = String.valueOf(parents.get(0).get("ancestors"));
-        String departmentType = parentId == 322L
+        String departmentType = parentId == companyRoot
                 ? departmentType(body.get("deptType"))
                 : departmentType(parents.get(0).get("dept_type"));
         String ancestors = parentId == 0L ? "0" : parentAncestors + "," + parentId;
@@ -450,7 +465,7 @@ public class SystemController {
                 """,
                 "dept_id",
                 "部门创建失败：未返回部门编号",
-                longValue(body.get("tenantId"), 1L),
+                tenant,
                 parentId,
                 ancestors,
                 defaultString(body.get("deptName"), "未命名部门"),
@@ -466,26 +481,32 @@ public class SystemController {
 
     @PutMapping("/system/dept")
     @RequiresModuleAction(moduleId = 340782L, action = "manage")
+    @Transactional
     public Map<String, Object> updateDepartment(@RequestBody Map<String, Object> body) {
+        long tenant = systemService.requireCurrentUser().tenantId();
+        long companyRoot = companyDepartments.root(tenant);
         long deptId = longValue(body.get("deptId"), longValue(body.get("id"), 0L));
+        if(deptId==companyRoot)throw new ApiException(400,"公司根节点不作为普通部门修改");
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList(
-                "SELECT * FROM sys_dept WHERE dept_id = ? AND del_flag = '0'",
-                deptId
+                "SELECT * FROM sys_dept WHERE dept_id = ? AND tenant_id=? AND del_flag = '0' FOR UPDATE",
+                deptId, tenant
         ));
         if (rows.isEmpty()) {
             throw new ApiException(404, "Department not found");
         }
         Map<String, Object> existing = rows.get(0);
         long parentId = body.containsKey("parentId")
-                ? longValue(body.get("parentId"), longValue(existing.get("parentId"), 322L))
-                : longValue(existing.get("parentId"), 322L);
+                ? longValue(body.get("parentId"), longValue(existing.get("parentId"), companyRoot))
+                : longValue(existing.get("parentId"), companyRoot);
+        if(parentId==0)parentId=companyRoot;
         String ancestors = defaultString(existing.get("ancestors"), "0");
         List<Map<String, Object>> parents = jdbc.queryForList(
-                "SELECT ancestors,dept_type FROM sys_dept WHERE dept_id = ? AND del_flag = '0'",
-                parentId
+                "SELECT ancestors,dept_type FROM sys_dept WHERE dept_id = ? AND tenant_id=? AND del_flag = '0' FOR UPDATE",
+                parentId, tenant
         );
         if (parents.isEmpty()) throw new ApiException(400, "上级部门不存在或已删除");
-        String departmentType = parentId == 322L
+        if(parentId==deptId || java.util.Arrays.asList(String.valueOf(parents.get(0).get("ancestors")).split(",")).contains(String.valueOf(deptId)))throw new ApiException(400,"不能将部门移动到自己或下属部门");
+        String departmentType = parentId == companyRoot
                 ? departmentType(body.getOrDefault("deptType", existing.get("deptType")))
                 : departmentType(parents.get(0).get("dept_type"));
         if (parentId != longValue(existing.get("parentId"), 0L)) {
@@ -521,13 +542,16 @@ public class SystemController {
                 Timestamp.valueOf(LocalDateTime.now()),
                 deptId
         );
+        companyDepartments.normalize(tenant);
         return ApiResult.ok();
     }
 
     @DeleteMapping("/system/dept/{deptId}")
     @RequiresModuleAction(moduleId = 340782L, action = "manage")
     public Map<String, Object> deleteDepartment(@PathVariable Long deptId) {
-        jdbc.update("UPDATE sys_dept SET del_flag = '2' WHERE dept_id = ?", deptId);
+        long tenant=systemService.requireCurrentUser().tenantId();
+        if(deptId==companyDepartments.root(tenant))throw new ApiException(400,"公司根节点不能删除");
+        jdbc.update("UPDATE sys_dept SET del_flag = '2' WHERE dept_id = ? AND tenant_id=?", deptId,tenant);
         return ApiResult.ok();
     }
 
@@ -705,6 +729,7 @@ public class SystemController {
 
     @PostMapping("/system/role")
     @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @Transactional
     public Map<String, Object> createRole(@RequestBody Map<String, Object> body) {
         String roleName = defaultString(body.get("roleName"), "新角色");
         String requestedRoleKey = string(body.get("roleKey"));
@@ -724,7 +749,7 @@ public class SystemController {
                 """,
                 "role_id",
                 "角色创建失败：未返回角色编号",
-                longValue(body.get("tenantId"), 1L),
+                systemService.requireCurrentUser().tenantId(),
                 roleName,
                 roleKey,
                 longValue(body.get("roleSort"), 10L),
@@ -732,12 +757,13 @@ public class SystemController {
                 defaultString(body.get("status"), "0"),
                 defaultString(body.get("remark"), "")
         );
-        assignRoleGroup(roleId, longValue(body.get("groupId"), 50L));
+        assignRoleGroup(roleId, longValue(body.get("groupId"), 0L));
         return ApiResult.ok(roleId);
     }
 
     @PutMapping({"/system/role", "/system/role/dataScope"})
     @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @Transactional
     public Map<String, Object> updateRole(@RequestBody Map<String, Object> body) {
         Long roleId = longValue(body.get("roleId"), longValue(body.get("id"), 0L));
         if (roleId == SUPER_ADMIN_ROLE_ID) {
@@ -745,8 +771,8 @@ public class SystemController {
         }
         List<Map<String, Object>> existingRows = JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT role_name, role_key, role_sort, data_scope, status, remark
-                FROM sys_role WHERE role_id = ?
-                """, roleId));
+                FROM sys_role WHERE role_id = ? AND tenant_id=?
+                """, roleId, systemService.requireCurrentUser().tenantId()));
         if (existingRows.isEmpty()) {
             throw new ApiException(404, "Role not found");
         }
@@ -788,7 +814,7 @@ public class SystemController {
                     roleId, ((Number) menuId).longValue()));
         }
         if (body.containsKey("groupId")) {
-            assignRoleGroup(roleId, longValue(body.get("groupId"), 50L));
+            assignRoleGroup(roleId, longValue(body.get("groupId"), 0L));
         }
         return ApiResult.ok();
     }
@@ -832,27 +858,13 @@ public class SystemController {
     @PostMapping("/system/role_group/group_update")
     @RequiresModuleAction(moduleId = 340597L, action = "manage")
     public Map<String, Object> updateRoleGroup(@RequestBody Map<String, Object> body) {
-        long groupId = longValue(body.get("groupId"), 0L);
-        String groupName = defaultString(body.get("groupName"), "新角色组");
-        if (groupId == 0L) {
-            groupId = longValue(jdbc.queryForObject(
-                    "SELECT COALESCE(MAX(group_id), 0) + 1 FROM sys_role_group", Long.class), 1L);
-            jdbc.update("""
-                    INSERT INTO sys_role_group (group_id, tenant_id, group_name, sort)
-                    VALUES (?, 1, ?, ?)
-                    """, groupId, groupName, longValue(body.get("sort"), 0L));
-        } else {
-            jdbc.update("UPDATE sys_role_group SET group_name = ?, sort = ? WHERE group_id = ?",
-                    groupName, longValue(body.get("sort"), 0L), groupId);
-        }
-        return ApiResult.ok(groupId);
+        return ApiResult.ok(roleGroups.save(body));
     }
 
     @DeleteMapping("/system/role_group/group_remove/{groupId}")
     @RequiresModuleAction(moduleId = 340597L, action = "manage")
-    public Map<String, Object> deleteRoleGroup(@PathVariable Long groupId) {
-        jdbc.update("DELETE FROM sys_role_group_member WHERE group_id = ?", groupId);
-        jdbc.update("DELETE FROM sys_role_group WHERE group_id = ?", groupId);
+    public Map<String, Object> deleteRoleGroup(@PathVariable Long groupId, @RequestParam(required=false) Long targetGroupId) {
+        roleGroups.remove(groupId, targetGroupId);
         return ApiResult.ok();
     }
 
@@ -861,12 +873,13 @@ public class SystemController {
     public Map<String, Object> adminRoles() {
         List<Map<String, Object>> roles = JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT r.role_id, r.role_name, r.role_key, r.role_sort, r.data_scope,
-                       COALESCE(rgm.group_id, 50) AS group_id
+                       COALESCE(rg.group_id, 0) AS group_id
                 FROM sys_role r
                 LEFT JOIN sys_role_group_member rgm ON rgm.role_id = r.role_id
-                WHERE r.del_flag = '0' AND r.status = '0' AND r.role_id <> 1
+                LEFT JOIN sys_role_group rg ON rg.group_id=rgm.group_id AND rg.tenant_id=r.tenant_id
+                WHERE r.tenant_id=? AND r.del_flag = '0' AND r.status = '0' AND r.role_id <> 1
                 ORDER BY r.role_sort, r.role_id
-                """));
+                """, systemService.requireCurrentUser().tenantId()));
         Map<String, Object> result = ApiResult.ok(Map.of(
                 "roles", roles,
                 "roleGroups", roleGroupRows()
@@ -966,6 +979,7 @@ public class SystemController {
 
     @PostMapping({"/system/role/insert", "/system/role/update"})
     @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @Transactional
     public Map<String, Object> legacyRoleWrite(@RequestBody Map<String, Object> body) {
         return body.containsKey("roleId") ? updateRole(body) : createRole(body);
     }
@@ -992,46 +1006,7 @@ public class SystemController {
     }
 
     private List<Map<String, Object>> roleGroupRows() {
-        // JdbcMaps.camelCase(List) uses Stream.toList(), which is immutable. This list
-        // must accept the synthetic "未分组角色" group appended below.
-        List<Map<String, Object>> groups = new ArrayList<>(JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT group_id, group_name, sort, create_time
-                FROM sys_role_group
-                ORDER BY sort, group_id
-                """)));
-        for (Map<String, Object> group : groups) {
-            long groupId = longValue(group.get("groupId"), 0L);
-            group.put("roles", JdbcMaps.camelCase(jdbc.queryForList("""
-                    SELECT r.role_id, r.role_name, r.role_key, r.role_sort, r.status, r.data_scope,
-                           ? AS group_id
-                    FROM sys_role r
-                    JOIN sys_role_group_member rgm ON rgm.role_id = r.role_id
-                    WHERE rgm.group_id = ? AND r.del_flag = '0' AND r.role_id <> 1
-                    ORDER BY r.role_sort, r.role_id
-                    """, groupId, groupId)));
-        }
-        List<Map<String, Object>> ungroupedRoles = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT r.role_id, r.role_name, r.role_key, r.role_sort, r.status, r.data_scope, 0 AS group_id
-                FROM sys_role r
-                WHERE r.del_flag = '0' AND r.role_id <> 1
-                  AND NOT EXISTS (
-                      SELECT 1
-                      FROM sys_role_group_member rgm
-                      JOIN sys_role_group rg ON rg.group_id = rgm.group_id
-                      WHERE rgm.role_id = r.role_id
-                  )
-                ORDER BY r.role_sort, r.role_id
-                """));
-        if (!ungroupedRoles.isEmpty()) {
-            groups.add(new LinkedHashMap<>(Map.of(
-                    "groupId", 0L,
-                    "groupName", "未分组角色",
-                    "sort", Long.MAX_VALUE,
-                    "ungrouped", true,
-                    "roles", ungroupedRoles
-            )));
-        }
-        return groups;
+        return roleGroups.list();
     }
 
     private String formattedTime(Object value) {
@@ -1055,12 +1030,7 @@ public class SystemController {
     }
 
     private void assignRoleGroup(Long roleId, Long groupId) {
-        if (roleId == null || roleId == 0L || groupId == null || groupId == 0L) {
-            return;
-        }
-        jdbc.update("DELETE FROM sys_role_group_member WHERE role_id = ?", roleId);
-        jdbc.update("INSERT INTO sys_role_group_member (group_id, role_id) VALUES (?, ?)",
-                groupId, roleId);
+        roleGroups.assign(roleId, groupId == null ? 0 : groupId);
     }
 
     private List<Long> ids(Map<String, Object> body, String property) {

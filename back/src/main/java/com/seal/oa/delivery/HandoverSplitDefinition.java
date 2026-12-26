@@ -16,7 +16,7 @@ public final class HandoverSplitDefinition {
     }
     public static String action(Map<String,Object> node){return String.valueOf(node.getOrDefault("handlingAction",CONFIRM));}
     public static Set<String> fields(Map<String,Object> node){return switch(action(node)){case CONFIRM->Set.of("projectId","completionNote");case EXECUTOR->Set.of("handlerUserId");default->throw new ApiException(400,"请选择已接入的业务办理事项");};}
-    public static Map<String,Object> review(String role,String nodeId){return chain(List.of(Map.of("id","start","type","start","name","销售提交"),Map.of("id",nodeId,"type","approval","name","项目经理审批","approver",role,"approvalMode","any"),Map.of("id","end","type","end","name","审批结束")));}
+    public static Map<String,Object> review(String role,String nodeId){return chain(List.of(Map.of("id","start","type","start","name","发起人"),Map.of("id",nodeId,"type","approval","name","项目经理审批","approver",role,"approvalMode","any"),Map.of("id","end","type","end","name","流程结束")));}
     public static Map<String,Object> assignment(String role){return chain(List.of(
         Map.of("id","start","type","start","name","项目经理确认分配"),
         Map.of("id","project_confirm","type","handling","name","项目负责人确认提交","assigneeSource","field","assigneeField","projectOperatorUserId","businessPage",PAGE,"handlingAction",CONFIRM),

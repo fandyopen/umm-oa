@@ -1,6 +1,8 @@
 package com.seal.oa;
 
 import com.seal.oa.auth.JwtService;
+import com.seal.oa.auth.AuthContext;
+import org.junit.jupiter.api.AfterEach;
 import com.seal.oa.system.SystemService;
 import com.seal.oa.system.SystemController;
 import org.junit.jupiter.api.BeforeEach;
@@ -71,6 +73,8 @@ class ModuleAccessIntegrationTest {
         }
     }
 
+    @AfterEach void clearContext() { AuthContext.clear(); }
+
     @Test
     void deletingRoleHardDeletesRoleAndAllPermissionBindingsButKeepsOtherRoles() {
         long otherRole = ROLE + 1;
@@ -95,6 +99,7 @@ class ModuleAccessIntegrationTest {
     @Test
     @SuppressWarnings("unchecked")
     void ungroupedRolesRemainVisibleInOrganizationRoleTree() {
+        AuthContext.set(new AuthContext.CurrentUser(1L,"13610316814"));
         long ungroupedRole = ROLE + 2;
         jdbc.update("INSERT INTO sys_role (role_id,role_name,role_key,data_scope) VALUES (?, '未分组测试角色', 'ungrouped_role_test', '5')", ungroupedRole);
 
@@ -166,7 +171,7 @@ class ModuleAccessIntegrationTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.salaryVisible").value(false))
                 .andExpect(jsonPath("$.data.salaries").isEmpty())
-                .andExpect(jsonPath("$.data.bankAccount").doesNotExist());
+                .andExpect(jsonPath("$.data.bankAccount").value("***"));
         readCode("/project/hr/employees/4", 403);
     }
 
