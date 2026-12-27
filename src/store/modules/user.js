@@ -7,6 +7,7 @@ import { ACCESS_TOKEN, TENANT_ID } from '/src/store/mutation-types.js'
 import { getEnterprise, addEnterprise, toggleEnterprise } from '/src/api/user/enterprise.js'
 import { getAppList } from '/src/api/user/app.js'
 import { isEmpty } from '/src/utils/common/util.js'
+import { setSiteName } from '/src/utils/common/domUtil.js'
 
 const user = {
   state: {
@@ -64,6 +65,7 @@ const user = {
     BootstrapSession({ commit }) {
       resetModuleContexts()
       return getSession().then(res => {
+        setSiteName(res.site?.siteName)
         const currentUser = res.user || {}
         let avatar = null
         if (!isEmpty(currentUser.avatar)) {

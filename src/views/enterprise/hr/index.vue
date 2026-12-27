@@ -27,7 +27,6 @@
           :key="deptId || memberTitle"
           :title="memberTitle"
           :dept-id="deptId"
-          :show-role-info="false"
           read-only-departments
         />
       </section>

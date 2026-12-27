@@ -273,11 +273,13 @@ public class MetadataController {
                         " ORDER BY create_time DESC,config_id DESC LIMIT ? OFFSET ?",
                 pageArgs.toArray()
         ));
+        rows.forEach(this::protectSetting);
         return ApiResult.page(rows, total == null ? 0 : total);
     }
 
     @GetMapping("/system/config/configKey/{configKey}")
     public Map<String, Object> configByKey(@PathVariable String configKey) {
+        if(SystemSettingsService.secretKey(configKey))throw new com.seal.oa.common.ApiException(403,"密码配置不允许读取");
         List<String> rows = jdbc.queryForList(
                 "SELECT config_value FROM sys_config WHERE config_key = ?", String.class, configKey);
         return ApiResult.ok(rows.isEmpty() ? "" : rows.get(0));
@@ -288,12 +290,14 @@ public class MetadataController {
     public Map<String, Object> config(@PathVariable Long configId) {
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList(
                 "SELECT * FROM sys_config WHERE config_id = ?", configId));
+        rows.forEach(this::protectSetting);
         return ApiResult.ok(rows.isEmpty() ? null : rows.get(0));
     }
 
     @PostMapping("/system/config")
     @RequiresModuleAction(moduleId = 340315L)
     public Map<String, Object> addConfig(@RequestBody Map<String, Object> body) {
+        SystemSettingsService.requireGenericWritable(string(body.get("configKey")));
         jdbc.update("""
                 INSERT INTO sys_config (config_name, config_key, config_value, config_type, remark)
                 VALUES (?, ?, ?, ?, ?)
@@ -307,6 +311,8 @@ public class MetadataController {
     @PutMapping("/system/config")
     @RequiresModuleAction(moduleId = 340315L)
     public Map<String, Object> updateConfig(@RequestBody Map<String, Object> body) {
+        SystemSettingsService.requireGenericWritable(string(body.get("configKey")));
+        jdbc.queryForList("SELECT config_key FROM sys_config WHERE config_id=?",String.class,number(body.get("configId"),0L)).forEach(SystemSettingsService::requireGenericWritable);
         jdbc.update("""
                 UPDATE sys_config SET config_name = ?, config_key = ?, config_value = ?,
                     config_type = ?, remark = ? WHERE config_id = ?
@@ -320,8 +326,15 @@ public class MetadataController {
     @DeleteMapping("/system/config/{configId}")
     @RequiresModuleAction(moduleId = 340315L)
     public Map<String, Object> deleteConfig(@PathVariable Long configId) {
+        jdbc.queryForList("SELECT config_key FROM sys_config WHERE config_id=?",String.class,configId).forEach(SystemSettingsService::requireGenericWritable);
         jdbc.update("DELETE FROM sys_config WHERE config_id = ?", configId);
         return ApiResult.ok();
+    }
+
+    private void protectSetting(Map<String,Object> row) {
+        String key=string(row.get("configKey"));
+        row.put("settingsManaged",SystemSettingsService.managedKey(key));
+        if(SystemSettingsService.secretKey(key))row.put("configValue","***");
     }
 
     @GetMapping("/system/post/list/all")

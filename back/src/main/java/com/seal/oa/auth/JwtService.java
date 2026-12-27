@@ -17,15 +17,18 @@ public class JwtService {
     private final SecretKey key;
     private final long ttlSeconds;
     private final AuthSessionEpoch sessionEpoch;
+    private final com.seal.oa.system.SystemSettingsService settings;
 
     public JwtService(
             @Value("${app.jwt.secret}") String secret,
             @Value("${app.jwt.ttl-seconds}") long ttlSeconds,
-            AuthSessionEpoch sessionEpoch
+            AuthSessionEpoch sessionEpoch,
+            com.seal.oa.system.SystemSettingsService settings
     ) {
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.ttlSeconds = ttlSeconds;
         this.sessionEpoch = sessionEpoch;
+        this.settings = settings;
     }
 
     public String createToken(Long userId, String username) {
@@ -35,7 +38,7 @@ public class JwtService {
                 .claim("username", username)
                 .claim("sessionEpoch", sessionEpoch.current())
                 .issuedAt(Date.from(now))
-                .expiration(Date.from(now.plusSeconds(ttlSeconds)))
+                .expiration(Date.from(now.plusSeconds(settings.sessionTtlSeconds(ttlSeconds))))
                 .signWith(key)
                 .compact();
     }

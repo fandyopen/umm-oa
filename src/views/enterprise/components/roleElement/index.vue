@@ -3,7 +3,7 @@
     <div class="role-content-head">
       <div class="head-name">{{ roleTitel }}</div>
       <div class="role-edit-btn">
-        <a-popover v-userPerms="{ bindingPerms: 'roleManage' }" placement="bottom" title="调整分组" v-model="adjustVisible" trigger="click">
+        <a-popover v-if="canEditRole" placement="bottom" title="调整分组" v-model="adjustVisible" trigger="click">
           <template slot="content">
             <div class="roleMenu">
               <h3 class="msg">请选择目标分组</h3>
@@ -30,8 +30,8 @@
     </div>
     <div class="role-btn-pane">
       <div class="btn-group">
-        <a-button v-userPerms="{ bindingPerms: 'roleManage' }" @click="addRangebtn">添加成员</a-button>
-        <a-button v-userPerms="{ bindingPerms: 'roleManage' }" @click="batchDelete">批量删除</a-button>
+        <a-button v-if="canAssignSelectedRole" @click="addRangebtn">添加成员</a-button>
+        <a-button v-if="canAssignSelectedRole" :disabled="!selectedRowKeys.length" @click="batchDelete">批量移出角色</a-button>
       </div>
       <div class="search-input">
         <a-input-search size="small" placeholder="搜索成员" class="tw-w-[200px]" allow-clear @search="onSearch" />
@@ -41,7 +41,7 @@
       <!-- 数据表格 -->
       <s-table ref="table" size="default" rowKey="userId" :columns="columns" :data="loadData" :row-selection="rowSelection">
         <span slot="action" slot-scope="text, record, index">
-          <a-button v-userPerms="{ bindingPerms: 'roleManage' }" type="link" @click="deleteMember(text, record, index)"> 删除 </a-button>
+          <a-button v-if="canAssignSelectedRole && Number(record.userId) !== 1" type="link" @click="deleteMember(text, record, index)">移出角色</a-button>
         </span>
       </s-table>
     </div>
@@ -53,6 +53,7 @@
 </template>
 
 <script lang="jsx">
+import { getAssignableMemberRoles } from '/src/api/system/user.js'
 import { roleGroupOptions } from '/src/utils/roleGroups.js'
 import { STable } from '/src/components/index.js'
 import MemberSelect from '../memberSelect/index.vue'
@@ -60,6 +61,8 @@ import { getRoleMemberList, addRoleinMember, deleteRoleinMember, updateRole, get
 
 export default {
   props: {
+    canEditRole: { type: Boolean, default: false },
+    canAssign: { type: Boolean, default: false },
     title: {
       type: String,
       default: ''
@@ -74,6 +77,7 @@ export default {
     return {
       /* 调整分组 */
       adjustVisible: false,
+      assignableRoles: [],
       columns: [
         {
           title: '姓名',
@@ -236,9 +240,15 @@ export default {
     }
   },
   computed: {
+    canAssignSelectedRole() {
+      return this.canAssign && this.assignableRoles.some(role => Number(role.roleId) === Number(this.roleId))
+    },
     rowSelection() {
+      if (!this.canAssignSelectedRole) return null
       return {
-        onChange: this.onSelectChange
+        selectedRowKeys: this.selectedRowKeys,
+        onChange: this.onSelectChange,
+        getCheckboxProps: row => ({ props: { disabled: Number(row.userId) === 1 } })
       }
     }
   },
@@ -248,7 +258,16 @@ export default {
     this.roleId = this.roleMenuId ? this.roleMenuId : -1
   },
   watch: {
+    canAssign: {
+      immediate: true,
+      async handler(enabled) {
+        this.assignableRoles = []
+        if (enabled) this.assignableRoles = (await getAssignableMemberRoles()).data || []
+      }
+    },
     roleMenuId(data) {
+      this.selectedRowKeys = []
+      this.selectedRows = []
       this.roleId = data
       this.$refs.table.refresh()
     },

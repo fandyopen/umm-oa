@@ -19,10 +19,11 @@ export function queryAll(query) {
 }
 
 // 删除用户
-export function delUser(userId) {
+export function delUser(userId, moduleId) {
   return request({
     url: '/system/user/' + userId,
-    method: 'delete'
+    method: 'delete',
+    params: { moduleId }
   })
 }
 
@@ -52,7 +53,7 @@ export function updateUserPwd(oldPassword, newPassword) {
   return request({
     url: '/system/user/profile/updatePwd',
     method: 'put',
-    params: data
+    data
   })
 }
 
@@ -66,13 +67,20 @@ export function uploadAvatar(data) {
 }
 
 // 修改成员
-export function editUser(data) {
+export function editUser(data, moduleId) {
   return request({
     url: '/system/user/edit',
     method: 'put',
+    params: moduleId ? { moduleId } : undefined,
     data: data
   })
 }
+
+export const getMemberIdentityOptions = moduleId => request({ url: '/system/user/member-identity-options', method: 'get', params: { moduleId } })
+
+export const getAssignableMemberRoles = () => request({ url: '/system/user/assignable-roles', method: 'get' })
+
+export const getMemberRoleOptions = () => request({ url: '/system/user/member-role-options', method: 'get' })
 
 // excel 导入成员
 export function excelImport(data) {

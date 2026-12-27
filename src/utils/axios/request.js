@@ -80,7 +80,7 @@ request.interceptors.response.use(res => {
   // 未设置状态码则默认成功状态
   const code = res.data.code || 200
   // 获取错误信息
-  const msg = errorCode[code] || res.data.msg || errorCode['default']
+  const msg = res.data.msg || errorCode[code] || errorCode['default']
   // Module metadata is prefetched silently; the initiating action supplies the precise message.
   // Session expiration still follows the normal logout flow below.
   if (code !== 200 && code !== 401 && res.config.silentError) {

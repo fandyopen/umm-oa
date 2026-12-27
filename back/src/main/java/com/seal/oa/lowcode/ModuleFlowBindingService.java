@@ -31,7 +31,7 @@ public class ModuleFlowBindingService {
 
     public Map<String, Object> activeDesign(long tenantAppId, long moduleId, String actionCode) {
         List<Map<String, Object>> rows = jdbc.queryForList("""
-                SELECT d.id, d.tenant_app_id, d.menu_id, d.menu_name, d.process_data,
+                SELECT d.id, d.tenant_app_id, d.menu_id, COALESCE(NULLIF(a.workflow_name,''),d.menu_name) AS menu_name, d.process_data,
                        d.update_time, b.action_code, b.approval_enabled
                 FROM oa_module_action_flow b
                 JOIN oa_process_design d ON d.id = b.process_design_id

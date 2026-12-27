@@ -38,7 +38,7 @@
           </div>
           <div class="menu-type department-heading">
             <span>公司</span>
-            <a-button v-if="canManageDepartments" type="link" size="small" icon="plus" title="新建部门" @click="openCreateDepartment">新建部门</a-button>
+            <a-button v-if="departmentActions.add && companyInScope" type="link" size="small" icon="plus" title="新建部门" @click="openCreateDepartment">新建部门</a-button>
           </div>
           <a-menu class="member-menu company-direct-menu" mode="inline" :selectedKeys="selectedKeys" @click="handleCompanyDirectMenu">
             <a-menu-item key="公司直属成员">
@@ -46,7 +46,7 @@
               公司直属成员
             </a-menu-item>
           </a-menu>
-          <department-tree :tree-data="treeData" :selected-keys="selectedTreeKeys" :editable="canManageDepartments" @select="treeNodeSelect" @add="openCreateChildDepartment" @edit="openEditDepartment" @delete="deleteDepartment" />
+          <department-tree :tree-data="treeData" :selected-keys="selectedTreeKeys" :actions="departmentActions" @select="treeNodeSelect" @add="openCreateChildDepartment" @edit="openEditDepartment" @delete="deleteDepartment" />
           <a-modal title="新建部门" :visible="createDepartmentVisible" :confirm-loading="savingDepartment" @ok="createDepartment" @cancel="createDepartmentVisible = false">
             <a-form-model :model="departmentForm" layout="vertical">
               <a-form-model-item label="部门名称" required><a-input v-model="departmentForm.deptName" :max-length="64" placeholder="请输入部门名称" @pressEnter="createDepartment" /></a-form-model-item>
@@ -62,9 +62,9 @@
           </a-modal>
         </div>
         <div class="menu-content" v-if="gvalue === '角色'">
-          <div v-userPerms="{ bindingPerms: 'roleManage' }" class="menu-type">
+          <div class="menu-type">
             角色分组
-            <a-button type="link" size="small" @click="createRoleGroup()">新建一级分组</a-button>
+            <a-button type="link" size="small" v-if="roleActions.group_add" @click="createRoleGroup()">新建一级分组</a-button>
             <!-- 创建角色组弹窗 -->
             <a-modal :title="roleGroupParentName ? '新增子分组' : '新增角色分组'" width="450px" :visible="crg_Visible" :confirm-loading="savingRoleGroup" @ok="crg_handleOk" @cancel="crg_handleCancel">
               <p v-if="roleGroupParentName">上级分组：{{ roleGroupParentName }}</p><p>角色组名称</p>
@@ -74,8 +74,7 @@
             <a-modal title="新建角色" width="450px" :visible="cr_Visible" :confirm-loading="savingRole" destroy-on-close @ok="cr_handleOk" @cancel="cr_handleCancel">
               <p>角色名称</p>
               <a-input ref="roleNameInput" placeholder="输入角色名称，回车创建" :max-length="64" allowClear v-model="roleName" @pressEnter="cr_handleOk" />
-              <p class="tw-mt-4">数据范围</p>
-              <role-data-scope v-model="roleDataScope" />
+              <template v-if="canModule('roles', 'manage')"><p>数据范围</p><role-data-scope v-model="roleDataScope" /></template>
               <p>所属分组</p>
               <a-select v-model="selectRoleGroup" placeholder="选择角色组" class="tw-w-full">
                 <a-select-option v-for="item in RoleGroupMenu" :value="item.id" :key="item.id"> {{ item.value }} </a-select-option>
@@ -84,8 +83,7 @@
             <!-- 修改角色名称弹窗 -->
             <a-modal title="修改角色" width="450px" :visible="editRoleVisible" @ok="editRoleHandleOk" @cancel="editRoleHandleCancel">
               <a-input placeholder="输入新的角色名称" allowClear v-model="editRoleName" @pressEnter="editRoleHandleOk" />
-              <p class="tw-mt-4">数据范围</p>
-              <role-data-scope v-model="editRoleDataScope" />
+              <template v-if="canModule('roles', 'manage')"><p>数据范围</p><role-data-scope v-model="editRoleDataScope" /></template>
             </a-modal>
             <!-- 修改角色组名称弹窗 -->
             <a-modal title="修改角色组名称" width="450px" :visible="editRoleGroupVisible" :confirm-loading="savingRoleGroup" @ok="editRoleGroupHandleOk" @cancel="editRoleGroupHandleCancel">
@@ -101,7 +99,7 @@
             </a-select>
             <a-input v-if="ungroupedTargetId === '__NEW__'" v-model="ungroupedTargetName" :max-length="100" placeholder="输入新分组名称" class="tw-mt-3" />
           </a-modal>
-          <role-group-tree :groups="RoleMenuTree" :selected-role-id="roleMenuId" @select-role="selectRole" @create-role="createRole" @add="createRoleGroup" @edit="openEditRoleGroup" @delete="requestDeleteRoleGroup" @edit-role="openEditRole" @delete-role="role => deleteRole(role.roleId, role.roleName)" />
+          <role-group-tree :actions="roleActions" :groups="RoleMenuTree" :selected-role-id="roleMenuId" @select-role="selectRole" @create-role="createRole" @add="createRoleGroup" @edit="openEditRoleGroup" @delete="requestDeleteRoleGroup" @edit-role="openEditRole" @delete-role="role => deleteRole(role.roleId, role.roleName)" />
         </div>
         <div class="menu-content" v-if="gvalue === '管理员'">
           <div class="menu-type">超级管理员</div>
@@ -135,7 +133,7 @@
       </div>
       <!-- 角色 -->
       <div class="layout-content" v-if="gvalue === '角色'">
-        <RoleElement :title="rtitle" :roleMenuId="roleMenuId" @modifySuccess="modifySuccess" />
+        <RoleElement :can-edit-role="roleActions.role_edit" :title="rtitle" :roleMenuId="roleMenuId" :can-assign="canModule('members', 'assign_roles')" @modifySuccess="modifySuccess" />
       </div>
       <!-- 管理员 -->
       <div class="layout-content" v-if="gvalue === '管理员'">
@@ -147,7 +145,6 @@
 
 <script>
 import { withModuleContexts } from '/src/utils/moduleContext.js'
-import { hasModuleAction } from '/src/utils/modulePermission.js'
 import MemberElement from '../components/memberElement/index.vue'
 import DepartmentTree from '/src/components/DepartmentTree/index.vue'
 import RoleGroupTree from '/src/components/RoleGroupTree/index.vue'
@@ -160,7 +157,7 @@ import { delDept } from '/src/api/system/dept.js'
 import { delSaasRole, delRoleGroup } from '/src/api/system/role.js'
 
 export default {
-  mixins: [withModuleContexts({ members: { component: 'enterprise/Contacts/contactsOp', label: '组织机构' }, employees: { component: 'enterprise/hr/employees', label: '员工档案' } })],
+  mixins: [withModuleContexts({ members: { component: 'enterprise/Contacts/contactsOp', label: '组织机构' }, roles: { component: 'enterprise/modulePerms/index', label: '角色权限' }, employees: { component: 'enterprise/hr/employees', label: '员工档案' } })],
   name: 'ContactsOp',
   components: { MemberElement, DepartmentTree, RoleGroupTree, RoleElement, RoleDataScope, AdminElement },
   data() {
@@ -185,6 +182,7 @@ export default {
       /* 部门 */
       treeData: [],
       companyDeptId: null,
+      companyInScope: false,
       editDepartmentVisible: false,
       editDepartmentId: null,
       editDepartmentName: '',
@@ -473,6 +471,7 @@ export default {
       return getTreeMenu().then(res => {
         const roots = res.data || []
         const company = roots.find(node => node.companyRoot === true)
+        this.companyInScope = company?.inScope === true
         this.companyDeptId = Number(res.companyDeptId || company?.id) || null
         this.treeData = company ? company.children || [] : roots
       })
@@ -697,8 +696,11 @@ export default {
   },
   computed: {
     realRoleGroupOptions() { return roleGroupOptions(this.RoleMenuTree).filter(g => !g.ungrouped) },
-    canManageDepartments() {
-      return hasModuleAction(this.$store.getters.permissions || [], this.moduleContexts.members, 'manage')
+    roleActions() {
+      return Object.fromEntries(['role_add','role_edit','role_delete','group_add','group_edit','group_delete'].map(code => [code,this.canModule('roles',code)]))
+    },
+    departmentActions() {
+      return { add: this.canModule('members', 'dept_add'), edit: this.canModule('members', 'dept_edit'), remove: this.canModule('members', 'dept_delete') }
     }
   },
   created() {

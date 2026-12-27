@@ -36,6 +36,11 @@ public class GlobalExceptionHandler {
         return ApiResult.error(400, "参数“" + exception.getName() + "”格式不正确，请检查后重试");
     }
 
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public Map<String,Object> handleUploadSize(org.springframework.web.multipart.MaxUploadSizeExceededException exception) {
+        return ApiResult.error(400,"上传文件超过服务器允许的大小（单个文件最多50MB，单次请求最多100MB）");
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleUnexpected(Exception exception) {
         log.error("Unhandled API error", exception);

@@ -31,6 +31,7 @@ public class AuthController {
     private final JdbcTemplate jdbc;
     private final boolean validateCaptcha;
     private final LoginLogService loginLogs;
+    private final com.seal.oa.system.SystemSettingsService settings;
 
     public AuthController(
             CaptchaService captchaService,
@@ -41,6 +42,7 @@ public class AuthController {
             OrganizationPermissionService organizationPermissionService,
             JdbcTemplate jdbc,
             LoginLogService loginLogs,
+            com.seal.oa.system.SystemSettingsService settings,
             @Value("${app.captcha.validate:false}") boolean validateCaptcha
     ) {
         this.captchaService = captchaService;
@@ -51,6 +53,7 @@ public class AuthController {
         this.organizationPermissionService = organizationPermissionService;
         this.jdbc = jdbc;
         this.loginLogs = loginLogs;
+        this.settings = settings;
         this.validateCaptcha = validateCaptcha;
     }
 
@@ -81,6 +84,7 @@ public class AuthController {
             if (!systemService.passwordMatches(user, password)) {
                 throw new ApiException(500, "Invalid username or password");
             }
+            if (!user.loginEnabled()) throw new ApiException(403,"该账号尚未开通登录权限，请联系管理员开通");
 
             Map<String, Object> result = ApiResult.message("Login successful");
             result.put("token", jwtService.createToken(user.userId(), user.username()));
@@ -91,6 +95,7 @@ public class AuthController {
                 case "Captcha code is incorrect" -> "验证码错误或已过期";
                 case "User account is disabled" -> "账号已停用";
                 case "Invalid username or password" -> "账号或密码错误";
+                case "该账号尚未开通登录权限，请联系管理员开通" -> "未开启账号登录";
                 default -> "登录失败";
             };
             loginLogs.record(username, false, reason, request);
@@ -133,6 +138,7 @@ public class AuthController {
                 moduleService.roleModuleIds(user.userId())
         ));
         result.put("docs", docs);
+        result.put("site", settings.publicSettings());
         result.put("currentCompany", currentCompany(user.tenantId()));
         result.put("organizationPermissions", organizationPermissionService.evaluate(user.userId()));
         return result;

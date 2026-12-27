@@ -19,6 +19,24 @@ function context() {
   return { vm, calls, warnings, refreshed: () => refreshed }
 }
 
+test('member filters preserve disabled login, combine with role and clear independently', () => {
+  const { vm } = context()
+  vm.UserListParams = { deptId: 324 }
+  vm.$set = (obj, key, value) => { obj[key] = value }
+  vm.$delete = (obj, key) => { delete obj[key] }
+  const refreshes = []
+  vm.$refs.table.refresh = first => refreshes.push(first)
+  vm.changeMemberFilter('loginEnabled', '0')
+  vm.changeMemberFilter('roleId', 'none')
+  assert.deepEqual(vm.UserListParams, { deptId: 324, loginEnabled: '0', roleId: 'none' })
+  assert.deepEqual(vm.selectedRowKeys, [])
+  vm.changeMemberFilter('roleId', undefined)
+  assert.deepEqual(vm.UserListParams, { deptId: 324, loginEnabled: '0' })
+  assert.deepEqual(refreshes, [true, true, true])
+  vm.resetListFilters()
+  assert.deepEqual(vm.UserListParams, {})
+})
+
 test('department picker offers company-direct membership and clears the previous target on reopening', async () => {
   assert.deepEqual(compiler.compile(parsed.template.content).errors, [])
   const { vm } = context()

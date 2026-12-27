@@ -39,6 +39,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (account.isEmpty() || !"0".equals(account.get().status())) {
             throw new ApiException(401, "账号已停用或删除，请重新登录");
         }
+        if (!account.get().loginEnabled()) throw new ApiException(401,"该账号尚未开通登录权限，请联系管理员开通");
         AuthContext.set(currentUser);
         return true;
     }

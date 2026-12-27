@@ -6,39 +6,66 @@ function permissionNodes(nodes = [], parent = null, index = new Map()) {
   return index
 }
 
+function isPermissionCategory(node) {
+  return node?.isPermissionCategory === true || String(node?.id).startsWith('permission-group:')
+}
+
 // Module access and button grants are independent. Never expand saved parent grants.
 export function permissionTreeState(nodes, keys = []) {
   const index = permissionNodes(nodes)
   // Keep grants for temporarily hidden/disabled modules when saving unrelated changes.
-  const checked = [...new Map(keys.map(key => [String(key), index.get(String(key))?.id ?? key])).values()]
+  const checked = [...new Map(keys.filter(key => !isPermissionCategory(index.get(String(key)) || { id: key })).map(key => [String(key), index.get(String(key))?.id ?? key])).values()]
   const selected = new Set(checked.map(String))
   const halfChecked = new Set()
   for (const key of checked) {
     let parent = index.get(String(key))?.parent
     while (parent != null) {
-      if (!selected.has(String(parent))) halfChecked.add(parent)
+      if (!selected.has(String(parent)) && !isPermissionCategory(index.get(String(parent)))) halfChecked.add(parent)
       parent = index.get(String(parent)).parent
     }
   }
   return { checked, halfChecked: [...halfChecked] }
 }
 
+// A parent is visually full only when its own grant and every descendant are selected.
+// Derived category/half-check state must never expand the underlying saved grants.
+export function permissionDisplayState(nodes, keys = []) {
+  const selected = new Set(permissionTreeState(nodes, keys).checked.map(String))
+  const checked = [], halfChecked = []
+  const visit = node => {
+    const children = (node.children || []).map(visit)
+    const own = selected.has(String(node.id))
+    const full = isPermissionCategory(node)
+      ? children.length > 0 && children.every(child => child.full)
+      : own && children.every(child => child.full)
+    const any = own || children.some(child => child.any)
+    if (full) checked.push(node.id)
+    else if (any) halfChecked.push(node.id)
+    return { full, any }
+  }
+  nodes.forEach(visit)
+  return { checked, halfChecked }
+}
+
 // Cascade only after an explicit user click, not while loading or switching modes.
-export function changePermissionSelection(nodes, keys, targetKey, checked, linked, pagesOnly = false) {
+export function changePermissionSelection(nodes, keys, targetKey, checked, linked) {
   const index = permissionNodes(nodes)
   const target = index.get(String(targetKey))
   if (!target) return permissionTreeState(nodes, keys).checked
   const selected = new Map(permissionTreeState(nodes, keys).checked.map(key => [String(key), key]))
+  const cascade = linked || isPermissionCategory(target)
   const apply = node => {
-    if (checked) selected.set(String(node.id), node.id)
-    else selected.delete(String(node.id))
-    if (linked) (node.children || []).filter(child => !pagesOnly || !child.isAction).forEach(apply)
+    if (!isPermissionCategory(node)) {
+      if (checked) selected.set(String(node.id), node.id)
+      else selected.delete(String(node.id))
+    }
+    if (cascade) (node.children || []).forEach(apply)
   }
   apply(target)
   if (checked && linked) {
     let parent = target.parent
     while (parent != null) {
-      selected.set(String(parent), parent)
+      if (!isPermissionCategory(index.get(String(parent)))) selected.set(String(parent), parent)
       parent = index.get(String(parent)).parent
     }
   }
@@ -46,7 +73,7 @@ export function changePermissionSelection(nodes, keys, targetKey, checked, linke
 }
 
 export function allPermissionKeys(nodes) {
-  return [...permissionNodes(nodes).values()].map(node => node.id)
+  return [...permissionNodes(nodes).values()].filter(node => !isPermissionCategory(node)).map(node => node.id)
 }
 
 export function readOnlyPermissionSelection(nodes, keys, targetKey) {
@@ -76,7 +103,7 @@ export function groupedPermissionTree(nodes = []) {
     const actions = (node.children || []).filter(child => child.isAction)
     const groups = Object.entries(labels).flatMap(([category, label]) => {
       const children = actions.filter(action => (action.permissionCategory || 'operation') === category)
-      return children.length ? [{ id: `permission-group:${node.id}:${category}`, label, checkable: false, selectable: false, children }] : []
+      return children.length ? [{ id: `permission-group:${node.id}:${category}`, label, isPermissionCategory: true, checkable: true, selectable: false, children }] : []
     })
     return { ...node, children: [...groupedPermissionTree(modules), ...groups] }
   })

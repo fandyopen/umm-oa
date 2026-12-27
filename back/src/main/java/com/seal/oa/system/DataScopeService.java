@@ -81,6 +81,29 @@ public class DataScopeService {
 
     public String memberQueryFilter(Map<String,String> query,List<Object> arguments) {
         String filter="";
+        String login = query.get("loginEnabled");
+        if (login != null && !login.isBlank()) {
+            if (!login.equals("0") && !login.equals("1")) throw new ApiException(400, "登录状态无效");
+            filter += " AND u.login_enabled = ?";
+            arguments.add(Integer.parseInt(login));
+        }
+        String role = query.get("roleId");
+        if (role != null && !role.isBlank()) {
+            String assigned = "EXISTS (SELECT 1 FROM sys_user_role ur JOIN sys_role r ON r.role_id=ur.role_id "
+                    + "WHERE ur.user_id=u.user_id AND r.tenant_id=u.tenant_id AND r.del_flag='0'";
+            if ("none".equals(role)) {
+                filter += " AND NOT " + assigned + ")";
+            } else {
+                try {
+                    long roleId = Long.parseLong(role);
+                    if (roleId <= 0) throw new NumberFormatException();
+                    filter += " AND " + assigned + " AND r.role_id=?)";
+                    arguments.add(roleId);
+                } catch (NumberFormatException ex) {
+                    throw new ApiException(400, "角色编号无效");
+                }
+            }
+        }
         if(java.util.Set.of("internal","outsourced").contains(query.getOrDefault("workforceType",""))) {
             filter+=" AND COALESCE((SELECT workforce_kind.dept_type FROM sys_dept workforce_kind WHERE workforce_kind.dept_id=u.dept_id),'internal')=?";
             arguments.add(query.get("workforceType"));
@@ -95,6 +118,31 @@ public class DataScopeService {
             filter+=")";
         }
         return filter;
+    }
+
+    /** A department selection narrows existing permissions to its entire subtree. */
+    public String memberDepartmentFilter(String departmentId, List<Object> arguments) {
+        if (departmentId == null || departmentId.isBlank()) return "";
+        long selected;
+        try {
+            selected = Long.parseLong(departmentId.trim());
+        } catch (NumberFormatException exception) {
+            throw new ApiException(400, "部门编号无效");
+        }
+        if (selected <= 0) throw new ApiException(400, "部门编号无效");
+        arguments.add(selected);
+        return """
+                 AND EXISTS (
+                    SELECT 1 FROM sys_dept member_dept
+                    JOIN sys_dept selected_dept ON selected_dept.dept_id=?
+                      AND selected_dept.tenant_id=member_dept.tenant_id AND selected_dept.del_flag='0'
+                    WHERE member_dept.dept_id=u.dept_id AND member_dept.tenant_id=u.tenant_id
+                      AND member_dept.del_flag='0'
+                      AND (member_dept.dept_id=selected_dept.dept_id
+                           OR CONCAT(',',COALESCE(member_dept.ancestors,''),',')
+                              LIKE CONCAT('%,',selected_dept.dept_id,',%'))
+                 )
+                """;
     }
 
     public String rowFilter(

@@ -7,7 +7,7 @@
           <p>统一维护任职资料，薪资按生效日期留存版本。</p>
         </div>
         <a-space
-          ><hr-template-downloads /><a-button v-if="showModuleAction('employees', 'edit')" icon="import" @click="openImport('employee')">导入员工信息</a-button><a-button v-if="showModuleAction('employees', 'salary_manage')" @click="openImport('salary')">导入薪资标准</a-button
+          ><hr-template-downloads /><a-button v-if="showModuleAction('employees', 'profile_import')" icon="import" @click="openImport('employee')">导入员工信息</a-button><a-button v-if="showModuleAction('employees', 'salary_manage')" @click="openImport('salary')">导入薪资标准</a-button
           ></a-space
         >
       </div>
@@ -399,7 +399,7 @@ export default {
       }
     },
     async openImport(type) {
-      if (!(await this.checkModuleAction({ module: 'employees', action: type === 'salary' ? 'salary_manage' : 'edit', label: type === 'salary' ? '导入薪资标准' : '导入员工信息' }))) return
+      if (!(await this.checkModuleAction({ module: 'employees', action: type === 'salary' ? 'salary_manage' : 'profile_import', label: type === 'salary' ? '导入薪资标准' : '导入员工信息' }))) return
       this.importType = type
     },
     commitImport(payload) {

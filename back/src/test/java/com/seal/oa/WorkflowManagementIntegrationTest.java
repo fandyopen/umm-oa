@@ -28,6 +28,7 @@ class WorkflowManagementIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
     @Autowired JwtService jwt;
+    @Autowired com.seal.oa.workflow.WorkflowApiRegistry registry;
     private static final long USER = 9911L;
     private static final long ROLE = 9911L;
     private String token;
@@ -151,6 +152,49 @@ class WorkflowManagementIntegrationTest {
                 .andExpect(jsonPath("$.data.total").value(0));
         mvc.perform(get("/system/workflows").header("Authorization", token).param("module", "module:340352").param("keyword", "overview_test"))
                 .andExpect(jsonPath("$.data.total").value(1));
+    }
+
+    @Test void workflowRenameRequiresDesignAndPreservesPublishedDraftAndBinding()throws Exception{
+        grantPage();publish("overview_test",true,"原发布节点");draft("overview_test","草稿节点");
+        var row=list("overview_test").get(0);String key=row.path("key").asText(),old=row.path("flowName").asText();
+        String process=jdbc.queryForObject("SELECT process_data FROM oa_process_design WHERE id='overview-overview_test'",String.class);
+        var binding=jdbc.queryForMap("SELECT * FROM oa_module_action_flow WHERE action_code='overview_test'");
+        rename(key,old,"新流程名称",403);
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,340773,'design')",ROLE);
+        rename(key,old,"  新流程名称  ",200);
+        assertEquals("新流程名称",list("新流程名称").get(0).path("flowName").asText());
+        assertEquals(process,jdbc.queryForObject("SELECT process_data FROM oa_process_design WHERE id='overview-overview_test'",String.class));
+        assertEquals(binding,jdbc.queryForMap("SELECT * FROM oa_module_action_flow WHERE action_code='overview_test'"));
+        assertTrue(detail(key).path("hasDraft").asBoolean());
+        rename(key,old,"过期修改",409);rename(key,"新流程名称","  ",400);rename("button:1:999999:missing","","跨企业流程",404);
+        // Publishing a new node definition never overwrites the independent name.
+        var endpoint=registry.catalog(340352).stream().filter(api->"保存客户跟进".equals(api.get("name"))).findFirst().orElseThrow().get("id");
+        jdbc.update("UPDATE sys_module_action SET config_json=? WHERE module_id=340352 AND action_code='overview_test'",
+                json.writeValueAsString(Map.of("endpoint",endpoint,"pathMapping",Map.of("id","customerId"))));
+        mvc.perform(post("/activiti/mongo/setProcess").header("Authorization",token).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("tenantAppId",1,"menuId",340352,"actionCode","overview_test","approvalEnabled",false,"processData",json.readTree(process)))))
+                .andExpect(jsonPath("$.code").value(200));
+        assertEquals("新流程名称",detail(key).path("flowName").asText());
+    }
+
+    @Test void catalogAndFormNamesCanBeRenamedWithoutChangingTheirNodes()throws Exception{
+        grantPage();jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,340773,'design')",ROLE);
+        jdbc.update("INSERT INTO oa_workflow_catalog(id,tenant_id,module_id,flow_name,create_by) VALUES('catalog-rename-test',1,340352,'独立原名','test')");
+        jdbc.update("INSERT INTO oa_process_design(id,tenant_id,tenant_app_id,menu_id,menu_name,process_data,status) VALUES('catalog-rename-test',1,1,340352,'独立原名',?,'published')",process("保留节点"));
+        rename("catalog:catalog-rename-test","独立原名","独立新名",200);
+        assertEquals("独立新名",detail("catalog:catalog-rename-test").path("flowName").asText());
+        assertEquals("独立新名",jdbc.queryForObject("SELECT menu_name FROM oa_process_design WHERE id='catalog-rename-test'",String.class));
+        jdbc.update("INSERT INTO oa_form_definition(tenant_id,form_key,form_type,flow_name,basic_setting,process_data,status) VALUES(1,'rename-form','flow','表单原名','{\"flowName\":\"表单原名\",\"other\":1}',?,'published')",process("表单节点"));
+        rename("form:rename-form","表单原名","表单新名",200);
+        assertEquals("表单新名",detail("form:rename-form").path("flowName").asText());
+        var basic=json.readTree(jdbc.queryForObject("SELECT basic_setting FROM oa_form_definition WHERE form_key='rename-form'",String.class));
+        assertEquals("表单新名",basic.path("flowName").asText());assertEquals(1,basic.path("other").asInt());
+    }
+
+    private void rename(String key,String old,String name,int code)throws Exception{
+        mvc.perform(put("/system/workflows/name").header("Authorization",token).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("key",key,"expectedName",old,"flowName",name))))
+                .andExpect(jsonPath("$.code").value(code));
     }
 
     private void grantPage() { jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES (?,340773)", ROLE); }

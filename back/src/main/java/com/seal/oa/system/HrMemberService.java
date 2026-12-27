@@ -19,12 +19,14 @@ public class HrMemberService {
     private final PasswordEncoder passwordEncoder;
     private final ObjectProvider<HrEmployeeService> employees;
     private final ProjectEmployeeRoleService projectRoles;
+    private final SystemSettingsService settings;
 
-    public HrMemberService(JdbcTemplate jdbc, PasswordEncoder passwordEncoder, ObjectProvider<HrEmployeeService> employees, ProjectEmployeeRoleService projectRoles) {
+    public HrMemberService(JdbcTemplate jdbc, PasswordEncoder passwordEncoder, ObjectProvider<HrEmployeeService> employees, ProjectEmployeeRoleService projectRoles, SystemSettingsService settings) {
         this.jdbc = jdbc;
         this.passwordEncoder = passwordEncoder;
         this.employees = employees;
         this.projectRoles=projectRoles;
+        this.settings=settings;
     }
 
     public void validateInvite(Map<String, Object> body) {
@@ -47,15 +49,63 @@ public class HrMemberService {
     }
 
     @Transactional
+    public void editInformation(long userId, long tenant, Map<String,Object> body, String operator) {
+        if (userId == 1L) throw new ApiException(403,"固定超级管理员不能在成员管理中修改");
+        if (!java.util.Set.of("userId","id","nickName","phonenumber","email","sex","remark","departmentIdentity","loginEnabled","expectedLoginEnabled").containsAll(body.keySet()))
+            throw new ApiException(400,"这里只能编辑成员信息；所属部门、角色和薪资请使用对应入口");
+        var rows=jdbc.queryForList("SELECT u.nick_name,u.phonenumber,u.email,u.sex,u.remark,u.department_identity,u.login_enabled FROM sys_user u WHERE u.user_id=? AND u.tenant_id=? AND u.del_flag IN ('0','2') AND "+MemberIdentity.condition("u")+" FOR UPDATE",userId,tenant);
+        if(rows.isEmpty())throw new ApiException(404,"成员不存在或不属于当前企业");
+        var old=rows.get(0);
+        if (body.containsKey("loginEnabled") && java.util.Set.of("userId","id","loginEnabled","expectedLoginEnabled").containsAll(body.keySet())) {
+            int current = ((Number)old.get("login_enabled")).intValue();
+            if (!body.containsKey("expectedLoginEnabled") || loginFlag(body.get("expectedLoginEnabled")) != current)
+                throw new ApiException(409, "账号登录设置已变化，请刷新后重试");
+            jdbc.update("UPDATE sys_user SET login_enabled=?,update_by=?,update_time=CURRENT_TIMESTAMP WHERE user_id=? AND tenant_id=?",
+                    loginFlag(body.get("loginEnabled")), operator, userId, tenant);
+            return;
+        }
+        String name=field(body,old,"nickName","nick_name"),phone=field(body,old,"phonenumber","phonenumber"),
+                email=field(body,old,"email","email"),sex=field(body,old,"sex","sex"),remark=field(body,old,"remark","remark"),
+                identity=field(body,old,"departmentIdentity","department_identity");
+        if(name.isEmpty()||name.length()>64)throw new ApiException(400,"姓名必填且不能超过64字");
+        if(!phone.matches("\\+?[0-9]{6,20}"))throw new ApiException(400,"手机号码格式错误");
+        if(email.length()>128||(!email.isEmpty()&&!email.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")))throw new ApiException(400,"邮箱格式错误");
+        if(!java.util.Set.of("0","1","2").contains(sex))throw new ApiException(400,"性别须为男、女或未知");
+        if(remark.length()>500)throw new ApiException(400,"备注不能超过500字");
+        if(identity.length()>64)throw new ApiException(400,"部门身份不能超过64字");
+        int loginEnabled=((Number)old.get("login_enabled")).intValue();
+        if(body.containsKey("loginEnabled")) {
+            if(!body.containsKey("expectedLoginEnabled")||loginFlag(body.get("expectedLoginEnabled"))!=loginEnabled)
+                throw new ApiException(409,"账号登录设置已变化，请刷新后重试");
+            loginEnabled=loginFlag(body.get("loginEnabled"));
+        } else if(body.containsKey("expectedLoginEnabled"))throw new ApiException(400,"请明确选择账号登录设置");
+        if(!phone.equals(string(old.get("phonenumber")))&&jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE user_id<>? AND (phonenumber=? OR user_name=?)",Integer.class,userId,phone,phone)>0)
+            throw new ApiException(400,"该手机号已被其他成员使用");
+        jdbc.update("UPDATE sys_user SET nick_name=?,phonenumber=?,email=?,sex=?,remark=?,department_identity=?,login_enabled=?,update_by=?,update_time=CURRENT_TIMESTAMP WHERE user_id=? AND tenant_id=?",
+                name,phone,email,sex,remark,identity,loginEnabled,operator,userId,tenant);
+    }
+
+    private int loginFlag(Object value) {
+        if(value instanceof Boolean enabled)return enabled?1:0;
+        String flag=string(value);
+        if(!java.util.Set.of("0","1").contains(flag))throw new ApiException(400,"账号登录只能选择开启或关闭");
+        return Integer.parseInt(flag);
+    }
+
+    private String field(Map<String,Object> body,Map<String,Object> old,String key,String column) {
+        return string(body.containsKey(key)?body.get(key):old.get(column)).trim();
+    }
+
+    @Transactional
     public long invite(Map<String, Object> body, String operator) {
         validateInvite(body);
         String username = username(body);
         boolean companyDirect = Boolean.TRUE.equals(body.get("companyDirect"))
                 || "true".equalsIgnoreCase(string(body.get("companyDirect")));
         Object departmentId = companyDirect ? null : longValue(body.get("deptId"), 101L);
-        String rawPassword = StringUtils.hasText(string(body.get("password")))
-                ? string(body.get("password"))
-                : "admin123123";
+        String passwordHash = StringUtils.hasText(string(body.get("password")))
+                ? passwordEncoder.encode(string(body.get("password")))
+                : settings.initialPasswordHash();
         jdbc.update("""
                 INSERT INTO sys_user (
                     tenant_id, dept_id, user_name, nick_name, password, email, phonenumber,
@@ -66,7 +116,7 @@ public class HrMemberService {
                 departmentId,
                 username,
                 defaultString(body.get("nickName"), username),
-                passwordEncoder.encode(rawPassword),
+                passwordHash,
                 defaultString(body.get("email"), ""),
                 defaultString(body.get("phonenumber"), username),
                 defaultString(body.get("sex"), "0"),
@@ -79,7 +129,8 @@ public class HrMemberService {
                 Long.class,
                 username
         );
-        bind(body, "roleIds", id, "sys_user_role", "user_id", "role_id");
+        if (body.get("roleIds") instanceof List<?> roles && !roles.isEmpty())
+            throw new ApiException(400, "请在邀请完成后通过分配成员角色设置角色");
         if(id!=null) projectRoles.grantIfUnassigned(id);
         bind(body, "postIds", id, "sys_user_post", "user_id", "post_id");
         if (id != null) employees.getObject().memberCreated(id);

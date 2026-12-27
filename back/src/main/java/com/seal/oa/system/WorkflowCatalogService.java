@@ -164,7 +164,7 @@ public class WorkflowCatalogService {
         if (!used.isEmpty() && (!text(used.get("actionCode")).equals(code) || number(used.get("moduleId")) != moduleId)) throw new ApiException(409, "该流程已关联其他按钮，请复制新建流程后关联");
         if (rows("SELECT id FROM oa_process_design WHERE id=? AND tenant_id=? AND status='published'", id, tenant()).isEmpty()) throw new ApiException(400, "请先设计并发布流程，再关联按钮");
         com.seal.oa.delivery.ProjectSpaceOperationNotifications.validateDesign(moduleId,code,object(rows("SELECT process_data FROM oa_process_design WHERE id=? AND tenant_id=?",id,tenant()).get(0).get("processData")));
-        jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1,update_time=CURRENT_TIMESTAMP WHERE module_id=? AND action_code=?", moduleId, code);
+        jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1,workflow_name=NULL,update_time=CURRENT_TIMESTAMP WHERE module_id=? AND action_code=?", moduleId, code);
         bindings.saveBinding(1, moduleId, code, id, enabled(entry.get("approvalEnabled")), AuthContext.username());
         jdbc.update("DELETE FROM biz_record WHERE tenant_id=? AND module='lowcode:button-flow-draft' AND business_key=?", tenant(), "1:" + moduleId + ":" + code);
         jdbc.update("UPDATE oa_workflow_catalog SET revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?", id);

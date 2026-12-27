@@ -82,6 +82,8 @@ CREATE TABLE sys_dept_principal (
 
 CREATE TABLE sys_user (
     user_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    login_enabled INT NOT NULL DEFAULT 0,
+    department_identity VARCHAR(64),
     tenant_id BIGINT NOT NULL DEFAULT 1,
     dept_id BIGINT,
     user_name VARCHAR(64) NOT NULL UNIQUE,
@@ -183,6 +185,7 @@ CREATE TABLE sys_module_action (
     module_id BIGINT NOT NULL,
     action_code VARCHAR(32) NOT NULL,
     action_name VARCHAR(64) NOT NULL,
+    workflow_name VARCHAR(120),
     permission_code VARCHAR(128),
     handler_key VARCHAR(128),
     config_json TEXT,

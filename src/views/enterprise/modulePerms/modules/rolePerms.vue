@@ -30,9 +30,9 @@
           {{ parseTime(record.createTime) }}
         </span>
         <span slot="operation" slot-scope="text, record">
-          <a @click="$refs.MenuTree.handleUpdate(record)"> <a-icon type="edit" />添加模块 </a>
-          <a-divider type="vertical" />
-          <a v-userPerms="{ bindingPerms: 'roleManage' }" style="color: #ff4d4f" @click="deleteRole(record)"><a-icon type="delete" /> 删除角色</a>
+          <a v-if="canModule('roles','manage')" @click="$refs.MenuTree.handleUpdate(record)"> <a-icon type="edit" />添加模块 </a>
+          <a-divider v-if="canModule('roles','manage') && canModule('roles','role_delete')" type="vertical" />
+          <a v-if="canModule('roles','role_delete')" style="color: #ff4d4f" @click="deleteRole(record)"><a-icon type="delete" /> 删除角色</a>
         </span>
       </a-table>
       <!-- 分页 -->
@@ -54,9 +54,11 @@
 <script>
 import { listRoleAll, delSaasRole } from '/src/api/system/role.js'
 import MenuTree from './menuTree.vue'
+import { withModuleContexts } from '/src/utils/moduleContext.js'
 
 export default {
   name: 'RolePerms',
+  mixins: [withModuleContexts({ roles: 'enterprise/modulePerms/index' })],
   components: {
     MenuTree
   },

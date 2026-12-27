@@ -202,10 +202,7 @@ public class HrEmployeeService {
             filter += " AND u.del_flag=?";
             args.add("departed".equals(q.get("memberScope")) ? "2" : "0");
         }
-        if (!text(q.get("deptId")).isEmpty()) {
-            filter += " AND u.dept_id=?";
-            args.add(id(q.get("deptId")));
-        }
+        filter += d.scope.memberDepartmentFilter(q.get("deptId"), args);
         if (!text(q.get("beginTime")).isEmpty()) {
             filter += " AND u.create_time>=?";
             args.add(date(q.get("beginTime")).atStartOfDay());
@@ -320,8 +317,12 @@ public class HrEmployeeService {
 
     @Transactional
     public Map<String, Object> save(long user, Map<String, Object> b) {
-        b = EmployeeProfileFields.withoutMasks(b);
         d.require(EMPLOYEES, "edit");
+        return saveFields(user,b);
+    }
+
+    private Map<String,Object> saveFields(long user, Map<String,Object> b) {
+        b = EmployeeProfileFields.withoutMasks(b);
         var old = d.employee(user);
         d.revision(old, b);
         String no = text(old.get("employeeNo")), ding = limited(b.get("dingtalkUserId"), 128);
@@ -449,7 +450,7 @@ public class HrEmployeeService {
 
     @Transactional
     public List<Map<String, Object>> importProfiles(Map<String, Object> b) {
-        d.require(EMPLOYEES, "edit");
+        d.require(EMPLOYEES, "profile_import");
         Set<String> seen = new HashSet<>();
         List<Map<String, Object>> invitations = new ArrayList<>();
         for (var sourceRow : d.records(b.get("rows"))) {
@@ -481,7 +482,7 @@ public class HrEmployeeService {
                         && !"salaryStatus".equals(key) && !text(value).isEmpty()) current.put(key, value);
             });
             if (rehire) current.put("entryDate", beforeEmployment.get("entryDate"));
-            save(user, current);
+            saveFields(user, current);
             applyImportedEmploymentState(user, beforeEmployment, row);
         }
         return invitations;

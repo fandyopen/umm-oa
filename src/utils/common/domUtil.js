@@ -18,4 +18,5 @@ export const setDocumentTitle = function (title) {
   }
 }
 
-export const domTitle = config.title
+export let domTitle = config.title
+export const setSiteName = name => { domTitle = name || config.title }

@@ -4,20 +4,20 @@
       <template slot="title" slot-scope="item">
         <span class="role-group-title" :class="{ 'is-group': item.kind === 'group' }">
           <span class="role-group-label" :title="item.label">{{ item.label }}</span>
-          <span v-if="item.kind === 'group'" v-userPerms="{ bindingPerms: 'roleManage' }" class="role-group-actions">
-            <button type="button" :aria-label="'在' + item.label + '下新建角色'" title="新建角色" @click.stop="$emit('create-role', item.group)"><a-icon type="plus" /></button>
-            <a-dropdown :trigger="['click']" placement="bottomRight">
+          <span v-if="item.kind === 'group'" class="role-group-actions">
+            <button v-if="actions.role_add" type="button" :aria-label="'在' + item.label + '下新建角色'" title="新建角色" @click.stop="$emit('create-role', item.group)"><a-icon type="plus" /></button>
+            <a-dropdown v-if="actions.group_add || actions.group_edit || actions.group_delete" :trigger="['click']" placement="bottomRight">
               <button type="button" :aria-label="item.label + '的更多操作'" title="更多分组操作" @click.stop><a-icon type="ellipsis" /></button>
               <a-menu slot="overlay">
-                <a-menu-item key="add" @click="$emit('add', item.group)"><a-icon type="folder-add" />新增子分组</a-menu-item>
-                <a-menu-item key="edit" @click="$emit('edit', item.group)"><a-icon type="edit" />修改分组名称</a-menu-item>
-                <a-menu-item key="delete" @click="$emit('delete', item.group)"><a-icon type="delete" />删除分组</a-menu-item>
+                <a-menu-item v-if="actions.group_add" key="add" @click="$emit('add', item.group)"><a-icon type="folder-add" />新增子分组</a-menu-item>
+                <a-menu-item v-if="actions.group_edit" key="edit" @click="$emit('edit', item.group)"><a-icon type="edit" />修改分组名称</a-menu-item>
+                <a-menu-item v-if="actions.group_delete" key="delete" @click="$emit('delete', item.group)"><a-icon type="delete" />删除分组</a-menu-item>
               </a-menu>
             </a-dropdown>
           </span>
-          <span v-else v-userPerms="{ bindingPerms: 'roleManage' }" class="role-group-actions">
-            <button type="button" aria-label="修改角色" title="修改角色" @click.stop="$emit('edit-role', item.role)"><a-icon type="edit" /></button>
-            <button type="button" aria-label="删除角色" title="删除角色" @click.stop="$emit('delete-role', item.role)"><a-icon type="delete" /></button>
+          <span v-else class="role-group-actions">
+            <button v-if="actions.role_edit" type="button" aria-label="修改角色" title="修改角色" @click.stop="$emit('edit-role', item.role)"><a-icon type="edit" /></button>
+            <button v-if="actions.role_delete" type="button" aria-label="删除角色" title="删除角色" @click.stop="$emit('delete-role', item.role)"><a-icon type="delete" /></button>
           </span>
         </span>
       </template>
@@ -28,7 +28,7 @@
 import { roleGroupNodes } from '/src/utils/roleGroups.js'
 export default {
   name: 'RoleGroupTree',
-  props: { groups: { type: Array, default: () => [] }, selectedRoleId: { type: [Number, String], default: null } },
+  props: { actions: { type: Object, default: () => ({}) }, groups: { type: Array, default: () => [] }, selectedRoleId: { type: [Number, String], default: null } },
   data: () => ({ expandedKeys: [], knownGroupKeys: [] }),
   computed: {
     nodes() { return roleGroupNodes(this.groups) }

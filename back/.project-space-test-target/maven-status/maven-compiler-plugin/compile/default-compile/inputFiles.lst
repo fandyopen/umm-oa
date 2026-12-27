@@ -208,6 +208,7 @@ C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\MaintenanceReadInt
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\MemberIdentity.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\MemberImportController.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\MemberImportService.java
+C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\MemberInformationMigration.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\MetadataController.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\ModuleActionBootstrap.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\ModuleActionService.java
@@ -228,6 +229,10 @@ C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\SharedFileControll
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\SharedFileService.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\SystemController.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\SystemService.java
+C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\SystemSettingsController.java
+C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\SystemSettingsMigration.java
+C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\SystemSettingsService.java
+C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\UserProfileController.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\WorkflowCatalogController.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\WorkflowCatalogService.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\system\WorkflowIntegrationRegistry.java
@@ -240,6 +245,7 @@ C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\web\OperationLogIntercept
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\web\PasswordConfig.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\web\RequiresAnyModuleAction.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\web\RequiresModuleAction.java
+C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\web\UploadSettingsInterceptor.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\web\WebConfig.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\workflow\ApprovalDecisionService.java
 C:\fandy\project\umm-oa\back\src\main\java\com\seal\oa\workflow\ApprovalInboxController.java

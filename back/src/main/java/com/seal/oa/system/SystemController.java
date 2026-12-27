@@ -43,8 +43,10 @@ public class SystemController {
     private final SystemService systemService;
     private final DataScopeService dataScopeService;
     private final HrMemberService hrMemberService;
+    private final MemberRoleAssignments roleAssignments;
     private final CompanyDepartmentService companyDepartments;
     private final RoleGroupService roleGroups;
+    private final SystemSettingsService settings;
 
     public SystemController(
             JdbcTemplate jdbc,
@@ -52,16 +54,20 @@ public class SystemController {
             SystemService systemService,
             DataScopeService dataScopeService,
             HrMemberService hrMemberService,
+            MemberRoleAssignments roleAssignments,
             CompanyDepartmentService companyDepartments,
-            RoleGroupService roleGroups
+            RoleGroupService roleGroups,
+            SystemSettingsService settings
     ) {
         this.jdbc = jdbc;
         this.passwordEncoder = passwordEncoder;
         this.systemService = systemService;
         this.dataScopeService = dataScopeService;
         this.hrMemberService = hrMemberService;
+        this.roleAssignments = roleAssignments;
         this.companyDepartments = companyDepartments;
         this.roleGroups = roleGroups;
+        this.settings = settings;
     }
 
     @GetMapping("/system/user/list")
@@ -89,10 +95,7 @@ public class SystemController {
             where += " AND (u.nick_name LIKE ? OR u.phonenumber LIKE ? OR u.user_name LIKE ? OR EXISTS (SELECT 1 FROM oa_hr_employee he WHERE he.user_id=u.user_id AND he.employee_no LIKE ?))";
             arguments.add(keyword); arguments.add(keyword); arguments.add(keyword); arguments.add(keyword);
         }
-        if (StringUtils.hasText(query.get("deptId"))) {
-            where += " AND u.dept_id = ?";
-            arguments.add(Long.parseLong(query.get("deptId")));
-        }
+        where += dataScopeService.memberDepartmentFilter(query.get("deptId"), arguments);
         if ("true".equalsIgnoreCase(query.get("companyDirect")) || "1".equals(query.get("companyDirect"))) {
             where += " AND u.dept_id IS NULL";
         }
@@ -124,7 +127,7 @@ public class SystemController {
 
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT u.user_id, u.tenant_id, u.dept_id, u.user_name, u.nick_name,
-                       u.email, u.phonenumber, u.sex, u.avatar, u.status, u.del_flag,
+                       u.email, u.phonenumber, u.sex, u.avatar, u.status, u.del_flag, u.login_enabled, u.department_identity,
                        u.is_admin, u.is_owner, u.login_ip, u.login_date,
                        u.create_by, u.create_time, u.remark,
                        d.dept_name, d.dept_type AS workforce_type, e.employee_no,
@@ -154,6 +157,18 @@ public class SystemController {
             }
         });
         return ApiResult.page(result, total == null ? 0 : total);
+    }
+
+    @GetMapping("/system/user/member-role-options")
+    @RequiresAnyModuleAction({
+            @ModuleActionRequirement(moduleId = 340782L, action = "access"),
+            @ModuleActionRequirement(moduleId = 341001L, action = "access")
+    })
+    public Map<String, Object> memberRoleOptions() {
+        return ApiResult.ok(JdbcMaps.camelCase(jdbc.queryForList("""
+                SELECT role_id, role_name FROM sys_role
+                WHERE tenant_id=? AND del_flag='0' ORDER BY role_sort, role_id
+                """, systemService.requireCurrentUser().tenantId())));
     }
 
     @GetMapping("/system/user/list/queryAll")
@@ -197,10 +212,7 @@ public class SystemController {
             where += " AND (u.nick_name LIKE ? OR u.phonenumber LIKE ? OR u.user_name LIKE ? OR EXISTS (SELECT 1 FROM oa_hr_employee he WHERE he.user_id=u.user_id AND he.employee_no LIKE ?))";
             arguments.add(keyword); arguments.add(keyword); arguments.add(keyword); arguments.add(keyword);
         }
-        if (StringUtils.hasText(query.get("deptId"))) {
-            where += " AND u.dept_id = ?";
-            arguments.add(Long.parseLong(query.get("deptId")));
-        }
+        where += dataScopeService.memberDepartmentFilter(query.get("deptId"), arguments);
         if (StringUtils.hasText(query.get("beginTime"))) {
             where += " AND u.create_time >= ?";
             arguments.add(parseDateBoundary(query.get("beginTime"), false));
@@ -223,7 +235,7 @@ public class SystemController {
         pageArguments.add((pageNum - 1) * pageSize);
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT u.user_id, u.tenant_id, u.dept_id, u.user_name, u.nick_name,
-                        u.email, u.phonenumber, u.status, u.create_time, d.dept_name, d.dept_type AS workforce_type, e.employee_no,
+                        u.email, u.phonenumber, u.sex, u.remark, u.status, u.del_flag, u.login_enabled, u.department_identity, u.create_time, d.dept_name, d.dept_type AS workforce_type, e.employee_no,
                         CASE WHEN EXISTS (
                             SELECT 1 FROM sys_dept_principal dp
                             WHERE dp.dept_id = u.dept_id AND dp.user_id = u.user_id
@@ -297,58 +309,55 @@ public class SystemController {
 
     @PutMapping({"/system/user", "/system/user/edit"})
     @RequiresAnyModuleAction({
-            @ModuleActionRequirement(moduleId = 340782L, action = "transfer"),
-            @ModuleActionRequirement(moduleId = 341001L, action = "transfer")
+            @ModuleActionRequirement(moduleId = 340782L, action = "edit"),
+            @ModuleActionRequirement(moduleId = 341001L, action = "edit"),
+            @ModuleActionRequirement(moduleId = 340782L, action = "login_manage"),
+            @ModuleActionRequirement(moduleId = 341001L, action = "login_manage")
     })
-    public Map<String, Object> updateUser(@RequestBody Map<String, Object> body) {
-        Long userId = longValue(body.get("userId"), longValue(body.get("id"), 0L));
-        if (userId == 0L) {
-            throw new ApiException(400, "userId 不能为空");
-        }
-        if (userId == SUPER_ADMIN_USER_ID) {
-            throw new ApiException(403, "固定超级管理员不能在成员管理中修改");
-        }
+    public Map<String, Object> updateUser(@RequestBody Map<String, Object> body,
+                                          @RequestParam(defaultValue = "0") long moduleId) {
+        boolean login = body.containsKey("loginEnabled") || body.containsKey("expectedLoginEnabled");
+        if (!login || !Set.of("userId","id","loginEnabled","expectedLoginEnabled").containsAll(body.keySet()))
+            requireMemberAction(moduleId, "edit");
+        if (login) requireMemberAction(moduleId, "login_manage");
+        long userId = longValue(body.get("userId"), longValue(body.get("id"), 0L));
+        if (userId <= 0L) throw new ApiException(400,"userId 不能为空");
         requireMemberScope(userId);
-        if (ids(body, "roleIds").contains(SUPER_ADMIN_ROLE_ID)) {
-            throw new ApiException(403, "超级管理员角色不能分配给其他账号");
-        }
-        boolean companyDirect = Boolean.TRUE.equals(body.get("companyDirect"))
-                || "true".equalsIgnoreCase(String.valueOf(body.get("companyDirect")));
-        Object departmentId = companyDirect
-                ? null
-                : body.get("deptId") != null && StringUtils.hasText(String.valueOf(body.get("deptId")))
-                        ? longValue(body.get("deptId"), 101L)
-                        : jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE user_id = ?", Long.class, userId);
-        jdbc.update("""
-                UPDATE sys_user SET dept_id = ?, nick_name = ?, email = ?, phonenumber = ?,
-                    sex = ?, status = ?, remark = ?, update_by = ?, update_time = ?
-                WHERE user_id = ?
-                """,
-                departmentId,
-                defaultString(body.get("nickName"), ""),
-                defaultString(body.get("email"), ""),
-                defaultString(body.get("phonenumber"), ""),
-                defaultString(body.get("sex"), "0"),
-                defaultString(body.get("status"), "0"),
-                defaultString(body.get("remark"), ""),
-                AuthContext.username(),
-                Timestamp.valueOf(LocalDateTime.now()),
-                userId
-        );
-        jdbc.update("DELETE FROM sys_user_role WHERE user_id = ?", userId);
-        jdbc.update("DELETE FROM sys_user_post WHERE user_id = ?", userId);
-        bind(body, "roleIds", userId, "sys_user_role", "user_id", "role_id");
-        bind(body, "postIds", userId, "sys_user_post", "user_id", "post_id");
+        hrMemberService.editInformation(userId,systemService.requireCurrentUser().tenantId(),body,AuthContext.username());
         return ApiResult.ok();
+    }
+
+    @GetMapping("/system/user/member-identity-options")
+    @RequiresAnyModuleAction({
+            @ModuleActionRequirement(moduleId = 340782L, action = "edit"),
+            @ModuleActionRequirement(moduleId = 341001L, action = "edit")
+    })
+    public Map<String,Object> memberIdentityOptions(@RequestParam(defaultValue="0") long moduleId) {
+        requireMemberAction(moduleId, "edit");
+        return ApiResult.ok(jdbc.queryForList("SELECT DISTINCT role_name FROM sys_role WHERE tenant_id=? AND status='0' AND del_flag='0' AND role_key<>'admin' ORDER BY role_name",String.class,systemService.requireCurrentUser().tenantId()));
+    }
+
+    private void requireMemberAction(long moduleId, String action) {
+        if (moduleId == 0L) moduleId = Set.of(340782L,341001L).stream()
+                .filter(id -> systemService.hasModuleAccess(AuthContext.userId(),id) && systemService.hasModuleAction(AuthContext.userId(),id,action))
+                .findFirst().orElse(0L);
+        if (!Set.of(340782L,341001L).contains(moduleId) || !systemService.hasModuleAccess(AuthContext.userId(),moduleId)
+                || !systemService.hasModuleAction(AuthContext.userId(),moduleId,action))
+            throw new ApiException(403,"缺少当前模块的成员操作权限");
     }
 
     @PutMapping("/system/user/resetPwd")
     @RequiresModuleAction(moduleId = 340782L, action = "manage")
     public Map<String, Object> resetPassword(@RequestBody Map<String, Object> body) {
+        long userId=longValue(body.get("userId"),0L);
+        if(userId<=0)throw new ApiException(400,"请选择需要重置密码的成员");
+        if(userId==SUPER_ADMIN_USER_ID)throw new ApiException(403,"固定超级管理员请在个人设置中修改密码");
+        requireMemberScope(userId);
         jdbc.update("UPDATE sys_user SET password = ?, update_time = ? WHERE user_id = ?",
-                passwordEncoder.encode(defaultString(body.get("password"), "admin123123")),
+                StringUtils.hasText(defaultString(body.get("password"), ""))
+                        ? passwordEncoder.encode(String.valueOf(body.get("password"))) : settings.initialPasswordHash(),
                 Timestamp.valueOf(LocalDateTime.now()),
-                longValue(body.get("userId"), 0L));
+                userId);
         return ApiResult.ok();
     }
 
@@ -366,13 +375,12 @@ public class SystemController {
 
     @DeleteMapping("/system/user/{userIds}")
     @RequiresAnyModuleAction({
-            @ModuleActionRequirement(moduleId = 340782L, action = "access"),
-            @ModuleActionRequirement(moduleId = 341001L, action = "access")
+            @ModuleActionRequirement(moduleId = 340782L, action = "member_delete"),
+            @ModuleActionRequirement(moduleId = 341001L, action = "member_delete")
     })
-    public Map<String, Object> deleteUsers(@PathVariable String userIds) {
-        if (!systemService.isUnrestricted(AuthContext.userId())) {
-            throw new ApiException(403, "只有超级管理员可以删除员工");
-        }
+    @Transactional
+    public Map<String, Object> deleteUsers(@PathVariable String userIds, @RequestParam(defaultValue = "0") long moduleId) {
+        requireMemberAction(moduleId, "member_delete");
         List<Long> employeeIds;
         try {
             employeeIds = java.util.Arrays.stream(userIds.split(",", -1))
@@ -382,6 +390,7 @@ public class SystemController {
         } catch (NumberFormatException exception) {
             throw new ApiException(400, "员工编号格式不正确");
         }
+        employeeIds.forEach(this::requireMemberScope);
         hrMemberService.deleteMembers(employeeIds);
         return ApiResult.ok();
     }
@@ -399,7 +408,12 @@ public class SystemController {
                        leader, phone, email, status
                 FROM sys_dept WHERE tenant_id=? AND del_flag = '0' ORDER BY parent_id, order_num
                 """, tenant));
-        rows.forEach(row -> row.put("companyRoot", ((Number)row.get("deptId")).longValue()==companyRoot));
+        var scope = dataScopeService.resolve(AuthContext.userId());
+        rows.forEach(row -> {
+            long department = ((Number)row.get("deptId")).longValue();
+            row.put("companyRoot", department == companyRoot);
+            row.put("inScope", scope.all() || scope.deptIds().contains(department));
+        });
         var result = ApiResult.ok(buildDeptTree(rows));
         result.put("companyDeptId", companyRoot);
         return result;
@@ -437,13 +451,14 @@ public class SystemController {
     }
 
     @PostMapping("/system/dept")
-    @RequiresModuleAction(moduleId = 340782L, action = "manage")
+    @RequiresModuleAction(moduleId = 340782L, action = "dept_add")
     @Transactional
     public Map<String, Object> createDepartment(@RequestBody Map<String, Object> body) {
         long tenant = systemService.requireCurrentUser().tenantId();
         long companyRoot = companyDepartments.root(tenant);
         long parentId = longValue(body.get("parentId"), companyRoot);
         if(parentId==0)parentId=companyRoot;
+        requireDepartmentScope(parentId);
         List<Map<String, Object>> parents = jdbc.queryForList(
                 "SELECT ancestors,dept_type FROM sys_dept WHERE dept_id = ? AND tenant_id=? AND del_flag = '0' FOR UPDATE",
                 parentId, tenant
@@ -480,13 +495,14 @@ public class SystemController {
     }
 
     @PutMapping("/system/dept")
-    @RequiresModuleAction(moduleId = 340782L, action = "manage")
+    @RequiresModuleAction(moduleId = 340782L, action = "dept_edit")
     @Transactional
     public Map<String, Object> updateDepartment(@RequestBody Map<String, Object> body) {
         long tenant = systemService.requireCurrentUser().tenantId();
         long companyRoot = companyDepartments.root(tenant);
         long deptId = longValue(body.get("deptId"), longValue(body.get("id"), 0L));
         if(deptId==companyRoot)throw new ApiException(400,"公司根节点不作为普通部门修改");
+        requireDepartmentScope(deptId);
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList(
                 "SELECT * FROM sys_dept WHERE dept_id = ? AND tenant_id=? AND del_flag = '0' FOR UPDATE",
                 deptId, tenant
@@ -500,6 +516,7 @@ public class SystemController {
                 : longValue(existing.get("parentId"), companyRoot);
         if(parentId==0)parentId=companyRoot;
         String ancestors = defaultString(existing.get("ancestors"), "0");
+        if (parentId != longValue(existing.get("parentId"), companyRoot)) requireDepartmentScope(parentId);
         List<Map<String, Object>> parents = jdbc.queryForList(
                 "SELECT ancestors,dept_type FROM sys_dept WHERE dept_id = ? AND tenant_id=? AND del_flag = '0' FOR UPDATE",
                 parentId, tenant
@@ -547,10 +564,11 @@ public class SystemController {
     }
 
     @DeleteMapping("/system/dept/{deptId}")
-    @RequiresModuleAction(moduleId = 340782L, action = "manage")
+    @RequiresModuleAction(moduleId = 340782L, action = "dept_delete")
     public Map<String, Object> deleteDepartment(@PathVariable Long deptId) {
         long tenant=systemService.requireCurrentUser().tenantId();
         if(deptId==companyDepartments.root(tenant))throw new ApiException(400,"公司根节点不能删除");
+        requireDepartmentScope(deptId);
         jdbc.update("UPDATE sys_dept SET del_flag = '2' WHERE dept_id = ? AND tenant_id=?", deptId,tenant);
         return ApiResult.ok();
     }
@@ -627,7 +645,7 @@ public class SystemController {
     }
 
     @GetMapping("/system/dept/sort")
-    @RequiresModuleAction(moduleId = 340782L, action = "manage")
+    @RequiresModuleAction(moduleId = 340782L, action = "dept_edit")
     public Map<String, Object> sortDepartments(@RequestParam Map<String, String> query) {
         long dragId = longValue(query.get("target"), 0L);
         long beforeId = longValue(query.get("before"), 0L);
@@ -635,12 +653,15 @@ public class SystemController {
             throw new ApiException(400, "target department is required");
         }
         if (beforeId > 0L && beforeId != dragId) {
+            requireDepartmentScope(dragId);
+            requireDepartmentScope(beforeId);
             List<Map<String, Object>> beforeRows = jdbc.queryForList(
                     "SELECT parent_id, order_num FROM sys_dept WHERE dept_id = ? AND del_flag = '0'",
                     beforeId
             );
             if (!beforeRows.isEmpty()) {
                 long parentId = longValue(beforeRows.get(0).get("parent_id"), 322L);
+                requireDepartmentScope(parentId);
                 long orderNum = longValue(beforeRows.get(0).get("order_num"), 0L);
                 List<Map<String, Object>> parents = jdbc.queryForList(
                         "SELECT ancestors FROM sys_dept WHERE dept_id = ? AND del_flag = '0'",
@@ -728,9 +749,10 @@ public class SystemController {
     }
 
     @PostMapping("/system/role")
-    @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @RequiresModuleAction(moduleId = 340597L, action = "role_add")
     @Transactional
     public Map<String, Object> createRole(@RequestBody Map<String, Object> body) {
+        if (!"5".equals(defaultString(body.get("dataScope"),"5"))) requireRoleAction("manage");
         String roleName = defaultString(body.get("roleName"), "新角色");
         String requestedRoleKey = string(body.get("roleKey"));
         String roleKey = StringUtils.hasText(requestedRoleKey)
@@ -762,7 +784,7 @@ public class SystemController {
     }
 
     @PutMapping({"/system/role", "/system/role/dataScope"})
-    @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @RequiresModuleAction(moduleId = 340597L, action = "role_edit")
     @Transactional
     public Map<String, Object> updateRole(@RequestBody Map<String, Object> body) {
         Long roleId = longValue(body.get("roleId"), longValue(body.get("id"), 0L));
@@ -777,6 +799,10 @@ public class SystemController {
             throw new ApiException(404, "Role not found");
         }
         Map<String, Object> existing = existingRows.get(0);
+        if (body.containsKey("menuIds")
+                || body.containsKey("roleKey") && !Objects.equals(body.get("roleKey"),existing.get("roleKey"))
+                || body.containsKey("dataScope") && !Objects.equals(body.get("dataScope"),existing.get("dataScope")))
+            requireRoleAction("manage");
         String roleName = defaultString(
                 body.get("roleName"),
                 defaultString(existing.get("roleName"), "")
@@ -820,11 +846,12 @@ public class SystemController {
     }
 
     @PutMapping("/system/role/changeStatus")
-    @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @RequiresModuleAction(moduleId = 340597L, action = "role_edit")
     public Map<String, Object> changeRoleStatus(@RequestBody Map<String, Object> body) {
         if (longValue(body.get("roleId"), 0L) == SUPER_ADMIN_ROLE_ID) {
             throw new ApiException(403, "固定超级管理员角色不能停用");
         }
+        roleAssignments.validateOwner(longValue(body.get("roleId"), 0L));
         jdbc.update("UPDATE sys_role SET status = ? WHERE role_id = ?",
                 defaultString(body.get("status"), "0"),
                 longValue(body.get("roleId"), 0L));
@@ -832,19 +859,20 @@ public class SystemController {
     }
 
     @DeleteMapping({"/system/role/{roleId}", "/system/role/remove/{roleId}"})
-    @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @RequiresModuleAction(moduleId = 340597L, action = "role_delete")
     @Transactional
     public Map<String, Object> deleteRole(@PathVariable Long roleId) {
         if (roleId == SUPER_ADMIN_ROLE_ID) {
             throw new ApiException(403, "固定超级管理员角色不能删除");
         }
-        Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM sys_role WHERE role_id = ?", Integer.class, roleId);
+        Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM sys_role WHERE role_id = ? AND tenant_id=?", Integer.class, roleId,systemService.requireCurrentUser().tenantId());
         if (exists == null || exists == 0) throw new ApiException(404, "角色不存在或已删除");
         jdbc.update("DELETE FROM sys_role_module_action WHERE role_id = ?", roleId);
         jdbc.update("DELETE FROM sys_role_module WHERE role_id = ?", roleId);
         jdbc.update("DELETE FROM sys_role_menu WHERE role_id = ?", roleId);
         jdbc.update("DELETE FROM sys_role_group_member WHERE role_id = ?", roleId);
         jdbc.update("DELETE FROM sys_user_role WHERE role_id = ?", roleId);
+        jdbc.update("DELETE FROM sys_role_assignable_role WHERE role_id=? OR target_role_id=?", roleId,roleId);
         jdbc.update("DELETE FROM sys_role WHERE role_id = ?", roleId);
         return ApiResult.ok();
     }
@@ -856,13 +884,15 @@ public class SystemController {
     }
 
     @PostMapping("/system/role_group/group_update")
-    @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @RequiresModuleAction(moduleId = 340597L, action = "access")
     public Map<String, Object> updateRoleGroup(@RequestBody Map<String, Object> body) {
+        boolean editing = longValue(body.get("groupId"),0L) > 0 || Boolean.TRUE.equals(body.get("fromUngrouped"));
+        requireRoleAction(editing ? "group_edit" : "group_add");
         return ApiResult.ok(roleGroups.save(body));
     }
 
     @DeleteMapping("/system/role_group/group_remove/{groupId}")
-    @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @RequiresModuleAction(moduleId = 340597L, action = "group_delete")
     public Map<String, Object> deleteRoleGroup(@PathVariable Long groupId, @RequestParam(required=false) Long targetGroupId) {
         roleGroups.remove(groupId, targetGroupId);
         return ApiResult.ok();
@@ -894,6 +924,9 @@ public class SystemController {
         if (roleId == 0L) {
             return ApiResult.page(List.of(), 0);
         }
+        List<Object> params = new ArrayList<>();
+        params.add(roleId);
+        String scope = dataScopeService.memberFilter(AuthContext.userId(),params);
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT u.user_id, u.user_name, u.nick_name, u.phonenumber, u.email,
                        u.dept_id, d.dept_name
@@ -902,7 +935,7 @@ public class SystemController {
                 LEFT JOIN sys_dept d ON d.dept_id = u.dept_id
                 WHERE ur.role_id = ? AND u.del_flag = '0' AND %s
                 ORDER BY u.user_id
-                """.formatted(MemberIdentity.condition("u")), roleId));
+                """.formatted(MemberIdentity.condition("u") + scope), params.toArray()));
         rows.forEach(row -> {
             // A valid member can temporarily have no department. Map.of rejects null
             // values, which previously turned the role member list into a 500 response.
@@ -917,71 +950,47 @@ public class SystemController {
         return ApiResult.page(rows, rows.size());
     }
 
+    @GetMapping("/system/user/assignable-roles")
+    @RequiresModuleAction(moduleId = 340782L, action = "assign_roles")
+    public Map<String,Object> assignableRoles() {
+        return ApiResult.ok(roleAssignments.options(true));
+    }
+
     @PostMapping("/system/role/add_member")
-    @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @RequiresModuleAction(moduleId = 340782L, action = "assign_roles")
     public Map<String, Object> addRoleMember(@RequestBody Map<String, Object> body) {
-        long roleId = longValue(body.get("roleId"), 0L);
-        if (roleId == SUPER_ADMIN_ROLE_ID) {
-            throw new ApiException(403, "超级管理员角色不允许手工分配");
-        }
-        for (Long userId : ids(body, "userIds")) {
-            if (roleId > 0L && userId > 0L) {
-                jdbc.update("""
-                        INSERT INTO sys_user_role (user_id, role_id)
-                        SELECT ?, ? WHERE NOT EXISTS (
-                            SELECT 1 FROM sys_user_role WHERE user_id = ? AND role_id = ?
-                        )
-                        """, userId, roleId, userId, roleId);
-            }
-        }
+        roleAssignments.change(ids(body,"userIds"), List.of(longValue(body.get("roleId"),0)), MemberRoleAssignments.Change.ADD);
         return ApiResult.ok();
     }
 
     @PutMapping("/system/user/roles")
-    @RequiresModuleAction(moduleId = 340597L, action = "manage")
-    @Transactional
+    @RequiresModuleAction(moduleId = 340782L, action = "assign_roles")
     public Map<String, Object> replaceMemberRoles(@RequestBody Map<String, Object> body) {
-        List<Long> userIds = ids(body, "userIds").stream().distinct().toList();
-        List<Long> roleIds = ids(body, "roleIds").stream().distinct().toList();
-        if (userIds.isEmpty() || userIds.size() > 500) throw new ApiException(400, "请选择1至500名成员");
-        if (roleIds.contains(SUPER_ADMIN_ROLE_ID)) throw new ApiException(403, "超级管理员角色不允许手工分配");
-        long tenantId = systemService.requireCurrentUser().tenantId();
-        for (Long roleId : roleIds) {
-            if (jdbc.queryForObject("SELECT COUNT(*) FROM sys_role WHERE role_id=? AND status='0' AND del_flag='0' AND tenant_id=?", Integer.class, roleId, tenantId) != 1)
-                throw new ApiException(400, "角色不存在或已停用");
-        }
-        for (Long userId : userIds) {
-            if (userId == SUPER_ADMIN_USER_ID || jdbc.queryForObject("SELECT COUNT(*) FROM sys_user u WHERE user_id=? AND tenant_id=? AND del_flag='0' AND " + MemberIdentity.condition("u"), Integer.class, userId, tenantId) != 1)
-                throw new ApiException(400, "所选成员不存在、已离职或属于系统管理员");
-        }
-        for (Long userId : userIds) {
-            jdbc.update("DELETE FROM sys_user_role WHERE user_id=? AND role_id<>?", userId, SUPER_ADMIN_ROLE_ID);
-            for (Long roleId : roleIds) jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES (?,?)", userId, roleId);
-        }
-        return ApiResult.ok(Map.of("memberCount", userIds.size(), "roleCount", roleIds.size()));
+        if (!(body.get("roleIds") instanceof List<?>)) throw new ApiException(400, "请明确选择成员角色");
+        List<Long> members = ids(body,"userIds");
+        List<Long> roles = ids(body,"roleIds");
+        roleAssignments.change(members, roles, MemberRoleAssignments.Change.REPLACE);
+        return ApiResult.ok(Map.of("memberCount", members.size(), "roleCount", roles.size()));
     }
 
     @DeleteMapping("/system/role/remove_member")
-    @RequiresModuleAction(moduleId = 340597L, action = "manage")
-    public Map<String, Object> removeRoleMember(@RequestBody(required = false) Map<String, Object> body) {
-        if (body == null) {
-            return ApiResult.ok();
-        }
-        long roleId = longValue(body.get("roleId"), 0L);
-        if (roleId == SUPER_ADMIN_ROLE_ID) {
-            throw new ApiException(403, "固定超级管理员角色不能移除成员");
-        }
-        for (Long userId : ids(body, "userIds")) {
-            jdbc.update("DELETE FROM sys_user_role WHERE user_id = ? AND role_id = ?", userId, roleId);
-        }
+    @RequiresModuleAction(moduleId = 340782L, action = "assign_roles")
+    public Map<String, Object> removeRoleMember(@RequestBody Map<String, Object> body) {
+        roleAssignments.change(ids(body,"userIds"), List.of(longValue(body.get("roleId"),0)), MemberRoleAssignments.Change.REMOVE);
         return ApiResult.ok();
     }
 
     @PostMapping({"/system/role/insert", "/system/role/update"})
-    @RequiresModuleAction(moduleId = 340597L, action = "manage")
+    @RequiresModuleAction(moduleId = 340597L, action = "access")
     @Transactional
     public Map<String, Object> legacyRoleWrite(@RequestBody Map<String, Object> body) {
+        requireRoleAction(body.containsKey("roleId") ? "role_edit" : "role_add");
         return body.containsKey("roleId") ? updateRole(body) : createRole(body);
+    }
+
+    private void requireRoleAction(String action) {
+        if (!systemService.hasModuleAction(AuthContext.userId(),340597L,action))
+            throw new ApiException(403, "缺少对应的角色操作权限");
     }
 
 
@@ -1119,10 +1128,19 @@ public class SystemController {
     }
 
     private void requireMemberScope(long user) {
+        // Also binds the current tenant for accounts with all-data access.
         List<Object> args=new ArrayList<>();args.add(user);
         String filter=dataScopeService.memberFilter(AuthContext.userId(),args);
         if(jdbc.queryForObject("SELECT COUNT(*) FROM sys_user u WHERE u.user_id=?"+filter,Long.class,args.toArray())==0)
             throw new ApiException(403,"该员工不在数据范围内");
+    }
+
+    private void requireDepartmentScope(long department) {
+        var scope = dataScopeService.resolve(AuthContext.userId());
+        if ((!scope.all() && !scope.deptIds().contains(department)) ||
+                jdbc.queryForObject("SELECT COUNT(*) FROM sys_dept WHERE dept_id=? AND tenant_id=? AND del_flag='0'",
+                        Integer.class,department,systemService.requireCurrentUser().tenantId()) != 1)
+            throw new ApiException(403, "该部门不在可操作范围内");
     }
 
     private int parseInt(String value, int defaultValue) {

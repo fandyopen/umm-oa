@@ -244,8 +244,8 @@ class OrganizationPermissionUnifiedTest {
                 actionCodes(340318L)
         );
         org.junit.jupiter.api.Assertions.assertEquals(
-                List.of("invite", "transfer", "dismiss"),
-                actionCodes(341001L)
+                java.util.Set.of("invite", "transfer", "dismiss", "login_manage", "member_delete", "edit"),
+                java.util.Set.copyOf(actionCodes(341001L))
         );
     }
 

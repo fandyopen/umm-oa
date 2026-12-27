@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: com.seal.oa.system.UserProfileIntegrationTest
+-------------------------------------------------------------------------------
+Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 5.665 s -- in com.seal.oa.system.UserProfileIntegrationTest

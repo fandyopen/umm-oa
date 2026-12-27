@@ -4,7 +4,8 @@
       <form v-if="isLogin" class="loginForm" novalidate @submit.prevent="handleSubmit">
         <p class="form-eyebrow">WELCOME TO UMM</p>
         <h2 class="title">登录协同工作台</h2>
-        <p class="user-login-text">欢迎回来，继续推进每一份招聘托付。</p>
+        <p class="user-login-text">{{ site.siteName }}</p>
+        <p v-if="site.loginNotice" class="user-login-text login-notice" role="note">{{ site.loginNotice }}</p>
         <div v-if="isLoginError" class="login-error" role="alert">{{ loginErrorInfo }}</div>
 
         <div class="form-field">
@@ -22,7 +23,7 @@
             <button class="captcha-button" type="button" aria-label="刷新验证码" title="点击换一张" @click="getCode"><img v-if="codeUrl" :src="codeUrl" class="codeImg" alt="图形验证码" /><span v-else>点击获取验证码</span></button>
           </div>
         </div>
-        <div class="form-options"><label class="remember-option"><input v-model="loginForm.rememberMe" type="checkbox" /><span>记住账号</span></label><span class="password-help">忘记密码请联系管理员</span></div>
+        <div class="form-options"><label class="remember-option"><input v-model="loginForm.rememberMe" type="checkbox" /><span>记住账号</span></label><span class="password-help">忘记密码请联系管理员{{ site.adminContact ? '：' + site.adminContact : '' }}</span></div>
         <button class="confirmBtn" type="submit" :disabled="logining">{{ logining ? (preparingWorkspace ? '正在加载工作台…' : '正在登录…') : '进入工作台' }}<svg v-if="!logining" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5" /></svg></button>
         <p class="form-bottom">还没有企业账号？<button class="toggle" type="button" @click="registered">注册企业</button></p>
       </form>
@@ -58,7 +59,8 @@ import { mapActions } from 'vuex'
 import { timeFix } from '/src/utils/common/util.js'
 import { getCodeImg } from '/src/api/user/login.js'
 import { loadApplicationRuntime } from '/src/plugins/runtime/application.js'
-import { setDocumentTitle } from '/src/utils/common/domUtil.js'
+import { setDocumentTitle, setSiteName } from '/src/utils/common/domUtil.js'
+import { getPublicSettings } from '/src/api/system/config.js'
 
 const phonePattern = /^1[3-9]\d{9}$/
 const passwordPattern = /^(?![0-9]+$)(?![a-zA-Z]+$)[0-9A-Za-z]{8,}$/
@@ -70,6 +72,7 @@ export default {
   data() {
     return {
       codeUrl: '',
+      site: { siteName: 'UMM 加木企服', loginNotice: '', adminContact: '' },
       showPassword: false,
       isLoginError: false,
       loginErrorInfo: '',
@@ -100,6 +103,12 @@ export default {
   },
   mounted() {
     setDocumentTitle('登录协同工作台 - UMM 加木企服')
+    getPublicSettings().then(({ data }) => {
+      if (this._isDestroyed) return
+      this.site = { ...this.site, ...data }
+      setSiteName(this.site.siteName)
+      setDocumentTitle('登录协同工作台 - ' + this.site.siteName)
+    }).catch(() => {})
     const preloadRuntime = () => loadApplicationRuntime().catch(() => {})
     if (window.requestIdleCallback) {
       window.requestIdleCallback(preloadRuntime, { timeout: 1500 })
@@ -174,7 +183,7 @@ export default {
       }
     },
     requestFailed(err) {
-      this.showError(String(err || '登录失败'))
+      this.showError(err?.message || String(err || '登录失败'))
       this.loginForm.code = ''
       this.getCode()
     },
@@ -240,4 +249,7 @@ export default {
 
 <style lang="less" scoped>
 @import './user.less';
+.login-notice { white-space: pre-wrap; overflow-wrap: anywhere; }
+.password-help { text-align: right; overflow-wrap: anywhere; }
+.remember-option { flex-shrink: 0; }
 </style>

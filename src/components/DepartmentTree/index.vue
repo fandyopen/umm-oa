@@ -2,13 +2,13 @@
   <div class="department-tree">
     <a-tree v-if="treeData.length" :tree-data="treeData" :selected-keys="selectedKeys" :replace-fields="replaceFields" default-expand-all block-node @select="select">
       <template slot="title" slot-scope="department">
-        <span class="department-tree-title" :class="{ 'is-editable': editable }">
+        <span class="department-tree-title" :class="{ 'is-editable': showActions(department) }">
           <span class="department-tree-label" :title="department.label">{{ department.label }}</span>
           <a-tag v-if="department.deptType === 'outsourced'" color="orange" class="department-type-tag">外包</a-tag>
-          <span v-if="editable" class="department-tree-actions">
-            <a-icon type="plus" title="新建子部门" @click.stop="$emit('add', department)" />
-            <a-icon type="edit" title="修改部门名称" @click.stop="$emit('edit', department)" />
-            <a-icon type="delete" title="删除部门" @click.stop="$emit('delete', department)" />
+          <span v-if="showActions(department)" class="department-tree-actions">
+            <a-icon v-if="actions.add" type="plus" title="新建子部门" @click.stop="$emit('add', department)" />
+            <a-icon v-if="actions.edit" type="edit" title="修改部门名称" @click.stop="$emit('edit', department)" />
+            <a-icon v-if="actions.remove" type="delete" title="删除部门" @click.stop="$emit('delete', department)" />
           </span>
         </span>
       </template>
@@ -22,12 +22,15 @@ export default {
   props: {
     treeData: { type: Array, default: () => [] },
     selectedKeys: { type: Array, default: () => [] },
-    editable: { type: Boolean, default: false }
+    actions: { type: Object, default: () => ({}) }
   },
   data: () => ({
     replaceFields: { children: 'children', title: 'label', key: 'id' }
   }),
   methods: {
+    showActions(department) {
+      return department.inScope !== false && (this.actions.add || this.actions.edit || this.actions.remove)
+    },
     select(keys, info) {
       this.$emit('select', keys, info)
     }

@@ -154,8 +154,8 @@ public class ModuleActionService {
             Map.entry(340316L, ADD_EDIT_REMOVE),
             Map.entry(340318L, REMOVE_EXPORT),
             Map.entry(340319L, REMOVE_EXPORT),
-            Map.entry(340782L, List.of(MANAGE, INVITE, HR_TRANSFER, DISMISS)),
-            Map.entry(341001L, List.of(INVITE, HR_TRANSFER, DISMISS))
+            Map.entry(340782L, List.of(MANAGE, INVITE, new ActionDefinition("edit", "编辑成员信息"), HR_TRANSFER, DISMISS)),
+            Map.entry(341001L, List.of(INVITE, new ActionDefinition("edit", "编辑成员信息"), HR_TRANSFER, DISMISS))
     );
 
     private final JdbcTemplate jdbc;
@@ -196,6 +196,35 @@ public class ModuleActionService {
                 """);
         backfillRoleActions();
         backfillLegacyCustomerExportPermission();
+        if (!migrationApplied("org_member_actions_v1")) {
+            for (long module : List.of(340782L, 341001L)) {
+                insertAction(module, new ActionDefinition("login_manage", "开关成员账号登录"), "module:" + module + ":login_manage");
+                insertAction(module, new ActionDefinition("member_delete", "删除员工"), "module:" + module + ":member_delete");
+            }
+            for (var action : List.of(new ActionDefinition("assign_roles", "分配成员角色"),
+                    new ActionDefinition("dept_add", "新建部门及子部门"), new ActionDefinition("dept_edit", "修改部门"),
+                    new ActionDefinition("dept_delete", "删除部门"))) {
+                insertAction(340782L, action, "module:340782:" + action.code());
+            }
+            jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES ('org_member_actions_v1')");
+        }
+        if (!migrationApplied("org_role_catalog_actions_v1")) {
+            for (var action : List.of(new ActionDefinition("role_add","新建角色"),new ActionDefinition("role_edit","修改角色及归属分组"),
+                    new ActionDefinition("role_delete","删除角色"),new ActionDefinition("group_add","新建角色分组"),
+                    new ActionDefinition("group_edit","修改角色分组"),new ActionDefinition("group_delete","删除角色分组"))) {
+                insertAction(340597L,action,"module:340597:" + action.code());
+            }
+            insertAction(341002L,new ActionDefinition("profile_import","导入员工信息"),"module:341002:profile_import");
+            jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES ('org_role_catalog_actions_v1')");
+        }
+        if (!migrationApplied("member_information_edit_v1")) {
+            for (long module : List.of(340782L, 341001L)) {
+                insertAction(module, new ActionDefinition("edit", "编辑成员信息"), "module:" + module + ":edit");
+                Integer sort = jdbc.queryForObject("SELECT COALESCE(MAX(action_sort),0)+1 FROM sys_module_action WHERE module_id=? AND action_code<>'edit'",Integer.class,module);
+                jdbc.update("UPDATE sys_module_action SET action_sort=? WHERE module_id=? AND action_code='edit' AND action_sort=0",sort,module);
+            }
+            jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES ('member_information_edit_v1')");
+        }
         applyDefaultRoleActions(
                 "hr_manager_actions_v1",
                 19L,
@@ -442,6 +471,7 @@ public class ModuleActionService {
         ensureColumn("sys_module_action", "flow_design_enabled", "INT NOT NULL DEFAULT 0");
         ensureColumn("sys_module_action", "action_sort", "INT NOT NULL DEFAULT 0");
         ensureColumn("sys_module_action", "action_description", "VARCHAR(500)");
+        ensureColumn("sys_module_action", "workflow_name", "VARCHAR(120)");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS sys_role_module_action (
                     role_id BIGINT NOT NULL,
@@ -456,14 +486,23 @@ public class ModuleActionService {
                     applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """);
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS sys_role_assignable_role (
+                    role_id BIGINT NOT NULL, target_role_id BIGINT NOT NULL,
+                    PRIMARY KEY (role_id, target_role_id)
+                )
+                """);
         tablesReady = true;
     }
 
     private void ensureColumn(String table, String column, String definition) {
+        String schema = jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<String>) connection ->
+                "MySQL".equalsIgnoreCase(connection.getMetaData().getDatabaseProductName())
+                        ? connection.getCatalog() : connection.getSchema());
         Long count = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.columns
-                WHERE LOWER(table_name) = ? AND LOWER(column_name) = ?
-                """, Long.class, table.toLowerCase(), column.toLowerCase());
+                WHERE LOWER(table_schema) = LOWER(?) AND LOWER(table_name) = ? AND LOWER(column_name) = ?
+                """, Long.class, schema, table.toLowerCase(), column.toLowerCase());
         if (count == null || count == 0L) {
             jdbc.execute(
                     "ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition

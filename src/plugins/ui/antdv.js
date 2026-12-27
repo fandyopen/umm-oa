@@ -6,6 +6,7 @@ import {
   ConfigProvider,
   Layout,
   Input,
+  AutoComplete,
   InputNumber,
   Button,
   Switch,
@@ -64,6 +65,7 @@ Vue.use(Collapse)
 Vue.use(ConfigProvider)
 Vue.use(Layout)
 Vue.use(Input)
+Vue.use(AutoComplete)
 Vue.use(InputNumber)
 Vue.use(Button)
 Vue.use(Switch)

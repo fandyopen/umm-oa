@@ -6,6 +6,7 @@ import com.seal.oa.common.ApiResult;
 import com.seal.oa.common.JdbcGeneratedKeys;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.system.ModuleActionService;
+import com.seal.oa.system.MemberRoleAssignments;
 import com.seal.oa.system.DataScopeService;
 import org.springframework.transaction.annotation.Transactional;
 import com.seal.oa.web.RequiresModuleAction;
@@ -30,7 +31,10 @@ public class AppController {
     private final JdbcTemplate jdbc;
     private final ModuleActionService moduleActionService;
 
-    public AppController(JdbcTemplate jdbc, ModuleActionService moduleActionService) {
+    private final MemberRoleAssignments roleAssignments;
+
+    public AppController(JdbcTemplate jdbc, ModuleActionService moduleActionService, MemberRoleAssignments roleAssignments) {
+        this.roleAssignments = roleAssignments;
         this.jdbc = jdbc;
         this.moduleActionService = moduleActionService;
     }
@@ -243,6 +247,8 @@ public class AppController {
 
         Map<String, Object> result = ApiResult.ok();
         result.put("menus", roots);
+        result.put("assignableRoleIds", roleAssignments.configured(roleId));
+        result.put("roleOptions", roleAssignments.options(false));
         result.put("permissionModel", "separate-read-write");
         result.put("checkedKeys", checkedKeys);
         result.put("superAdmin", roleKeys.contains("admin"));
@@ -297,7 +303,10 @@ public class AppController {
             throw new ApiException(400, "模块授权仅支持角色");
         }
         String scope = body.containsKey("dataScope") ? DataScopeService.validatedScope(body.get("dataScope"), "5") : null;
+        roleAssignments.validateOwner(roleId);
         moduleActionService.syncRole(roleId, moduleIds, moduleIds);
+        if (!moduleIds.contains("action:340782:assign_roles")) roleAssignments.configure(roleId,List.of());
+        else if (body.get("assignableRoleIds") instanceof List<?> targets) roleAssignments.configure(roleId,targets);
         if (scope != null) jdbc.update("UPDATE sys_role SET data_scope=?,update_time=CURRENT_TIMESTAMP WHERE role_id=? AND role_key<>'admin'",scope,roleId);
     }
 

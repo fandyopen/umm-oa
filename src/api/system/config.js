@@ -1,5 +1,9 @@
 import request from '/src/utils/axios/request.js'
 
+export const getSystemSettings = () => request({ url: '/system/settings', method: 'get' })
+export const saveSystemSettings = data => request({ url: '/system/settings', method: 'put', data })
+export const getPublicSettings = () => request({ url: '/system/settings/public', method: 'get', silentError: true })
+
 // 查询参数列表
 export function listConfig(query) {
   return request({

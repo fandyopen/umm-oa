@@ -70,7 +70,7 @@ public class OrganizationPermissionService {
         boolean teamManage = moduleActionService.hasAction(userId, ORG_MODULE_ID, "manage");
         boolean roleManage = moduleActionService.hasAction(userId, ROLE_MODULE_ID, "manage");
 
-        boolean teamRead = unrestricted || (orgModuleGranted && scopeCoversOthers);
+        boolean teamRead = unrestricted || orgModuleGranted;
         teamManage = unrestricted
                 || (orgModuleGranted && teamManage && scopeCoversOthers);
         boolean roleRead = unrestricted || roleModuleGranted;

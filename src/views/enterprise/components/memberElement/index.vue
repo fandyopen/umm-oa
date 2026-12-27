@@ -4,12 +4,7 @@
       <div class="depart-name">
         <span class="depart-title">{{ userTitle }}</span>
         <span class="member-count">{{ memberCount }} 人</span>
-      </div>
-      <div class="depart-operate" v-if="title === '全部成员'">
-        <div class="edit-name-tip">
-          <a-switch size="small" defaultChecked />
-          <span>允许成员修改姓名</span>
-        </div>
+        <span v-if="deptId && !companyDirect" class="tw-text-xs tw-text-gray-500">包含下级部门</span>
       </div>
       <div class="depart-operate" v-if="!readOnlyDepartments && deptId && title !== '全部成员' && title !== '离职成员'">
         <a-popover v-if="!hideDepartmentNameActions" trigger="click" v-model="visible">
@@ -39,29 +34,29 @@
     <div class="member-btn-pane">
       <div class="btn-group">
         <template v-if="title !== '离职成员'">
-        <a-button ghost type="primary" @click="inviteMembers" v-hasModuleAction="{ ...moduleMeta, actionCode: 'invite', allowUnresolved: !!moduleActionGuard }" :loading="!!moduleActionBusy.inviteMembers"> 邀请成员 </a-button>
-        <a-popover placement="bottom" :trigger="[]" :visible="adjusDepVisible">
-          <template slot="content">
-            <div class="setDepTree">
-              <SelectDepartmentElement v-if="adjusDepVisible" :multiple="false" :treeData="adjusDepTreeData" :replaceFields="adjusReplaceFields" @returnData="returnAdjusData" />
-              <small>选择“公司直属成员”后，员工将不再归属具体部门。</small>
-            </div>
-            <div class="editNameBtn">
-              <a-button @click="adjusting(0)"> 取消 </a-button>
-              <a-button type="primary" @click="adjusting(1)"> 确认 </a-button>
-            </div>
-          </template>
-          <a-button ghost type="primary" @click="initAdjusDepTreeData" v-hasModuleAction="{ ...moduleMeta, actionCode: 'transfer', allowUnresolved: !!moduleActionGuard }" :loading="!!moduleActionBusy.initAdjusDepTreeData"
-            >调整部门</a-button
-          >
-        </a-popover>
-        <a-button ghost type="primary" @click="mitosis" v-hasModuleAction="{ ...moduleMeta, actionCode: 'dismiss', allowUnresolved: !!moduleActionGuard }" :loading="!!moduleActionBusy.mitosis"> 转为离职 </a-button>
+          <a-button ghost type="primary" @click="inviteMembers" v-hasModuleAction="{ ...moduleMeta, actionCode: 'invite', allowUnresolved: !!moduleActionGuard }" :loading="!!moduleActionBusy.inviteMembers"> 邀请成员 </a-button>
+          <a-popover placement="bottom" :trigger="[]" :visible="adjusDepVisible">
+            <template slot="content">
+              <div class="setDepTree">
+                <SelectDepartmentElement v-if="adjusDepVisible" :multiple="false" :treeData="adjusDepTreeData" :replaceFields="adjusReplaceFields" @returnData="returnAdjusData" />
+                <small>选择“公司直属成员”后，员工将不再归属具体部门。</small>
+              </div>
+              <div class="editNameBtn">
+                <a-button @click="adjusting(0)"> 取消 </a-button>
+                <a-button type="primary" @click="adjusting(1)"> 确认 </a-button>
+              </div>
+            </template>
+            <a-button ghost type="primary" @click="initAdjusDepTreeData" v-hasModuleAction="{ ...moduleMeta, actionCode: 'transfer', allowUnresolved: !!moduleActionGuard }" :loading="!!moduleActionBusy.initAdjusDepTreeData"
+              >调整部门</a-button
+            >
+          </a-popover>
+          <a-button ghost type="primary" @click="mitosis" v-hasModuleAction="{ ...moduleMeta, actionCode: 'dismiss', allowUnresolved: !!moduleActionGuard }" :loading="!!moduleActionBusy.mitosis"> 转为离职 </a-button>
         </template>
         <a-button v-if="moduleActionVisible && moduleActionVisible('employees', 'export')" icon="export" :loading="exportingEmployees" @click="exportEmployees">导出员工信息</a-button>
-        <a-button v-if="moduleActionVisible && moduleActionVisible('employees', 'edit')" icon="import" @click="openEmployeeImport">导入员工信息</a-button>
+        <a-button v-if="moduleActionVisible && moduleActionVisible('employees', 'profile_import')" icon="import" @click="openEmployeeImport">导入员工信息</a-button>
       </div>
-          <a-button v-if="canAssignRoles" icon="team" :disabled="!selectedRows.length" @click="openRoleAssignment()">批量设置角色{{ selectedRows.length ? '（' + selectedRows.length + '人）' : '' }}</a-button>
-          <a-button v-if="canDeleteMembers" type="danger" icon="delete" :disabled="!selectedRowKeys.length" @click="deleteMembers()">删除员工</a-button>
+      <a-button v-if="canAssignRoles" icon="team" :disabled="!selectedRows.length" @click="openRoleAssignment()">批量设置角色{{ selectedRows.length ? '（' + selectedRows.length + '人）' : '' }}</a-button>
+      <a-button v-if="canDeleteMembers" type="danger" icon="delete" :disabled="!selectedRowKeys.length" @click="deleteMembers()">删除员工</a-button>
       <div class="member-filter-pane" v-if="showQueryFilters">
         <a-tree-select v-model="filterDeptId" :tree-data="treeData" :replace-fields="deptFilterFields" placeholder="全部部门" allow-clear show-search tree-default-expand-all class="tw-w-[190px]" @change="handleDeptFilterChange" />
         <a-range-picker v-model="addedDateRange" format="YYYY-MM-DD" :placeholder="['新增开始日期', '新增结束日期']" class="tw-w-[260px]" @change="handleAddedDateChange" />
@@ -70,26 +65,52 @@
         <a-input-search placeholder="手机号 / 姓名 / 员工编号" size="small" class="tw-w-[220px]" allow-clear @search="onSearch" />
       </div>
     </div>
-    <div class="tw-flex tw-flex-wrap tw-gap-3 tw-mb-4"><a-select v-model="UserListParams.workforceType" allow-clear placeholder="内部 / 项目员工" style="width:160px" @change="$refs.table.refresh(true)"><a-select-option value="internal">内部员工</a-select-option><a-select-option value="outsourced">项目员工</a-select-option></a-select><a-input-search v-model="UserListParams.assignmentKeyword" placeholder="所属客户 / 项目" style="width:220px" @search="$refs.table.refresh(true)" /></div>
+    <div class="tw-flex tw-flex-wrap tw-gap-3 tw-mb-4">
+      <a-select :value="UserListParams.loginEnabled" allow-clear placeholder="是否开启登录" style="width: 150px" @change="changeMemberFilter('loginEnabled', $event)">
+        <a-select-option value="1">已开启登录</a-select-option>
+        <a-select-option value="0">未开启登录</a-select-option>
+      </a-select>
+      <a-select v-if="showRoleInfo" :value="UserListParams.roleId" allow-clear show-search :filter-option="filterRole" placeholder="全部角色" style="width: 180px" @change="changeMemberFilter('roleId', $event)">
+        <a-select-option value="none">未分配角色</a-select-option>
+        <a-select-option v-for="role in memberRoleOptions" :key="role.roleId" :value="String(role.roleId)">{{ role.roleName }}</a-select-option>
+      </a-select>
+      <a-select v-model="UserListParams.workforceType" allow-clear placeholder="内部 / 项目员工" style="width: 160px" @change="$refs.table.refresh(true)"
+        ><a-select-option value="internal">内部员工</a-select-option><a-select-option value="outsourced">项目员工</a-select-option></a-select
+      ><a-input-search v-model="UserListParams.assignmentKeyword" placeholder="所属客户 / 项目" style="width: 220px" @search="$refs.table.refresh(true)" />
+    </div>
     <div class="member-table-content">
       <div class="member-table">
         <!-- 数据表格 -->
         <s-table ref="table" size="default" rowKey="userId" :columns="visibleColumns" :data="loadData" :rowSelection="rowSelection" :customRow="customRow" :scroll="tableScroll">
           <span slot="memberName" slot-scope="text, record">{{ text }}<pending-workflow :record="record" /></span>
+          <a-tag slot="loginEnabled" slot-scope="text" :color="Number(text) === 1 ? 'green' : undefined">{{ Number(text) === 1 ? '已开启' : '未开启' }}</a-tag>
           <span slot="memberAction" slot-scope="text, record" class="dept-action" @click.stop>
-            <a-button v-if="canAssignRoles" type="link" @click.stop="openRoleAssignment(record)">修改角色</a-button>
-            <template v-if="showDepartmentActions">
-              <a-button v-if="isDepartmentPrincipal(record)" type="link" class="cancel-principal" @click.stop="clearDepartmentPrincipal(record)" :loading="!!moduleActionBusy.clearDepartmentPrincipal">取消主管</a-button>
-              <a-button v-else type="link" @click.stop="setDepartmentPrincipal(record)" :loading="!!moduleActionBusy.setDepartmentPrincipal">设为主管</a-button>
-            </template>
+            <a-button v-if="(canEditMembers || canManageLogin) && Number(record.userId) !== 1" type="link" @click.stop="editMember(record)">{{ canEditMembers ? '编辑信息' : '设置登录' }}</a-button>
+            <a-button v-if="canAssignRoles && Number(record.userId) !== 1" type="link" @click.stop="openRoleAssignment(record)">修改角色</a-button>
             <a-button v-if="canDeleteMembers && Number(record.userId) !== 1" type="link" class="delete-member" @click.stop="deleteMembers(record)">删除</a-button>
-            <span v-else-if="canDeleteMembers && !showDepartmentActions">固定超级管理员</span>
+            <span v-else-if="canDeleteMembers">固定超级管理员</span>
           </span>
         </s-table>
       </div>
     </div>
-    <a-modal :visible="importPreviewVisible" title="通讯录导入预览" :width="1050" :confirm-loading="!!moduleActionBusy.submitMemberImport" :ok-button-props="{ props: { disabled: !importRows.length || importRows.some(row => row.importError) } }" ok-text="确认提交" @ok="submitMemberImport" @cancel="importPreviewVisible = false">
-      <a-alert :type="importRows.some(row => row.importError) ? 'warning' : 'info'" show-icon :message="'共 ' + importRows.length + ' 行；' + importRows.filter(row => !row.importError).length + ' 行可导入，' + importRows.filter(row => row.importError).length + ' 行有问题。请移除错误行后再提交；新成员仍按邀请审批流程处理。'" class="tw-mb-4" />
+    <a-modal
+      :visible="importPreviewVisible"
+      title="通讯录导入预览"
+      :width="1050"
+      :confirm-loading="!!moduleActionBusy.submitMemberImport"
+      :ok-button-props="{ props: { disabled: !importRows.length || importRows.some(row => row.importError) } }"
+      ok-text="确认提交"
+      @ok="submitMemberImport"
+      @cancel="importPreviewVisible = false"
+    >
+      <a-alert
+        :type="importRows.some(row => row.importError) ? 'warning' : 'info'"
+        show-icon
+        :message="
+          '共 ' + importRows.length + ' 行；' + importRows.filter(row => !row.importError).length + ' 行可导入，' + importRows.filter(row => row.importError).length + ' 行有问题。请移除错误行后再提交；新成员仍按邀请审批流程处理。'
+        "
+        class="tw-mb-4"
+      />
       <a-alert v-if="importSalaryWarning" type="warning" show-icon message="文件含薪资信息：邀请通过后保存为待完善薪资资料，不自动生效。请在员工档案补齐首次定薪资料并提交审批；员工编号由系统生成。" class="tw-mb-4" />
       <a-table class="import-preview-table" :columns="importColumns" :data-source="importRows" row-key="rowNumber" :pagination="{ pageSize: 8 }" :scroll="{ x: importTableWidth }" size="small">
         <span slot="importError" slot-scope="text" class="import-error-cell">{{ text || '可导入' }}</span>
@@ -128,7 +149,7 @@
                   <a-input v-model="form.phonenumber" />
                 </div>
               </a-form-model-item>
-              <a-form-model-item  class="item-label" label="邮箱" prop="email">
+              <a-form-model-item class="item-label" label="邮箱" prop="email">
                 <a-input v-model="form.email" />
               </a-form-model-item>
             </a-form-model>
@@ -178,10 +199,10 @@ import { STable } from '/src/components/index.js'
 import { parseMemberImport } from '/src/utils/memberImport.mjs'
 import { downloadFixedTemplate, getEmployeeImportTemplateSchema, previewMemberImport } from '/src/api/system/templates.js'
 import { previewDoc } from '/src/components/Office/office.js'
-import { getUserList, getDismissList, editDeptName, getTreeMenu, setDeptPrincipal, clearDeptPrincipal } from '/src/api/enterprise/index.js'
+import { getUserList, getDismissList, editDeptName, getTreeMenu } from '/src/api/enterprise/index.js'
 import { delDept } from '/src/api/system/dept.js'
-import { delUser } from '/src/api/system/user.js'
-import { getRoleByAdmin, replaceMemberRoles } from '/src/api/enterprise/index.js'
+import { delUser, getMemberRoleOptions, getAssignableMemberRoles } from '/src/api/system/user.js'
+import { replaceMemberRoles } from '/src/api/enterprise/index.js'
 import SelectDepartmentElement from '../selectDepartmentElement/index.vue'
 import countryCodeSelector from '/src/components/CountryCodeSelector/index.vue'
 import Details from './details.vue'
@@ -203,8 +224,6 @@ export default {
         return value === 1 ? { module: 'members', action: 'transfer', label: '保存部门调整' } : null
       },
       mitosis: { module: 'members', action: 'dismiss', label: '转为离职' },
-      setDepartmentPrincipal: { module: 'members', action: 'manage', label: '设为部门主管' },
-      clearDepartmentPrincipal: { module: 'members', action: 'manage', label: '取消部门主管' },
       editDepName: function (value) {
         return value === 1 ? { module: 'members', action: 'manage', label: '修改部门名称' } : null
       },
@@ -262,6 +281,7 @@ export default {
       roleAssignmentTarget: [],
       roleAssignmentBulk: false,
       assignableRoles: [],
+      memberRoleOptions: [],
       assignedRoleIds: [],
       /* 查询参数 */
       UserListParams: {
@@ -305,7 +325,7 @@ export default {
         {
           title: '员工编号',
           dataIndex: 'employeeNo',
-          width: 100,
+          width: 110,
           align: 'center',
           ellipsis: true,
           customRender: text => text || '-'
@@ -313,22 +333,24 @@ export default {
         {
           title: '姓名',
           dataIndex: 'nickName',
+          width: 110,
           align: 'center',
           scopedSlots: { customRender: 'memberName' },
-          ellipsis: false,
+          ellipsis: false
         },
         {
           title: '手机',
           dataIndex: 'phonenumber',
           align: 'center',
           width: 120,
-          ellipsis: true,
+          ellipsis: true
         },
         {
-          title: '邮箱',
-          dataIndex: 'email',
+          title: '是否开启登录',
+          dataIndex: 'loginEnabled',
+          width: 120,
           align: 'center',
-          ellipsis: true,
+          scopedSlots: { customRender: 'loginEnabled' }
         },
         {
           title: '部门',
@@ -337,12 +359,21 @@ export default {
           ellipsis: true,
           customRender: (text, record) => record.dept?.deptName || text || (record.deptId == null ? '公司直属' : '-')
         },
+        // {
+        //   title: '部门ID',
+        //   dataIndex: 'deptId',
+        //   width: 80,
+        //   align: 'center',
+        //   customRender: (text, record) => text ?? record.dept?.deptId ?? '-'
+        // },
         {
-          title: '部门ID',
-          dataIndex: 'deptId',
-          width: 80,
+          title: '角色',
+          dataIndex: 'roles',
+          roleRelated: true,
           align: 'center',
-          customRender: (text, record) => text ?? record.dept?.deptId ?? '-'
+          width: 120,
+          ellipsis: true,
+          customRender: roles => (roles || []).map(role => role.roleName).filter(Boolean).join('、') || '未分配角色'
         },
         {
           title: '新增日期',
@@ -352,33 +383,11 @@ export default {
           customRender: text => text || '-'
         },
         {
-          title: '角色',
-          dataIndex: 'roles',
-          roleRelated: true,
-          align: 'center',
-          width: 150,
-          ellipsis: true,
-          customRender: (text, record) => {
-            if (text.length > 1) {
-              let roles = ''
-              text.forEach((item, index) => {
-                roles += item.roleName + ','
-              })
-              return roles
-            } else if (text.length === 1) {
-              return text[0].roleName
-            } else {
-            return '未分配角色'
-            }
-          }
-        },
-        {
           title: '部门身份',
-          dataIndex: 'deptPrincipal',
-          roleRelated: true,
+          dataIndex: 'departmentIdentity',
           width: 150,
           align: 'center',
-          customRender: text => (Number(text) === 1 ? '部门主管' : '成员')
+          customRender: (text, record) => text || (Number(record.deptPrincipal) === 1 ? '部门主管' : '成员')
         }
       ],
       /* 标题 */
@@ -427,11 +436,11 @@ export default {
   },
   methods: {
     async openEmployeeImport() {
-      if (!(await this.checkModuleAction({ module: 'employees', action: 'edit', label: '导入员工信息' }))) return
+      if (!(await this.checkModuleAction({ module: 'employees', action: 'profile_import', label: '导入员工信息' }))) return
       this.employeeImportVisible = true
     },
     async commitEmployeeImport(payload) {
-      if (!(await this.checkModuleAction({ module: 'employees', action: 'edit', label: '导入员工信息' }))) throw new Error('没有导入员工信息的权限')
+      if (!(await this.checkModuleAction({ module: 'employees', action: 'profile_import', label: '导入员工信息' }))) throw new Error('没有导入员工信息的权限')
       return hr('/employees/import', 'post', payload)
     },
     async exportEmployees() {
@@ -472,7 +481,11 @@ export default {
       else delete this.UserListParams.keyword
       this.$refs.table.refresh(true)
     },
-    filterRole(input, option) { return String(option.componentOptions.children[0].text || '').toLowerCase().includes(String(input || '').toLowerCase()) },
+    filterRole(input, option) {
+      return String(option.componentOptions.children[0].text || '')
+        .toLowerCase()
+        .includes(String(input || '').toLowerCase())
+    },
     async openRoleAssignment(record) {
       if (this.title === '离职成员') return
       this.roleAssignmentTarget = record ? [record] : this.selectedRows.filter(row => Number(row.userId) !== 1)
@@ -481,13 +494,19 @@ export default {
       this.rolesLoading = true
       this.roleAssignmentVisible = true
       try {
-        const response = await getRoleByAdmin()
-        this.assignableRoles = (response.data.roles || []).filter(role => Number(role.roleId) !== 1)
+        const response = await getAssignableMemberRoles()
+        this.assignableRoles = response.data || []
+        if (!this.assignableRoles.length) {
+          this.roleAssignmentVisible = false
+          return this.$message.info('当前没有可分配的角色，请联系管理员设置。')
+        }
         this.assignedRoleIds = record ? (record.roles || []).map(role => Number(role.roleId)).filter(id => this.assignableRoles.some(role => Number(role.roleId) === id)) : []
       } catch (error) {
         this.roleAssignmentVisible = false
         this.$message.error('角色列表加载失败')
-      } finally { this.rolesLoading = false }
+      } finally {
+        this.rolesLoading = false
+      }
     },
     async saveRoleAssignment() {
       if (this.roleSaving) return
@@ -497,9 +516,17 @@ export default {
         this.roleAssignmentVisible = false
         this.selectedRowKeys = []
         this.selectedRows = []
-        this.$refs.table.refresh()
+        this.$refs.table.refresh(false)
         this.$message.success('已更新 ' + this.roleAssignmentTarget.length + ' 名成员的角色')
-      } finally { this.roleSaving = false }
+      } finally {
+        this.roleSaving = false
+      }
+    },
+    changeMemberFilter(key, value) {
+      if (value == null || value === '') this.$delete(this.UserListParams, key)
+      else this.$set(this.UserListParams, key, value)
+      this.onSelectChange([], [])
+      this.$refs.table.refresh(true)
     },
     handleDeptFilterChange(value) {
       if (value) {
@@ -548,54 +575,6 @@ export default {
         this.editNameVal = ''
         this.visible = false
       }
-    },
-    isDepartmentPrincipal(record) {
-      return Number(record.deptPrincipal) === 1
-    },
-    setDepartmentPrincipal(record) {
-      const deptId = Number(record.deptId || record.dept?.deptId || this.deptId)
-      if (!deptId) {
-        return this.$message.warning('请先选择具体部门')
-      }
-      this.$antdconfirm({
-        title: '设置部门主管',
-        content: '确定将“' + record.nickName + '”设为当前部门主管吗？原主管将自动取消。',
-        onOk: () =>
-          setDeptPrincipal(deptId, record.userId).then(res => {
-            if (res.code === 200) {
-              if (!this.verifyPrincipalResponse(res, deptId, record.userId, 1)) {
-                return
-              }
-              this.$refs.table.refresh()
-              return this.$message.success('部门主管设置成功')
-            }
-          })
-      })
-    },
-    clearDepartmentPrincipal(record) {
-      const deptId = Number(record.deptId || record.dept?.deptId || this.deptId)
-      this.$antdconfirm({
-        title: '取消部门主管',
-        content: '确定取消“' + record.nickName + '”的部门主管身份吗？',
-        onOk: () =>
-          clearDeptPrincipal(deptId, record.userId).then(res => {
-            if (res.code === 200) {
-              if (!this.verifyPrincipalResponse(res, deptId, record.userId, 0)) {
-                return
-              }
-              this.$refs.table.refresh()
-              return this.$message.success('已取消部门主管')
-            }
-          })
-      })
-    },
-    verifyPrincipalResponse(res, deptId, userId, principal) {
-      const saved = res.data
-      if (!saved || Number(saved.deptId) !== Number(deptId) || Number(saved.userId) !== Number(userId) || Number(saved.deptPrincipal) !== principal) {
-        this.$message.error('未收到主管保存结果，请先重启后端服务后重试')
-        return false
-      }
-      return true
     },
     /* 删除部门 */
     deleteDept(isDelete) {
@@ -700,7 +679,7 @@ export default {
         okText: '确认删除',
         okType: 'danger',
         onOk: () =>
-          delUser(userIds.join(',')).then(res => {
+          delUser(userIds.join(','), this.moduleMeta?.moduleId).then(res => {
             if (res.code === 200) {
               this.selectedRowKeys = []
               this.selectedRows = []
@@ -814,22 +793,30 @@ export default {
       this.adjus_rData = d
     },
     /* 编辑 */
-    rowClick(record) {
+    async editMember(record) {
+      if ((!this.canEditMembers && !this.canManageLogin) || Number(record.userId) === 1) return
+      if (!(await this.checkModuleAction({ module: 'members', action: this.canEditMembers ? 'edit' : 'login_manage', label: '编辑成员信息' }))) return
+      this.rowClick(record, true)
+    },
+    rowClick(record, editing = false) {
       this.$createAntdDrawer({
         stopPropagation: true,
         drawerProps: {
-          title: record.nickName,
-          width: '25%',
+          title: (editing ? '编辑成员信息 · ' : '成员信息 · ') + record.nickName,
+          width: Math.min(window.innerWidth, 520),
           maskClosable: true
         },
         content: {
           template: Details,
           props: {
-            row: record
+            row: record,
+            canManageLogin: editing && this.canManageLogin && Number(record.userId) !== 1,
+            canEdit: editing && this.canEditMembers && Number(record.userId) !== 1,
+            moduleId: this.moduleMeta?.moduleId
           },
           on: {
             ok: () => {
-              this.$refs.table.refresh(true)
+              this.$refs.table.refresh(false)
             }
           }
         }
@@ -846,6 +833,8 @@ export default {
       }
     },
     resetListFilters() {
+      this.$delete(this.UserListParams, 'loginEnabled')
+      this.$delete(this.UserListParams, 'roleId')
       this.filterDeptId = null
       this.addedDateRange = []
       delete this.UserListParams.nickName
@@ -905,30 +894,31 @@ export default {
     importTableWidth() {
       return this.importColumns.reduce((total, column) => total + (column.width || 145), 0)
     },
-    roleAssignmentTitle() { return this.roleAssignmentBulk ? '批量设置成员角色' : '修改成员角色' },
-    roleAssignmentNotice() { return this.roleAssignmentBulk ? '将把所选 ' + this.roleAssignmentTarget.length + ' 名成员的现有角色统一替换为下方选择。' : '保存后将替换该成员当前的角色；未选择角色表示移除全部业务角色。' },
+    roleAssignmentTitle() {
+      return this.roleAssignmentBulk ? '批量设置成员角色' : '修改成员角色'
+    },
+    roleAssignmentNotice() {
+      return '对所选成员统一保存下方角色，清空选择会移除可分配范围内的角色。范围外的角色保留。'
+    },
     showQueryFilters() {
       return this.title === '全部成员' || this.title === '离职成员'
     },
     visibleColumns() {
       const columns = this.showRoleInfo ? this.columns : this.columns.filter(column => !column.roleRelated)
-      if (!this.showDepartmentActions && !this.canDeleteMembers && !this.canAssignRoles) {
+      if (!this.canDeleteMembers && !this.canAssignRoles && !this.canEditMembers && !this.canManageLogin) {
         return columns
       }
-    return columns.concat({
+      return columns.concat({
         title: '操作',
         key: 'memberAction',
-        width: (this.showDepartmentActions ? 1 : 0) * 130 + (this.canDeleteMembers ? 90 : 0) + (this.canAssignRoles ? 100 : 0),
+        width: (this.canDeleteMembers ? 90 : 0) + (this.canAssignRoles ? 100 : 0) + (this.canEditMembers || this.canManageLogin ? 100 : 0),
         fixed: this.tableScroll ? 'right' : undefined,
         align: 'center',
         scopedSlots: { customRender: 'memberAction' }
       })
     },
-    showDepartmentActions() {
-      return Boolean(this.deptId) && this.title !== '全部成员' && this.title !== '离职成员' && this.canManageDepartment
-    },
     tableScroll() {
-      return window.innerWidth <= 1200 && (this.showDepartmentActions || this.canDeleteMembers || this.canAssignRoles) ? { x: 1020 } : undefined
+      return window.innerWidth <= 1200 && (this.canDeleteMembers || this.canAssignRoles || this.canEditMembers || this.canManageLogin) ? { x: 1120 } : undefined
     },
     rowSelection() {
       if (!this.canManageMembers && !this.canAssignRoles) {
@@ -941,26 +931,36 @@ export default {
       }
     },
     canDeleteMembers() {
-      return (this.$store.getters.roles || []).includes('admin') || (this.$store.getters.permissions || []).includes('*:*:*')
+      return hasModuleAction(this.$store.getters.permissions || [], this.moduleMeta, 'member_delete')
     },
-    canAssignRoles() { return this.allowRoleManagement && this.$store.getters.userPermission?.has_role_manage_perms === true && this.title !== '离职成员' },
+    canManageLogin() {
+      return hasModuleAction(this.$store.getters.permissions || [], this.moduleMeta, 'login_manage')
+    },
+    canEditMembers() {
+      if (this.moduleActionVisible) return this.moduleActionVisible('members', 'edit')
+      return hasModuleAction(this.$store.getters.permissions || [], this.moduleMeta, 'edit')
+    },
+    canAssignRoles() {
+      return this.allowRoleManagement && hasModuleAction(this.$store.getters.permissions || [], this.moduleMeta, 'assign_roles') && this.title !== '离职成员'
+    },
     canManageMembers() {
       const permissions = this.$store.getters.permissions || []
       const meta = this.moduleMeta
       if (this.moduleActionVisible) return this.canDeleteMembers || this.moduleActionVisible('members', 'transfer') || this.moduleActionVisible('members', 'dismiss')
       return this.canDeleteMembers || hasModuleAction(permissions, meta, 'transfer') || hasModuleAction(permissions, meta, 'dismiss')
-    },
-    canManageDepartment() {
-      if (this.readOnlyDepartments) return false
-      if (this.moduleActionVisible) return this.moduleActionVisible('members', 'manage')
-      const permissions = this.$store.getters.permissions || []
-      return hasModuleAction(permissions, this.moduleMeta, 'manage')
     }
   },
   created() {},
   mounted() {
     this.userTitle = this.title
     this.loadFilterDepartments()
+    if (this.showRoleInfo) {
+      getMemberRoleOptions()
+        .then(res => {
+          this.memberRoleOptions = res.data || []
+        })
+        .catch(() => this.$message.error('角色筛选选项加载失败，请刷新后重试'))
+    }
   }
 }
 </script>

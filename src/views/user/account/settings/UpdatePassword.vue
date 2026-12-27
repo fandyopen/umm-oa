@@ -41,14 +41,14 @@ export default {
       }
     }
     return {
-      title: '重置密码',
+      title: '修改密码',
       open: false,
       childrenDrawer: false,
       formLayout: 'horizontal',
       form: {
-        oldPassword: undefined,
-        newPassword: undefined,
-        confirmPassword: undefined
+        oldPassword: '',
+        newPassword: '',
+        confirmPassword: ''
       },
       rules: {
         oldPassword: [{ required: true, message: '密码不能为空', trigger: 'blur' }],
@@ -70,12 +70,13 @@ export default {
     // 表单重置
     reset() {
       this.form = {
-        oldPassword: undefined,
-        newPassword: undefined,
-        confirmPassword: undefined
+        oldPassword: '',
+        newPassword: '',
+        confirmPassword: ''
       }
     },
     handleUpdatePwd() {
+      this.reset()
       this.open = true
     },
     /** 重置密码按钮操作 */
@@ -84,7 +85,7 @@ export default {
         if (valid) {
           updateUserPwd(this.form.oldPassword, this.form.newPassword).then(response => {
             this.$message.success('修改成功', 3)
-            this.open = false
+            this.cancel()
           })
         } else {
           return false

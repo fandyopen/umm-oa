@@ -6,6 +6,7 @@ com\seal\oa\oa\BusinessQueryController$1.class
 com\seal\oa\common\ApiResult.class
 com\seal\oa\delivery\RecruitmentStaffActionHandler.class
 com\seal\oa\oa\ContractServiceTypeMigration.class
+com\seal\oa\system\UserProfileController.class
 com\seal\oa\system\DataTableService$Related.class
 com\seal\oa\workflow\WorkflowHandlingForm.class
 com\seal\oa\recruitment\RecruitmentPipelineRules.class
@@ -144,6 +145,7 @@ com\seal\oa\delivery\UnifiedMyProjectsMigration.class
 com\seal\oa\hr\ProjectFormEmployeeService.class
 com\seal\oa\workflow\WorkflowApiRegistry$Endpoint.class
 com\seal\oa\hr\EmployeeProfileFields.class
+com\seal\oa\system\SystemSettingsService.class
 com\seal\oa\delivery\ProjectManagerAssignmentMigration.class
 com\seal\oa\system\DataPageRegistry.class
 com\seal\oa\system\DatabaseBackupController.class
@@ -178,6 +180,7 @@ com\seal\oa\hr\HrProfilePayrollMigration.class
 com\seal\oa\dashboard\DashboardController.class
 com\seal\oa\oa\PersonalDashboardMigration.class
 com\seal\oa\system\BusinessCleanupScope.class
+com\seal\oa\system\MemberInformationMigration.class
 com\seal\oa\workflow\BusinessReminderController.class
 com\seal\oa\system\NoticeSchemaMigration.class
 com\seal\oa\system\BusinessDictionary.class
@@ -203,6 +206,7 @@ com\seal\oa\web\ModuleActionInterceptor$PathRule.class
 com\seal\oa\workflow\WorkflowActionService.class
 com\seal\oa\common\JdbcGeneratedKeys.class
 com\seal\oa\oa\MerchantController.class
+com\seal\oa\system\SystemSettingsController.class
 com\seal\oa\oa\MonthlySettlementCalculator.class
 com\seal\oa\system\DataScopeService$Scope.class
 com\seal\oa\workflow\BusinessReminderMigration.class
@@ -211,6 +215,7 @@ com\seal\oa\delivery\ProjectLaunchMigration.class
 com\seal\oa\system\DataTableController.class
 com\seal\oa\system\CustomerCleanupService$Plan.class
 com\seal\oa\system\WorkflowManagementService$1.class
+com\seal\oa\system\SystemSettingsMigration.class
 com\seal\oa\delivery\ProjectEstimateMigration.class
 com\seal\oa\system\BusinessCleanupSql$Edit.class
 com\seal\oa\workflow\PendingWorkflowService$Ref.class
@@ -247,6 +252,7 @@ com\seal\oa\system\BusinessRecordRegistry$Kind.class
 com\seal\oa\system\ModuleActionService.class
 com\seal\oa\oa\OwnerFollowupTodoService.class
 com\seal\oa\delivery\HandoverSplitMigration.class
+com\seal\oa\web\UploadSettingsInterceptor.class
 com\seal\oa\system\CompanyDepartmentMigration.class
 com\seal\oa\delivery\HandoverSplitDefinition.class
 com\seal\oa\system\MemberIdentity.class

@@ -85,6 +85,7 @@ class ModuleAccessIntegrationTest {
         jdbc.update("INSERT INTO sys_role_menu(role_id,menu_id) VALUES(?,1)", otherRole);
         jdbc.update("INSERT INTO sys_role_group_member(group_id,role_id) VALUES(50,?)", otherRole);
 
+        AuthContext.set(new AuthContext.CurrentUser(1L,"admin"));
         systemController.deleteRole(otherRole);
 
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sys_role WHERE role_id=?", Integer.class, otherRole));
@@ -217,19 +218,28 @@ class ModuleAccessIntegrationTest {
     void membersWithoutGrantedModulesOnlyReceiveThePersonalTodoRouterTree() throws Exception {
         var response = mvc.perform(get("/getRouters").header("Authorization", authorization))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200)).andReturn();
-        var roots = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getResponse().getContentAsString()).path("data");
+        var roots = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getResponse().getContentAsByteArray()).path("data");
         var allowed = java.util.Set.of(340340L,340341L,340342L,340527L,340785L);
         assertRouterIdsAllowed(roots,allowed);
         assertTrue(roots.toString().contains("我的待办"));
     }
 
     @Test
-    void organizationManagerCanReplaceOneOrManyMemberRolesAndSearchByPhoneNameOrEmployeeNumber() throws Exception {
+    void onlyExplicitlyDelegatedRolesCanBeChangedAndOtherRolesArePreserved() throws Exception {
         jdbc.update("INSERT INTO sys_role(role_id,tenant_id,role_name,role_key,data_scope) VALUES (9902,1,'新成员角色','member_test_role','5')");
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES (?,340597)",ROLE);
         jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,340597,'manage')",ROLE);
         jdbc.update("UPDATE sys_user SET phonenumber='13800138001',nick_name='查询测试成员' WHERE user_id=?",USER);
         jdbc.update("UPDATE oa_hr_employee SET employee_no='SEARCH-9901' WHERE user_id=?",USER);
+        mvc.perform(put("/system/user/roles").header("Authorization",authorization).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userIds\":[9901],\"roleIds\":[9902]}"))
+                .andExpect(jsonPath("$.code").value(403));
+        grant(340782);
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,340782,'assign_roles')",ROLE);
+        mvc.perform(put("/system/user/roles").header("Authorization",authorization).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userIds\":[9901],\"roleIds\":[9902]}"))
+                .andExpect(jsonPath("$.code").value(403));
+        jdbc.update("INSERT INTO sys_role_assignable_role(role_id,target_role_id) VALUES(?,9902)",ROLE);
         mvc.perform(put("/system/user/roles").header("Authorization",authorization).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"userIds\":[9901],\"roleIds\":[9902]}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
@@ -240,7 +250,7 @@ class ModuleAccessIntegrationTest {
         mvc.perform(put("/system/user/roles").header("Authorization",authorization).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"userIds\":[9901],\"roleIds\":[]}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
-        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_user_role WHERE user_id=? AND role_id<>1",Integer.class,USER));
+        assertEquals(List.of(ROLE),jdbc.queryForList("SELECT role_id FROM sys_user_role WHERE user_id=?",Long.class,USER));
     }
 
     private void assertRouterIdsAllowed(com.fasterxml.jackson.databind.JsonNode nodes,java.util.Set<Long> allowed) {

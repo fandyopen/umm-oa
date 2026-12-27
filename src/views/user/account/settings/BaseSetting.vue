@@ -2,26 +2,31 @@
   <div class="account-settings-info-view">
     <a-row :gutter="16">
       <a-col :md="24" :lg="16">
-        <a-form layout="vertical" :rules="rules" :model="user" ref="form">
-          <a-form-item label="昵称" ref="nickName" prop="nickName" :required="true">
-            <a-input v-model="user.nickName" placeholder="给自己起个名字" />
-          </a-form-item>
-          <a-form-item label="手机" :required="true">
-            <a-input v-model="user.phonenumber" placeholder="15555555555" />
-          </a-form-item>
-          <a-form-item label="电子邮件" :required="true">
-            <a-input v-model="user.email" placeholder="exp@admin.com" />
-          </a-form-item>
-          <a-form-item label="性别" :required="false">
+        <a-form-model layout="vertical" :rules="rules" :model="user" ref="form">
+          <a-form-model-item label="登录账号">
+            <a-input :value="user.userName" disabled />
+          </a-form-model-item>
+          <a-form-model-item label="姓名" prop="nickName">
+            <a-input v-model="user.nickName" placeholder="请输入姓名" :max-length="64" :disabled="!loaded" />
+          </a-form-model-item>
+          <a-form-model-item label="手机" prop="phonenumber">
+            <a-input v-model="user.phonenumber" placeholder="请输入手机号码" :disabled="!loaded" />
+          </a-form-model-item>
+          <a-form-model-item label="电子邮件" prop="email">
+            <a-input v-model="user.email" placeholder="请输入电子邮箱（选填）" :disabled="!loaded" />
+          </a-form-model-item>
+          <a-form-model-item label="性别">
             <a-radio-group v-model="user.sex">
-              <a-radio :value="sexValue.men">男</a-radio>
-              <a-radio :value="sexValue.women">女</a-radio>
+              <a-radio value="0">男</a-radio>
+              <a-radio value="1">女</a-radio>
+              <a-radio value="2">未知</a-radio>
             </a-radio-group>
-          </a-form-item>
-          <a-form-item>
-            <a-button type="primary" @click="submit">保存</a-button>
-          </a-form-item>
-        </a-form>
+          </a-form-model-item>
+          <a-form-model-item>
+            <a-button type="primary" :loading="saving || loading" :disabled="!loaded" @click="submit">保存</a-button>
+            <a-button v-if="!loaded && !loading" @click="getUser">重新加载</a-button>
+          </a-form-model-item>
+        </a-form-model>
       </a-col>
       <a-col :md="24" :lg="8" class="tw-min-h-[180px]">
         <div class="ant-upload-preview" @click="$refs.modal.edit(1)">
@@ -29,7 +34,7 @@
           <div class="mask">
             <a-icon type="plus" />
           </div>
-          <img @error="handleImgError" :src="avatar" />
+          <img :src="avatar || defaultAvatar" alt="个人头像" />
         </div>
       </a-col>
     </a-row>
@@ -38,10 +43,11 @@
   </div>
 </template>
 
-<script lang="jsx">
+<script>
 import AvatarModal from './AvatarModal'
 import { getUserProfile, updateUserProfile } from '/src/api/system/user.js'
 import { mapGetters } from 'vuex'
+import defaultAvatar from '/src/assets/img/avatar.png'
 
 export default {
   components: {
@@ -49,33 +55,18 @@ export default {
   },
   data() {
     return {
-      // cropper
-      sexValue: {
-        men: '0',
-        women: '1'
-      },
-      user: {},
-      preview: {},
-      option: {
-        img: this.avatar,
-        info: true,
-        size: 1,
-        outputType: 'jpeg',
-        canScale: false,
-        autoCrop: true,
-        // 只有自动截图开启 宽度高度才生效
-        autoCropWidth: 180,
-        autoCropHeight: 180,
-        fixedBox: true,
-        // 开启宽度和高度比例
-        fixed: true,
-        fixedNumber: [1, 1]
-      },
+      defaultAvatar,
+      loading: false,
+      loaded: false,
+      saving: false,
+      user: { userName: '', nickName: '', phonenumber: '', email: '', sex: '2' },
       rules: {
         nickName: [
-          { required: true, message: '请输入昵称', trigger: 'blur' },
-          { min: 3, max: 5, message: '长度应为1-5', trigger: 'blur' }
-        ]
+          { required: true, whitespace: true, message: '请输入姓名', trigger: 'blur' },
+          { max: 64, message: '姓名不能超过64字', trigger: 'blur' }
+        ],
+        phonenumber: [{ pattern: /^\+?[0-9]{6,20}$/, message: '手机号码格式错误', trigger: 'blur' }],
+        email: [{ type: 'email', message: '邮箱格式错误', trigger: 'blur' }, { max: 128, message: '邮箱不能超过128字', trigger: 'blur' }]
       }
     }
   },
@@ -86,27 +77,36 @@ export default {
     this.getUser()
   },
   methods: {
-    // 图片加载失败处理
-    handleImgError() {},
-    getUser() {
-      getUserProfile().then(response => {
-        this.user = response.data
-        this.roleGroup = response.roleGroup
-        this.postGroup = response.postGroup
-      })
+    async getUser() {
+      this.loading = true
+      this.loaded = false
+      try {
+        const { data } = await getUserProfile()
+        this.user = { userName: data.userName || '', nickName: data.nickName || '', phonenumber: data.phonenumber || '', email: data.email || '', sex: ['0', '1'].includes(String(data.sex)) ? String(data.sex) : '2' }
+        this.loaded = true
+      } catch (_) { // 请求拦截器显示错误，加载失败时禁止保存空表单。
+      } finally {
+        this.loading = false
+      }
     },
     setavatar(url) {
-      this.option.img = url
+      this.$store.commit('SET_AVATAR', url)
     },
-    submit() {
-      updateUserProfile(this.user).then(response => {
-        this.$notification.open({
-          message: '提示',
-          description: '修改成功',
-          icon: <a-icon type="check" class="tw-text-[#1890FF]" />,
-          duration: 3
-        })
-      })
+    async submit() {
+      if (!this.loaded || this.saving) return
+      this.saving = true
+      try {
+        await this.$refs.form.validate()
+        const { nickName, phonenumber, email, sex } = this.user
+        const { data } = await updateUserProfile({ nickName, phonenumber, email, sex })
+        this.user = { ...this.user, ...data }
+        this.$store.commit('SET_NAME', data.nickName)
+        this.$store.commit('SET_SEX', data.sex)
+        this.$message.success('修改成功')
+      } catch (_) { // 字段校验或请求拦截器已显示错误。
+      } finally {
+        this.saving = false
+      }
     }
   }
 }

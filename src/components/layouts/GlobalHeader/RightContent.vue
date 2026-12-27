@@ -88,9 +88,11 @@ export default {
       return ((root && root.children) || []).filter(item => item.hidden !== true)
     },
     docsEntry() {
+      if (!this.$store.getters.docsEnabled) return null
       return docsLocation(this.addRouters)
     },
     docsTitle() {
+      if (this.$store.getters.docsTitle) return this.$store.getters.docsTitle
       const find = nodes => {
         for (const node of nodes || []) {
           if (Number(node.meta?.moduleId) === 341100) return node.meta.title

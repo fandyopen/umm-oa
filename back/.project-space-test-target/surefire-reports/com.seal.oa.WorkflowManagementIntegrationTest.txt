@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: com.seal.oa.WorkflowManagementIntegrationTest
+-------------------------------------------------------------------------------
+Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 4.268 s -- in com.seal.oa.WorkflowManagementIntegrationTest

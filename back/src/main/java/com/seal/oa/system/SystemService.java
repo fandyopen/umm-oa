@@ -34,7 +34,7 @@ public class SystemService {
     public Optional<UserAccount> findLoginUser(String loginName) {
         List<UserAccount> users = jdbc.query("""
                 SELECT user_id, tenant_id, dept_id, user_name, nick_name, password,
-                       avatar, sex, phonenumber, status
+                       avatar, sex, phonenumber, status, login_enabled, email
                 FROM sys_user
                 WHERE (user_name = ? OR phonenumber = ?) AND del_flag = '0'
                 LIMIT 1
@@ -50,7 +50,7 @@ public class SystemService {
     public Optional<UserAccount> findById(Long userId) {
         List<UserAccount> users = jdbc.query("""
                 SELECT user_id, tenant_id, dept_id, user_name, nick_name, password,
-                       avatar, sex, phonenumber, status
+                       avatar, sex, phonenumber, status, login_enabled, email
                 FROM sys_user
                 WHERE user_id = ? AND del_flag = '0'
                 """, this::mapUser, userId);
@@ -71,7 +71,7 @@ public class SystemService {
         result.put("tenantId_", user.tenantId());
         result.put("userName", user.username());
         result.put("nickName", user.nickname());
-        result.put("email", "");
+        result.put("email", user.email());
         result.put("phonenumber", user.phoneNumber());
         result.put("sex", user.sex());
         result.put("avatar", user.avatar());
@@ -157,6 +157,8 @@ public class SystemService {
         if(moduleId==341802 && java.util.Set.of("view_projects","view_department","view_business","view_profit","view_commission").contains(actionCode))
             return !moduleActionService.isActionDisabled(moduleId,actionCode) && (isUnrestricted(userId)||moduleActionService.hasAction(userId,moduleId,actionCode));
         if (moduleActionService.isActionDisabled(moduleId, actionCode)) return false;
+        if (java.util.Set.of(340782L,341001L,340597L).contains(moduleId) || moduleId == 341002L && "profile_import".equals(actionCode))
+            return isUnrestricted(userId) || moduleActionService.hasAction(userId,moduleId,actionCode);
         if ((moduleId==341802 && "service_void".equals(actionCode))
                 || (moduleId==341400 && java.util.Set.of("void","statement_void").contains(actionCode))
                 || (moduleId==341409 && "void_project".equals(actionCode)))
@@ -276,7 +278,9 @@ public class SystemService {
                 resultSet.getString("avatar"),
                 resultSet.getString("sex"),
                 resultSet.getString("phonenumber"),
-                resultSet.getString("status")
+                resultSet.getString("status"),
+                resultSet.getLong("user_id")==1L || resultSet.getInt("login_enabled")==1,
+                resultSet.getString("email")
         );
     }
 
@@ -290,8 +294,16 @@ public class SystemService {
             String avatar,
             String sex,
             String phoneNumber,
-            String status
+            String status,
+            boolean loginEnabled,
+            String email
     ) {
+        public UserAccount(Long userId,Long tenantId,Long deptId,String username,String nickname,String password,String avatar,String sex,String phoneNumber,String status,boolean loginEnabled) {
+            this(userId,tenantId,deptId,username,nickname,password,avatar,sex,phoneNumber,status,loginEnabled,"");
+        }
+        public UserAccount(Long userId,Long tenantId,Long deptId,String username,String nickname,String password,String avatar,String sex,String phoneNumber,String status) {
+            this(userId,tenantId,deptId,username,nickname,password,avatar,sex,phoneNumber,status,Long.valueOf(1L).equals(userId));
+        }
     }
 }
 

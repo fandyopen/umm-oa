@@ -39,8 +39,7 @@ export default {
       data: [
         {
           title: '账户密码',
-          description: '当前密码强度',
-          value: '强',
+          description: '定期修改密码，保障账号安全',
           actions: {
             title: '修改',
             callback: () => {

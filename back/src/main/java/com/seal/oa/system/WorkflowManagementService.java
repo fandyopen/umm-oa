@@ -16,7 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** Reads the existing configuration sources; never creates or publishes a workflow. */
+/** Lists existing workflow sources and maintains their names without republishing their definitions. */
 @Service
 public class WorkflowManagementService {
     @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.workflow.BusinessReminderService reminders;
@@ -64,6 +64,34 @@ public class WorkflowManagementService {
         result.remove("draftProcess");
         result.put("canDesign", canDesign(user.userId()));
         return result;
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public void rename(SystemService.UserAccount user, Map<String,Object> body) {
+        if(!canDesign(user.userId()))throw new ApiException(403,"没有流程设计权限");
+        String name=text(body.get("flowName")).trim(),key=text(body.get("key"));
+        if(name.isEmpty()||name.length()>120)throw new ApiException(400,"请填写120字以内的流程名称");
+        // Serialize name changes within the company, including configurations not yet published.
+        jdbc.queryForList("SELECT tenant_id FROM sys_tenant WHERE tenant_id=? FOR UPDATE",user.tenantId());
+        var row=configurations(user).stream().filter(item->key.equals(item.get("key"))).findFirst()
+                .orElseThrow(()->new ApiException(404,"流程配置不存在或不属于当前企业"));
+        if(!body.containsKey("expectedName")||!text(row.get("flowName")).equals(text(body.get("expectedName"))))
+            throw new ApiException(409,"流程名称已变化，请刷新后重试");
+        switch(text(row.get("source"))) {
+            case "catalog" -> {
+                jdbc.update("UPDATE oa_workflow_catalog SET flow_name=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?",name,row.get("workflowId"),user.tenantId());
+                jdbc.update("UPDATE oa_process_design SET menu_name=?,update_time=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?",name,row.get("workflowId"),user.tenantId());
+            }
+            case "button" -> jdbc.update("UPDATE sys_module_action SET workflow_name=?,update_time=CURRENT_TIMESTAMP WHERE module_id=? AND action_code=?",name,row.get("moduleId"),row.get("actionCode"));
+            case "form" -> {
+                var form=jdbc.queryForMap("SELECT basic_setting FROM oa_form_definition WHERE form_key=? AND tenant_id=? FOR UPDATE",row.get("formId"),user.tenantId());
+                var basic=new LinkedHashMap<>(object(form.get("basic_setting")));basic.put("flowName",name);
+                try {
+                    jdbc.update("UPDATE oa_form_definition SET flow_name=?,basic_setting=?,update_time=CURRENT_TIMESTAMP WHERE form_key=? AND tenant_id=?",name,json.writeValueAsString(basic),row.get("formId"),user.tenantId());
+                }catch(com.fasterxml.jackson.core.JsonProcessingException ex){throw new ApiException(400,"流程名称保存失败");}
+            }
+            default -> throw new ApiException(400,"该流程不支持修改名称");
+        }
     }
 
     public Map<String, Object> todoMessages(SystemService.UserAccount user) {
@@ -182,7 +210,7 @@ public class WorkflowManagementService {
         for (Map<String, Object> row : rows("""
                 SELECT a.module_id,a.action_code,a.action_name,a.handler_key,a.flow_design_enabled,
                        a.status AS action_status,a.create_time,a.update_time AS action_update_time,
-                       m.module_name
+                       m.module_name,a.workflow_name
                 FROM sys_module_action a JOIN sys_module m ON m.module_id=a.module_id
                 WHERE m.tenant_id=? AND a.status<>'2'
                 ORDER BY m.module_sort,m.module_id,a.action_sort,a.action_code
@@ -308,7 +336,7 @@ public class WorkflowManagementService {
         row.put("source", "button");
         row.put("tenantAppId", app);
         row.put("moduleFilter", "module:" + moduleId);
-        row.put("flowName", action.get("moduleName") + " · " + action.get("actionName"));
+        row.put("flowName", text(action.get("workflowName")).isBlank() ? action.get("moduleName") + " · " + action.get("actionName") : action.get("workflowName"));
         row.put("hasDraft", false);
         row.put("flowDesignEnabled", enabled(action.get("flowDesignEnabled")));
         boolean active = true;

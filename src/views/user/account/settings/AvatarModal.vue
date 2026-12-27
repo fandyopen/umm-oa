@@ -1,166 +1,80 @@
 <template>
-  <a-modal title="修改头像" :visible="visible" :maskClosable="false" :confirmLoading="confirmLoading" :width="800" :footer="null" @cancel="cancelHandel">
-    <a-row>
-      <a-col :xs="24" :md="12" class="tw-h-[350px]">
-        <vue-cropper ref="cropper" :img="options.img" :info="true" :autoCrop="options.autoCrop" :autoCropWidth="options.autoCropWidth" :autoCropHeight="options.autoCropHeight" :fixedBox="options.fixedBox" @realTime="realTime">
-        </vue-cropper>
-      </a-col>
-      <a-col :xs="24" :md="12" class="tw-h-[350px]">
-        <div class="avatar-upload-preview">
-          <img :src="previews.url" :style="previews.img" />
-        </div>
-      </a-col>
-    </a-row>
-    <br />
-    <a-row>
-      <a-col :lg="2" :md="2">
-        <a-upload name="file" :headers="headers" :beforeUpload="beforeUpload" :showUploadList="false">
-          <a-button icon="upload">选择图片</a-button>
-        </a-upload>
-      </a-col>
-      <a-col :lg="{ span: 1, offset: 2 }" :md="2">
-        <a-button icon="plus" @click="changeScale(1)" />
-      </a-col>
-      <a-col :lg="{ span: 1, offset: 1 }" :md="2">
-        <a-button icon="minus" @click="changeScale(-1)" />
-      </a-col>
-      <a-col :lg="{ span: 1, offset: 1 }" :md="2">
-        <a-button icon="undo" @click="rotateLeft" />
-      </a-col>
-      <a-col :lg="{ span: 1, offset: 1 }" :md="2">
-        <a-button icon="redo" @click="rotateRight" />
-      </a-col>
-      <a-col :lg="{ span: 2, offset: 6 }" :md="2">
-        <a-button type="primary" @click="finish('blob')">保存</a-button>
-      </a-col>
-    </a-row>
+  <a-modal title="修改头像" :visible="visible" :maskClosable="false" :confirmLoading="confirmLoading" @ok="save" @cancel="close">
+    <div class="avatar-upload-preview">
+      <img :src="preview || avatar || defaultAvatar" alt="头像预览" />
+    </div>
+    <a-upload accept="image/png,image/jpeg" :beforeUpload="beforeUpload" :showUploadList="false" :disabled="confirmLoading">
+      <a-button icon="upload">选择图片</a-button>
+    </a-upload>
+    <p class="tw-mt-3 tw-text-gray-500">支持 PNG、JPG 格式，图片大小不超过 2MB。</p>
   </a-modal>
 </template>
+
 <script>
 import { uploadAvatar } from '/src/api/system/user.js'
 import { mapGetters } from 'vuex'
-import storage from 'store'
-import { ACCESS_TOKEN } from '/src/store/mutation-types.js'
+import defaultAvatar from '/src/assets/img/avatar.png'
 
 export default {
   data() {
-    return {
-      visible: false,
-      id: null,
-      confirmLoading: false,
-      fileList: [],
-      uploading: false,
-      headers: { Authorization: 'Bearer ' + storage.get(ACCESS_TOKEN) },
-      options: {
-        // img: 'https://zos.alipayobjects.com/rmsportal/jkjgkEfvpUPVyRjUImniVslZfWPnJuuZ.png',
-        img: '',
-        autoCrop: true,
-        autoCropWidth: 200,
-        autoCropHeight: 200,
-        fixedBox: true
-      },
-      previews: {}
-    }
+    return { visible: false, confirmLoading: false, file: null, preview: '', defaultAvatar }
   },
   computed: {
     ...mapGetters(['avatar'])
   },
+  beforeDestroy() {
+    this.clearPreview()
+  },
   methods: {
-    edit(id) {
+    edit() {
+      this.clearPreview()
+      this.file = null
       this.visible = true
-      this.id = id
-      this.options.img = this.avatar
-      /* 获取原始头像 */
+    },
+    clearPreview() {
+      if (this.preview) URL.revokeObjectURL(this.preview)
+      this.preview = ''
     },
     close() {
-      this.id = null
+      if (this.confirmLoading) return
+      this.clearPreview()
+      this.file = null
       this.visible = false
     },
-    cancelHandel() {
-      this.close()
-    },
-    changeScale(num) {
-      num = num || 1
-      this.$refs.cropper.changeScale(num)
-    },
-    rotateLeft() {
-      this.$refs.cropper.rotateLeft()
-    },
-    rotateRight() {
-      this.$refs.cropper.rotateRight()
-    },
     beforeUpload(file) {
-      const reader = new FileReader()
-      // 把Array Buffer转化为blob 如果是base64不需要
-      // 转化为base64
-      reader.readAsDataURL(file)
-      reader.onload = () => {
-        this.options.img = reader.result
+      if (!['image/png', 'image/jpeg'].includes(file.type) || !file.size || file.size > 2 * 1024 * 1024) {
+        this.$message.warning('请选择不超过2MB的PNG或JPG图片')
+        return false
       }
-      // 转化为blob
-      // reader.readAsArrayBuffer(file)
-
+      this.clearPreview()
+      this.file = file
+      this.preview = URL.createObjectURL(file)
       return false
     },
-
-    // 上传图片（点击上传按钮）
-    finish(type) {
-      const _this = this
-      const formData = new FormData()
-      // 输出
-      if (type === 'blob') {
-        this.$refs.cropper.getCropBlob(data => {
-          const img = window.URL.createObjectURL(data)
-          this.model = true
-          this.modelSrc = img
-          formData.append('avatarfile', data, this.fileName)
-          uploadAvatar(formData).then(response => {
-            this.open = false
-            this.$store.commit('SET_AVATAR', import.meta.env.VITE_APP_BASE_API + response.imgUrl)
-            _this.$message.success('上传成功')
-            _this.$emit('ok', import.meta.env.VITE_APP_BASE_API + response.imgUrl)
-            _this.visible = false
-          })
-        })
-      } else {
-        this.$refs.cropper.getCropData(data => {
-          this.model = true
-          this.modelSrc = data
-        })
+    async save() {
+      if (this.confirmLoading) return
+      if (!this.file) return this.$message.warning('请先选择图片')
+      this.confirmLoading = true
+      try {
+        const data = new FormData()
+        data.append('avatarfile', this.file, this.file.name)
+        const response = await uploadAvatar(data)
+        const url = import.meta.env.VITE_APP_BASE_API + response.imgUrl
+        this.$store.commit('SET_AVATAR', url)
+        this.$emit('ok', url)
+        this.$message.success('头像已更新')
+        this.confirmLoading = false
+        this.close()
+      } catch (_) { // 请求拦截器显示错误，保留已选择的图片方便重试。
+      } finally {
+        this.confirmLoading = false
       }
-    },
-    okHandel() {
-      const vm = this
-
-      vm.confirmLoading = true
-      setTimeout(() => {
-        vm.confirmLoading = false
-        vm.close()
-        vm.$message.success('上传头像成功')
-      }, 2000)
-    },
-
-    realTime(data) {
-      this.previews = data
     }
   }
 }
 </script>
 
-<style lang="less" scoped>
-.avatar-upload-preview {
-  position: absolute;
-  top: 50%;
-  transform: translate(50%, -50%);
-  width: 180px;
-  height: 180px;
-  border-radius: 50%;
-  box-shadow: 0 0 4px #ccc;
-  overflow: hidden;
-
-  img {
-    width: 100%;
-    height: 100%;
-  }
-}
+<style scoped>
+.avatar-upload-preview { margin: 0 auto 24px; width: 180px; height: 180px; border-radius: 50%; overflow: hidden; background: #f5f5f5; }
+.avatar-upload-preview img { width: 100%; height: 100%; object-fit: cover; }
 </style>

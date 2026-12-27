@@ -14,19 +14,22 @@ public class WebConfig implements WebMvcConfigurer {
     private final OperationLogInterceptor operationLogInterceptor;
     private final com.seal.oa.workflow.WorkflowApiGuardInterceptor workflowApiGuard;
     private final com.seal.oa.system.CustomerCleanupGate cleanupGate;
+    private final UploadSettingsInterceptor uploadSettings;
 
     public WebConfig(
             AuthInterceptor authInterceptor,
             ModuleActionInterceptor moduleActionInterceptor,
             OperationLogInterceptor operationLogInterceptor,
             com.seal.oa.workflow.WorkflowApiGuardInterceptor workflowApiGuard,
-            com.seal.oa.system.CustomerCleanupGate cleanupGate
+            com.seal.oa.system.CustomerCleanupGate cleanupGate,
+            UploadSettingsInterceptor uploadSettings
     ) {
         this.authInterceptor = authInterceptor;
         this.moduleActionInterceptor = moduleActionInterceptor;
         this.operationLogInterceptor = operationLogInterceptor;
         this.workflowApiGuard = workflowApiGuard;
         this.cleanupGate = cleanupGate;
+        this.uploadSettings = uploadSettings;
     }
 
     @Override
@@ -37,6 +40,7 @@ public class WebConfig implements WebMvcConfigurer {
                         "/captchaImage",
                         "/login",
                         "/login/pwd",
+                        "/system/settings/public",
                         "/logout",
                         "/crm/user/register",
                         "/profile/**",
@@ -47,6 +51,7 @@ public class WebConfig implements WebMvcConfigurer {
                 );
         registry.addInterceptor(moduleActionInterceptor)
                 .addPathPatterns("/**");
+        registry.addInterceptor(uploadSettings).addPathPatterns("/**");
         registry.addInterceptor(new com.seal.oa.system.MaintenanceReadInterceptor()).addPathPatterns("/**");
         registry.addInterceptor(workflowApiGuard).addPathPatterns("/**");
         registry.addInterceptor(cleanupGate).addPathPatterns("/**");

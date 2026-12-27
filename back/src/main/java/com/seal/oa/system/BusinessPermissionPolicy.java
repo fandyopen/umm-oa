@@ -38,6 +38,10 @@ public final class BusinessPermissionPolicy {
         row.put("permissionCategory", category);
         row.put("permissionCategoryLabel", label(category));
         row.put("readOnlySelectable", "view".equals(category));
+        if (Set.of(340782L,341001L).contains(module) && "edit".equals(action))
+            row.put("entryNote", "编辑姓名、手机号、邮箱、性别、备注和部门身份。账号登录开关单独授权。");
+        if (module == 340782 && "assign_roles".equals(action))
+            row.put("entryNote", "可在成员列表和角色页分配或移除下方指定的角色，支持单条及批量操作。");
         if (module == 341002 && Set.of("salary_view", "salary_export").contains(action))
             row.put("entryNote", "开户人、开户银行、银行卡号、社保（五险）、公积金、合同开始/结束日期、工资标准、月固定补贴、薪资说明。查看与导出分别勾选，未授权显示***，普通编辑或管理权限不包含此授权。");
         if (module == 341802) {

@@ -60,6 +60,7 @@ public class ModuleService {
             if (!documentationEnabled && documentationTree.contains(number(row.get("moduleId")))) continue;
             row.put("flowConditions", normalizeFlowConditions(row.get("flowConditions")));
             Long moduleId = number(row.get("moduleId"));
+            if (!admin && moduleId == 340315L) continue;
             if (!admin && Long.valueOf(341500L).equals(moduleId)) continue;
             if (Set.of(341510L, 341511L, 341512L, 341513L).contains(moduleId) && (!admin || jdbc.queryForObject(
                     "SELECT COUNT(*) FROM sys_admin_identity a JOIN sys_user u ON u.user_name=a.user_name WHERE u.user_id=? AND u.del_flag='0'",

@@ -69,7 +69,7 @@ class HrIntegrationTest {
         jdbc.update("DELETE FROM sys_user_role WHERE user_id=?", user);
         jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,99531)", user);
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(99531,341002)");
-        for (String action : List.of("edit", "export", "manage", "salary_manage"))
+        for (String action : List.of("edit", "profile_import", "export", "manage", "salary_manage"))
             jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99531,341002,?)", action);
         AuthContext.set(new AuthContext.CurrentUser(user, "test"));
         var hidden = employees.detail(user);
@@ -2051,7 +2051,7 @@ class HrIntegrationTest {
         jdbc.update("DELETE FROM sys_user_role WHERE user_id=?", user);
         jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,99401)", user);
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(99401,341002)");
-        for (String code : List.of("edit", "export"))
+        for (String code : List.of("edit", "profile_import", "export"))
             jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99401,341002,?)", code);
         AuthContext.set(new AuthContext.CurrentUser(user, "test"));
         var hidden = reports.employees(Map.of()).stream().filter(r -> id(r.get("userId")) == user).findFirst().orElseThrow();

@@ -1,272 +1,134 @@
 <template>
   <page-header-wrapper :breadcrumb="$store.getters.breadcrumb">
-    <a-card :bordered="false">
-      <!-- 条件搜索 -->
-      <div class="table-page-search-wrapper">
-        <a-form layout="inline">
-          <a-row :gutter="48">
-            <a-col :md="8" :sm="24">
-              <a-form-item label="参数名称">
-                <a-input v-model="queryParam.configName" placeholder="请输入" allow-clear @keyup.enter.native="handleQuery" />
-              </a-form-item>
-            </a-col>
-            <a-col :md="8" :sm="24">
-              <a-form-item label="参数键名">
-                <a-input v-model="queryParam.configKey" placeholder="请输入" allow-clear @keyup.enter.native="handleQuery" />
-              </a-form-item>
-            </a-col>
-            <template v-if="advanced">
-              <a-col :md="8" :sm="24">
-                <a-form-item label="参数类型">
-                  <a-select placeholder="请选择" v-model="queryParam.configType" class="tw-w-full" allow-clear>
-                    <a-select-option v-for="(d, index) in typeOptions" :key="index" :value="d.dictValue">{{ d.dictLabel }}</a-select-option>
-                  </a-select>
-                </a-form-item>
-              </a-col>
-              <a-col :md="8" :sm="24">
-                <a-form-item label="创建时间">
-                  <a-range-picker class="tw-w-full" v-model="dateRange" valueFormat="YYYY-MM-DD" format="YYYY-MM-DD" allow-clear />
-                </a-form-item>
-              </a-col>
-            </template>
-            <a-col :md="(!advanced && 8) || 24" :sm="24">
-              <span class="table-page-search-submitButtons" :style="(advanced && { float: 'right', overflow: 'hidden' }) || {}">
-                <a-button type="primary" @click="handleQuery"><a-icon type="search" />查询</a-button>
-                <a-button class="tw-ml-2" @click="resetQuery"><a-icon type="redo" />重置</a-button>
-                <a @click="toggleAdvanced" class="tw-ml-2">
-                  {{ advanced ? '收起' : '展开' }}
-                  <a-icon :type="advanced ? 'up' : 'down'" />
-                </a>
-              </span>
-            </a-col>
-          </a-row>
-        </a-form>
-      </div>
-      <!-- 操作 -->
-      <div class="table-operations">
-        <a-button type="primary" @click="$refs.createForm.handleAdd()" v-hasPermi="['system:config:add']"> <a-icon type="plus" />新增 </a-button>
-        <a-button type="primary" :disabled="single" @click="$refs.createForm.handleUpdate(undefined, ids)" v-hasPermi="['system:config:edit']"> <a-icon type="edit" />修改 </a-button>
-        <a-button type="danger" :disabled="multiple" @click="handleDelete" v-hasPermi="['system:config:remove']"> <a-icon type="delete" />删除 </a-button>
-        <a-button type="primary" @click="handleExport" v-hasPermi="['system:config:export']"> <a-icon type="download" />导出 </a-button>
-        <a-button type="dashed" @click="handleClearCache" v-hasPermi="['system:config:remove']"> <a-icon type="redo" />清除缓存 </a-button>
-        <a-button type="dashed" shape="circle" :loading="loading" class="tw-float-right" icon="reload" @click="getList" />
-      </div>
-      <!-- 增加修改 -->
-      <create-form ref="createForm" :typeOptions="typeOptions" @ok="getList" />
-      <!-- 数据展示 -->
-      <a-table :loading="loading" :size="tableSize" rowKey="configId" :columns="columns" :data-source="list" :row-selection="{ selectedRowKeys: selectedRowKeys, onChange: onSelectChange }" :pagination="false">
-        <span slot="configType" slot-scope="text, record">
-          {{ typeFormat(record) }}
-        </span>
-        <span slot="createTime" slot-scope="text, record">
-          {{ parseTime(record.createTime) }}
-        </span>
-        <span slot="operation" slot-scope="text, record">
-          <a @click="$refs.createForm.handleUpdate(record, undefined)" v-hasPermi="['system:config:edit']"> <a-icon type="edit" />修改 </a>
-          <a-divider type="vertical" v-hasPermi="['system:config:remove']" />
-          <a @click="handleDelete(record)" v-hasPermi="['system:config:remove']"> <a-icon type="delete" />删除 </a>
-        </span>
-      </a-table>
-      <!-- 分页 -->
-      <a-pagination
-        class="ant-table-pagination"
-        show-size-changer
-        show-quick-jumper
-        :current="queryParam.pageNum"
-        :total="total"
-        :page-size="queryParam.pageSize"
-        :showTotal="total => `共 ${total} 条`"
-        @showSizeChange="onShowSizeChange"
-        @change="changeSize"
-      />
+    <a-card :bordered="false" title="系统设置">
+      <a-alert v-if="!canManage" type="warning" show-icon message="系统设置仅限超级管理员维护。" />
+      <template v-else>
+        <a-alert type="info" show-icon message="设置保存在当前连接的数据库中，切换数据库后会读取对应数据库的设置。页面中的修改需点击“保存系统设置”后生效。" class="tw-mb-4" />
+        <a-spin :spinning="loading">
+          <a-tabs v-model="activeTab">
+            <a-tab-pane key="account" tab="账号与登录">
+              <a-form-model layout="vertical" class="settings-form">
+                <a-form-model-item label="成员默认登录密码">
+                  <a-input-password v-model="form.initialPassword" autocomplete="new-password" :max-length="20" placeholder="输入新默认密码；留空保持不变" />
+                  <div class="setting-help">{{ passwordConfigured ? '已配置自定义默认密码，已保存的密码不回显。' : '当前沿用系统内置默认密码，建议设置公司统一的初始密码。' }}</div>
+                  <div class="setting-help">8–20位，字母、数字、符号至少包含两种。用于后续新增成员，以及管理员未指定新密码时的密码重置；已存在成员的密码不变。</div>
+                </a-form-model-item>
+                <a-form-model-item v-if="form.initialPassword" label="确认默认密码">
+                  <a-input-password v-model="confirmPassword" autocomplete="new-password" :max-length="20" placeholder="请再次输入默认密码" />
+                </a-form-model-item>
+                <a-form-model-item label="登录有效期">
+                  <a-input-number v-model="form.sessionDays" :min="1" :max="30" :precision="0" /> 天
+                  <div class="setting-help">1–30天，保存后对新登录生效，覆盖 Web、H5 和小程序；已登录会话保持原到期时间。</div>
+                </a-form-model-item>
+                <a-alert type="info" show-icon message="新成员默认不开通登录。设置初始密码不会自动开放登录权限，请在成员列表“编辑信息”中单独开启。" />
+              </a-form-model>
+            </a-tab-pane>
+            <a-tab-pane key="company" tab="公司与显示">
+              <a-form-model layout="vertical" class="settings-form">
+                <a-form-model-item label="系统名称" required>
+                  <a-input v-model="form.siteName" :max-length="60" placeholder="例如：UMM 加木企服" />
+                  <div class="setting-help">用于登录页及浏览器页面标题；组织架构中的公司、部门名称仍在组织架构维护。</div>
+                </a-form-model-item>
+                <a-form-model-item label="管理员联系方式">
+                  <a-input v-model="form.adminContact" :max-length="100" placeholder="例如：人事部内线或管理员手机号（选填）" />
+                  <div class="setting-help">展示在登录页的找回密码提示旁，请填写可公开的联系方式。</div>
+                </a-form-model-item>
+              </a-form-model>
+            </a-tab-pane>
+            <a-tab-pane key="upload" tab="文件上传">
+              <a-form-model layout="vertical" class="settings-form">
+                <a-form-model-item label="单个文件上传上限">
+                  <a-input-number v-model="form.uploadMaxMb" :min="1" :max="50" :precision="0" /> MB
+                  <div class="setting-help">1–50MB，保存后对后续上传立即生效。头像等有独立限制的功能继续采用两者中较小的上限。</div>
+                </a-form-model-item>
+              </a-form-model>
+            </a-tab-pane>
+            <a-tab-pane key="notice" tab="通知与入口">
+              <a-form-model layout="vertical" class="settings-form">
+                <a-form-model-item label="登录页公告">
+                  <a-textarea v-model="form.loginNotice" :max-length="300" :auto-size="{ minRows: 3, maxRows: 6 }" placeholder="例如系统维护时间、账号开通方式（选填，最多300字）" />
+                  <div class="setting-help">公告会公开显示在登录页。业务审批、办理提醒仍在审批流程和业务提醒中配置。</div>
+                </a-form-model-item>
+                <a-form-model-item label="显示顶部使用文档入口">
+                  <a-switch v-model="form.docsEnabled" checked-children="显示" un-checked-children="隐藏" />
+                  <div class="setting-help">控制顶部入口的显示，不改变成员已有的菜单权限。</div>
+                </a-form-model-item>
+                <a-form-model-item label="使用文档入口名称" required>
+                  <a-input v-model="form.docsTitle" :max-length="60" placeholder="使用文档" />
+                </a-form-model-item>
+              </a-form-model>
+            </a-tab-pane>
+            <a-tab-pane key="advanced" tab="高级参数">
+              <a-alert type="warning" show-icon message="保留原有参数管理。常用设置请在前面的分类维护，这些内置参数不能在此修改或删除。" class="tw-mb-4" />
+              <raw-parameters />
+            </a-tab-pane>
+          </a-tabs>
+          <div v-if="activeTab !== 'advanced'" class="tw-mt-5 tw-flex tw-gap-3">
+            <a-button type="primary" :loading="saving" :disabled="!loaded || loading" @click="save">保存系统设置</a-button>
+            <a-button :disabled="saving || loading" @click="load">重新加载</a-button>
+          </div>
+        </a-spin>
+      </template>
     </a-card>
   </page-header-wrapper>
 </template>
 
 <script>
-import { listConfig, delConfig, exportConfig, clearCache } from '/src/api/system/config.js'
-import CreateForm from './modules/CreateForm.vue'
+import { getSystemSettings, saveSystemSettings } from '/src/api/system/config.js'
+import { setSiteName, setDocumentTitle } from '/src/utils/common/domUtil.js'
 
+const editableFields = ['sessionDays', 'siteName', 'adminContact', 'uploadMaxMb', 'loginNotice', 'docsEnabled', 'docsTitle']
 export default {
   name: 'Config',
-  components: {
-    CreateForm
-  },
+  components: { RawParameters: () => import('./RawParameters.vue') },
   data() {
     return {
-      list: [],
-      selectedRowKeys: [],
-      selectedRows: [],
-      // 高级搜索 展开/关闭
-      advanced: false,
-      // 非单个禁用
-      single: true,
-      // 非多个禁用
-      multiple: true,
-      ids: [],
-      loading: false,
-      total: 0,
-      // 状态数据字典
-      typeOptions: [],
-      // 日期范围
-      dateRange: [],
-      queryParam: {
-        pageNum: 1,
-        pageSize: 10,
-        configName: undefined,
-        configKey: undefined,
-        configType: undefined
-      },
-      columns: [
-        {
-          title: '参数主键',
-          dataIndex: 'configId',
-          align: 'center'
-        },
-        {
-          title: '参数名称',
-          dataIndex: 'configName',
-          ellipsis: true,
-          align: 'center'
-        },
-        {
-          title: '参数键名',
-          dataIndex: 'configKey',
-          ellipsis: true,
-          align: 'center'
-        },
-        {
-          title: '参数键值',
-          dataIndex: 'configValue',
-          ellipsis: true,
-          align: 'center'
-        },
-        {
-          title: '系统内置',
-          dataIndex: 'configType',
-          scopedSlots: { customRender: 'configType' },
-          align: 'center'
-        },
-        {
-          title: '备注',
-          dataIndex: 'remark',
-          ellipsis: true,
-          align: 'center'
-        },
-        {
-          title: '创建时间',
-          dataIndex: 'createTime',
-          scopedSlots: { customRender: 'createTime' },
-          ellipsis: true,
-          align: 'center'
-        },
-        {
-          title: '操作',
-          dataIndex: 'operation',
-          width: '15%',
-          scopedSlots: { customRender: 'operation' },
-          align: 'center'
-        }
-      ]
+      activeTab: 'account', loading: false, loaded: false, saving: false, revision: 0, passwordConfigured: false, confirmPassword: '',
+      form: { initialPassword: '', sessionDays: 7, siteName: '', adminContact: '', uploadMaxMb: 50, loginNotice: '', docsEnabled: true, docsTitle: '使用文档' }
     }
   },
-  filters: {},
-  created() {
-    this.getList()
-    this.getDicts('sys_yes_no').then(response => {
-      this.typeOptions = response.data
-    })
+  computed: {
+    canManage() { return (this.$store.getters.roles || []).includes('admin') }
   },
-  computed: {},
-  watch: {},
+  mounted() { if (this.canManage) this.load() },
   methods: {
-    /** 查询定时任务列表 */
-    getList() {
+    apply(data) {
+      for (const field of editableFields) this.$set(this.form, field, data[field])
+      this.form.initialPassword = ''
+      this.confirmPassword = ''
+      this.revision = data.revision
+      this.passwordConfigured = data.initialPasswordConfigured
+      this.loaded = true
+    },
+    async load() {
+      if (this.loading || this.saving || !this.canManage) return
       this.loading = true
-      listConfig(this.addDateRange(this.queryParam, this.dateRange)).then(response => {
-        this.list = response.rows
-        this.total = response.total
-        this.loading = false
-      })
+      this.loaded = false
+      try { const { data } = await getSystemSettings(); this.apply(data) }
+      catch (_) { /* 拦截器显示错误，未加载完成时禁止保存。 */ }
+      finally { this.loading = false }
     },
-    // 参数系统内置字典翻译
-    typeFormat(row) {
-      return this.selectDictLabel(this.typeOptions, row.configType)
-    },
-    /** 搜索按钮操作 */
-    handleQuery() {
-      this.queryParam.pageNum = 1
-      this.getList()
-    },
-    /** 重置按钮操作 */
-    resetQuery() {
-      this.dateRange = []
-      this.queryParam = {
-        pageNum: 1,
-        pageSize: 10,
-        configName: undefined,
-        configKey: undefined,
-        configType: undefined
-      }
-      this.handleQuery()
-    },
-    onShowSizeChange(current, pageSize) {
-      this.queryParam.pageSize = pageSize
-      this.getList()
-    },
-    changeSize(current, pageSize) {
-      this.queryParam.pageNum = current
-      this.queryParam.pageSize = pageSize
-      this.getList()
-    },
-    onSelectChange(selectedRowKeys, selectedRows) {
-      this.selectedRowKeys = selectedRowKeys
-      this.selectedRows = selectedRows
-      this.ids = this.selectedRows.map(item => item.configId)
-      this.single = selectedRowKeys.length !== 1
-      this.multiple = !selectedRowKeys.length
-    },
-    toggleAdvanced() {
-      this.advanced = !this.advanced
-    },
-    /** 删除按钮操作 */
-    handleDelete(row) {
-      var that = this
-      const configIds = row.configId || this.ids
-      this.$antdconfirm({
-        title: '确认删除所选中数据?',
-        content: '当前选中编号为' + configIds + '的数据',
-        onOk() {
-          return delConfig(configIds).then(() => {
-            that.onSelectChange([], [])
-            that.getList()
-            that.$message.success('删除成功', 3)
-          })
-        },
-        onCancel() {}
-      })
-    },
-    /** 导出按钮操作 */
-    handleExport() {
-      var that = this
-      this.$antdconfirm({
-        title: '是否确认导出?',
-        content: '此操作将导出当前条件下所有数据而非选中数据',
-        onOk() {
-          return exportConfig(that.queryParam).then(response => {
-            that.download(response.msg)
-            that.$message.success('导出成功', 3)
-          })
-        },
-        onCancel() {}
-      })
-    },
-    /** 清理缓存按钮操作 */
-    handleClearCache() {
-      clearCache().then(response => {
-        this.$message.success('清理成功', 3)
-      })
+    async save() {
+      if (!this.loaded || this.loading || this.saving || !this.canManage) return
+      if (this.form.initialPassword && this.form.initialPassword !== this.confirmPassword) return this.$message.warning('两次输入的默认密码不一致')
+      this.saving = true
+      try {
+        const values = Object.fromEntries(editableFields.map(field => [field, this.form[field]]))
+        if (this.form.initialPassword) values.initialPassword = this.form.initialPassword
+        const { data } = await saveSystemSettings({ revision: this.revision, values })
+        this.apply(data)
+        setSiteName(data.siteName)
+        setDocumentTitle('系统设置 - ' + data.siteName)
+        this.$store.commit('SET_DOCS_CONFIG', { enabled: data.docsEnabled, title: data.docsTitle })
+        this.$message.success('系统设置已保存；其他已打开的页面刷新或重新登录后更新显示')
+      } catch (_) { /* 保留本次输入；拦截器显示具体错误。 */ }
+      finally { this.saving = false }
     }
   }
 }
 </script>
+
+<style scoped>
+.settings-form { max-width: 680px; padding: 12px 0; }
+.setting-help { color: #8c8c8c; line-height: 1.8; margin-top: 6px; font-size: 12px; }
+</style>

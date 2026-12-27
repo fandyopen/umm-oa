@@ -8,11 +8,11 @@
       <a-form-model-item label="数据范围"><role-data-scope v-model="form.dataScope" :super-admin="superAdmin" /></a-form-model-item>
       <a-form-model-item label="模块权限">
         <a-button size="small" class="tw-mb-3" @click="sourcesVisible = true">查询成员权限来源</a-button>
-        <a-alert class="tw-mb-3" type="info" show-icon message="页面入口、普通查看、敏感数据和业务操作分别授权。勾选页面不会选中操作按钮；多个角色的权限合并生效。" />
+        <a-alert class="tw-mb-3" type="info" show-icon message="开启父子联动时，勾选模块会选中其下全部子模块和权限；各权限分类支持全选或取消，部分选中时显示半选。多个角色的权限合并生效。" />
         <div class="readonly-tools"><a-select v-model="readOnlyTarget" show-search option-filter-prop="children" placeholder="选择需要设为只读的页面" style="width:100%"><a-select-option v-for="item in readOnlyPages" :key="item.value" :value="item.value">{{ item.label }}</a-select-option></a-select><a-button :disabled="!readOnlyTarget || superAdmin" @click="applyReadOnly">设为只读</a-button></div>
         <p class="permission-help">只读配置会选中该页面与普通查看项，取消该页面下的操作、审批、敏感数据和导出权限；其他页面保持原有勾选。数据范围仍按上方设置。</p>
         <a-checkbox @change="handleCheckedTreeExpand($event)"> 展开/折叠 </a-checkbox>
-        <a-checkbox @change="handleCheckedTreeNodeAll($event)"> 全选/全不选 </a-checkbox>
+        <a-checkbox :checked="allPermissionsSelected" :indeterminate="somePermissionsSelected" @change="handleCheckedTreeNodeAll($event)"> 全选/全不选 </a-checkbox>
         <a-checkbox @change="handleCheckedTreeConnect($event)" :checked="form.menuCheckStrictly"> 父子联动 </a-checkbox>
         <a-tree
           :checked-keys="displayCheckedKeys"
@@ -25,6 +25,12 @@
           @expand="onExpandMenu"
           :replaceFields="defaultProps"
         />
+      </a-form-model-item>
+      <a-form-model-item v-if="!superAdmin && menuCheckedKeys.includes('action:340782:assign_roles')" label="可分配的角色">
+        <a-select v-model="form.assignableRoleIds" mode="multiple" option-filter-prop="children" placeholder="选择允许分配和移除的角色">
+          <a-select-option v-for="role in roleOptions" :key="role.roleId" :value="role.roleId">{{ role.roleName }}</a-select-option>
+        </a-select>
+        <small>留空时，此角色不能分配或移除任何成员角色。</small>
       </a-form-model-item>
       <div class="bottom-control">
         <a-space>
@@ -40,7 +46,7 @@
 <script>
 import { addMenuPerm } from '/src/api/enterprise/index.js'
 import { roleMenuTree } from '/src/api/system/menu.js'
-import { allPermissionKeys, changePermissionSelection, permissionTreeState, readOnlyPermissionSelection, groupedPermissionTree, permissionPageOptions } from '/src/utils/modulePermissionTree.js'
+import { allPermissionKeys, changePermissionSelection, permissionTreeState, permissionDisplayState, readOnlyPermissionSelection, groupedPermissionTree, permissionPageOptions } from '/src/utils/modulePermissionTree.js'
 import RoleDataScope from '/src/components/RoleDataScope/index.vue'
 import PermissionSources from './PermissionSources.vue'
 
@@ -51,6 +57,7 @@ export default {
     return {
       loading: false,
       sourcesVisible: false,
+      roleOptions: [],
       superAdmin: false,
       menuExpandedKeys: [],
       autoExpandParent: false,
@@ -62,6 +69,7 @@ export default {
       form: {
         roleId: undefined,
         tenantModuleIds: [],
+        assignableRoleIds: [],
         menuCheckStrictly: true,
         dataScope: '5'
       },
@@ -77,7 +85,16 @@ export default {
   },
   computed: {
     displayMenuOptions() { return groupedPermissionTree(this.menuOptions) },
-    displayCheckedKeys() { return permissionTreeState(this.displayMenuOptions, this.menuCheckedKeys) },
+    displayCheckedKeys() { return permissionDisplayState(this.displayMenuOptions, this.menuCheckedKeys) },
+    allPermissionsSelected() {
+      const keys = allPermissionKeys(this.menuOptions)
+      const selected = new Set(this.menuCheckedKeys.map(String))
+      return keys.length > 0 && keys.every(key => selected.has(String(key)))
+    },
+    somePermissionsSelected() {
+      const selected = new Set(this.menuCheckedKeys.map(String))
+      return !this.allPermissionsSelected && allPermissionKeys(this.menuOptions).some(key => selected.has(String(key)))
+    },
     readOnlyPages() { return permissionPageOptions(this.menuOptions) },
     treeCheckedKeys() {
       return permissionTreeState(this.menuOptions, this.menuCheckedKeys)
@@ -128,8 +145,8 @@ export default {
     },
     onCheck(checkedKeys, info) {
       this.menuCheckedKeys = changePermissionSelection(
-        this.menuOptions, this.menuCheckedKeys, info.node.eventKey,
-        info.checked, this.form.menuCheckStrictly, info.checked && !String(info.node.eventKey).startsWith('action:')
+        this.displayMenuOptions, this.menuCheckedKeys, info.node.eventKey,
+        info.checked, this.form.menuCheckStrictly
       )
     },
     onClose() {
@@ -154,6 +171,7 @@ export default {
       this.form = {
         roleId: undefined,
         tenantModuleIds: [],
+        assignableRoleIds: [],
         menuCheckStrictly: true,
         dataScope: '5'
       }
@@ -165,6 +183,8 @@ export default {
       this.formTitle = '角色模块'
       return this.getRoleMenuTreeselect(row.roleId).then(res => {
         this.superAdmin = Boolean(res.superAdmin)
+        this.roleOptions = res.roleOptions || []
+        this.form.assignableRoleIds = res.assignableRoleIds || []
         this.form.dataScope = res.dataScope || '5'
         this.menuCheckedKeys = permissionTreeState(this.menuOptions, res.checkedKeys).checked
         this.open = true

@@ -111,7 +111,7 @@ class OrganizationPermissionBoundaryTest {
      * data_scope = 5（仅本人）表示看不到他人的组织关系，即使持有组织机构模块。
      */
     @Test
-    void selfOnlyDataScopeRevokesOrganizationAccess() throws Exception {
+    void selfOnlyDataScopeKeepsDirectoryAccess() throws Exception {
         String authorization = login("17655872713");
 
         jdbc.update("UPDATE sys_role SET data_scope = '5' WHERE role_id IN (12, 13, 14)");
@@ -120,7 +120,7 @@ class OrganizationPermissionBoundaryTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.perms.data_scope").value("5"))
                 .andExpect(jsonPath("$.perms.org_module_granted").value(true))
-                .andExpect(jsonPath("$.perms.has_team_read_perms").value(false))
+                .andExpect(jsonPath("$.perms.has_team_read_perms").value(true))
                 .andExpect(jsonPath("$.perms.has_team_manage_perms").value(false));
     }
 

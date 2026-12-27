@@ -55,6 +55,7 @@
         <span slot="time" slot-scope="text">{{ dateTime(text) }}</span>
         <span slot="operation" slot-scope="text, row">
           <a @click="view(row)">查看</a>
+          <template v-if="canDesign"><a-divider type="vertical" /><a @click="openRename(row)">修改名称</a></template>
           <template v-if="canDesign && row.moduleEnabled && (row.workflowId || (row.flowDesignEnabled && row.actionStatus === '0'))">
             <a-divider type="vertical" /><a @click="design(row)">流程设计</a>
           </template>
@@ -132,6 +133,10 @@
     </a-card>
     <a-modal title="业务提醒接收人配置" :visible="reminderVisible" :confirm-loading="reminderSaving" :ok-button-props="{ props: { disabled: reminderLoading } }" :mask-closable="!reminderSaving" @ok="saveReminder" @cancel="closeReminder">
       <a-spin :spinning="reminderLoading"><template v-if="reminderConfig"><p>{{ reminderRow && reminderRow.flowName }}</p><reminder-recipients v-model="reminderConfig" :event-key="reminderRow.eventKey" /><a-alert type="info" show-icon message="旧配置已按原接收规则默认选中。保存后用于后续业务触发，历史消息保留；审批待办仍按流程节点配置流转。" /></template></a-spin>
+    </a-modal>
+    <a-modal title="修改流程名称" :visible="renameVisible" :confirm-loading="renameSaving" @ok="saveName" @cancel="closeRename">
+      <a-input ref="workflowNameInput" v-model="renamedFlowName" :max-length="120" placeholder="请输入流程名称" @pressEnter="saveName" />
+      <p class="workflow-draft-setting">仅修改流程名称，节点配置、关联按钮和历史审批记录保持原样。</p>
     </a-modal>
     <a-modal title="新增审批流程" :visible="createVisible" :confirm-loading="saving" @ok="create" @cancel="createVisible = false">
       <a-form layout="vertical">
@@ -220,7 +225,7 @@
 
 <script>
 import moment from 'moment'
-import { listWorkflowConfigurations, listTodoMessageFlows, getWorkflowConfiguration, getWorkflowCatalogOptions, createWorkflowCatalog, associateWorkflowCatalog, listWorkflowOrders, getWorkflowOrder, cancelWorkflowOrder } from '/src/api/system/workflow.js'
+import { listWorkflowConfigurations, listTodoMessageFlows, getWorkflowConfiguration, getWorkflowCatalogOptions, createWorkflowCatalog, associateWorkflowCatalog, listWorkflowOrders, getWorkflowOrder, cancelWorkflowOrder, renameWorkflowConfiguration } from '/src/api/system/workflow.js'
 import WorkflowPreview from './WorkflowPreview.vue'
 import ReminderRecipients from './ReminderRecipients.vue'
 import { getBusinessReminder, saveBusinessReminder } from '/src/api/workflow/reminders.js'
@@ -229,6 +234,7 @@ export default {
   name: 'WorkflowManage',
   components: { WorkflowPreview, ReminderRecipients },
   data: () => ({
+    renameVisible: false, renameSaving: false, renameRow: null, renamedFlowName: '',
     reminderVisible: false, reminderLoading: false, reminderSaving: false, reminderConfig: null, reminderRow: null, reminderSequence: 0,
     activeTab: 'approval', todoRows: [], todoLoading: false, todoLoaded: false,
     canManageOrders: false, ordersLoading: false, ordersError: '', orderRows: [], orderModules: [], orderStatistics: {},
@@ -254,7 +260,7 @@ export default {
       { title: '流程来源', dataIndex: 'source', width: 120, scopedSlots: { customRender: 'source' } },
       { title: '流程状态', dataIndex: 'state', width: 195, ellipsis: true, scopedSlots: { customRender: 'state' } },
       { title: '最近修改时间', dataIndex: 'updateTime', width: 175, scopedSlots: { customRender: 'time' } },
-      { title: '操作', key: 'operation', width: 200, align: 'center', fixed: 'right', scopedSlots: { customRender: 'operation' } }
+      { title: '操作', key: 'operation', width: 280, align: 'center', fixed: 'right', scopedSlots: { customRender: 'operation' } }
     ],
     todoColumns: [
       { title: '所属模块', dataIndex: 'modulePath', width: 220, ellipsis: true, scopedSlots: { customRender: 'module' } },
@@ -289,6 +295,27 @@ export default {
   activated() { if (this.rows.length) this.load(); if (this.todoLoaded) this.loadTodoMessages() },
   beforeDestroy() { this.sequence++; this.detailSequence++; this.optionSequence++ },
   methods: {
+    openRename(row) {
+      if (!this.canDesign) return
+      this.renameRow = { ...row }
+      this.renamedFlowName = row.flowName || ''
+      this.renameVisible = true
+      this.$nextTick(() => { this.$nextTick(() => this.$refs.workflowNameInput?.focus()) })
+    },
+    closeRename() { if (!this.renameSaving) this.renameVisible = false },
+    async saveName(event) {
+      if (this.renameSaving || !this.canDesign || event?.isComposing || event?.target?.composing) return
+      const flowName = this.renamedFlowName.trim()
+      if (!flowName) return this.$message.warning('请输入流程名称')
+      this.renameSaving = true
+      try {
+        await renameWorkflowConfiguration({ key: this.renameRow.key, expectedName: this.renameRow.flowName, flowName })
+        this.renameVisible = false
+        this.$message.success('流程名称已修改')
+        this.todoLoaded = false
+        await this.load()
+      } finally { this.renameSaving = false }
+    },
     designReminder(row) {
       if (!this.canDesign || !row.moduleEnabled) return
       if (row.source === 'form') return this.$router.push({ name: 'processFormDesign', params: { id: row.tenantAppId || 1, formid: row.formId }, query: { nodeId: row.nodeId } })
