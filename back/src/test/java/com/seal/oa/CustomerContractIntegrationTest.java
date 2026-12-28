@@ -590,8 +590,13 @@ class CustomerContractIntegrationTest {
         JsonNode pendingDraft = createDraft(createCustomer("关闭设计在途客户"));
         JsonNode pending = action(admin, pendingDraft.path("id").asLong(), "submit", Map.of("revision", 0));
         call(admin, put("/system/module/341201/actions/submit"), Map.of("flowDesignEnabled", false), 200);
+        jdbc.update("""
+                INSERT INTO oa_workflow_setting(tenant_id,flow_key,category,description,sort_order,start_enabled,show_center,scope_type,dept_ids,include_children,revision,update_time)
+                VALUES(1,'button:1:341201:submit','合同管理','',1,0,1,'all','[]',1,1,CURRENT_TIMESTAMP)
+                ON DUPLICATE KEY UPDATE start_enabled=0,revision=revision+1,update_time=CURRENT_TIMESTAMP
+                """);
         JsonNode newDraft = createDraft(createCustomer("关闭设计新提交客户"));
-        call(admin, post(base + "/" + newDraft.path("id").asLong() + "/submit"), Map.of("revision", 0), 400);
+        call(admin, post(base + "/" + newDraft.path("id").asLong() + "/submit"), Map.of("revision", 0), 403);
         JsonNode unchanged = call(admin, get(base + "/" + newDraft.path("id").asLong()), null, 200).path("data");
         assertEquals("draft", unchanged.path("status").asText());
         assertEquals(0, unchanged.path("revision").asInt());
@@ -601,12 +606,36 @@ class CustomerContractIntegrationTest {
     }
 
     @Test
+    void startEndContractIsRecordedAndApprovedBySystemWithoutSigning() throws Exception {
+        var process = Map.of("nodes", List.of(Map.of("id","start","type","start"),Map.of("id","end","type","end")),
+                "edges", List.of(Map.of("source","start","target","end")));
+        call(admin,post("/activiti/mongo/setProcess"),Map.of("menuId",341201,"actionCode","submit",
+                "approvalEnabled",false,"processData",process),200);
+        var draft = createDraft(createCustomer("自动通过合同客户"));
+        long id = draft.path("id").asLong();
+        assertTrue(call(admin,get(base+"/"+id),null,200).path("data").path("submitAutoPass").asBoolean());
+        var row = call(admin,get("/system/workflows").param("keyword","合同内容审批"),null,200).path("data").path("rows").path(0);
+        assertEquals("待配置",row.path("stateLabel").asText());
+        assertEquals("自动通过",row.path("mode").asText());
+        assertTrue(row.path("canStart").asBoolean());
+        var approved = call(admin, post(base + "/" + id + "/submit"), Map.of("revision",0),200).path("data");
+        assertEquals("approved",approved.path("status").asText());
+        assertEquals("系统自动通过",approved.path("approvalComment").asText());
+        assertEquals(0,approved.path("effectiveVersion").asInt());
+        assertEquals("approved",approved.path("versions").path(0).path("status").asText());
+        assertEquals("approved",approved.path("workflow").path("status").asText());
+        var instance = approved.path("workflow").path("instanceId").asText();
+        assertTrue(instance.startsWith("auto-"));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_process_task WHERE instance_id=? AND status='todo'", Integer.class, instance));
+    }
+
+    @Test
     void missingOrDisabledContractFlowCannotSilentlyApproveOrFreezeDraft() throws Exception {
         JsonNode draft = createDraft(createCustomer("未配置流程客户"));
         long id = draft.path("id").asLong();
         jdbc.update("UPDATE oa_module_action_flow SET approval_enabled = 0 WHERE module_id = 341201 AND action_code = 'submit'");
-        call(admin, post(base + "/" + id + "/submit"), Map.of("revision", 0), 400);
-        call(admin, post("/workflow/action/execute"), Map.of("moduleId", 341201, "actionCode", "submit", "payload", Map.of("contractId", id, "revision", 0)), 400);
+        call(admin, post(base + "/" + id + "/submit"), Map.of("revision", 0), 403);
+        call(admin, post("/workflow/action/execute"), Map.of("moduleId", 341201, "actionCode", "submit", "payload", Map.of("contractId", id, "revision", 0)), 403);
         jdbc.update("DELETE FROM oa_module_action_flow WHERE module_id = 341201 AND action_code = 'submit'");
         call(admin, post(base + "/" + id + "/submit"), Map.of("revision", 0), 400);
         JsonNode unchanged = call(admin, get(base + "/" + id), null, 200).path("data");
@@ -999,7 +1028,7 @@ class CustomerContractIntegrationTest {
     }
 
     @Test
-    void unpublishedOrDisabledSigningApprovalUsesTheExistingSigningBehavior() throws Exception {
+    void unpublishedSigningUsesExistingBehaviorButClosedSigningBlocksNewRequests() throws Exception {
         publishSignFlow("17690000901");
         jdbc.update("UPDATE oa_process_design SET status = 'draft' WHERE id = (SELECT process_design_id FROM oa_module_action_flow WHERE module_id = 341201 AND action_code = 'sign')");
         JsonNode first = approveDraft(createDraft(createCustomer("未发布签署流程客户")));
@@ -1009,7 +1038,7 @@ class CustomerContractIntegrationTest {
         jdbc.update("UPDATE oa_module_action_flow SET approval_enabled = 0 WHERE module_id = 341201 AND action_code = 'sign'");
         JsonNode second = approveDraft(createDraft(createCustomer("已关闭签署审批客户")));
         assertFalse(second.path("signApprovalEnabled").asBoolean());
-        assertEquals("active", action(admin, second.path("id").asLong(), "sign", Map.of("revision", second.path("revision").asInt(), "signedDate", today.toString())).path("status").asText());
+        call(admin,post(base + "/" + second.path("id").asLong() + "/sign"),Map.of("revision",second.path("revision").asInt(),"signedDate",today.toString()),403);
     }
 
     @Test

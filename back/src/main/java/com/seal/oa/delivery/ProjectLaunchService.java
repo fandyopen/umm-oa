@@ -65,7 +65,7 @@ public class ProjectLaunchService {
         var p=project(num(row.get("id")),false);
         boolean manager=num(p.get("managerUserId"))==AuthContext.userId(),grant=participation.personalAccess(AuthContext.userId())&&system.hasModuleAction(AuthContext.userId(),341802,ACTION),state=Set.of("pending","rejected","withdrawn").contains(text(p.get("launchStatus")));
         String reason="";try{eligible(p);}catch(ApiException e){reason=e.getMessage();}
-        boolean configured=!bindings.activeDesign(1,341802,ACTION).isEmpty()&&db.jdbc().queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id=341802 AND action_code=? AND flow_design_enabled=1 AND status='0'",Integer.class,ACTION)>0;
+        boolean configured=!bindings.activeDesign(1,341802,ACTION).isEmpty();
         return Map.of("canSubmit",manager&&grant&&state&&reason.isEmpty()&&!"running".equals(p.get("workflowStatus")),"configured",configured,"isManager",manager,"reason",!reason.isEmpty()?reason:!manager?"请由当前项目负责人提交":!grant?"需要项目空间的“提交项目办理”权限":"");
     }
 }

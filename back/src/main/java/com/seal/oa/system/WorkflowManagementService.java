@@ -67,7 +67,7 @@ public class WorkflowManagementService {
     private Map<String, Integer> statistics(List<Map<String, Object>> configurations) {
         Map<String, Integer> counts = new LinkedHashMap<>();
         counts.put("total", configurations.size());
-        for (String key : List.of("pending", "active", "closed", "unbound", "integration", "unpublished", "disabled", "draft")) {
+        for (String key : List.of("pending", "active", "closed", "draft")) {
             counts.put(key, 0);
         }
         for (var row : configurations) {
@@ -149,11 +149,7 @@ public class WorkflowManagementService {
 
         List<Map<String, Object>> result = new ArrayList<>();
         for (Map<String, Object> flow : configurations(user)) {
-            if (!Boolean.TRUE.equals(flow.get("startEnabled")) || Boolean.TRUE.equals(flow.get("entryOnly"))) continue;
-            if (!Boolean.TRUE.equals(flow.get("published")) || !enabled(flow.get("approvalEnabled"))
-                    || !Boolean.TRUE.equals(flow.get("moduleEnabled")) || !"0".equals(text(flow.get("actionStatus")))
-                    || text(flow.get("handlerKey")).isBlank()
-                    || ("catalog".equals(flow.get("source")) && !Boolean.TRUE.equals(flow.get("bound")))) continue;
+            if (!Boolean.TRUE.equals(flow.get("canStart")) || Boolean.TRUE.equals(flow.get("entryOnly"))) continue;
             var processNodes=object(flow.get("publishedProcess")).get("nodes") instanceof List<?> rawNodes?rawNodes.stream().map(this::object).toList():List.<Map<String,Object>>of();
             if(processNodes.stream().anyMatch(n->Set.of("approval","handling").contains(text(n.get("type"))))){
             Map<String, Object> row = new LinkedHashMap<>();
@@ -288,13 +284,13 @@ public class WorkflowManagementService {
             Map<String, Object> payload = object(draft.get("payloadJson"));
             row.put("hasDraft", true);
             row.put("draftProcess", payload.getOrDefault("processData", Map.of()));
-            row.put("draftApprovalEnabled", enabled(payload.get("approvalEnabled")));
             row.put("draftUpdateTime", draft.get("draftUpdateTime"));
         }
         Set<String> configuredActions = new LinkedHashSet<>();
         buttons.values().forEach(row -> configuredActions.add(row.get("moduleId") + ":" + row.get("actionCode")));
         for (Map.Entry<String, Map<String, Object>> entry : actions.entrySet()) {
-            if (enabled(entry.getValue().get("flowDesignEnabled")) && !configuredActions.contains(entry.getKey())) {
+            if ((!text(entry.getValue().get("handlerKey")).isBlank() || enabled(entry.getValue().get("flowDesignEnabled")))
+                    && !configuredActions.contains(entry.getKey())) {
                 Map<String, Object> row = button(entry.getValue(), 1L, modules);
                 buttons.put(text(row.get("key")), row);
             }
@@ -303,7 +299,7 @@ public class WorkflowManagementService {
         for (Map<String, Object> row : result) finish(row);
         for (Map<String, Object> catalog : rows("""
                 SELECT c.id AS workflow_id,c.module_id,c.flow_name,c.revision AS workflow_revision,
-                       c.approval_enabled,c.draft_data,c.draft_approval_enabled,c.create_time,
+                       c.approval_enabled,c.draft_data,c.create_time,
                        c.update_time AS draft_update_time,d.process_data AS published_process,
                        d.status AS process_status,d.update_time AS design_update_time
                 FROM oa_workflow_catalog c LEFT JOIN oa_process_design d ON d.id=c.id AND d.tenant_id=c.tenant_id
@@ -321,6 +317,7 @@ public class WorkflowManagementService {
             Map<String, Object> row = attached ? new LinkedHashMap<>(bound) : button(seed, 1, modules);
             if (attached) result.remove(bound);
             row.putAll(catalog);
+            if (attached) row.put("approvalEnabled", bound.get("approvalEnabled"));
             row.put("key", "catalog:" + id);
             row.put("source", "catalog"); row.put("bound", attached);
             row.put("processDesignId", id);
@@ -359,7 +356,6 @@ public class WorkflowManagementService {
             boolean draft = "draft".equals(form.get("status"));
             row.put("hasDraft", draft);
             row.put(draft ? "draftProcess" : "publishedProcess", form.get("processData"));
-            if (draft) row.put("draftApprovalEnabled", true);
             row.put("createTime", form.get("createTime"));
             row.put("designUpdateTime", form.get("updateTime"));
             finish(row);
@@ -421,30 +417,25 @@ public class WorkflowManagementService {
     private void finish(Map<String, Object> row) {
         boolean published = "published".equals(row.get("processStatus"));
         row.put("published", published);
+        Map<String,Object> process = object(row.get("publishedProcess"));
+        if (published && row.get("publishedProcess") != null && (!process.isEmpty() || "{}".equals(text(row.get("publishedProcess")).trim())))
+            process = com.seal.oa.workflow.WorkflowHandlingForm.withDefaultNodes(process);
         var types = new LinkedHashSet<String>();
-        if (object(row.get("publishedProcess")).get("nodes") instanceof List<?> nodes)
+        if (process.get("nodes") instanceof List<?> nodes)
             for (var node : nodes) types.add(text(object(node).get("type")));
-        String mode = !published || types.isEmpty() ? "未发布" :
+        boolean automatic = com.seal.oa.workflow.WorkflowHandlingForm.startEndOnly(process);
+        String mode = !published ? "未发布" : automatic ? "自动通过" :
                 types.contains("handling") && types.contains("approval") ? "审批及办理" :
                 types.contains("handling") ? "需要办理" : types.contains("approval") ? "需要审批" :
-                types.contains("notify") ? "提醒后通过" : types.contains("start") && types.contains("end") ? "自动通过" : "待配置";
+                types.contains("notify") ? "提醒后通过" : "待配置";
+        boolean unbound = "catalog".equals(row.get("source")) && !Boolean.TRUE.equals(row.get("bound"));
+        boolean closed = !Boolean.TRUE.equals(row.get("moduleEnabled")) || !"0".equals(row.get("actionStatus"));
+        String reason = closed ? "模块或按钮已关闭" : text(row.get("handlerKey")).isBlank() ? "待接入业务执行器"
+                : !published ? "流程未发布" : unbound ? "待关联按钮" : "待配置".equals(mode) ? "请检查流程节点和连线"
+                : "";
         row.put("mode", mode);
-        row.put("approvalEnabled", enabled(row.get("approvalEnabled")));
-        String state = "catalog".equals(row.get("source")) && !Boolean.TRUE.equals(row.get("bound")) ? published ? "unbound" : "unpublished"
-                : !Boolean.TRUE.equals(row.get("moduleEnabled")) || !"0".equals(row.get("actionStatus")) || !enabled(row.get("flowDesignEnabled")) ? "closed"
-                : text(row.get("handlerKey")).isBlank() ? "integration"
-                : !published ? Boolean.TRUE.equals(row.get("hasDraft")) || !text(row.get("processDesignId")).isBlank() ? "unpublished" : "unconfigured"
-                : !enabled(row.get("approvalEnabled")) ? "disabled" : "active";
-        row.put("state", state);
-        row.put("stateLabel", switch (state) {
-            case "unbound" -> "待关联";
-            case "closed" -> "已关闭";
-            case "integration" -> "待接入";
-            case "unpublished" -> "未发布";
-            case "unconfigured" -> "待配置";
-            case "disabled" -> "未启用";
-            default -> "已生效";
-        });
+        row.put("moduleClosed", closed);
+        row.put("stateReason", reason);
         Object latest = row.get("createTime");
         for (String field : List.of("actionUpdateTime", "bindingUpdateTime", "designUpdateTime", "draftUpdateTime")) {
             Object candidate = row.get(field);
@@ -472,10 +463,10 @@ public class WorkflowManagementService {
         var entries = new ArrayList<Map<String,Object>>();
         var flows = configurations(user);
         boolean canSign = flows.stream().anyMatch(r -> Boolean.TRUE.equals(r.get("hasApplicationEntry"))
-                && "active".equals(r.get("state")) && visible(r,number(user.deptId())));
+                && Boolean.TRUE.equals(r.get("canStart")) && visible(r,number(user.deptId())));
         for (var row : flows) {
             if (Boolean.TRUE.equals(row.get("hasApplicationEntry")) || Boolean.TRUE.equals(row.get("entryOnly")) && !canSign) continue;
-            if (!Boolean.TRUE.equals(row.get("showCenter")) || !"active".equals(row.get("state"))
+            if (!Boolean.TRUE.equals(row.get("showCenter")) || !Boolean.TRUE.equals(row.get("canStart"))
                     || !visible(row,number(user.deptId()))) continue;
             long module = number(row.get("moduleId"));
             String code = text(row.get("actionCode"));

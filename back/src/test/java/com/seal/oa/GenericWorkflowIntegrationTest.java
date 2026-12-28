@@ -294,14 +294,14 @@ class GenericWorkflowIntegrationTest {
                 .andExpect(jsonPath("$.code").value(409));
     }
 
-    @Test void directApiCannotBypassEnabledApprovalButDisabledApprovalRemainsDirect() throws Exception {
+    @Test void directApiAndOldDesignerCannotSkipConfiguredApproval() throws Exception {
         publish("track", true);
         mvc.perform(post("/project/merchant/" + CUSTOMER + "/followups").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(followupPayload("绕过"))))
                 .andExpect(jsonPath("$.code").value(409));
         assertFollowups(0);
         publish("track", false);
-        assertEquals("completed", submit("track", followupPayload("停用后直接保存"), "disabled_00001", 200).path("status").asText());
-        assertFollowups(1);
+        assertEquals("pendingApproval", submit("track", followupPayload("应等待审批"), "disabled_00001", 200).path("status").asText());
+        assertFollowups(0);
     }
 
     @Test void customButtonsCanReuseAnExistingBusinessApiWithoutANewHandler() throws Exception {

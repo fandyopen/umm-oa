@@ -133,9 +133,10 @@ public class WorkflowActionService {
         payload.putIfAbsent("title", title);
         payload.putIfAbsent("actionName", actionName);
 
-        boolean designEnabled = ModuleActionService.enabled(action.get("flowDesignEnabled"));
         Map<String, Object> design = flowBindingService.activeDesign(1L, moduleId, actionCode);
-        boolean approvalEnabled = designEnabled && !design.isEmpty();
+        // The basic-setting switch is the single runtime switch. The legacy
+        // flow_design_enabled column remains only for compatibility with old data.
+        boolean approvalEnabled = !design.isEmpty();
         if (Boolean.TRUE.equals(body.get("fromCenter")) && !approvalEnabled) throw new ApiException(409,"该流程尚未启用，请刷新后重试");
         if (application) {
             if (!approvalEnabled) throw new ApiException(403,"申请流程尚未发布或已停用");
@@ -163,9 +164,12 @@ public class WorkflowActionService {
             return result;
         }
 
+        var process = object(design.get("process_data"));
+        if (process.isEmpty() && !"{}".equals(value(design.get("process_data"), "").trim()))
+            throw new ApiException(400, "流程定义无效，请检查流程设计");
         payload.put("_workflowDefinition", Map.of(
                 "menuName", value(design.get("menu_name"), actionName),
-                "processData", object(design.get("process_data"))
+                "processData", WorkflowHandlingForm.withDefaultNodes(process)
         ));
         long requestId = requestService.create(
                 moduleId,

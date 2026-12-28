@@ -64,7 +64,7 @@ test('project overview adapts to the container and only overflows at readable mi
 
 function component(parsed, overrides = {}) {
   const dependencies = {
-    withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), handoverRequest: async () => ({ data: [] }), ProjectDepartmentPeople: {}, ProjectServiceSettings: {}, DeliveryPeople: {}, RecruitmentForm: {}, ProjectWorkforce: {},
+    withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), handoverRequest: async () => ({ data: [] }), ProjectDeletionDialog: {}, ProjectDepartmentPeople: {}, ProjectServiceSettings: {}, DeliveryPeople: {}, RecruitmentForm: {}, ProjectWorkforce: {},
     jobAssignmentInfo, field: (key, label, type, extra) => ({ key, label, type, ...extra }), saveServiceJob: async () => ({ data: {} }), completeServiceJob: async () => ({}), jobFields: () => [], recruitmentRequest: async () => ({ data: {} }),
     deliveryModules: {}, projectStatuses, projectLifecycleStatus, statusInfo, recruitmentStages, recruitmentStageInfo, handoverStatusLabels, handoverStatuses, confirmProjectRecordDeletion:async()=>{}, formatTime: String,
     finished: row => ['completed', 'cancelled'].includes(row.status), eventLabels: {}, ...overrides
@@ -727,4 +727,28 @@ test('failed workspace requests clear previously visible staff and financial res
 
 test('staff statistics compile and expose only explicitly authorized amount columns',()=>{
  const parsed=read('ProjectDepartmentPeople');assert.deepEqual(compiler.compile(parsed.template.content).errors,[]);const options=new Function(parsed.script.content.replace('export default','return'))();const vm=new Vue({...options,propsData:{people:[]}});assert.equal(vm.columns.length,3);vm.canViewCommission=true;assert(vm.columns.some(c=>c.dataIndex==='accountedCommission'));assert(!vm.columns.some(c=>c.dataIndex==='settlementAmount'));vm.$destroy()
+})
+
+test('project deletion requires a fresh preview and matching project code for permanent deletion', async () => {
+  const dialog = read('ProjectDeletionDialog')
+  assert.deepEqual(compiler.compile(dialog.template.content).errors, [])
+  const executions = [], events = []
+  const options = new Function('previewProjectDeletion', 'executeProjectDeletion',
+    dialog.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(
+    async () => ({ data: { code: 'P-2', signature: 'preview', tables: [], hidden: false } }),
+    async (id, body) => executions.push({ id, body })
+  )
+  const vm = new Vue({ ...options, propsData: { projectId: 2 } })
+  vm.$message = { success() {} }
+  vm.$on('done', () => events.push('done'))
+  await vm.load()
+  assert.equal(vm.mode, 'soft')
+  vm.mode = 'physical'
+  await vm.submit()
+  assert.equal(executions.length, 0)
+  vm.code = 'P-2'
+  await vm.submit()
+  assert.deepEqual(executions, [{ id: 2, body: { mode: 'physical', code: 'P-2', signature: 'preview' } }])
+  assert.deepEqual(events, ['done'])
+  vm.$destroy()
 })

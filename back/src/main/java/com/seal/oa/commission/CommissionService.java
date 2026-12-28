@@ -843,7 +843,13 @@ public class CommissionService {
     }
     Map<String,Object> batch(long id) { return one("SELECT * FROM oa_commission_batch WHERE id=? AND tenant_id=?",id,tenant()); }
     Set<Long> frozenScope(Map<String,Object> b) {
-        try { return new LinkedHashSet<>(mapper.readValue(text(b.get("scopeJson")),new TypeReference<List<Long>>(){})); }
+        try {
+            var scope=new LinkedHashSet<>(mapper.readValue(text(b.get("scopeJson")),new TypeReference<List<Long>>(){}));
+            // Project soft deletion retains the frozen IDs for restoration.
+            for(String hidden:jdbc.queryForList("SELECT record_id FROM sys_business_deleted_record WHERE tenant_id=? AND table_name='oa_commission_attribution'",String.class,tenant()))
+                scope.remove(Long.valueOf(hidden));
+            return scope;
+        }
         catch(Exception e) { throw new ApiException(409,"核算范围无法校验，请重新核算"); }
     }
     void batchAccess(long id) {

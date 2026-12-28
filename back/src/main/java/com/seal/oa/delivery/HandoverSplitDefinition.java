@@ -24,6 +24,7 @@ public final class HandoverSplitDefinition {
         Map.of("id","result_notice","type","notify","name","通知执行人与销售","recipientFields",List.of("handlerUserId","salesUserId")),Map.of("id","end","type","end","name","办理结束")));}
     private static Map<String,Object> chain(List<Map<String,Object>> nodes){var edges=new ArrayList<Map<String,Object>>();for(int i=0;i<nodes.size()-1;i++)edges.add(Map.of("source",nodes.get(i).get("id"),"target",nodes.get(i+1).get("id")));return Map.of("nodes",nodes,"edges",edges);}
     public static void validate(Map<String,Object> definition,String action){
+        if (com.seal.oa.workflow.WorkflowHandlingForm.startEndOnly(definition)) return;
         var nodes=nodes(definition);
         if(nodes.size()<3||nodes.size()>100||!"start".equals(nodes.get(0).get("type"))||!"end".equals(nodes.get(nodes.size()-1).get("type")))throw new ApiException(400,"请配置开始、业务节点和结束节点");
         var ids=new HashMap<String,Integer>();int confirm=-1,executor=-1,approvals=0;boolean notice=false;

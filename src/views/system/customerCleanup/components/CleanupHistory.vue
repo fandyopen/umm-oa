@@ -1,15 +1,17 @@
 <template>
   <div><div class="history-toolbar"><a-select v-model="kind" style="width:190px"><a-select-option value="all">全部清理记录</a-select-option><a-select-option value="business">按业务列表清理</a-select-option><a-select-option value="customer">按客户整链清理</a-select-option></a-select><a-button icon="reload" :loading="loading" @click="load">刷新记录</a-button></div>
-    <a-table :columns="columns" :data-source="visibleRows" row-key="rowKey" :loading="loading" :pagination="{ pageSize: 20 }" :scroll="{ x: 'max-content' }"><template slot="time" slot-scope="value">{{ String(value || '').replace('T',' ').slice(0,19) }}</template><template slot="actions" slot-scope="_, row"><div class="history-actions"><a @click="detail = row">查看结果</a><a @click="download(row)">下载清理前快照</a><a-popconfirm v-if="row.kind === 'business' && Number(row.restorable_count) > 0" title="恢复本次清理中仍保留的全部软删除记录？" @confirm="restore(row)"><a>恢复软删除（{{ row.restorable_count }}）</a></a-popconfirm></div></template></a-table>
+    <a-table :columns="columns" :data-source="visibleRows" row-key="rowKey" :loading="loading" :pagination="{ pageSize: 20 }" :scroll="{ x: 'max-content' }"><template slot="time" slot-scope="value">{{ String(value || '').replace('T',' ').slice(0,19) }}</template><template slot="actions" slot-scope="_, row"><div class="history-actions"><a @click="detail = row">查看结果</a><a v-if="row.kind==='customer' || row.backup_name" @click="download(row)">下载清理前快照</a><a-popconfirm v-if="row.kind === 'business' && Number(row.restorable_count) > 0" title="恢复本次清理中仍保留的全部软删除记录？" @confirm="restore(row)"><a>恢复软删除（{{ row.restorable_count }}）</a></a-popconfirm><a v-if="row.page_key==='project-tree' && Number(row.restorable_count)>0" @click="deletingProject=row.result.projectId">永久删除</a></div></template></a-table>
+    <project-deletion-dialog v-if="deletingProject" :project-id="deletingProject" @close="deletingProject=null" @done="deletingProject=null;load()" />
     <a-modal :visible="!!detail" title="清理结果" :footer="null" width="min(800px, 96vw)" @cancel="detail = null"><template v-if="detail"><p>{{ detail.scope }} · {{ detail.operator_name }} · {{ detail.create_time }}</p><p>{{ detail.description }}</p><a-table :columns="resultColumns" :data-source="detail.result.tables || detail.result.deleted || []" row-key="table" :pagination="false" size="small" /></template></a-modal>
   </div>
 </template>
 <script>
+import ProjectDeletionDialog from '/src/views/eos/delivery/components/ProjectDeletionDialog.vue'
 import { saveAs } from 'file-saver'
 import { businessCleanupHistory, restoreBusinessCleanup, downloadBusinessCleanup } from '/src/api/system/businessCleanup.js'
 import { listCustomerCleanups, downloadCustomerCleanupBackup } from '/src/api/system/customerCleanup.js'
 export default {
-  name: 'BusinessCleanupHistory', data: () => ({ rows: [], loading: false, kind: 'all', detail: null }),
+  name: 'BusinessCleanupHistory', components: { ProjectDeletionDialog }, data: () => ({ deletingProject: null, rows: [], loading: false, kind: 'all', detail: null }),
   computed: {
     visibleRows() { return this.rows.filter(r => this.kind === 'all' || r.kind === this.kind) },
     columns() { return [{ title: '清理范围', dataIndex: 'scope', width: 260 }, { title: '结果', dataIndex: 'description', width: 280 }, { title: '操作人', dataIndex: 'operator_name', width: 130 }, { title: '操作时间', dataIndex: 'create_time', width: 180, scopedSlots: { customRender: 'time' } }, { title: '操作', key: 'actions', width: 330, scopedSlots: { customRender: 'actions' } }] },

@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.*;
 
-/** Starting a new request is independent of the approval switch and of handling an existing task. */
+/** Basic settings govern new requests. Existing tasks keep their frozen definition. */
 @Service
 public class WorkflowStartSettings {
     private final JdbcTemplate jdbc;
@@ -48,9 +48,27 @@ public class WorkflowStartSettings {
         return false;
     }
 
+    // Prefer the catalog setting, then the original button setting. Historical bindings
+    // without basic settings keep their previous value until an administrator saves it.
+    public static final String SETTING_JOINS = """
+            LEFT JOIN oa_workflow_catalog wc ON wc.tenant_id=b.tenant_id AND wc.id=b.process_design_id
+            LEFT JOIN oa_workflow_setting cs ON cs.tenant_id=wc.tenant_id AND cs.flow_key=CONCAT('catalog:',wc.id)
+            LEFT JOIN oa_workflow_setting bs ON bs.tenant_id=b.tenant_id
+                AND bs.flow_key=CONCAT('button:',b.tenant_app_id,':',b.module_id,':',b.action_code)
+            """;
+    public static final String ENABLED = "COALESCE(cs.start_enabled,bs.start_enabled,b.approval_enabled)";
+
+    public static boolean forPublication(JdbcTemplate jdbc, long tenant, String key, String fallback, boolean previous) {
+        var values = jdbc.queryForList("""
+                SELECT start_enabled FROM oa_workflow_setting WHERE tenant_id=? AND flow_key IN (?,?)
+                ORDER BY CASE WHEN flow_key=? THEN 0 ELSE 1 END
+                """, Integer.class, tenant, key, fallback, key);
+        return values.isEmpty() ? previous : values.get(0) == 1;
+    }
+
     public void requireAction(SystemService.UserAccount user, long module, String code) {
         var bindings = jdbc.queryForList("""
-                SELECT m.status,c.id AS catalog_id FROM sys_module m
+                SELECT m.status,c.id AS catalog_id,b.approval_enabled FROM sys_module m
                 LEFT JOIN oa_module_action_flow b ON b.tenant_id=m.tenant_id AND b.module_id=m.module_id
                     AND b.tenant_app_id=1 AND b.action_code=?
                 LEFT JOIN oa_workflow_catalog c ON c.id=b.process_design_id AND c.tenant_id=m.tenant_id
@@ -59,17 +77,23 @@ public class WorkflowStartSettings {
         if (bindings.isEmpty() || !"0".equals(bindings.get(0).get("status"))) throw new ApiException(403, "该业务已停用");
         var catalog = bindings.get(0).get("catalog_id");
         String button = "button:1:" + module + ":" + code;
-        requireStart(user, catalog == null ? button : "catalog:" + catalog, button);
+        requireStart(user, catalog == null ? button : "catalog:" + catalog, button,
+                bindings.get(0).get("approval_enabled"));
     }
 
     public void requireStart(SystemService.UserAccount user, String key, String fallback) {
+        requireStart(user, key, fallback, null);
+    }
+
+    private void requireStart(SystemService.UserAccount user, String key, String fallback, Object legacyEnabled) {
         var settings = jdbc.queryForList("""
                 SELECT * FROM oa_workflow_setting WHERE tenant_id=? AND flow_key IN (?,?)
                 ORDER BY CASE WHEN flow_key=? THEN 0 ELSE 1 END
                 """, user.tenantId(), key, fallback, key);
+        Object start = settings.isEmpty() ? legacyEnabled : settings.get(0).get("start_enabled");
+        if (start != null && !ModuleActionService.enabled(start)) throw new ApiException(403, "该流程已关闭，暂时无法发起申请");
         if (settings.isEmpty()) return;
         var setting = settings.get(0);
-        if (!ModuleActionService.enabled(setting.get("start_enabled"))) throw new ApiException(403, "该流程已关闭，暂时无法发起申请");
         if (!"all".equals(setting.get("scope_type")) && !matches(number(user.deptId()), ids(text(setting.get("dept_ids"))),
                 ModuleActionService.enabled(setting.get("include_children")), parents(departments(user.tenantId()))))
             throw new ApiException(403, "您所在的部门不在该流程的发起范围内");
@@ -89,7 +113,8 @@ public class WorkflowStartSettings {
             var setting = settings.get(text(row.get("key")));
             boolean own = setting != null;
             if (setting == null && Boolean.TRUE.equals(row.get("bound"))) setting = settings.get("button:" + row.get("tenantAppId") + ":" + module + ":" + code);
-            boolean enabled = setting == null || ModuleActionService.enabled(setting.get("start_enabled"));
+            boolean enabled = setting != null ? ModuleActionService.enabled(setting.get("start_enabled"))
+                    : row.get("approvalEnabled") == null || ModuleActionService.enabled(row.get("approvalEnabled"));
             boolean contract = ApplicationFlows.CONTRACT_ENTRY.equals(row.get("key"));
             if (contract && own) row.put("flowName", setting.get("entry_name"));
             boolean all = setting == null || "all".equals(setting.get("scope_type"));
@@ -108,23 +133,48 @@ public class WorkflowStartSettings {
             row.put("category",category);
             row.put("description", setting != null ? setting.get("description") : preset != null ? preset.description() : "");
             row.put("sortOrder", setting != null ? setting.get("sort_order") : preset != null ? preset.sort() : 100);
-            row.put("startEnabled",enabled);
+            boolean noBinding = "button".equals(row.get("source")) && row.get("processDesignId") == null && !contract;
+            if (noBinding) {
+                if (!Boolean.TRUE.equals(row.get("moduleClosed")) && !text(row.get("handlerKey")).isBlank()) {
+                    row.put("mode", "自动通过");
+                    row.put("stateReason", "");
+                }
+            }
+            row.put("startEnabled", enabled);
             row.put("showCenter",setting == null ? preset != null : ModuleActionService.enabled(setting.get("show_center")));
             row.put("scopeType",all ? "all" : "departments");
             row.put("deptIds",selected);
             row.put("includeChildren",children);
             row.put("scopeLabel",all ? "全员可见" : String.join("、",selected.stream().map(id -> names.getOrDefault(id,"失效部门 #" + id)).toList()) + (children ? "（含下级）" : ""));
             if (!all) row.put("visibleDepartments",hierarchy.keySet().stream().filter(id -> matches(id,selected,children,hierarchy)).toList());
-            if (!enabled && (preset != null || contract) && !ModuleActionService.enabled(setting.get("ever_started"))) {
-                row.put("state","unconfigured");
-                row.put("stateLabel","待配置");
-            } else if (!enabled) {
-                row.put("state","closed");
-                row.put("stateLabel","已关闭");
-            }
+            row.put("approvalEnabled", enabled); // compatibility for older clients
+            applyState(row);
             if (setting != null && (row.get("updateTime") == null || text(setting.get("update_time")).compareTo(text(row.get("updateTime"))) > 0))
                 row.put("updateTime",setting.get("update_time"));
         }
+        // The application shortcut needs both its own switch and the actual signing flow.
+        var signing = rows.stream().filter(r -> Boolean.TRUE.equals(r.get("hasApplicationEntry"))).findFirst();
+        for (var row : rows) {
+            if (Boolean.TRUE.equals(row.get("entryOnly")) && signing.isPresent()
+                    && !Boolean.TRUE.equals(signing.get().get("canStart"))) {
+                row.put("stateReason", "请先开启并发布合同签署生效流程");
+                applyState(row);
+            }
+        }
+    }
+
+    private void applyState(Map<String,Object> row) {
+        boolean enabled = Boolean.TRUE.equals(row.get("startEnabled"));
+        boolean available = enabled && text(row.get("stateReason")).isEmpty();
+        boolean closed = !enabled || Boolean.TRUE.equals(row.get("moduleClosed"));
+        row.put("canStart", available && !closed);
+        String state = closed ? "closed" : !available || "自动通过".equals(row.get("mode")) ? "unconfigured" : "active";
+        row.put("state", state);
+        row.put("stateLabel", switch (state) {
+            case "closed" -> "已关闭";
+            case "active" -> "已开启";
+            default -> "待配置";
+        });
     }
 
     public void save(long tenant, Map<String,Object> row, Map<String,Object> body) {
@@ -157,13 +207,25 @@ public class WorkflowStartSettings {
             if (jdbc.queryForObject("""
                     SELECT COUNT(*) FROM oa_module_action_flow b JOIN oa_process_design d ON d.id=b.process_design_id
                     JOIN sys_module_action a ON a.module_id=b.module_id AND a.action_code=b.action_code
+                    """ + SETTING_JOINS + """
                     WHERE b.tenant_id=? AND b.tenant_app_id=1 AND b.module_id=341201 AND b.action_code='sign'
-                    AND b.approval_enabled=1 AND d.status='published' AND a.status='0' AND a.flow_design_enabled=1
-                    """,Long.class,tenant)==0) throw new ApiException(409,"请先在原签署生效流程中发布并启用签署配置");
+                    AND d.status='published' AND a.status='0'
+                    AND %s=1
+                    """.formatted(ENABLED),Long.class,tenant)==0) throw new ApiException(409,"请先在原签署生效流程中发布并启用签署配置");
         }
-        if (number(row.get("moduleId")) == ApplicationFlows.MODULE && ApplicationFlows.CODES.contains(text(row.get("actionCode")))) {
-            jdbc.update("UPDATE oa_module_action_flow SET approval_enabled=? WHERE tenant_id=? AND tenant_app_id=1 AND module_id=? AND action_code=?",
-                    start,tenant,ApplicationFlows.MODULE,row.get("actionCode"));
+        // Keep the legacy columns in sync for other clients, never change the shared signing
+        // design when the administrator only changes the application shortcut.
+        if (!Boolean.TRUE.equals(row.get("entryOnly"))) {
+            if ("catalog".equals(row.get("source"))) {
+                jdbc.update("UPDATE oa_workflow_catalog SET approval_enabled=? WHERE tenant_id=? AND id=?",
+                        start, tenant, row.get("workflowId"));
+            }
+            if ("button".equals(row.get("source")) || Boolean.TRUE.equals(row.get("bound"))) {
+                jdbc.update("""
+                        UPDATE oa_module_action_flow SET approval_enabled=?
+                        WHERE tenant_id=? AND tenant_app_id=? AND module_id=? AND action_code=? AND process_design_id=?
+                        """, start, tenant, row.get("tenantAppId"), row.get("moduleId"), row.get("actionCode"), row.get("processDesignId"));
+            }
         }
         if (revision == 0) {
             jdbc.update("""

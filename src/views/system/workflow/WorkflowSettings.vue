@@ -64,11 +64,12 @@ export default {
   },
   computed: {
     hint() {
-      if (!this.form.startEnabled) return this.row.state === 'unconfigured' ? '当前待配置。可先保存基础设置和设计节点，手动开启后才允许发起。' : '当前未开启，员工无法发起新申请。'
-      if (this.row.hasDraft) return '有未发布的草稿。新申请仍使用已发布的版本，请确认节点后再开启。'
-      if (this.row.mode === '自动通过' || (this.row.entryOnly && !this.row.published)) return '流程只有开始和结束，提交即自动通过，并在「我的发起」保留记录。'
-      if (this.row.state !== 'active' && !this.row.startEnabled && this.row.published) return '开启后按已发布的节点流转。'
-      return this.row.state === 'active' ? '当前流转方式为' + this.row.mode + '。' : '还需完成流程发布、关联或业务接入，才能在申请中心展示。'
+      if (!this.form.startEnabled) return '关闭后不能发起新申请，已提交的申请继续流转。'
+      if (this.row.entryOnly && !this.row.published && !this.row.hasDraft) return '签署流程首次开启后默认自动通过。'
+      if (this.row.stateReason) return this.row.stateReason
+      if (this.row.mode === '自动通过') return '开启后显示「待配置」。未配置业务节点时，提交即自动通过，系统保留流程记录。'
+      if (this.row.hasDraft) return '新申请按已发布的节点流转，草稿发布后才生效。'
+      return '开启后按已发布的节点流转，当前流转方式为' + this.row.mode + '。'
     },
     choices() { return [...new Set([...this.categories, '行政办公', '人事管理', '招聘管理', '薪酬管理', '客户管理', '合同管理', '项目管理', '财务管理'])] },
     tree() {

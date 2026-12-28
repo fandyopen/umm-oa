@@ -115,7 +115,6 @@ public class WorkflowCatalogService {
         }
         result.put("workflowRevision", entry.get("revision"));
         result.put("draft", draft);
-        result.put("approvalEnabled", enabled(draft ? entry.get("draftApprovalEnabled") : entry.get("approvalEnabled")));
         return result;
     }
 
@@ -125,18 +124,19 @@ public class WorkflowCatalogService {
         Map<String, Object> entry = entry(id, true);
         checkRevision(entry, body.get("workflowRevision"));
         boolean draft = enabled(body.get("draft"));
-        boolean approval = !body.containsKey("approvalEnabled") || enabled(body.get("approvalEnabled"));
         Map<String, Object> process = reminders.editableProcess(object(body.get("processData")),tenant());
         if (draft) {
-            jdbc.update("UPDATE oa_workflow_catalog SET draft_data=?,draft_approval_enabled=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",
-                    json(process), approval ? 1 : 0, id);
+            jdbc.update("UPDATE oa_workflow_catalog SET draft_data=?,draft_approval_enabled=NULL,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",
+                    json(process), id);
         } else {
+            process = com.seal.oa.workflow.WorkflowHandlingForm.withDefaultNodes(process);
             validateProcess(process);
             reminders.validateProcess(process,tenant());
             Map<String, Object> binding = bindingFor(id);
             if(!binding.isEmpty())com.seal.oa.delivery.ProjectSpaceOperationNotifications.validateDesign(number(entry.get("moduleId")),text(binding.get("actionCode")),process);
             if(number(entry.get("moduleId"))==341807&&!binding.isEmpty()&&Set.of("submit","assign").contains(text(binding.get("actionCode"))))com.seal.oa.delivery.HandoverSplitDefinition.validate(process,text(binding.get("actionCode")));
-            if (!binding.isEmpty() && approval) requireIntegrated(number(entry.get("moduleId")), text(binding.get("actionCode")));
+            boolean approval = publicationEnabled(entry, binding);
+            if (!binding.isEmpty()) requireIntegrated(number(entry.get("moduleId")), text(binding.get("actionCode")));
             Map<String, Object> module = requireModule(number(entry.get("moduleId")), false);
             int updated = jdbc.update("UPDATE oa_process_design SET process_data=?,menu_name=?,status='published',update_time=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?",
                     json(process), entry.get("flowName"), id, tenant());
@@ -165,9 +165,16 @@ public class WorkflowCatalogService {
         if (rows("SELECT id FROM oa_process_design WHERE id=? AND tenant_id=? AND status='published'", id, tenant()).isEmpty()) throw new ApiException(400, "请先设计并发布流程，再关联按钮");
         com.seal.oa.delivery.ProjectSpaceOperationNotifications.validateDesign(moduleId,code,object(rows("SELECT process_data FROM oa_process_design WHERE id=? AND tenant_id=?",id,tenant()).get(0).get("processData")));
         jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1,workflow_name=NULL,update_time=CURRENT_TIMESTAMP WHERE module_id=? AND action_code=?", moduleId, code);
-        bindings.saveBinding(1, moduleId, code, id, enabled(entry.get("approvalEnabled")), AuthContext.username());
+        bindings.saveBinding(1, moduleId, code, id, publicationEnabled(entry, Map.of("actionCode", code)), AuthContext.username());
         jdbc.update("DELETE FROM biz_record WHERE tenant_id=? AND module='lowcode:button-flow-draft' AND business_key=?", tenant(), "1:" + moduleId + ":" + code);
         jdbc.update("UPDATE oa_workflow_catalog SET revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?", id);
+    }
+
+    private boolean publicationEnabled(Map<String,Object> entry, Map<String,Object> binding) {
+        String key = "catalog:" + entry.get("id");
+        String fallback = binding.isEmpty() ? key : "button:1:" + entry.get("moduleId") + ":" + binding.get("actionCode");
+        return WorkflowStartSettings.forPublication(jdbc, tenant(), key, fallback,
+                enabled(binding.getOrDefault("approvalEnabled", entry.get("approvalEnabled"))));
     }
 
     public Map<String, Object> bindingFor(String id) {

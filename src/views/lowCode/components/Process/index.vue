@@ -10,7 +10,7 @@
       <button type="button" :disabled="!canMove(1)" @click="moveNode(1)">下移</button>
       <button type="button" class="danger" :disabled="!canDelete" @click="removeNode">删除节点</button>
     </div>
-    <p class="property-hint">仅保留开始和结束节点时，提交后直接执行，无需审批。审批节点作出决定；办理节点仍需填写业务表单并提交；提醒节点仅发送业务提醒，发送后继续流转。</p>
+    <p class="property-hint">流程开启后，仅保留开始和结束节点时显示「待配置」，提交即自动通过。审批节点作出决定；办理节点仍需填写业务表单并提交；提醒节点仅发送业务提醒，发送后继续流转。</p>
     <div class="process-body">
       <div class="process-canvas">
         <div class="canvas-title">审批流程</div>
@@ -217,15 +217,8 @@ export default {
           return copy
         })
       }
-      if (this.notificationOnly)
-        return [
-          { id: 'start', type: 'start', name: '业务提交' },
-          { id: 'notice', type: 'notify', name: '业务提醒', notice: { enabled: true, recipientFields: [], userIds: [] } },
-          { id: 'end', type: 'end', name: '流程结束' }
-        ]
       return [
         { id: 'start', type: 'start', name: '发起人' },
-        { id: 'approval_1', type: 'approval', name: '审批节点', approver: '', approvalMode: 'any', completionNotice: { enabled: false, recipientFields: [], userIds: [] } },
         { id: 'end', type: 'end', name: '流程结束' }
       ]
     },

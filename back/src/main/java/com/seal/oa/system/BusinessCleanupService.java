@@ -27,6 +27,7 @@ public class BusinessCleanupService {
     private final ThreadLocal<SystemService.UserAccount> requestAdmin=new ThreadLocal<>();
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<com.seal.oa.oa.CrmContractService> contracts;
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<com.seal.oa.recruitment.RecruitmentService> recruitment;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<ProjectDeletionService> projectDeletion;
     private static final int LIMIT=5000;
     private record CatalogCache(long created,List<Map<String,Object>> pages){}
     public BusinessCleanupService(JdbcTemplate jdbc,DataTableService data,SystemService system,ObjectMapper json,CustomerCleanupGate gate,PlatformTransactionManager manager,@Value("${app.business-cleanup-backup-dir:./data/business-cleanup-backups}")String backups){
@@ -197,7 +198,11 @@ public class BusinessCleanupService {
     }
     private void writeBackup(String filename,Object value){try{Files.createDirectories(backups);Path path=backups.resolve(filename).normalize();if(!path.getParent().equals(backups))throw new IllegalArgumentException();try(var zip=new ZipOutputStream(Files.newOutputStream(path,StandardOpenOption.CREATE_NEW))){zip.putNextEntry(new ZipEntry("business-data.json"));zip.write(json(value).getBytes(StandardCharsets.UTF_8));zip.closeEntry();}}catch(Exception e){throw new ApiException(500,"清理前备份失败，未删除任何数据");}}
     public List<Map<String,Object>> history(){return raw(()->jdbc.queryForList("SELECT h.*,(SELECT COUNT(*) FROM sys_business_deleted_record d WHERE d.cleanup_id=h.id AND d.tenant_id=h.tenant_id) AS restorable_count FROM sys_business_cleanup_history h WHERE tenant_id=? ORDER BY create_time DESC,id DESC LIMIT 200",admin().tenantId()));}
-    public Map<String,Object> restore(String id){return raw(()->gate.exclusive(()->tx.execute(status->{
+    public Map<String,Object> restore(String id){
+        var user=admin();
+        if(jdbc.queryForObject("SELECT COUNT(*) FROM sys_business_cleanup_history WHERE id=? AND tenant_id=? AND page_key=?",Integer.class,id,user.tenantId(),ProjectDeletionService.PAGE)>0)
+            return projectDeletion.getObject().restore(id);
+        return raw(()->gate.exclusive(()->tx.execute(status->{
         var histories=jdbc.queryForList("SELECT * FROM sys_business_cleanup_history WHERE id=? AND tenant_id=? FOR UPDATE",id,admin().tenantId());if(histories.isEmpty())throw new ApiException(404,"清理记录不存在");
         var rows=jdbc.queryForList("SELECT * FROM sys_business_deleted_record WHERE cleanup_id=? AND tenant_id=? FOR UPDATE",id,admin().tenantId());if(rows.isEmpty())throw new ApiException(409,"本次清理没有可恢复的软删除记录");
         // Restore only when all retained parents are available; do not resume a separately deleted chain.

@@ -43,6 +43,17 @@ class SplitHandoverIntegrationTest {
     void review(boolean pass){login(sales);legacy.submit(id,Map.of("revision",revision()));var t=task(manager);engine.complete(Map.of("taskId",t.get("taskId"),"instanceId",t.get("instanceId"),"variables",Map.of("pass",pass,"comment",pass?"同意":"补充资料")),manager);}
     Map<String,Object> assign(){login(manager);return split.assign(id,Map.of("revision",revision(),"projectOperatorUserId",owner));}
     Map<String,Object> handle(Map<String,Object> task,boolean pass,Map<String,Object> fields){var body=new LinkedHashMap<String,Object>(fields);body.put("taskId",task.get("taskId"));body.put("instanceId",task.get("instanceId"));body.put("pass",pass);body.put("comment","资料需补充");return legacy.handle(id,body);}
+    @Test void automaticReviewAndAssignmentDoNotCreateHumanTasks() throws Exception {
+        var empty = com.seal.oa.workflow.WorkflowHandlingForm.withDefaultNodes(Map.of());
+        bind("submit", empty);
+        bind("assign", empty);
+        login(sales);
+        assertEquals("completed",legacy.submit(id,Map.of("revision",revision())).get("status"));
+        assertEquals("approved",status());
+        login(manager);
+        assertEquals("completed",assign().get("status"));
+        assertEquals("confirmed",status());
+    }
     @Test void approvalEndsBeforeAssignmentAndTwoHandlingTasksCreateNoApprovalDecisions(){
         review(true);assertEquals("approved",status());assertNull(jdbc.queryForObject("SELECT assignment_request_id FROM oa_project_handover WHERE id=?",Long.class,id));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE user_id IN (?,?) AND status='todo'",Integer.class,owner,backoffice));

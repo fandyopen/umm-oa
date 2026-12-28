@@ -271,14 +271,6 @@ public class LowCodeController {
         if (actionCode.isBlank()) {
             actionCode = "page";
         }
-        boolean approvalEnabled = bool(body.get("approvalEnabled"), true);
-        // Publishing a design must not open a pending application or revive a disabled one.
-        if (menuId == com.seal.oa.system.ApplicationFlows.MODULE) {
-            approvalEnabled = Boolean.TRUE.equals(jdbc.queryForObject("""
-                    SELECT CASE WHEN start_enabled=1 THEN TRUE ELSE FALSE END FROM oa_workflow_setting
-                    WHERE tenant_id=? AND flow_key=?
-                    """, Boolean.class, systemService.requireCurrentUser().tenantId(), "button:1:" + menuId + ":" + actionCode));
-        }
         if ("page".equals(actionCode)) throw new ApiException(400, "流程设计已调整到按钮级别，请选择具体按钮");
         requireDesignModule(menuId);
         body=new LinkedHashMap<>(body);body.put("processData",reminders.editableProcess(object(body.get("processData")),systemService.requireCurrentUser().tenantId()));
@@ -300,15 +292,18 @@ public class LowCodeController {
         moduleActionService.requireFlowDesign(menuId, actionCode);
         String draftKey = tenantAppId + ":" + menuId + ":" + actionCode;
         if (bool(body.get("draft"), false)) {
-            String payload = json(Map.of("processData", body.getOrDefault("processData", Map.of()),
-                    "approvalEnabled", approvalEnabled));
+            String payload = json(Map.of("processData", body.getOrDefault("processData", Map.of())));
             int saved = jdbc.update("UPDATE biz_record SET payload_json = ?, create_by = ?, update_time = CURRENT_TIMESTAMP WHERE module = 'lowcode:button-flow-draft' AND business_key = ?",
                     payload, AuthContext.username(), draftKey);
             if (saved == 0) jdbc.update("INSERT INTO biz_record (module, business_key, payload_json, create_by) VALUES ('lowcode:button-flow-draft', ?, ?, ?)",
                     draftKey, payload, AuthContext.username());
             return ApiResult.message("流程草稿已保存，已发布流程不受影响");
         }
-        if (approvalEnabled) moduleActionService.requireWorkflowExecution(menuId, actionCode);
+        moduleActionService.requireWorkflowExecution(menuId, actionCode);
+        String key = "button:" + draftKey;
+        boolean approvalEnabled = com.seal.oa.system.WorkflowStartSettings.forPublication(
+                jdbc, systemService.requireCurrentUser().tenantId(), key, key, bool(linked.get("approvalEnabled"), true));
+        body.put("processData", com.seal.oa.workflow.WorkflowHandlingForm.withDefaultNodes(object(body.get("processData"))));
         com.seal.oa.delivery.ProjectSpaceOperationNotifications.validateDesign(menuId,actionCode,object(body.get("processData")));
         reminders.validateProcess(object(body.get("processData")),systemService.requireCurrentUser().tenantId());
         com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(object(body.get("processData")));

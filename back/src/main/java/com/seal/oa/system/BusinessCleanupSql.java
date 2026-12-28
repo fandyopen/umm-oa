@@ -19,7 +19,29 @@ public final class BusinessCleanupSql {
     record Token(String word,int start,int end,int depth){}
     record Edit(int start,int end,String value){}
     public static String key(String table){return switch(table){case "oa_hr_employee"->"user_id";case "oa_hr_salary_effective"->"salary_id";default->"id";};}
-    private static String predicate(String table,String alias){return "NOT EXISTS (SELECT 1 FROM sys_business_deleted_record cleanup_deleted WHERE cleanup_deleted.table_name='"+table+"' AND "+idEquals("cleanup_deleted.record_id",alias+".`"+key(table)+"`")+")";}
+    // These tables participate only in project deletion. Keep generic cleanup traversal unchanged.
+    private static final Set<String> PROJECT_ONLY = Set.of("oa_project_commission_selection",
+        "oa_commission_plan","oa_commission_statement_basis","oa_commission_adjustment",
+        "oa_business_notice","oa_business_notice_issue","oa_approval_decision","oa_workflow_cancellation",
+        "oa_workflow_action_submission","oa_form_submission","oa_mobile_message_read");
+    static boolean visibleTable(String table) { return TABLES.contains(table) || PROJECT_ONLY.contains(table); }
+    static List<String> recordKeys(String table) {
+        return switch(table) {
+            case "oa_project_commission_selection" -> List.of("project_id");
+            case "oa_commission_statement_basis" -> List.of("statement_id");
+            case "oa_approval_decision" -> List.of("task_id");
+            case "oa_workflow_cancellation" -> List.of("instance_id");
+            case "oa_workflow_action_submission" -> List.of("user_id","submission_key");
+            case "oa_commission_adjustment" -> List.of("batch_id","user_id");
+            case "oa_mobile_message_read" -> List.of("tenant_id","user_id","message_key");
+            default -> List.of(key(table));
+        };
+    }
+    private static String keyExpression(String table, String alias) {
+        var fields=recordKeys(table).stream().map(field->alias+".`"+field+"`").toList();
+        return fields.size()==1 ? fields.get(0) : "CONCAT("+String.join(",':',",fields)+")";
+    }
+    private static String predicate(String table,String alias){return "NOT EXISTS (SELECT 1 FROM sys_business_deleted_record cleanup_deleted WHERE cleanup_deleted.table_name='"+table+"' AND "+idEquals("cleanup_deleted.record_id",keyExpression(table,alias))+")";}
     static String idEquals(String left,String right){return "CAST(CAST("+left+" AS CHAR(128)) AS BINARY(128))=CAST(CAST("+right+" AS CHAR(128)) AS BINARY(128))";}
     public static String rewrite(String sql){
         var tokens=tokens(sql);if(tokens.isEmpty())return sql;String first=tokens.get(0).word;
@@ -27,7 +49,7 @@ public final class BusinessCleanupSql {
         var edits=new ArrayList<Edit>();
         for(int i=0;i<tokens.size()-1;i++){
             var token=tokens.get(i);if(!Set.of("from","join").contains(token.word))continue;
-            var table=tokens.get(i+1);if(!TABLES.contains(table.word))continue;
+            var table=tokens.get(i+1);if(!visibleTable(table.word))continue;
             // DELETE's target must remain a real writable table.
             if(first.equals("delete")&&token.depth==0)continue;
             String alias=sql.substring(table.start,table.end);int after=i+2;
@@ -38,7 +60,7 @@ public final class BusinessCleanupSql {
         }
         if(first.equals("update")||first.equals("delete")){
             int ti=first.equals("update")?1:tokens.size()>1&&tokens.get(1).word.equals("from")?2:-1;
-            if(ti>=0&&ti<tokens.size()&&TABLES.contains(tokens.get(ti).word)){
+            if(ti>=0&&ti<tokens.size()&&visibleTable(tokens.get(ti).word)){
                 var table=tokens.get(ti);String alias=sql.substring(table.start,table.end);int ai=ti+1;
                 if(ai<tokens.size()&&tokens.get(ai).word.equals("as"))ai++;
                 if(ai<tokens.size()&&identifier(tokens.get(ai).word)&&!RESERVED.contains(tokens.get(ai).word))alias=sql.substring(tokens.get(ai).start,tokens.get(ai).end);

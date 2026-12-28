@@ -41,11 +41,11 @@ public class ProjectSpaceOperationNotifications implements WorkflowActionHandler
         return shared.isEmpty()?before("workforce"):shared;
     }
     private Map<String,Object> notificationDesign(String action){
-        if(jdbc.queryForObject("SELECT COUNT(*) FROM sys_module_action WHERE module_id=341802 AND action_code=? AND status='0' AND flow_design_enabled=1",Integer.class,action)==0)return Map.of();
         var design=bindings.activeDesign(1,341802,action);if(design.isEmpty())return Map.of();
         try{
             @SuppressWarnings("unchecked") Map<String,Object> process=design.get("process_data") instanceof Map<?,?> m?(Map<String,Object>)m:json.readValue(String.valueOf(design.get("process_data")),LinkedHashMap.class);
             validateDesign(341802,action,process);
+            if (com.seal.oa.workflow.WorkflowHandlingForm.startEndOnly(process)) return Map.of();
             if("recruit_staff".equals(action)&&process.get("nodes") instanceof List<?> nodes&&nodes.stream().filter(Map.class::isInstance).map(Map.class::cast).anyMatch(n->Set.of("approval","handling").contains(n.get("type"))))
                 throw new ApiException(400,"直接录入项目员工使用“确认项目增员”的仅提醒流程；当前配置含审批或办理节点，请先调整流程后提交");
             if(!(process.get("nodes") instanceof List<?> nodes)||nodes.stream().filter(Map.class::isInstance).map(Map.class::cast).noneMatch(n->"notify".equals(n.get("type"))))throw new ApiException(400,"请为该空间操作配置提醒节点后发布");

@@ -183,10 +183,11 @@
     <contract-lifecycle-dialog :record="contract" :action="lifecycleAction" @close="lifecycleAction = ''" @success="lifecycleChanged" />
     <contract-name-dialog v-if="renameVisible" :record="contract" :module-meta="moduleContexts.contract" @close="renameVisible=false" @success="renameChanged" />
     <a-modal :visible="!!operation" :title="operationTitle" :confirm-loading="saving || !!moduleActionBusy.runAction" @cancel="operation = ''" @ok="runAction">
-      <template v-if="operation === 'submit'"
-        ><a-alert type="info" show-icon message="按已发布的审批流程发起" description="审批人及节点由流程设计决定。提交后冻结合同、收费条款和本次流程配置，全部节点通过后才能登记签署。" />
-        <p class="tw-mt-3">配置位置：模块管理 → 合同列表 → 提交审批（动作编码：<code>submit</code>）。请先在按钮修改页开启流程设计，再启用审批并发布流程。</p></template
-      >
+      <template v-if="operation === 'submit'">
+        <a-alert v-if="contract.submitAutoPass" type="info" show-icon message="提交后自动通过" description="合同内容审批已开启，当前未配置业务节点。提交后系统将保存合同和收费条款的版本，随后可登记签署。" />
+        <a-alert v-else type="info" show-icon message="提交合同内容审批" description="提交后保存合同和收费条款的版本，按当前流程流转。审批通过后可登记签署。" />
+        <p class="tw-mt-3">可在「审批流程 → 合同管理 → 合同内容审批」查看基础设置和流程设计。</p>
+      </template>
       <template v-else-if="operation === 'sign'"
         ><p>{{ contract.signApprovalEnabled ? '登记实际签署日期并提交审批；全部节点通过后合同才生效，并更新应收与客户合作数据。' : '确认合同已完成线下签署，签署后建立应收并更新客户合作数据。' }}</p>
         <a-date-picker v-model="actionForm.signedDate" value-format="YYYY-MM-DD"
@@ -521,7 +522,7 @@ export default {
           : await contractAction(this.contractId, operation, this.actionForm)
         if (!result) return
         this.operation = ''
-        const successMessage = result.data?.status === 'pendingApproval' ? (operation === 'sign' ? '签署申请已提交，审批通过后生效' : '合同已提交审批，请等待审批人处理') : operation === 'receipts' ? '回款申请草稿已创建，请到财务与回款管理-回款登记提交审批' : '操作成功'
+        const successMessage = result.data?.status === 'pendingApproval' ? (operation === 'sign' ? '签署申请已提交，审批通过后生效' : '合同已提交审批，请等待审批人处理') : operation === 'submit' && result.data?.status === 'completed' ? '合同内容已自动通过，可登记签署' : operation === 'receipts' ? '回款申请草稿已创建，请到财务与回款管理-回款登记提交审批' : '操作成功'
         this.$message.success(successMessage)
         await this.load()
         this.$emit('changed')

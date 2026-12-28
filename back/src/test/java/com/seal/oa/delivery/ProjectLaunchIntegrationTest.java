@@ -76,7 +76,7 @@ class ProjectLaunchIntegrationTest {
     }
     @Test void missingOrDisabledFlowCannotSilentlyCompleteTheProjectLaunch()throws Exception{
         long id=create();login(manager);assertEquals(409,assertThrows(ApiException.class,()->submit(id)).code());assertEquals("pending",status(id));assertEquals(1,reminders(id,"todo"));
-        flow(false);jdbc.update("UPDATE sys_module_action SET flow_design_enabled=0 WHERE module_id=341802 AND action_code='launch_submit'");assertEquals(409,assertThrows(ApiException.class,()->submit(id)).code());assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_workflow_request WHERE action_code='launch_submit'",Integer.class));
+        flow(false);jdbc.update("UPDATE sys_module_action SET flow_design_enabled=0 WHERE module_id=341802 AND action_code='launch_submit'");assertEquals("pendingApproval",submit(id).get("status"));assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_workflow_request WHERE action_code='launch_submit'",Integer.class));
     }
     @Test void onlyCurrentManagerWithExplicitPermissionCanSubmitAndIdentityCannotBeSpoofed()throws Exception{
         long id=create();flow(false);login(stranger);assertEquals(403,assertThrows(ApiException.class,()->submit(id)).code());login(creator);assertEquals(403,assertThrows(ApiException.class,()->submit(id)).code());

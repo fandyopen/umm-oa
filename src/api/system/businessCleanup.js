@@ -8,3 +8,5 @@ export const executeBusinessCleanup = (key, data) => request({ url: `${base}/pag
 export const businessCleanupHistory = () => request({ url: base + '/history' })
 export const restoreBusinessCleanup = id => request({ url: `${base}/history/${encodeURIComponent(id)}/restore`, method: 'post' })
 export const downloadBusinessCleanup = id => request({ url: `${base}/history/${encodeURIComponent(id)}/backup`, responseType: 'blob' })
+export const previewProjectDeletion = id => request({ url: `${base}/projects/${encodeURIComponent(id)}/preview` })
+export const executeProjectDeletion = (id, data) => request({ url: `${base}/projects/${encodeURIComponent(id)}/execute`, method: 'post', data })

@@ -55,6 +55,7 @@ public class HandoverWorkflowMigration implements ApplicationRunner {
         return new LinkedHashMap<>(Map.of("nodes",nodes,"edges",edges));
     }
     public static void validateDefinition(Map<String,Object> definition){
+        if (com.seal.oa.workflow.WorkflowHandlingForm.startEndOnly(definition)) return;
         if(!(definition.get("nodes") instanceof List<?> raw)||raw.size()<6||raw.size()>100)throw new ApiException(400,"交接流程须包含项目经理审批、项目人员办理、中后台审批及结果提醒");
         var nodes=new ArrayList<Map<?,?>>();for(var n:raw){if(!(n instanceof Map<?,?> m))throw new ApiException(400,"流程节点无效");nodes.add(m);}
         if(!"start".equals(nodes.get(0).get("type"))||!"end".equals(nodes.get(nodes.size()-1).get("type")))throw new ApiException(400,"交接流程须以发起节点开始、结束节点收尾");

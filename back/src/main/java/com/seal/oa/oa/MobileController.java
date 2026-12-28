@@ -99,7 +99,7 @@ public class MobileController {
             .map(LinkedHashMap<String,Object>::new).map(row -> (Map<String,Object>)row).toList();
     }
 
-    static String key(String kind,Map<String,Object> row) {
+    public static String key(String kind,Map<String,Object> row) {
         String value=kind+"|"+row.getOrDefault("id","")+"|"+row.getOrDefault("taskId","")+"|"
             +row.getOrDefault("instanceId",row.getOrDefault("processInstanceId",""))+"|"+row.getOrDefault("createTime","");
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); }

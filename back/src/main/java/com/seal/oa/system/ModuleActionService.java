@@ -1078,7 +1078,7 @@ public class ModuleActionService {
             boolean designEnabled = enabled(row.get("flowDesignEnabled"));
             row.put("flowDesignEnabled", designEnabled);
             row.put("workflowState", Boolean.TRUE.equals(row.get("approvalPermissionOnly")) ? "仅审批授权"
-                    : !designEnabled ? "未开启"
+                    : !designEnabled && text(row.get("handlerKey")).isBlank() ? "未接入"
                     : text(row.get("handlerKey")).isBlank() ? "待接入"
                     : text(row.get("processDesignId")).isBlank() ? "未配置"
                     : !"published".equals(text(row.get("processStatus"))) ? "未发布"
@@ -1091,9 +1091,6 @@ public class ModuleActionService {
         requireWorkflowInitiator(moduleId, actionCode);
         Map<String, Object> action = action(moduleId, actionCode);
         if (action.isEmpty()) throw new ApiException(400, "请选择真实存在的按钮，流程只能配置在按钮级别");
-        if (!enabled(action.get("flowDesignEnabled"))) {
-            throw new ApiException(400, "该按钮尚未开启流程设计，请先在模块管理的按钮修改页开启");
-        }
         if (!"0".equals(text(action.get("status")))) throw new ApiException(400, "该按钮已停用");
         validateConfiguration(moduleId, actionCode, action);
     }

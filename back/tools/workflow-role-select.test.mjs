@@ -40,6 +40,7 @@ test('role selector searches partial names and case-insensitive role keys', asyn
 
 test('selected roles survive process save and reload using the role key', async () => {
   const vm = designer()
+  vm.addNode('approval')
   await vm.loadRoles()
   vm.selectRole('finance_manager')
   const saved = JSON.parse(JSON.stringify((await vm.getData()).formData))
@@ -81,6 +82,7 @@ test('unavailable roles are excluded and loading failures can be retried without
       { roleName: '已删除', roleKey: 'deleted', delFlag: '2' }
     ] }
   })
+  vm.addNode('approval')
   vm.selectRole('sales_manager')
   await vm.loadRoles()
   assert.equal(vm.rolesError, true)

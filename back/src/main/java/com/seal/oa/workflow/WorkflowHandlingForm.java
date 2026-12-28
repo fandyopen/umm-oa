@@ -9,6 +9,22 @@ import java.util.*;
 public final class WorkflowHandlingForm {
     private WorkflowHandlingForm() {}
 
+    public static final String AUTOMATIC_JSON = """
+            {"nodes":[{"id":"start","type":"start","name":"发起人"},{"id":"end","type":"end","name":"流程结束"}],
+             "edges":[{"source":"start","target":"end"}]}
+            """;
+
+    /** Empty designs have no business nodes. Never replace a partial graph or invalid links. */
+    public static Map<String,Object> withDefaultNodes(Map<String,Object> process) {
+        if (process.isEmpty() || (process.get("nodes") instanceof List<?> nodes && nodes.isEmpty()
+                && (!process.containsKey("edges") || process.get("edges") instanceof List<?> edges && edges.isEmpty()))) {
+            return Map.of("nodes",List.of(Map.of("id","start","type","start","name","发起人"),
+                    Map.of("id","end","type","end","name","流程结束")),
+                    "edges",List.of(Map.of("source","start","target","end")));
+        }
+        return process;
+    }
+
     /** An explicitly connected start/end design means that no human work is required. */
     public static boolean startEndOnly(Map<String,Object> process) {
         if (!(process.get("nodes") instanceof List<?> nodes) || nodes.size() != 2

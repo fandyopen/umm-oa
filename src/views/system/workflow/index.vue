@@ -4,7 +4,7 @@
       <div class="workflow-heading">
         <div>
           <h2>{{ activeTab === 'approval' ? '审批流程' : activeTab === 'todo' ? '待办消息流程' : '审批工单' }}</h2>
-          <p>{{ activeTab === 'approval' ? '待配置的申请可先设计节点，再到「基础设置」中手动开启。仅保留开始和结束时，开启后提交即自动通过。' : activeTab === 'todo' ? '查看审批节点和业务事件会向成员生成的待办消息。' : '查看全系统当前审批工单、发起人、当前节点与实际审批人。' }}</p>
+          <p>{{ activeTab === 'approval' ? '在「基础设置」中开启或关闭流程。开启后未配置业务节点的流程显示「待配置」，提交即自动通过。' : activeTab === 'todo' ? '查看审批节点和业务事件会向成员生成的待办消息。' : '查看全系统当前审批工单、发起人、当前节点与实际审批人。' }}</p>
         </div>
         <a-space>
           <a-button v-if="activeTab === 'approval' && canDesign" type="primary" icon="plus" @click="openCreate">新增审批流程</a-button>
@@ -29,9 +29,6 @@
         <a-input v-model="query.keyword" allow-clear placeholder="搜索流程用途、名称、分类或原按钮" class="workflow-search" @pressEnter="search" />
         <a-select v-model="query.department" show-search allow-clear option-filter-prop="children" placeholder="可见部门" class="workflow-select" @change="search">
           <a-select-option v-for="item in departments" :key="item.deptId" :value="item.deptId">{{ item.deptName }}</a-select-option>
-        </a-select>
-        <a-select v-model="query.startEnabled" allow-clear placeholder="开启状态" class="workflow-select" @change="search">
-          <a-select-option value="true">开启</a-select-option><a-select-option value="false">关闭</a-select-option>
         </a-select>
         <a-select v-model="query.showCenter" allow-clear placeholder="发起申请" class="workflow-select" @change="search">
           <a-select-option value="true">设为展示</a-select-option><a-select-option value="false">隐藏</a-select-option>
@@ -77,16 +74,15 @@
         size="small"
         :columns="columns"
         :data-source="group.rows"
-        :scroll="{ x: 1210 }"
+        :scroll="{ x: 1122 }"
         :pagination="false"
       >
         <div slot="flow" slot-scope="text, row" class="flow-cell">
           <a-tooltip :title="row.description || text"><b>{{ text }}</b></a-tooltip>
           <small :title="row.entryLocation || row.modulePath">{{ row.entryOnly ? '待办 / 发起申请 · 复用签署生效流程' : row.modulePath }}</small>
         </div>
-        <span slot="enabled" slot-scope="enabled"><a-badge :status="enabled ? 'success' : 'default'" :text="enabled ? '开启' : '关闭'" /></span>
-        <span slot="center" slot-scope="show, row">{{ row.hasApplicationEntry ? '独立入口' : !show ? '隐藏' : row.state === 'active' ? '展示' : '暂不展示' }}</span>
-        <span slot="mode" slot-scope="text, row">{{ row.state === 'unconfigured' ? '—' : text }}</span>
+        <span slot="center" slot-scope="show, row">{{ row.hasApplicationEntry ? '独立入口' : !show ? '隐藏' : row.canStart ? '展示' : '暂不展示' }}</span>
+        <span slot="mode" slot-scope="text, row">{{ row.stateReason || text }}</span>
         <code slot="code" slot-scope="text">{{ text }}</code>
         <span slot="source" slot-scope="text">{{ sourceLabel(text) }}</span>
         <span slot="state" slot-scope="text, row">
@@ -206,7 +202,6 @@
           <a-descriptions bordered size="small" :column="2" class="workflow-detail-info">
             <a-descriptions-item label="流程名称" :span="2">{{ detail.flowName }}</a-descriptions-item>
             <a-descriptions-item label="流程分类">{{ detail.category }}</a-descriptions-item>
-            <a-descriptions-item label="发起状态">{{ detail.startEnabled ? '开启' : '关闭' }}</a-descriptions-item>
             <a-descriptions-item label="可见范围" :span="2">{{ detail.scopeLabel }}</a-descriptions-item>
             <a-descriptions-item label="说明" :span="2">{{ detail.description || '—' }}</a-descriptions-item>
             <a-descriptions-item label="所属模块" :span="2">{{ detail.modulePath }}</a-descriptions-item>
@@ -215,18 +210,17 @@
             <a-descriptions-item label="动作编码"><code>{{ detail.actionCode }}</code></a-descriptions-item>
             <a-descriptions-item label="实际业务位置">{{ detail.entryLocation || detail.modulePath + ' → ' + detail.actionName }}</a-descriptions-item>
             <a-descriptions-item label="流程状态"><a-tag :color="stateColors[detail.state]">{{ detail.stateLabel }}</a-tag></a-descriptions-item>
-            <a-descriptions-item label="流程设计">{{ detail.flowDesignEnabled ? '已开启' : '已关闭' }}</a-descriptions-item>
-            <a-descriptions-item label="发布状态">{{ detail.published ? '已发布' : '未发布' }}</a-descriptions-item>
-            <a-descriptions-item label="已发布版本审批">{{ detail.published ? detail.approvalEnabled ? '已启用' : '未启用' : '—' }}</a-descriptions-item>
+            <a-descriptions-item label="流转方式">{{ detail.stateReason || detail.mode }}</a-descriptions-item>
+            <a-descriptions-item label="发布状态" :span="2">{{ detail.published ? '已发布' : '未发布' }}</a-descriptions-item>
             <a-descriptions-item label="最近修改" :span="2">{{ dateTime(detail.updateTime) }}</a-descriptions-item>
           </a-descriptions>
+          <a-alert v-if="detail.canStart && detail.mode === '自动通过'" type="info" show-icon message="已开启，尚未配置业务节点。提交后系统自动通过，无需人工审批。" class="workflow-detail-hint" />
           <a-alert v-if="detail.hasDraft" type="info" show-icon message="存在未发布草稿" description="草稿不改变当前已发布流程；发布后的新申请使用新配置，进行中的审批继续按发起时的配置处理。" class="workflow-detail-hint" />
           <a-tabs v-model="previewVersion">
             <a-tab-pane key="published" tab="当前发布版本" :disabled="!detail.published">
               <workflow-preview :nodes="detail.publishedNodes || []" />
             </a-tab-pane>
             <a-tab-pane v-if="detail.hasDraft" key="draft" tab="未发布草稿">
-              <p class="workflow-draft-setting">草稿审批开关：{{ detail.draftApprovalEnabled ? '启用审批' : '未启用审批' }}</p>
               <workflow-preview :nodes="detail.draftNodes || []" />
             </a-tab-pane>
           </a-tabs>
@@ -292,21 +286,16 @@ export default {
     canDesign: false, loading: false, loadError: '', sequence: 0, page: 1,
     detail: null, detailVisible: false, detailLoading: false, detailError: '', detailSequence: 0, previewVersion: 'published',
     states: [
-      { value: 'unconfigured', label: '待配置', stat: 'pending' },
-      { value: 'active', label: '已生效' },
-      { value: 'draft', label: '含未发布草稿', hint: '包含已生效但还有修改未发布的流程' },
-      { value: 'closed', label: '已关闭' },
-      { value: 'disabled', label: '未启用', hideWhenEmpty: true },
-      { value: 'unbound', label: '待关联', hideWhenEmpty: true },
-      { value: 'integration', label: '待接入', hideWhenEmpty: true },
-      { value: 'unpublished', label: '未发布', hideWhenEmpty: true }
+      { value: 'unconfigured', label: '待配置', stat: 'pending', hint: '开启后未配置业务节点的流程自动通过。缺少关联或接入时请查看流转方式。' },
+      { value: 'active', label: '已开启' },
+      { value: 'draft', label: '含未发布草稿', hint: '包含已开启但还有修改未发布的流程' },
+      { value: 'closed', label: '已关闭' }
     ],
-    stateColors: { unbound: 'blue', active: 'green', unconfigured: undefined, integration: 'orange', unpublished: 'blue', disabled: 'orange', closed: undefined },
+    stateColors: { active: 'green', unconfigured: 'orange', closed: undefined },
     columns: [
       { title: '流程名称 / 所属模块', dataIndex: 'flowName', width: 235, scopedSlots: { customRender: 'flow' } },
       { title: '可见范围', dataIndex: 'scopeLabel', width: 158, ellipsis: true },
       { title: '发起申请', dataIndex: 'showCenter', width: 94, scopedSlots: { customRender: 'center' } },
-      { title: '开启状态', dataIndex: 'startEnabled', width: 88, scopedSlots: { customRender: 'enabled' } },
       { title: '流程状态', dataIndex: 'state', width: 120, scopedSlots: { customRender: 'state' } },
       { title: '流转方式', dataIndex: 'mode', width: 100, scopedSlots: { customRender: 'mode' } },
       { title: '最近修改时间', dataIndex: 'updateTime', width: 155, scopedSlots: { customRender: 'time' } },
@@ -568,7 +557,7 @@ export default {
     design(row) {
       if (!this.canDesign || !row.moduleEnabled) return
       if (row.workflowId) return this.$router.push({ path: '/processDesign', query: { workflowId: row.workflowId, menuId: row.moduleId, actionCode: row.actionCode } })
-      if (!row.flowDesignEnabled || row.actionStatus !== '0') return
+      if (row.actionStatus !== '0') return
       if (row.source === 'form') {
         return this.$router.push({ name: 'processFormDesign', params: { id: row.tenantAppId || 1, formid: row.formId } })
       }

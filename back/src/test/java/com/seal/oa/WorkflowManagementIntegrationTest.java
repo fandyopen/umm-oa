@@ -113,9 +113,9 @@ class WorkflowManagementIntegrationTest {
         var all = json.readTree(mvc.perform(get("/system/workflows").header("Authorization", token))
                 .andReturn().getResponse().getContentAsByteArray()).path("data");
         var counts = all.path("statistics");
-        assertTrue(counts.path("disabled").asInt() >= 1);
+        assertTrue(counts.path("closed").asInt() >= 1);
         int sum = 0;
-        for (String state : List.of("unconfigured", "active", "closed", "unbound", "integration", "unpublished", "disabled")) {
+        for (String state : List.of("unconfigured", "active", "closed")) {
             int expected = counts.path("unconfigured".equals(state) ? "pending" : state).asInt(-1);
             mvc.perform(get("/system/workflows").header("Authorization", token).param("state", state))
                     .andExpect(jsonPath("$.data.total").value(expected))
@@ -143,7 +143,7 @@ class WorkflowManagementIntegrationTest {
         assertTrue(detail.path("publishedNodes").get(0).path("approverLabel").asText().contains("角色："));
         assertFalse(detail.path("canDesign").asBoolean());
         jdbc.update("UPDATE oa_module_action_flow SET approval_enabled=0 WHERE action_code='overview_test'");
-        assertEquals("disabled", list("overview_test").get(0).path("state").asText());
+        assertEquals("closed", list("overview_test").get(0).path("state").asText());
         jdbc.update("UPDATE sys_module_action SET flow_design_enabled=0 WHERE action_code='overview_test'");
         assertEquals("closed", list("overview_test").get(0).path("state").asText());
         assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM biz_record WHERE module='lowcode:button-flow-draft' AND business_key='1:340352:overview_test'", Long.class));
@@ -154,11 +154,12 @@ class WorkflowManagementIntegrationTest {
         grantPage();
         assertEquals("unconfigured", list("overview_test").get(0).path("state").asText());
         draft("overview_test", "未发布节点");
-        assertEquals("unpublished", list("overview_test").get(0).path("state").asText());
+        assertTrue(list("overview_test").get(0).path("hasDraft").asBoolean());
+        assertEquals("自动通过", list("overview_test").get(0).path("mode").asText());
         jdbc.update("UPDATE sys_module_action SET handler_key='' WHERE action_code='overview_test'");
-        assertEquals("integration", list("overview_test").get(0).path("state").asText());
+        assertEquals("待接入业务执行器", list("overview_test").get(0).path("stateReason").asText());
         jdbc.update("UPDATE sys_module_action SET flow_design_enabled=0 WHERE action_code='overview_test'");
-        assertEquals("closed", list("overview_test").get(0).path("state").asText());
+        assertEquals("unconfigured", list("overview_test").get(0).path("state").asText());
     }
 
     @Test

@@ -41,11 +41,11 @@ class WorkflowCatalogIntegrationTest {
 
     @Test void createPublishAssociateAndOldDesignerShareTheSameDefinition() throws Exception {
         String id = create();
-        assertEquals("unpublished", row(id).path("state").asText());
+        assertEquals("流程未发布", row(id).path("stateReason").asText());
         save(id, 0, true, "草稿");
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_module_action_flow WHERE module_id=340590 AND action_code='add'", Integer.class));
         save(id, 1, false, "目录发布");
-        assertEquals("unbound", row(id).path("state").asText());
+        assertEquals("待关联按钮", row(id).path("stateReason").asText());
         associate(id, "add", "", 2, 200);
         assertEquals("active", row(id).path("state").asText());
         JsonNode old = call(post("/activiti/mongo/detailProcess"), Map.of("menuId",340590,"actionCode","add"),200);
@@ -85,7 +85,7 @@ class WorkflowCatalogIntegrationTest {
         String second=create(); save(second,0,false,"新版");
         associate(second,"add","",1,409);
         associate(second,"add",first,1,200);
-        assertEquals("unbound",row(first).path("state").asText());
+        assertEquals("待关联按钮",row(first).path("stateReason").asText());
         assertEquals("active",row(second).path("state").asText());
         call(post("/activiti/mongo/setProcess"),Map.of("menuId",340590,"actionCode","add","_id",first,"workflowRevision",2,"processData",process("过期")),409);
         call(post("/system/workflows/catalog/"+first+"/associate"),Map.of("moduleId",340352,"actionCode","track","expectedProcessId","","workflowRevision",2),400);
@@ -99,7 +99,7 @@ class WorkflowCatalogIntegrationTest {
         call(put("/system/module/340590/actions/add"),Map.of("flowDesignEnabled",false),200);
         save(id,2,false,"更新");
         assertEquals(0,jdbc.queryForObject("SELECT flow_design_enabled FROM sys_module_action WHERE module_id=340590 AND action_code='add'",Integer.class));
-        assertEquals("closed",row(id).path("state").asText());
+        assertEquals("active",row(id).path("state").asText());
     }
 
     @Test void moduleButtonCanChoosePublishedCatalogAtomically() throws Exception {
@@ -247,7 +247,8 @@ class WorkflowCatalogIntegrationTest {
         var nodes=List.of(Map.of("id","s","type","start"),Map.of("id","e","type","end"));
         var process=Map.of("nodes",nodes,"edges",List.of(Map.of("source","s","target","e")));
         call(put("/system/workflows/catalog/"+id),Map.of("workflowRevision",0,"draft",false,"approvalEnabled",true,"processData",process),200);
-        associate(id,"add","",1,200);assertEquals("active",row(id).path("state").asText());
+        associate(id,"add","",1,200);assertEquals("unconfigured",row(id).path("state").asText());
+        assertTrue(row(id).path("canStart").asBoolean());
         var detail=call(post("/activiti/mongo/detailProcess"),Map.of("menuId",340590,"actionCode","add"),200);
         assertEquals(2,detail.path("processData").path("nodes").size());
         String broken=create();

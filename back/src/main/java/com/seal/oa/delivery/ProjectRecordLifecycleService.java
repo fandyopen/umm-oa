@@ -57,6 +57,9 @@ public class ProjectRecordLifecycleService {
     }
     @Transactional public Map<String,Object> preview(boolean handover,long id){
         var row=record(handover,id);authorize(handover,row);var refs=references(handover,id);
+        // Saving any draft also saves its commission preference. It is part of that draft and cascades with it.
+        if(!handover && "draft".equals(row.get("status")))
+            refs.removeIf(ref -> "oa_project_commission_selection".equalsIgnoreCase(text(ref.get("table"))));
         if(handover){long versions=db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_handover WHERE source_id=? AND id<>?",Long.class,id,id);if(versions>0)refs.add(Map.of("table","oa_project_handover","count",versions));}
         boolean history=num(row.get("workflowRequestId"))>0||num(row.get("reviewRequestId"))>0||num(row.get("assignmentRequestId"))>0||row.get("submitTime")!=null;
         if(!handover)history|=db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_delivery_project_event WHERE project_id=? AND event_type NOT IN ('add','edit','draft_save','status')",Integer.class,id)>0;

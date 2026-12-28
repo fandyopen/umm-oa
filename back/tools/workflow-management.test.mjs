@@ -75,9 +75,9 @@ test('each overview count is a clickable filter, including drafts of active flow
   const rows = [
     { key: 'live', state: 'active', hasDraft: true },
     { key: 'done', state: 'closed', hasDraft: false },
-    { key: 'unused', state: 'disabled', hasDraft: false }
+    { key: 'unused', state: 'unconfigured', hasDraft: false }
   ]
-  const statistics = { total: 3, active: 1, draft: 1, closed: 1, pending: 0, disabled: 1 }
+  const statistics = { total: 3, active: 1, draft: 1, closed: 1, pending: 1 }
   const calls = []
   const { vm } = workspace(async params => {
     calls.push(params)
@@ -89,14 +89,14 @@ test('each overview count is a clickable filter, including drafts of active flow
   const buttons = () => render.call(vm).children.filter(node => node.tag === 'button')
   await vm.load()
   assert.deepEqual(vm.quickFilters.map(item => [item.label, item.count]), [
-    ['全部配置', 3], ['待配置', 0], ['已生效', 1], ['含未发布草稿', 1], ['已关闭', 1], ['未启用', 1]
+    ['全部配置', 3], ['待配置', 1], ['已开启', 1], ['含未发布草稿', 1], ['已关闭', 1]
   ])
   vm.query = { keyword: '其他流程', department: 8, source: 'button', startEnabled: 'false' }
   vm.activeCategory = '其他业务'
   vm.collapsed = ['其他业务']
   for (const [key, expected] of [
-    ['unconfigured', []], ['active', ['live']], ['draft', ['live']], ['closed', ['done']],
-    ['disabled', ['unused']], ['total', ['live', 'done', 'unused']]
+    ['unconfigured', ['unused']], ['active', ['live']], ['draft', ['live']], ['closed', ['done']],
+    ['total', ['live', 'done', 'unused']]
   ]) {
     await buttons().find(node => node.key === key).data.on.click()
     assert.deepEqual(vm.rows.map(row => row.key), expected)
@@ -108,11 +108,12 @@ test('each overview count is a clickable filter, including drafts of active flow
     assert.equal(calls.at(-1).department, undefined)
     assert.equal(calls.at(-1).hasDraft, key === 'draft' ? 'true' : undefined)
   }
-  vm.query.state = 'integration'
-  await vm.search()
-  assert.ok(buttons().some(node => node.key === 'integration' && node.data.attrs['aria-pressed']))
   await vm.reset()
-  assert.equal(buttons().length, 6)
+  assert.equal(buttons().length, 5)
+  assert.equal(vm.columns.filter(column => column.dataIndex === 'state').length, 1)
+  assert.ok(!vm.columns.some(column => column.dataIndex === 'startEnabled'))
+  assert.doesNotMatch(page.template.content, /query\.startEnabled|已发布版本审批|草稿审批开关/)
+  assert.doesNotMatch(read('src/views/lowCode/processDesign/index.vue'), /approvalEnabled/)
   vm.$destroy()
 })
 
@@ -166,7 +167,7 @@ test('design navigation requires its separate grant and preserves the exact owni
   vm.design(row)
   assert.equal(routes.length, 0)
   vm.canDesign = true
-  for (const disabled of [{ flowDesignEnabled: false }, { moduleEnabled: false }, { actionStatus: '1' }]) vm.design({ ...row, ...disabled })
+  for (const disabled of [{ moduleEnabled: false }, { actionStatus: '1' }]) vm.design({ ...row, ...disabled })
   assert.equal(routes.length, 0)
   vm.design(row)
   assert.deepEqual(routes[0], { path: '/processDesign', query: { tenantAppId: 2, menuId: 340352, menuName: '客户档案', actionCode: 'track' } })

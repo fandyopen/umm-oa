@@ -40,6 +40,122 @@ class ProjectLifecycleIntegrationTest {
         jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'active',1,1)",contract,json.writeValueAsString(Map.of("billingMode","monthly","serviceType","full_risk_transfer","serviceConfig",config,"startDate","2020-01-01","endDate","2035-12-31")));
         project=db.insert("INSERT INTO oa_delivery_project(customer_id,contract_id,name,code,service_type,manager_user_id,target_date,status,create_by) VALUES(?,?,'生命周期项目',?,'full_risk_transfer',?,'2035-12-31','active',?)",customer,contract,"LIFE-P-"+UUID.randomUUID(),manager,creator);jdbc.update("UPDATE oa_delivery_project SET handler_user_id=? WHERE id=?",creator,project);login(creator);
     }
+    @Autowired com.seal.oa.system.ProjectDeletionService projectDeletion;
+    @Autowired com.seal.oa.system.BusinessCleanupService cleanup;
+
+    int countId(String table,long id){
+        return jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE id=?",Integer.class,id);
+    }
+    Map<String,Object> deletion(String mode){
+        var preview=projectDeletion.preview(project);
+        return Map.of("mode",mode,"signature",preview.get("signature"),"code",preview.get("code"));
+    }
+    long createStatement(long id,String term){
+        return db.insert("INSERT INTO oa_crm_contract_monthly_settlement(contract_id,project_id,term_key,service_month,amount,due_date) VALUES(?,?,?,'2026-01',1200,'2026-02-28')",contract,id,term);
+    }
+    @Test void superAdminSoftDeletesAndRestoresEvenAnIsolatedActiveProject(){
+        assertEquals(403,assertThrows(ApiException.class,()->projectDeletion.preview(project)).code());
+        login(1);
+        var body=deletion("soft");
+        login(stranger);
+        assertEquals(403,assertThrows(ApiException.class,()->projectDeletion.execute(project,body)).code());
+        login(1);
+        long batch=wageBatch("approved");
+        assertEquals(409,assertThrows(ApiException.class,()->projectDeletion.execute(project,body)).code());
+        projectDeletion.execute(project,deletion("soft"));
+        assertEquals(0,countId("oa_delivery_project",project));
+        assertEquals(0,countId("oa_hr_payroll",batch));
+        assertEquals(1,countId("oa_crm_contract",contract));
+        var history=jdbc.queryForMap("SELECT id,backup_name FROM sys_business_cleanup_history WHERE page_key='project-tree'");
+        assertNull(history.get("backup_name"));
+        cleanup.restore(history.get("id").toString());
+        assertEquals(1,countId("oa_delivery_project",project));
+        assertEquals(1,countId("oa_hr_payroll",batch));
+        assertEquals("approved",state("oa_hr_payroll",batch));
+        assertThrows(ApiException.class,()->cleanup.restore(history.get("id").toString()));
+    }
+    @Test void physicalProjectDeletionIncludesPaidPayrollAndInvoiceButPreservesSiblingAndSource(){
+        var adopted=handover();
+        long handoverId=((Number)adopted.get("id")).longValue();
+        jdbc.update("UPDATE oa_project_handover SET status='approved' WHERE id=?",handoverId);
+        login(1);
+        long sibling=db.insert("INSERT INTO oa_delivery_project(customer_id,contract_id,name,code,target_date,status,create_by) VALUES(?,?,'另一个项目',?,'2030-12-31','active',1)",customer,contract,UUID.randomUUID().toString());
+        for(long id:List.of(project,sibling))jdbc.update("INSERT INTO oa_project_handover_link(project_id,tenant_id,handover_id,handover_source_id,version_no,snapshot_json) VALUES(?,1,?,?,1,'{}')",id,handoverId,handoverId);
+        long batch=wageBatch("approved");
+        long item=jdbc.queryForObject("SELECT id FROM oa_hr_payroll_item WHERE payroll_id=?",Long.class,batch);
+        long payment=db.insert("INSERT INTO oa_hr_payment(item_id,request_token,amount,payment_date,status,reference_no,operator_id) VALUES(?,? ,1000,'2026-01-28','paid','paid-test',1)",item,UUID.randomUUID().toString());
+        long statement=createStatement(project,"delete-this");
+        long other=createStatement(sibling,"keep-this");
+        long receipt=db.insert("INSERT INTO oa_crm_contract_receipt(contract_id,term_key,amount,receipt_date) VALUES(?,'delete-this',1200,'2026-02-28')",contract);
+        long invoice=db.insert("INSERT INTO oa_finance_record(customer_id,contract_id,term_key,record_type,amount,status,create_token) VALUES(?,?,'delete-this','invoice',1200,'confirmed',?)",customer,contract,UUID.randomUUID().toString());
+        var wrong=new LinkedHashMap<>(deletion("physical"));wrong.put("code","wrong");
+        assertThrows(ApiException.class,()->projectDeletion.execute(project,wrong));
+        projectDeletion.execute(project,deletion("soft"));
+        projectDeletion.execute(project,deletion("physical"));
+        com.seal.oa.system.BusinessCleanupScope.raw(()->{
+            for(var entry:Map.of("oa_delivery_project",project,"oa_hr_payroll",batch,"oa_hr_payroll_item",item,"oa_hr_payment",payment,
+                    "oa_crm_contract_receipt",receipt,"oa_finance_record",invoice,"oa_crm_contract_monthly_settlement",statement).entrySet())
+                assertEquals(0,countId(entry.getKey(),entry.getValue()),entry.getKey());
+            return null;
+        });
+        assertEquals(1,countId("oa_project_handover",handoverId));
+        assertEquals(1,countId("oa_delivery_project",sibling));
+        assertEquals(1,countId("oa_crm_contract_monthly_settlement",other));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_handover_link WHERE project_id=?",Integer.class,sibling));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_business_cleanup_history WHERE page_key='project-tree' AND backup_name IS NOT NULL",Integer.class));
+    }
+    long attribution(String term){
+        return db.insert("INSERT INTO oa_commission_attribution(tenant_id,customer_id,contract_id,term_key,rule_id,rule_json,participants_json,business_kind,basis_date,reason,create_by) VALUES(1,?,?,?,0,'{}','[]','service','2026-01-01','',1)",customer,contract,term);
+    }
+    @Test void sharedReceiptAndPayrollKeepOtherSourcesAcrossRestoreAndPurge(){
+        login(1);
+        createStatement(project,"primary");
+        long own=attribution("primary"),other=attribution("secondary");
+        long receipt=db.insert("INSERT INTO oa_crm_contract_receipt(contract_id,term_key,amount,receipt_date) VALUES(?,'primary',400,'2026-01-01')",contract);
+        for(long id:List.of(own,other))jdbc.update("INSERT INTO oa_commission_allocation(tenant_id,receipt_id,attribution_id,amount,allocation_date) VALUES(1,?,?,200,'2026-01-01')",receipt,id);
+        long payroll=db.insert("INSERT INTO oa_hr_payroll(period,batch_type,rules_json,status,create_by) VALUES('2026-01','regular','{}','approved',1)");
+        long item=db.insert("INSERT INTO oa_hr_payroll_item(payroll_id,user_id,snapshot_json,base_amount,allowance,commission,gross_amount,net_amount) VALUES(?,?,'{}',1000,0,300,1300,1300)",payroll,manager);
+        long batch=db.insert("INSERT INTO oa_commission_batch(tenant_id,period,cutoff_date,signature,reason,create_by,scope_json,payroll_id) VALUES(1,'2026-01','2026-01-31','s','',1,?,?)","["+own+","+other+"]",payroll);
+        for(long id:List.of(own,other))jdbc.update("INSERT INTO oa_commission_line(batch_id,attribution_id,user_id,side,amount,snapshot_json,payroll_item_id) VALUES(?,?,?,'pm',?,'{}',?)",batch,id,manager,id==own?100:200,item);
+        projectDeletion.execute(project,deletion("soft"));
+        assertEquals(1200,jdbc.queryForObject("SELECT net_amount FROM oa_hr_payroll_item WHERE id=?",Integer.class,item));
+        assertEquals(1,countId("oa_crm_contract_receipt",receipt));
+        String history=jdbc.queryForObject("SELECT id FROM sys_business_cleanup_history WHERE page_key='project-tree'",String.class);
+        cleanup.restore(history);
+        assertEquals(1300,jdbc.queryForObject("SELECT net_amount FROM oa_hr_payroll_item WHERE id=?",Integer.class,item));
+        projectDeletion.execute(project,deletion("soft"));
+        projectDeletion.execute(project,deletion("physical"));
+        assertEquals(1200,jdbc.queryForObject("SELECT net_amount FROM oa_hr_payroll_item WHERE id=?",Integer.class,item));
+        assertEquals("["+other+"]",jdbc.queryForObject("SELECT scope_json FROM oa_commission_batch WHERE id=?",String.class,batch));
+        assertEquals(1,countId("oa_crm_contract_receipt",receipt));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_commission_allocation WHERE receipt_id=?",Integer.class,receipt));
+    }
+    @Test void onlyCreatedJobsFollowProjectAndOnlyItsApprovalTasksDisappear(){
+        login(1);
+        var jobs=new ArrayList<Long>();
+        for(int index=0;index<2;index++){
+            long job=db.insert("INSERT INTO oa_recruit_job(customer_id,contract_id,owner_user_id,title,code,create_by) VALUES(?,?,?,'JD',?,1)",customer,contract,manager,UUID.randomUUID().toString());
+            jdbc.update("INSERT INTO oa_delivery_project_job(project_id,job_id) VALUES(?,?)",project,job);
+            jobs.add(job);
+        }
+        jdbc.update("INSERT INTO oa_recruit_event(entity_type,entity_id,event_type,content,payload_json,operator_id) VALUES('job',?,'project_link','创建',?,1)",jobs.get(0),db.json(Map.of("projectId",project)));
+        long request=db.insert("INSERT INTO oa_workflow_request(module_id,action_code,title,payload_json,process_instance_id) VALUES(341802,'launch_submit','审批',?,'delete-test')",db.json(Map.of("projectId",project)));
+        jdbc.update("INSERT INTO oa_process_instance(id,business_type,business_id) VALUES('delete-test','workflowAction',?)",request);
+        jdbc.update("INSERT INTO oa_process_task(id,instance_id) VALUES('delete-task','delete-test')");
+        jdbc.update("INSERT INTO oa_approval_decision(task_id,tenant_id,instance_id,operator_id,decision) VALUES('delete-task',1,'delete-test',1,'approve')");
+        jdbc.update("INSERT INTO oa_workflow_action_submission(user_id,submission_key,fingerprint,response_json) VALUES(1,'delete-project','test',?)",db.json(Map.of("requestId",request)));
+        long todo=db.insert("INSERT INTO oa_todo(user_id,title,business_type,business_id,process_instance_id) VALUES(1,'审批','workflowAction',?,'delete-test')",request);
+        long unrelated=db.insert("INSERT INTO oa_todo(user_id,title,business_type,business_id) VALUES(1,'合同','crmContractApproval',?)",request);
+        projectDeletion.execute(project,deletion("soft"));
+        assertEquals(0,countId("oa_todo",todo));
+        assertEquals(1,countId("oa_todo",unrelated));
+        assertEquals(0,countId("oa_recruit_job",jobs.get(0)));
+        assertEquals(1,countId("oa_recruit_job",jobs.get(1)));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_approval_decision WHERE task_id='delete-task'",Integer.class));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_workflow_action_submission WHERE submission_key='delete-project'",Integer.class));
+        projectDeletion.execute(project,deletion("physical"));
+        assertEquals(1,countId("oa_recruit_job",jobs.get(1)));
+    }
     void login(long id){AuthContext.set(new AuthContext.CurrentUser(id,id==1?"13610316814":"life"+id));}
     @AfterEach void clear(){AuthContext.clear();}
     Map<String,Object> draft(){return projects.saveDraft(new LinkedHashMap<>(Map.of("name","尚未提交项目","contractId",contract,"serviceType","full_risk_transfer","targetDate","2035-12-31")));}

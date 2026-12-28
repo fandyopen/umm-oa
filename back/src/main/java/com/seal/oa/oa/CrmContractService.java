@@ -122,6 +122,9 @@ public class CrmContractService {
         row.put("workflow", workflow(id));
         row.put("signingWorkflow", signingWorkflow(id));
         row.put("signApprovalEnabled", !bindings.activeDesign(1L, 341201L, "sign").isEmpty());
+        var submit = bindings.activeDesign(1L, 341201L, "submit");
+        row.put("submitAutoPass", !submit.isEmpty() && com.seal.oa.workflow.WorkflowHandlingForm.startEndOnly(
+                com.seal.oa.workflow.WorkflowHandlingForm.withDefaultNodes(readMap(submit.get("process_data")))));
         row.put("reminders", reminders(true).stream().filter(item -> number(item.get("contractId")) == id).toList());
         row.put("receipts", JdbcMaps.camelCase(jdbc.queryForList(
                 "SELECT * FROM oa_crm_contract_receipt WHERE contract_id = ? ORDER BY receipt_date DESC, id DESC", id)));
@@ -413,7 +416,28 @@ public class CrmContractService {
             event(row, "approval_withdraw", text(payload.get("withdrawalReason")), AuthContext.username());
             return;
         }
-        long assignee = number(tasks.get(0).get("assignee_id"));
+        // The workflow engine creates this system task only when no human step runs.
+        // Do not attribute an automatic decision to the submitter or a fictitious employee.
+        var task = tasks.get(0);
+        if ("审批通过".equals(businessStatus) && "notify".equals(task.get("task_kind"))
+                && instanceId.startsWith("auto-") && "系统".equals(task.get("assignee_name"))
+                && jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM oa_process_instance i JOIN oa_workflow_request w
+                      ON w.id=i.business_id AND w.process_instance_id=i.id AND w.tenant_id=i.tenant_id
+                    WHERE i.id=? AND i.business_type='workflowAction' AND w.id=? AND w.process_task_id=?
+                      AND w.module_id=341201 AND w.action_code='submit' AND w.status='running'
+                    """, Integer.class, instanceId, requestId, taskId) == 1) {
+            jdbc.update("""
+                    UPDATE oa_crm_contract SET status='approved',approval_user_id=NULL,approval_comment='系统自动通过',
+                        revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?
+                    """, id);
+            jdbc.update("""
+                    UPDATE oa_crm_contract_version SET status='approved',approval_user_id=0,
+                        approval_comment='系统自动通过',approval_time=CURRENT_TIMESTAMP WHERE contract_id=? AND version_no=?
+                    """, id, row.get("versionNo"));
+            return;
+        }
+        long assignee = number(task.get("assignee_id"));
         Long activeApprover = jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE user_id = ? AND status = '0' AND del_flag = '0'", Long.class, assignee);
         if (activeApprover == null || activeApprover == 0L) throw new ApiException(400, "流程节点审批人不是有效在职成员，请检查流程设计");
         if (assignee == number(row.get("submitUserId"))) throw new ApiException(400, "合同审批节点不能由提交人本人审批，请检查流程设计中的审批人配置");

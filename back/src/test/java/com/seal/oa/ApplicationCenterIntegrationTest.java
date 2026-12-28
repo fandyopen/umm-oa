@@ -63,17 +63,17 @@ class ApplicationCenterIntegrationTest {
                 "submissionKey","center-test-"+code,"payload",Map.of("reason","测试申请","details","申请说明")),status);
     }
 
-    @Test void pendingIsVisibleToAdminOnlyAndAutomaticCompletionIsRecorded() throws Exception {
-        var pending = call(admin,get("/system/workflows").param("state","unconfigured"),null,200);
-        assertTrue(pending.path("statistics").path("pending").asInt()>=9);
+    @Test void closedIsVisibleToAdminOnlyAndAutomaticCompletionIsRecorded() throws Exception {
+        var pending = call(admin,get("/system/workflows").param("state","closed"),null,200);
+        assertTrue(pending.path("statistics").path("closed").asInt()>=9);
         assertEquals(0,call(employee,get("/workflow/applications"),null,200).path("rows").size());
         for (var template : ApplicationFlows.TEMPLATES) {
             var row = setting(template.code());
-            assertEquals("待配置",row.path("stateLabel").asText());
+            assertEquals("已关闭",row.path("stateLabel").asText());
             assertFalse(row.path("startEnabled").asBoolean());
             assertEquals("all",row.path("scopeType").asText());
         }
-        assertEquals("待配置",setting("sign").path("stateLabel").asText());
+        assertEquals("已关闭",setting("sign").path("stateLabel").asText());
         submit("training",403);
         var body = edit(setting("training"),true);
         body.put("flowName","培训报名");
@@ -83,6 +83,8 @@ class ApplicationCenterIntegrationTest {
         var entry = call(employee,get("/workflow/applications"),null,200).path("rows").get(0);
         assertEquals("培训报名",entry.path("flowName").asText());
         assertEquals("自动通过",entry.path("mode").asText());
+        assertEquals("待配置",setting("training").path("stateLabel").asText());
+        assertTrue(setting("training").path("canStart").asBoolean());
         call(employee,put("/workflow/applications/favorite"),Map.of("key",entry.path("key").asText(),"selected",true),200);
         assertTrue(call(employee,get("/workflow/applications"),null,200).path("rows").get(0).path("favorite").asBoolean());
         assertFalse(call(admin,get("/workflow/applications"),null,200).path("rows").get(0).path("favorite").asBoolean());
@@ -103,7 +105,7 @@ class ApplicationCenterIntegrationTest {
         assertEquals("Offer 发放申请",offer.path("flowName").asText());
         assertEquals("合同签署申请",setting("sign").path("flowName").asText());
         assertEquals("合同管理",setting("sign").path("category").asText());
-        assertEquals("待配置",setting("sign").path("stateLabel").asText());
+        assertEquals("已关闭",setting("sign").path("stateLabel").asText());
         jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1,workflow_name=NULL WHERE module_id=341005 AND action_code='submit'");
         var results = call(admin,get("/system/workflows").param("category","薪酬管理").param("keyword","工资管理 · 提交工资审批"),null,200);
         var payroll = results.path("rows").path(0);
@@ -140,7 +142,7 @@ class ApplicationCenterIntegrationTest {
     @Test void contractEntryReusesSigningWithoutOverwritingItsDefinition() throws Exception {
         call(admin,put("/system/workflows/settings"),edit(setting("sign"),true),200);
         var id = jdbc.queryForObject("SELECT process_design_id FROM oa_module_action_flow WHERE module_id=341201 AND action_code='sign'",String.class);
-        assertEquals("active",setting("sign").path("state").asText());
+        assertEquals("unconfigured",setting("sign").path("state").asText());
         call(admin,put("/system/workflows/settings"),edit(setting("sign"),false),200);
         assertEquals(id,jdbc.queryForObject("SELECT process_design_id FROM oa_module_action_flow WHERE module_id=341201 AND action_code='sign' AND approval_enabled=1",String.class));
     }
@@ -157,7 +159,7 @@ class ApplicationCenterIntegrationTest {
         call(admin,post("/activiti/mongo/setProcess"),Map.of("tenantAppId",1,"menuId",341901,
                 "actionCode","purchase","approvalEnabled",true,"processData",process,"_id",row.path("processDesignId").asText()),200);
         row=setting("purchase");
-        assertEquals("待配置",row.path("stateLabel").asText());
+        assertEquals("已关闭",row.path("stateLabel").asText());
         assertFalse(row.path("approvalEnabled").asBoolean());
         assertEquals("办公采购申请",row.path("flowName").asText());
         submit("purchase",403);

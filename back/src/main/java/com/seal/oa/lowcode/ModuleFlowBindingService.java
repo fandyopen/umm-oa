@@ -1,6 +1,8 @@
 package com.seal.oa.lowcode;
 
 import com.seal.oa.common.JdbcMaps;
+import com.seal.oa.system.WorkflowStartSettings;
+import com.seal.oa.workflow.WorkflowHandlingForm;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,11 +38,28 @@ public class ModuleFlowBindingService {
                 FROM oa_module_action_flow b
                 JOIN oa_process_design d ON d.id = b.process_design_id
                 JOIN sys_module_action a ON a.module_id = b.module_id AND a.action_code = b.action_code
+                """ + WorkflowStartSettings.SETTING_JOINS + """
                 WHERE b.tenant_app_id = ? AND b.module_id = ? AND b.action_code = ?
-                  AND b.approval_enabled = 1 AND d.status = 'published'
-                  AND a.flow_design_enabled = 1 AND a.status = '0'
-                """, tenantAppId, moduleId, actionCode);
-        return rows.isEmpty() ? Map.of() : rows.get(0);
+                  AND d.status = 'published' AND a.status = '0'
+                  AND %s = 1
+                """.formatted(WorkflowStartSettings.ENABLED), tenantAppId, moduleId, actionCode);
+        if (!rows.isEmpty()) return rows.get(0);
+        // A user can enable a button before designing it. Do not publish its draft
+        // or fall back to auto-approval if an existing binding is broken or closed.
+        var buttons = jdbc.queryForList("""
+                SELECT COALESCE(NULLIF(a.workflow_name,''),a.action_name) AS menu_name
+                FROM sys_module_action a JOIN sys_module m ON m.module_id=a.module_id
+                LEFT JOIN oa_workflow_setting s ON s.tenant_id=m.tenant_id AND s.flow_key=?
+                WHERE a.module_id=? AND a.action_code=? AND a.status='0' AND m.status='0'
+                  AND a.handler_key IS NOT NULL AND TRIM(a.handler_key)<>''
+                  AND s.start_enabled=1 AND NOT EXISTS (
+                    SELECT 1 FROM oa_module_action_flow b WHERE b.module_id=a.module_id
+                    AND b.action_code=a.action_code AND b.tenant_app_id=?)
+                """, "button:" + tenantAppId + ":" + moduleId + ":" + actionCode, moduleId, actionCode, tenantAppId);
+        if (buttons.isEmpty()) return Map.of();
+        var result = buttons.get(0);
+        result.put("process_data", WorkflowHandlingForm.AUTOMATIC_JSON);
+        return result;
     }
 
     public Map<String, Object> boundDesign(long tenantAppId, long moduleId, String actionCode) {

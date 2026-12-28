@@ -189,7 +189,7 @@ class WorkflowActionIntegrationTest {
     }
 
     @Test
-    void disabledApprovalExecutesActionImmediately() throws Exception {
+    void legacyDesignerFlagCannotTurnOffApproval() throws Exception {
         String adminToken = login("13610316814");
         publishFlow(adminToken, "invite", false);
         String phone = "13900002222";
@@ -201,16 +201,16 @@ class WorkflowActionIntegrationTest {
                                 "moduleId", 341001,
                                 "actionCode", "invite",
                                 "payload", Map.of(
-                                        "nickName", "直接邀请成员",
+                                        "nickName", "旧开关不能跳过审批",
                                         "phonenumber", phone,
                                         "deptId", 324
                                 )
                         ))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.data.status").value("completed"));
+                .andExpect(jsonPath("$.data.status").value("pendingApproval"));
 
-        assertUserCount(phone, 1);
+        assertUserCount(phone, 0);
     }
 
     @Test
@@ -344,7 +344,7 @@ class WorkflowActionIntegrationTest {
         assertEquals("可维护按钮", action.get("actionDescription"));
         mockMvc.perform(post("/activiti/mongo/setProcess").header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of("menuId", 341001, "actionCode", "invite"))))
-                .andExpect(jsonPath("$.code").value(400));
+                .andExpect(jsonPath("$.code").value(200));
         updateButton(token, "invite", Map.of("flowDesignEnabled", true), 200);
         assertEquals(processId, jdbc.queryForObject("SELECT process_design_id FROM oa_module_action_flow WHERE module_id = 341001 AND action_code = 'invite'", String.class));
         moduleActionService.bootstrap();

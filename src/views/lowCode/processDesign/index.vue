@@ -22,11 +22,7 @@
         <a-select-option v-for="item in actionOptions" :key="item.code" :value="item.code"> {{ item.name }}（{{ item.code }}） </a-select-option>
       </a-select>
       <span v-if="!catalogMode" class="workflow-actions__label">当前动作编码：{{ actionCode }}</span>
-      <span v-if="Number($route.query.menuId) === 341901">发布仅更新节点，发起开关请在「基础设置」中管理</span>
-      <div v-else-if="catalogMode || selectedAction" class="workflow-actions__switch">
-        <span>启用流程设计</span>
-        <a-switch v-model="approvalEnabled" size="small" />
-      </div>
+      <span class="workflow-actions__hint">请在「基础设置」中开启或关闭流程</span>
       <a-button v-if="!catalogMode" size="small" icon="setting" @click="openActionManager"> 修改按钮配置 </a-button>
     </div>
     <a-alert v-if="(selectedAction || mockData) && (selectedAction?.entryLocation || mockData?.entryLocation)" class="workflow-action-warning" type="info" show-icon message="此流程对应的实际业务入口" :description="(selectedAction?.entryLocation || mockData?.entryLocation) + (selectedAction?.entryNote ? '；' + selectedAction.entryNote : '')" />
@@ -68,7 +64,6 @@ export default {
       actionCode: '',
       loadError: '',
       loadSequence: 0,
-      approvalEnabled: true,
       moduleActions: []
     }
   },
@@ -117,7 +112,6 @@ export default {
           const param = {
             processData: res[0].formData,
             actionCode: this.actionCode,
-            approvalEnabled: this.approvalEnabled,
             draft
           }
           return this.sendToServer(param)
@@ -218,7 +212,6 @@ export default {
           const template = data.processData ? {} : await GET_MOCK_CONF()
           if (sequence !== this.loadSequence) return
           this.mockData = { ...template, ...data }
-          this.approvalEnabled = data.approvalEnabled !== false
           return
         }
         const moduleId = Number(menuId)
@@ -235,7 +228,6 @@ export default {
         if (this.noticeOnlyOperation && !res?._id && !res?.draft) data.processData = { nodes: [] }
         if (sequence !== this.loadSequence) return
         this.mockData = data
-        this.approvalEnabled = res && (res._id || res.draft) ? res.approvalEnabled !== false : true
       } catch (error) {
         if (sequence === this.loadSequence) this.loadError = error.message || String(error || '流程加载失败')
       } finally {
@@ -363,7 +355,7 @@ $header-height = 54px;
     font-weight: 600;
   }
 
-  &__switch {
+  &__hint {
     margin-left: auto;
     display: flex;
     align-items: center;

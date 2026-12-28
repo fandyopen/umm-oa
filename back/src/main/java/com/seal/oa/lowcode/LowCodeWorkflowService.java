@@ -79,7 +79,7 @@ public class LowCodeWorkflowService {
             return existingResult(existing.get(0));
         }
 
-        Map<String, Object> processData = object(value(form.get("process_data"), "{}"));
+        Map<String, Object> processData = executableDefinition(form.get("process_data"));
         com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(processData);
         List<Map<String, Object>> nodes = nodes(processData);
         Map<String, Object> firstNode = firstApproval(nodes, null);
@@ -174,7 +174,7 @@ public class LowCodeWorkflowService {
             return existingResult(existing.get(0));
         }
 
-        Map<String, Object> processData = object(value(design.get("process_data"), "{}"));
+        Map<String, Object> processData = executableDefinition(design.get("process_data"));
         com.seal.oa.workflow.WorkflowHandlingForm.validateProcess(processData);
         List<Map<String, Object>> nodes = nodes(processData);
         Map<String, Object> firstNode = firstApproval(nodes, null);
@@ -182,7 +182,6 @@ public class LowCodeWorkflowService {
 
         String menuName = value(design.get("menu_name"), "业务流程");
         String flowName = menuName + (nodes.stream().anyMatch(n->"approval".equals(n.get("type")))?"审批":"流程");
-        if(firstNode==null&&menuId==341201&&"submit".equals(normalizedAction))throw new ApiException(400,"合同提交须保留审批或办理节点，提醒不能代替审核");
         if(firstNode==null)return automaticFlow(processKey,businessType,businessId,flowName,starterId,starterName(starterId,starterUsername),processData,nodes);
         String instanceId = "biz-" + UUID.randomUUID().toString().replace("-", "");
         String taskId = taskId(instanceId, value(firstNode.get("id"), "approval"));
@@ -1254,6 +1253,13 @@ public class LowCodeWorkflowService {
             }
         }
     }
+    private Map<String,Object> executableDefinition(Object raw) {
+        var process = object(raw);
+        if (process.isEmpty() && !"{}".equals(value(raw, "").trim()))
+            throw new ApiException(400, "流程定义无效，请检查流程设计");
+        return com.seal.oa.workflow.WorkflowHandlingForm.withDefaultNodes(process);
+    }
+
     private void requireExecutableProcess(Map<String,Object> processData,List<Map<String,Object>> nodes,Map<String,Object> firstNode) {
         if (firstNode == null && nodes.stream().noneMatch(n -> "notify".equals(n.get("type")))
                 && !com.seal.oa.workflow.WorkflowHandlingForm.startEndOnly(processData))

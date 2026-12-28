@@ -141,13 +141,13 @@ public class WorkflowApiRegistry {
                 JOIN oa_module_action_flow b ON b.module_id=a.module_id AND b.action_code=a.action_code AND b.tenant_app_id=1
                 JOIN oa_process_design d ON d.id=b.process_design_id
                 WHERE a.module_id=? AND a.handler_key=? AND a.status='0' AND a.flow_design_enabled=1
-                  AND b.approval_enabled=1 AND d.status='published'
+                  AND d.status='published'
                 """, String.class, moduleId, HANDLER)) {
             try {
                 Endpoint protectedEndpoint = entries().get(mapper.readValue(json, Map.class).get("endpoint"));
                 if (protectedEndpoint == null) throw new ApiException(400, "已启用审批的业务接口配置无效，请联系管理员");
                 if (protectedEndpoint.action().equals(action))
-                    throw new ApiException(409, "此业务已启用审批，请通过已配置审批的按钮提交，不能直接保存");
+                    throw new ApiException(409, "此业务已关联流程，请通过对应按钮提交，不能直接保存");
             } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
                 throw new ApiException(400, "按钮业务接口配置无效，请联系管理员");
             }
