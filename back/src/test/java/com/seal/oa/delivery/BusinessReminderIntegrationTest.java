@@ -30,6 +30,7 @@ class BusinessReminderIntegrationTest extends ProjectLaunchIntegrationTest {
     @Test void configurableLegacyReminderPreservesBusinessOwnershipAndUsesInformationOnlyCopies(){
         configure("deliveryProjectLaunch",notice(List.of("salesUserId"),List.of(creator),List.of(creator)));long id=create();
         assertEquals(0,reminders(id,"todo"));assertEquals(1,notices(creator));assertEquals(manager,jdbc.queryForObject("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",Long.class,id));
+        assertTrue(engine.tasks("copy",creator).isEmpty());
         launch.remind(id);assertEquals(1,notices(creator));login(manager);assertEquals(true,((Map<?,?>)space.view(id).get("launch")).get("canSubmit"));
     }
     @Test void nodeApprovalUsesFrozenRecipientsAndDeduplicatesRelationsMembersAndRoles()throws Exception{
@@ -76,7 +77,15 @@ class BusinessReminderIntegrationTest extends ProjectLaunchIntegrationTest {
         jdbc.update("UPDATE sys_module_action SET flow_design_enabled=1 WHERE module_id=341802 AND action_code='add'");bindings.saveBinding(1,341802,"add","launch-design",true,"test");
         login(creator);var task=command("add",addBody());assertEquals(0,notices(creator));login(reviewer);decide(task,true);
         long project=jdbc.queryForObject("SELECT id FROM oa_delivery_project WHERE contract_id=?",Long.class,contract);
-        assertEquals(1,reminders(project,"todo"));assertEquals(0,notices(manager));assertEquals(1,notices(creator));
+        assertEquals(1,reminders(project,"todo"));assertEquals(1,notices(creator));
+        login(manager);
+        var copies=engine.tasks("copy",manager);
+        assertEquals(1,copies.size());
+        assertEquals("copy",copies.get(0).get("status"));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE user_id=? AND status='todo'",Integer.class,manager));
+        reminders.read(((Number)copies.get(0).get("id")).longValue());
+        assertEquals(true,engine.tasks("copy",manager).get(0).get("isRead"));
+        assertEquals(1,reminders(project,"todo"));
         login(creator);long todo=jdbc.queryForObject("SELECT id FROM oa_todo WHERE business_type='configuredBusinessNotice' AND user_id=?",Long.class,creator);
         assertEquals("/delivery/projects/"+project+"/space",((Map<?,?>)reminders.read(todo).get("link")).get("path"));
     }
@@ -124,10 +133,14 @@ class BusinessReminderIntegrationTest extends ProjectLaunchIntegrationTest {
             jdbc.queryForObject("SELECT process_data FROM oa_process_design WHERE id='launch-design'",String.class),
             jdbc.queryForObject("SELECT draft_data FROM oa_workflow_catalog WHERE id='launch-design'",String.class),
             jdbc.queryForObject("SELECT payload_json FROM biz_record WHERE id=?",String.class,draft),
-            jdbc.queryForObject("SELECT process_data FROM oa_form_definition WHERE id=?",String.class,form),
-            jdbc.queryForObject("SELECT recipient_json FROM oa_business_reminder_config WHERE tenant_id=1 AND event_key='deliveryProjectLaunch'",String.class))){
-            assertFalse(converted.contains("roleIds"));assertFalse(converted.contains("旧版补充说明"));assertTrue(converted.contains(String.valueOf(creator)));assertTrue(converted.contains(String.valueOf(manager)));
+            jdbc.queryForObject("SELECT process_data FROM oa_form_definition WHERE id=?",String.class,form))){
+            assertTrue(converted.contains("\"roleIds\":["+manager+"]"));
+            assertTrue(converted.contains("\"userIds\":["+creator+"]"));
+            assertFalse(converted.contains("旧版补充说明"));
         }
+        String event=jdbc.queryForObject("SELECT recipient_json FROM oa_business_reminder_config WHERE tenant_id=1 AND event_key='deliveryProjectLaunch'",String.class);
+        assertFalse(event.contains("roleIds"));assertFalse(event.contains("旧版补充说明"));
+        assertTrue(event.contains(String.valueOf(creator)));assertTrue(event.contains(String.valueOf(manager)));
         assertEquals(1,jdbc.queryForObject("SELECT revision FROM oa_workflow_catalog WHERE id='launch-design'",Integer.class));
         login(reviewer);decide(task,true);assertEquals(1,notices(manager));assertEquals(1,notices(creator));
     }

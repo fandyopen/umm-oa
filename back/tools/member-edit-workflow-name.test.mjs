@@ -39,13 +39,15 @@ test('member editor submits only basic fields and respects read-only access and 
 
 test('workflow renaming sends its original name for conflict detection and prevents duplicate saves', async () => {
   const calls = []; let finish
-  const component = options('src/views/system/workflow/index.vue', { WorkflowPreview: {}, ReminderRecipients: {}, renameWorkflowConfiguration: data => { calls.push(data); return new Promise(resolve => { finish = resolve }) } })
-  const vm = { ...component.data(), ...component.methods, canDesign: true, renameRow: { key: 'button:1:341001:invite', flowName: '原流程名' }, renamedFlowName: '  新流程名  ', $message: { success() {}, warning(message) { throw new Error(message) } } }
-  let refreshed = 0; vm.load = async () => { refreshed++ }
-  const pending = vm.saveName(); await vm.saveName()
-  assert.deepEqual(calls, [{ key: 'button:1:341001:invite', expectedName: '原流程名', flowName: '新流程名' }])
+  const component = options('src/views/system/workflow/WorkflowSettings.vue', { saveWorkflowSettings: data => { calls.push(data); return new Promise(resolve => { finish = resolve }) } })
+  const row = { key: 'button:1:341001:invite', flowName: '原流程名', settingRevision: 3, category: '人事管理', description: '', sortOrder: 20, startEnabled: false, showCenter: true, scopeType: 'all', includeChildren: true, deptIds: [] }
+  const events = []
+  const vm = { ...component.data.call({ row }), ...component.methods, $emit: name => events.push(name), $message: { success() {}, warning(message) { throw new Error(message) } } }
+  vm.form.flowName = '  新流程名  '
+  const pending = vm.save(); await vm.save()
+  assert.deepEqual(calls, [{ ...row, expectedName: '原流程名', flowName: '新流程名' }])
   finish({ code: 200 }); await pending
-  assert.equal(vm.renameSaving, false); assert.equal(vm.renameVisible, false); assert.equal(refreshed, 1)
+  assert.equal(vm.saving, false); assert.deepEqual(events, ['saved'])
 })
 
 test('identity suggestions use role names as text and login changes carry the previous switch value', async () => {

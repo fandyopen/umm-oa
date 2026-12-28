@@ -7,6 +7,8 @@ import com.seal.oa.common.ApiException;
 import com.seal.oa.lowcode.LowCodeWorkflowService;
 import com.seal.oa.lowcode.ModuleFlowBindingService;
 import com.seal.oa.system.ModuleActionService;
+import com.seal.oa.system.ApplicationFlows;
+import com.seal.oa.system.WorkflowStartSettings;
 import com.seal.oa.system.SystemService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +21,8 @@ import java.util.Map;
 public class WorkflowActionService {
 
     private final SystemService systemService;
+    private final WorkflowStartSettings starts;
+    private final ApplicationActionHandler applications;
     private final ModuleActionService moduleActionService;
     private final ModuleFlowBindingService flowBindingService;
     private final LowCodeWorkflowService workflowService;
@@ -27,6 +31,7 @@ public class WorkflowActionService {
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public WorkflowActionService(
+            WorkflowStartSettings starts, ApplicationActionHandler applications,
             SystemService systemService,
             ModuleActionService moduleActionService,
             ModuleFlowBindingService flowBindingService,
@@ -36,6 +41,8 @@ public class WorkflowActionService {
             org.springframework.jdbc.core.JdbcTemplate jdbc
     ) {
         this.systemService = systemService;
+        this.starts = starts;
+        this.applications = applications;
         this.moduleActionService = moduleActionService;
         this.flowBindingService = flowBindingService;
         this.workflowService = workflowService;
@@ -81,10 +88,16 @@ public class WorkflowActionService {
         if (userId == null) {
             throw new ApiException(401, "认证失败，无法访问系统资源");
         }
-        if (!systemService.hasModuleAction(userId, moduleId, actionCode)) {
+        boolean application = applications.supportsAction(moduleId, actionCode);
+        if (!application && !systemService.hasModuleAction(userId, moduleId, actionCode)) {
             throw new ApiException(403, "没有该模块的动作权限");
         }
         Map<String, Object> action = action(moduleId, actionCode);
+        starts.requireAction(systemService.requireCurrentUser(),moduleId,actionCode);
+        if (moduleId==341201 && "sign".equals(actionCode) && Boolean.TRUE.equals(body.get("fromCenter")))
+            starts.requireStart(systemService.requireCurrentUser(),ApplicationFlows.CONTRACT_ENTRY,ApplicationFlows.CONTRACT_ENTRY);
+        if (application && !ApplicationFlows.HANDLER.equals(action.get("handlerKey")))
+            throw new ApiException(400,"申请表单与执行器不匹配");
         moduleActionService.requireWorkflowExecution(moduleId, actionCode);
         String actionName = value(action.get("actionName"), actionCode);
         String handlerKey = value(action.get("handlerKey"), "");
@@ -123,6 +136,14 @@ public class WorkflowActionService {
         boolean designEnabled = ModuleActionService.enabled(action.get("flowDesignEnabled"));
         Map<String, Object> design = flowBindingService.activeDesign(1L, moduleId, actionCode);
         boolean approvalEnabled = designEnabled && !design.isEmpty();
+        if (Boolean.TRUE.equals(body.get("fromCenter")) && !approvalEnabled) throw new ApiException(409,"该流程尚未启用，请刷新后重试");
+        if (application) {
+            if (!approvalEnabled) throw new ApiException(403,"申请流程尚未发布或已停用");
+            actionName = value(design.get("menu_name"),actionName);
+            payload = applications.prepare(userId,actionCode,payload,actionName);
+            title = value(payload.get("title"),actionName);
+            if (title.length()>200) title = title.substring(0,200);
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("moduleId", moduleId);
         result.put("actionCode", actionCode);

@@ -1,123 +1,67 @@
 <!-- 抄送我的 -->
 <template>
   <div>
-    <s-search v-if="!simple" placeholder="搜索此列表..." clickTips="搜索姓名、流程名称、审批" @onSearch="onSearch" />
+    <s-search v-if="!simple" placeholder="搜索抄送事项、节点或提醒内容" @onSearch="onSearch" />
     <no-data index v-show="noData" />
-    <s-table v-show="!noData" :customRow="rowClick" :class="{ 'copy-table': simple }" ref="table" size="default" rowKey="id" :columns="columns" :data="loadData"> </s-table>
+    <s-table v-show="!noData" ref="table" rowKey="id" :customRow="rowClick" :class="{ 'copy-table': simple }" :showPagination="!simple" :columns="columns" :data="loadData">
+      <template slot="subject" slot-scope="text, record">
+        <a :class="{ 'info-unread': !record.isRead }" @click.stop="handleDetail(record)">{{ text || record.title || '查看抄送' }}</a>
+      </template>
+      <template slot="read" slot-scope="isRead">
+        <a-badge :status="isRead ? 'default' : 'processing'" :text="isRead ? '已读' : '未读'" />
+      </template>
+    </s-table>
   </div>
 </template>
 
-<script lang="jsx">
-import { findTaskCopyList } from '/src/api/activiti/process.js'
-import { updateReadUsers } from '/src/api/activiti/workflow.js'
-import { busFlowMap, handleProcessHistory } from '/src/views/eos/config/busUtil.js'
-
-import Ellipsis from '/src/components/Ellipsis/Ellipsis.vue'
+<script>
+import moment from 'moment'
+import { findTaskCopyList, listTodo } from '/src/api/activiti/process.js'
+import { busFlowMap } from '/src/views/eos/config/busUtil.js'
 import STable from '/src/components/Table/index.jsx'
 import SSearch from '/src/components/Form/Search.vue'
-
 import BusDetail from '../todo/busDetail.vue'
+import customerReminder from '../customerReminder.js'
 
 export default {
   name: 'Copy',
-  props: {
-    simple: {
-      type: Boolean,
-      default: false
-    }
-  },
-  components: {
-    SSearch,
-    STable
-  },
+  mixins: [customerReminder],
+  props: { simple: Boolean },
+  components: { SSearch, STable },
   data() {
     return {
-      /* 是否有数据 */
       noData: false,
-      rowClick: record => ({
-        on: {
-          click: () => {
-            const { busDetailCompName } = busFlowMap[record.businessType]
-            this.handleDetail(record, busDetailCompName)
-          }
-        },
-        style: {
-          cursor: 'pointer'
-        }
-      }),
-      busFlowMap,
-      // 查询参数
-      queryParam: {},
-      loadData: param => {
-        if (this.simple) {
-          param.pageNum = 1
-          param.pageSize = 4
-        }
-        return findTaskCopyList(Object.assign({}, param, this.queryParam)).then(res => {
-          this.noData = res.total === 0
-          return {
-            data: res.rows,
-            totalCount: this.simple ? 0 : res.total,
-            pageNum: param.pageNum,
-            pageSize: param.pageSize
-          }
-        })
-      },
-      searchFormItems: [
-        {
-          type: 'input',
-          prop: 'taskName',
-          label: '阶段'
-        }
-      ],
+      keyword: '',
       columns: [
-        {
-          title: '申请人',
-          dataIndex: 'applyUserName',
-          align: 'center',
-          width: 150
-        },
-        {
-          title: '抄送人',
-          dataIndex: 'assigneeNickName',
-          align: 'center',
-          width: 150
-        },
-        {
-          title: '流程名称',
-          dataIndex: 'processName',
-          align: 'center',
-          customRender: (text, record) => {
-            const { processName } = busFlowMap[record.businessType]
-            return processName
-          },
-          width: 150
-        },
-        {
-          title: '项目名称',
-          dataIndex: 'name',
-          align: 'center',
-          customRender: (text, record) => {
-            let templateProp = null
-            const { busFieldProp, busFieldProp2 } = busFlowMap[record.businessType]
-            templateProp = this._.get(record.form, busFieldProp, '') ? busFieldProp : busFieldProp2
-            return (
-              <div class={[this.isReadTask(record), 'tw-cursor-pointer']}>
-                <Ellipsis length={30} tooltip>
-                  {this._.get(record.form, templateProp, '')}
-                </Ellipsis>
-              </div>
-            )
-          }
-        }
+        { title: '抄送事项', dataIndex: 'subject', scopedSlots: { customRender: 'subject' } },
+        { title: '节点提醒', dataIndex: 'title', customRender: (text, record) => text === record.subject ? '流程抄送' : text },
+        { title: '抄送时间', dataIndex: 'createTime', width: this.simple ? 120 : 180, customRender: text => text ? moment(text).format(this.simple ? 'MM-DD HH:mm' : 'YYYY-MM-DD HH:mm:ss') : '—' },
+        { title: '阅读状态', dataIndex: 'isRead', width: 100, scopedSlots: { customRender: 'read' } }
       ]
     }
   },
   methods: {
-    handleDetail(row, detailCompName) {
-      if (this.isEmpty(detailCompName)) {
-        return this.$message.error('请传递详情组件')
+    rowClick(record) {
+      return { on: { click: () => this.handleDetail(record) }, style: { cursor: 'pointer' } }
+    },
+    async loadData(params) {
+      const { pageNum, pageSize } = this.simple ? { pageNum: 1, pageSize: 4 } : params
+      const res = await findTaskCopyList({ pageNum, pageSize, queryAll: this.keyword })
+      this.noData = res.total === 0
+      return { data: res.rows, totalCount: this.simple ? 0 : res.total, pageNum, pageSize }
+    },
+    async handleDetail(row) {
+      if (row.businessType === 'configuredBusinessNotice' || row.businessType === 'workflowNotice') {
+        if (row.businessType === 'configuredBusinessNotice') await this.openConfiguredBusinessNotice(row)
+        else await this.openWorkflowNotice(row)
+        if (row.status === 'todo') {
+          const { total } = await listTodo({ pageNum: 1, pageSize: 1 })
+          this.$store.commit('SET_TODOTOTAL', total)
+        }
+        return
       }
+      const detailCompName = busFlowMap[row.businessType]?.busDetailCompName
+      if (!detailCompName || !row.form) return this.$info({ title: '抄送详情', content: row.title })
       const fd = {
         row: row.form,
         formId: Number(row.dataId),
@@ -126,7 +70,6 @@ export default {
       if (!this.isEmpty(row.form.sealProject) && !this.isEmpty(row.form.sealProject.id)) {
         fd.projectId = row.form.sealProject.id
       }
-      // 标记已读
       this.$emit('read')
       this.$createAntdDrawer({
         stopPropagation: true,
@@ -141,7 +84,7 @@ export default {
             ...fd,
             detailCompName: detailCompName,
             todoItem: row,
-            isOnlyShowProcess: false
+            isOnlyShowProcess: true
           },
           on: {
             getList: () => {
@@ -152,55 +95,12 @@ export default {
         }
       })
     },
-    // 查看审批历史
-    handleProcessHistory,
-    // 已读事件
-    handleReadClick(item) {
-      updateReadUsers(item.workflowId, item.taskId, 1).then(res => {
-        // 设置本地缓存
-        this.$set(item, 'isRead', true)
-      })
+    onSearch(value) {
+      this.keyword = (value || '').trim()
+      this.refresh(true)
     },
-    // 未读事件
-    handleMarkUnread(item) {
-      updateReadUsers(item.workflowId, item.taskId, 0).then(res => {
-        // 设置本地缓存
-        this.$set(item, 'isRead', false)
-      })
-    },
-    // 判断是否已读
-    isReadTask(item) {
-      if (item.isRead !== undefined && item.isRead !== null) {
-        return item.isRead ? '' : 'info-unread'
-      }
-      if (!this.isEmpty(item.readUsers)) {
-        const readUsers = item.readUsers
-        const userObj = JSON.parse(readUsers)
-        if (!this.isEmpty(userObj[item.taskId])) {
-          if (userObj[item.taskId].indexOf(this.$store.getters.userName) !== -1) {
-            return ''
-          }
-        }
-      }
-      return 'info-unread'
-    },
-    /* 查询按钮 */
-    onSearch(data, event) {
-      // 映射businessType为英文做条件查询
-      let queryAllBusType = null
-      for (const key in busFlowMap) {
-        const value = busFlowMap[key]
-        if (!this.isEmpty(value) && !this.isEmpty(value.processName) && value.processName.indexOf(data) !== -1) {
-          queryAllBusType = key
-          break
-        }
-      }
-      this.queryParam = { ...this.queryParam, queryAll: data, queryAllBusType }
-      this.refresh()
-    },
-    // 刷新页面
-    refresh() {
-      this.$refs.table.refresh()
+    refresh(resetPage = false) {
+      this.$refs.table.refresh(resetPage)
     }
   }
 }

@@ -4,7 +4,7 @@
     <s-search v-if="!simple" placeholder="搜索此列表..." clickTips="搜索姓名、流程名称、审批" @onSearch="onSearch" />
     <!-- 数据表格 -->
     <no-data index v-show="noData" />
-    <s-table v-show="!noData" :customRow="rowClick" :class="{ 'process-started-table': simple }" ref="table" size="default" rowKey="id" :columns="columns" :data="loadData" />
+    <s-table v-show="!noData" :customRow="rowClick" :class="{ 'process-started-table': simple }" ref="table" size="default" :row-key="row => row.instanceId || row.id" :columns="columns" :data="loadData" />
   </div>
 </template>
 
@@ -38,7 +38,7 @@ export default {
       rowClick: record => ({
         on: {
           click: () => {
-            const { busDetailCompName } = busFlowMap[record.type]
+            const { busDetailCompName } = busFlowMap[record.businessType || record.type] || {}
             this.handleDetail(record, busDetailCompName)
           }
         },
@@ -80,25 +80,33 @@ export default {
           dataIndex: 'processName',
           align: 'center',
           customRender: (_, item) => {
-            const { processColor, processName } = busFlowMap[item.type]
-            return processName
+            const { processName } = busFlowMap[item.businessType || item.type] || {}
+            return item.form?.applicationForm ? item.form.actionName || item.processName : item.processName || processName || '申请'
           },
           width: 150
         },
         {
-          title: '项目名称',
+          title: '申请内容',
           dataIndex: 'name',
           align: 'center',
           customRender: (text, record) => {
-            const { busFieldProp, busDetailCompName } = busFlowMap[record.type]
+            const { busFieldProp = 'title' } = busFlowMap[record.businessType || record.type] || {}
             return (
               <div class="tw-cursor-pointer">
                 <Ellipsis length={80} tooltip>
-                  {this._.get(record.form, busFieldProp, '')}
+                  {this._.get(record.form, busFieldProp, record.title || '')}
                 </Ellipsis>
               </div>
             )
           }
+        },
+        {
+          title: '申请状态',
+          dataIndex: 'form.status',
+          width: 130,
+          customRender: (value, item) => item.instanceId?.startsWith('auto-') ? '系统自动通过' :
+            ({ approved: '已通过', running: '处理中', rejected: '已退回', withdrawn: '已撤回', cancelled: '已撤销' })[item.instanceStatus] ||
+            ({ 0: '已通过', 2: '处理中', 3: '已退回', 4: '已结束' })[item.form?.state] || '—'
         },
         {
           title: '操作',
@@ -142,7 +150,7 @@ export default {
         formId: row.formId,
         formKey: row.formKey
       }
-      if (!this.isEmpty(row.form.sealProject) && !this.isEmpty(row.form.sealProject.id)) {
+      if (!this.isEmpty(row.form?.sealProject) && !this.isEmpty(row.form.sealProject.id)) {
         fd.projectId = row.form.sealProject.id
       }
       // 标记已读
@@ -160,7 +168,7 @@ export default {
             ...fd,
             detailCompName: detailCompName,
             todoItem: row,
-            isOnlyShowProcess: false
+            isOnlyShowProcess: true
           },
           on: {
             getList: () => {

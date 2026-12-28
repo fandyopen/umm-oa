@@ -53,6 +53,13 @@ class SplitHandoverIntegrationTest {
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_approval_decision d JOIN oa_process_task t ON t.id=d.task_id WHERE t.instance_id=?",Integer.class,assigned.get("instanceId")));
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='workflowNotice' AND business_id=?",Integer.class,assigned.get("requestId")));
         assertEquals(false,legacy.task(id,"review").get("canApprove"));
+        for(long recipient:List.of(sales,executor)){
+            login(recipient);
+            var copies=engine.tasks("copy",recipient);
+            assertEquals(1,copies.size());
+            assertEquals(assigned.get("requestId"),copies.get(0).get("businessId"));
+            assertEquals(false,copies.get(0).get("canHandle"));
+        }
     }
     @Test void cannotSkipApprovalImpersonateManagerRepeatAssignmentOrChangeOwnerDuringHandling(){
         login(manager);assertThrows(ApiException.class,this::assign);review(true);login(stranger);assertThrows(ApiException.class,()->split.assign(id,Map.of("revision",revision(),"projectOperatorUserId",owner)));assign();assertThrows(ApiException.class,this::assign);
@@ -85,6 +92,8 @@ class SplitHandoverIntegrationTest {
         id=revision;review(true);login(1);
         var available=space.availableHandovers(contract);assertEquals(1,available.size());assertEquals(revision,((Number)available.get(0).get("id")).longValue());assertEquals(2,((Number)available.get(0).get("projectCount")).intValue());
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341802),(?,341802)",owner,stranger);
+        for(String view:List.of("view_space","view_handover"))
+            jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,?),(?,341802,?)",owner,view,stranger,view);
         login(owner);var view=space.view(second);var handover=(Map<?,?>)((List<?>)view.get("handovers")).get(0);
         assertEquals(original,((Number)handover.get("id")).longValue());assertEquals("交接内容",((Map<?,?>)handover.get("data")).get("requirements"));
         assertEquals(1,((List<?>)handover.get("backofficeApprovals")).size());

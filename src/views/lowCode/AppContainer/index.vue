@@ -312,7 +312,7 @@ export default {
                 dataId: res.data
               }).then(process => {
                 if (process.code === 200) {
-                  this.$message.success(`提交成功，已发送给 ${process.data.assigneeName} 审批`)
+                  this.$message.success(process.data.status === 'completed' ? '提交成功，已自动通过' : `提交成功，已发送给 ${process.data.assigneeName} 处理`)
                   this.$refs.formElement.resetForm()
                 }
               })

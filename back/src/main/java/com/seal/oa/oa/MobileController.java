@@ -34,7 +34,8 @@ public class MobileController {
             String.class, user.tenantId(), user.userId()));
         for (Map<String,Object> row : rows) {
             String key = key(kind, row);
-            row.put("mobileKey", key); row.put("mobileKind", kind); row.put("read", read.contains(key));
+            row.put("mobileKey", key); row.put("mobileKind", kind);
+            row.put("read", Boolean.TRUE.equals(row.get("isRead")) || read.contains(key));
         }
         return ApiResult.page(rows, ((Number)page.getOrDefault("total", rows.size())).longValue());
     }
@@ -52,6 +53,9 @@ public class MobileController {
         var user = system.requireCurrentUser();
         var task=find(kind,key); // A guessed key can never mark another user's message.
         if("configuredBusinessNotice".equals(task.get("businessType")))reminders.read(((Number)task.get("id")).longValue());
+        if("workflowNotice".equals(task.get("businessType")))
+            jdbc.update("UPDATE oa_todo SET status='done' WHERE id=? AND tenant_id=? AND user_id=? AND business_type='workflowNotice' AND status IN ('todo','copy')",
+                    task.get("id"),user.tenantId(),user.userId());
         try { jdbc.update("""
             INSERT INTO oa_mobile_message_read (tenant_id,user_id,message_key,read_time)
             SELECT ?,?,?,CURRENT_TIMESTAMP WHERE NOT EXISTS (
@@ -78,7 +82,7 @@ public class MobileController {
         return switch(kind) {
             case "todo" -> activity.waitingTasks(page,size,Map.of());
             case "done" -> activity.completedTasks(page,size);
-            case "copy" -> activity.copiedTasks(page,size);
+            case "copy" -> activity.copiedTasks(page,size,"");
             case "start" -> {
                 Map<String,Object> all=activity.startedTasks();
                 List<Map<String,Object>> values=rows(all);

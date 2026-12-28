@@ -4,6 +4,7 @@ import test from 'node:test'
 import { createRequire } from 'node:module'
 import compiler from 'vue-template-compiler'
 import { serviceFormSnapshot } from '../../src/views/eos/delivery/serviceFormPresentation.js'
+import { isHandoverHandling, handoverHandlingLocation } from '../../src/utils/handoverWorkflow.js'
 
 const Vue = createRequire(import.meta.url)('vue')
 const moment = createRequire(import.meta.url)('moment')
@@ -11,6 +12,7 @@ const { followupDisplayFields, approvalPayload, formatApprovalValue } = await im
 const helperSource = fs.readFileSync(new URL('../../src/utils/workflowActionSubmit.js', import.meta.url), 'utf8')
 const { createWorkflowActionSubmitter, submitModuleWorkflowAction } = new Function(helperSource.replaceAll('export function', 'function') + '\nreturn { createWorkflowActionSubmitter, submitModuleWorkflowAction }')()
 const options = (file, dependencies) => {
+  dependencies = { isHandoverHandling, handoverHandlingLocation, WorkflowHandlingForm: {}, HandoverWorkflowFields: {}, ...dependencies }
   const source = fs.readFileSync(new URL('../../' + file, import.meta.url), 'utf8')
   const parsed = compiler.parseComponent(source)
   assert.deepEqual(compiler.compile(parsed.template.content).errors, [])

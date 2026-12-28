@@ -47,6 +47,12 @@ public class WorkflowManagementController {
         return ApiResult.ok();
     }
 
+    @org.springframework.web.bind.annotation.PutMapping("/settings")
+    public Map<String,Object> settings(@org.springframework.web.bind.annotation.RequestBody Map<String,Object> body) {
+        workflows.saveSettings(system.requireCurrentUser(),body);
+        return ApiResult.ok();
+    }
+
     @GetMapping("/orders")
     @com.seal.oa.workflow.PendingWorkflowView({"task"}) public Map<String, Object> orders(@RequestParam Map<String, String> query) {
         return ApiResult.ok(workOrders.list(system.requireCurrentUser(), query));

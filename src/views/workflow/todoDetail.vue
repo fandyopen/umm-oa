@@ -53,6 +53,12 @@
       </a-table>
     </template>
     <hr-approval-detail v-if="row.payrollId || row.salaryId || row.eventId" :row="row" />
+    <div v-if="row.applicationForm && row.files && row.files.length" class="tw-mb-4">
+      <strong>申请附件</strong>
+      <div v-for="file in row.files" :key="file.fileName">
+        <a v-if="isApplicationFile(file.fileName)" :href="file.fileName" target="_blank" rel="noopener noreferrer"><a-icon type="paper-clip" /> {{ file.name }}</a>
+      </div>
+    </div>
     <s-descriptions v-if="!serviceForm && formItems.length && !row.deliveryProject" :title="row.financeRecord ? '财务审批申请' : row.entityType ? '招聘业务审批申请' : row.contractId ? '合同审批申请' : '业务变更申请'" :formItems="formItems" :formData="normalizedRow" />
     <template v-if="row.financeRecord || row.monthlyStatementReview">
       <a-alert type="info" show-icon :message="row.monthlyStatementReview ? '请核对本次提交的账单明细与附件。全部审批通过后账单生效，才可开票、回款；退回后由财务修改。' : '此处展示提交时冻结的财务单据。审批通过后，开票和退款仍需登记实际办理结果；回款、核销、冲销和成本按单据确认入账。'" class="tw-my-4 tw-mx-0" />
@@ -161,6 +167,7 @@ export default {
     }
   },
   methods: {
+    isApplicationFile(path) { return /^\/profile\/\d{4}\/\d{2}\/\d{2}\/[a-f\d]{32}\.(pdf|png|jpe?g|docx?|xlsx?)$/i.test(path) },
     formatApprovalValue,
     async openWaiverProof() {
       const blob = await getRecruitmentFile('/attachments/' + Number(this.row.attachmentId) + '/file?preview=true')

@@ -3,6 +3,7 @@ package com.seal.oa.workflow;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
+import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.system.SystemService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -34,7 +35,7 @@ public class BusinessReminderService {
     private List<?> list(Object value){return value instanceof List<?> l?l:List.of();}
     private String token(String raw){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
     private boolean enabled(Map<String,Object> c){return Boolean.TRUE.equals(c.get("enabled"))||"1".equals(text(c.get("enabled")));}
-    /** Authoring uses explicit members only. Legacy role recipients are expanded once, never hidden in new configurations. */
+    /** Standalone business events keep their explicit-member configuration. */
     public Map<String,Object> editableConfiguration(Map<String,Object> input,long tenant){
         var c=new LinkedHashMap<>(input);var users=new LinkedHashSet<Object>(list(c.get("userIds")));
         for(Object role:list(c.get("roleIds")))users.addAll(jdbc.queryForList("SELECT DISTINCT u.user_id FROM sys_user_role ur JOIN sys_role r ON r.role_id=ur.role_id JOIN sys_user u ON u.user_id=ur.user_id AND u.tenant_id=r.tenant_id WHERE r.role_id=? AND r.tenant_id=? AND r.status='0' AND r.del_flag='0' AND u.status='0' AND u.del_flag='0' ORDER BY u.user_id",Long.class,id(role),tenant));
@@ -43,7 +44,25 @@ public class BusinessReminderService {
     }
     public Map<String,Object> editableProcess(Map<String,Object> input,long tenant){
         var process=new LinkedHashMap<>(input);if(!(process.get("nodes") instanceof List<?>))return process;
-        var nodes=new ArrayList<Map<String,Object>>();for(Object raw:list(process.get("nodes"))){var node=object(raw);if(node.get("completionNotice") instanceof Map<?,?>)node.put("completionNotice",editableConfiguration(object(node.get("completionNotice")),tenant));if("notify".equals(node.get("type")))node.put("notice",editableConfiguration(notificationConfiguration(node),tenant));nodes.add(node);}process.put("nodes",nodes);return process;
+        // Workflow CC keeps role IDs in the design and snapshot. Resolve membership at each visit.
+        var nodes = new ArrayList<Map<String,Object>>();
+        for (Object raw : list(process.get("nodes"))) {
+            var node = object(raw);
+            if (node.get("completionNotice") instanceof Map<?,?>) {
+                var completion = object(node.get("completionNotice"));
+                completion.remove("message");
+                node.put("completionNotice", completion);
+            }
+            if ("notify".equals(node.get("type"))) {
+                var notice = notificationConfiguration(node);
+                notice.remove("message");
+                node.put("notice", notice);
+                for (String key : List.of("recipientFields", "userIds", "roleIds")) node.remove(key);
+            }
+            nodes.add(node);
+        }
+        process.put("nodes", nodes);
+        return process;
     }
     /** Legacy top-level fields remain readable; new designs store the shared recipient configuration. */
     public static Map<String,Object> notificationConfiguration(Map<String,Object> node){
@@ -111,8 +130,24 @@ public class BusinessReminderService {
         var users=new LinkedHashSet<Long>();if(!enabled(c))return users;
         for(Object f:list(c.get("recipientFields"))){Object value=context.get(text(f));var found=value instanceof Collection<?> values?values.stream().map(this::id).filter(u->u>0).toList():id(value)>0?List.of(id(value)):List.<Long>of();if(!found.isEmpty())users.addAll(found);else issue(tenant,eventToken,source,"未找到提醒对象："+FIELDS.getOrDefault(text(f),text(f)));}
         for(Object u:list(c.get("userIds")))users.add(id(u));
-        for(Object role:list(c.get("roleIds"))){var members=jdbc.queryForList("SELECT ur.user_id FROM sys_user_role ur JOIN sys_role r ON r.role_id=ur.role_id WHERE r.role_id=? AND r.tenant_id=? AND r.status='0' AND r.del_flag='0'",Long.class,id(role),tenant);if(members.isEmpty())issue(tenant,eventToken,source,"提醒角色无有效成员 #"+role);users.addAll(members);}
-        users.removeIf(user->{boolean invalid=jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE user_id=? AND tenant_id=? AND status='0' AND del_flag='0'",Integer.class,user,tenant)==0;if(invalid)issue(tenant,eventToken,source,"提醒成员无效或已停用 #"+user);return invalid;});return users;
+        users.removeIf(user->{
+            boolean invalid=jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE user_id=? AND tenant_id=? AND status='0' AND del_flag='0'",Integer.class,user,tenant)==0;
+            if(invalid)issue(tenant,eventToken,source,"提醒成员无效或已停用 #"+user);
+            return invalid;
+        });
+        for (Object role : new LinkedHashSet<>(list(c.get("roleIds")))) {
+            var members = jdbc.queryForList("""
+                    SELECT u.user_id FROM sys_role r
+                    JOIN sys_user_role ur ON ur.role_id=r.role_id
+                    JOIN sys_user u ON u.user_id=ur.user_id AND u.tenant_id=r.tenant_id
+                    WHERE r.role_id=? AND r.tenant_id=? AND r.status='0' AND r.del_flag='0'
+                      AND u.status='0' AND u.del_flag='0'
+                    ORDER BY u.user_id
+                    """, Long.class, id(role), tenant);
+            if (members.isEmpty()) issue(tenant,eventToken,source,"提醒角色无有效成员 #"+role);
+            users.addAll(members);
+        }
+        return users;
     }
     private void issue(long tenant,String key,String source,String message){jdbc.update("INSERT INTO oa_business_notice_issue(tenant_id,event_token,source_type,message) SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM oa_business_notice_issue WHERE tenant_id=? AND event_token=? AND message=?)",tenant,token(key),source,message,tenant,token(key),message);}
     private Map<String,Object> context(long tenant,Map<String,Object> payload){
@@ -134,7 +169,7 @@ public class BusinessReminderService {
         if("hrHandover".equals(event))ctx.put("employeeUserId",source);
         String key="business:"+event+":"+eventKey;var recipients=resolve(c,tenant,ctx,key,event);
         var extra=new LinkedHashSet<>(recipients);extra.remove(original);
-        if(AuthContext.get()!=null)deliver(tenant,key,event,source,title,text(c.get("message")),link(ctx),extra);
+        if(AuthContext.get()!=null)deliver(tenant,key,event,source,title,text(c.get("message")),link(ctx),extra,Set.of());
         return recipients.contains(original);
     }
     public void nodeCompleted(Map<String,Object> instance,Map<String,Object> task,Map<String,Object> node){
@@ -146,13 +181,9 @@ public class BusinessReminderService {
         var handling=object(task.get("handling_data_json"));if(id(handling.get("_executorUserId"))>0)ctx.put("handlerUserId",handling.get("_executorUserId"));
         // Completion time distinguishes successful visits when a return reuses a task id.
         String key="node:"+task.get("id")+":"+task.get("complete_time");var recipients=resolve(config,tenant,ctx,key,"workflowNode");
-        if("delivery.project.add".equals(request.get("handler_key"))&&"approved".equals(request.get("status"))&&id(ctx.get("projectId"))>0){
-            // Creating the project has just sent this operation's native reminder. Keep one message per recipient.
-            recipients.removeAll(jdbc.queryForList("SELECT user_id FROM oa_todo WHERE tenant_id=? AND business_type='deliveryProjectLaunch' AND business_id=? AND status='todo'",Long.class,tenant,ctx.get("projectId")));
-            recipients.removeAll(jdbc.queryForList("SELECT user_id FROM oa_business_notice WHERE tenant_id=? AND source_type='deliveryProjectLaunch' AND source_id=?",Long.class,tenant,ctx.get("projectId")));
-        }
         String title=text(node.get("name"))+"已"+("handling".equals(node.get("type"))?"办理完成":"审批通过");
-        deliver(tenant,key,"workflowNode",business,title,"业务："+text(payload.getOrDefault("title",instance.get("process_key")))+"\n"+text(config.get("message")),link(ctx),recipients);
+        deliver(tenant,key,"workflowNode",business,title,"业务："+text(payload.getOrDefault("title",instance.get("process_key")))+"\n"+text(config.get("message")),link(ctx),recipients,
+                alreadyNotified(tenant, request.get("handler_key"), "approved".equals(request.get("status")), ctx));
     }
     /** Same delivery/read model as business events and completion notices; never creates a human task. */
     public void nodeReached(Map<String,Object> instance,Map<String,Object> node,String visit){
@@ -173,31 +204,84 @@ public class BusinessReminderService {
         }
         String key="notification:"+instance.get("id")+":"+node.get("id")+":"+visit;
         var recipients=resolve(config,tenant,ctx,key,"workflowNode");
-        if("delivery.project.add".equals(handler)&&effective&&id(ctx.get("projectId"))>0){
-            recipients.removeAll(jdbc.queryForList("SELECT user_id FROM oa_todo WHERE tenant_id=? AND business_type='deliveryProjectLaunch' AND business_id=? AND status='todo'",Long.class,tenant,ctx.get("projectId")));
-            recipients.removeAll(jdbc.queryForList("SELECT user_id FROM oa_business_notice WHERE tenant_id=? AND source_type='deliveryProjectLaunch' AND source_id=?",Long.class,tenant,ctx.get("projectId")));
-        }
         String stage=effective?"业务已生效":"业务申请已提交，流程尚未完成";
         if(com.seal.oa.delivery.ProjectSpaceOperationNotifications.HANDLER.equals(handler)&&!text(payload.get("noticeStage")).isBlank())stage=text(payload.get("noticeStage"));
         deliver(tenant,key,"workflowNode",business,"业务提醒："+text(node.getOrDefault("name","业务进展")),
-                "业务："+text(payload.getOrDefault("title",instance.get("process_key")))+"\n"+stage+"。仅需知悉，无需审批或办理。",link(ctx),recipients);
+                "业务："+text(payload.getOrDefault("title",instance.get("process_key")))+"\n"+stage+"。仅需知悉，无需审批或办理。",link(ctx),recipients,
+                alreadyNotified(tenant, handler, effective, ctx));
+    }
+    /** Keep a CC for recipients who already have a launch reminder, without a second pending item. */
+    private Set<Long> alreadyNotified(long tenant, Object handler, boolean effective, Map<String,Object> context) {
+        long project = id(context.get("projectId"));
+        if (!"delivery.project.add".equals(handler) || !effective || project == 0) return Set.of();
+        return new HashSet<>(jdbc.queryForList("""
+                SELECT user_id FROM oa_todo WHERE tenant_id=? AND business_type='deliveryProjectLaunch' AND business_id=? AND status='todo'
+                UNION
+                SELECT user_id FROM oa_business_notice WHERE tenant_id=? AND source_type='deliveryProjectLaunch' AND source_id=?
+                """, Long.class, tenant, project, tenant, project));
     }
     private Map<String,Object> link(Map<String,Object> c){if(id(c.get("projectId"))>0)return Map.of("path","/delivery/projects/"+c.get("projectId")+"/space","query",Map.of("tab","overview","from","delivery"));if(id(c.get("handoverId"))>0)return Map.of("path","/delivery/handovers","query",Map.of("handoverId",String.valueOf(c.get("handoverId"))));if(id(c.get("customerId"))>0)return Map.of("path","/crm/customers","query",Map.of("customerId",String.valueOf(c.get("customerId"))));return Map.of();}
-    private void deliver(long tenant,String key,String type,long source,String title,String content,Map<String,Object> link,Set<Long> recipients){
+    private void deliver(long tenant,String key,String type,long source,String title,String content,Map<String,Object> link,Set<Long> recipients,Set<Long> copyOnly){
         title=title.substring(0,Math.min(title.length(),200));String event=token(key);
         for(long user:recipients){
             jdbc.update("INSERT INTO oa_business_notice(tenant_id,user_id,event_token,source_type,source_id,title,content,link_json) SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM oa_business_notice WHERE tenant_id=? AND event_token=? AND user_id=?)",tenant,user,event,type,source,title,content,encode(link),tenant,event,user);
             long notice=jdbc.queryForObject("SELECT id FROM oa_business_notice WHERE tenant_id=? AND event_token=? AND user_id=?",Long.class,tenant,event,user);
-            jdbc.update("INSERT INTO oa_todo(tenant_id,user_id,title,business_type,business_id,task_id,status) SELECT ?,?,?,'configuredBusinessNotice',?,?,'todo' WHERE NOT EXISTS(SELECT 1 FROM oa_todo WHERE tenant_id=? AND task_id=? AND user_id=?)",tenant,user,title,notice,"configured-notice:"+notice,tenant,"configured-notice:"+notice,user);
+            jdbc.update("INSERT INTO oa_todo(tenant_id,user_id,title,business_type,business_id,task_id,status) SELECT ?,?,?,'configuredBusinessNotice',?,?,? WHERE NOT EXISTS(SELECT 1 FROM oa_todo WHERE tenant_id=? AND task_id=? AND user_id=?)",tenant,user,title,notice,"configured-notice:"+notice,copyOnly.contains(user)?"copy":"todo",tenant,"configured-notice:"+notice,user);
         }
     }
+    public record CopyPage(List<Map<String,Object>> rows, long total) {}
+
+    /** CC is a view of the recipient's own notification. Reading it does not remove it from this inbox. */
+    public CopyPage copies(long userId, String keyword, int limit, long offset) {
+        var actor = system.requireCurrentUser();
+        if (actor.userId() != userId) throw new ApiException(403, "只能查看自己的抄送");
+        String from = """
+                FROM oa_todo t
+                LEFT JOIN oa_business_notice n ON t.business_type='configuredBusinessNotice'
+                    AND n.id=t.business_id AND n.tenant_id=t.tenant_id AND n.user_id=t.user_id
+                WHERE t.tenant_id=? AND t.user_id=? AND (
+                    (t.status IN ('todo','done','copy') AND (n.source_type='workflowNode' OR t.business_type='workflowNotice'))
+                    OR (t.status='copy' AND COALESCE(t.business_type,'') NOT IN ('configuredBusinessNotice','workflowNotice')
+                        AND NOT EXISTS (SELECT 1 FROM oa_process_instance i WHERE i.id=t.process_instance_id))
+                )
+                """;
+        var params = new ArrayList<Object>(List.of(actor.tenantId(), userId));
+        if (!keyword.isBlank()) {
+            from += " AND (LOCATE(LOWER(?),LOWER(t.title))>0 OR LOCATE(LOWER(?),LOWER(n.content))>0)";
+            params.add(keyword.trim());
+            params.add(keyword.trim());
+        }
+        long total = jdbc.queryForObject("SELECT COUNT(*) " + from, Long.class, params.toArray());
+        String sql = """
+                SELECT t.id,t.tenant_id,t.user_id,t.title,t.business_type,t.business_id,t.task_id,
+                       t.process_instance_id,t.status,t.create_time,n.content
+                """ + from + " ORDER BY t.create_time DESC,t.id DESC";
+        if (limit > 0) {
+            sql += " LIMIT ? OFFSET ?";
+            params.add(limit);
+            params.add(offset);
+        }
+        var rows = JdbcMaps.camelCase(jdbc.queryForList(sql, params.toArray()));
+        for (var row : rows) {
+            String subject = text(row.remove("content")).lines().findFirst().orElse("");
+            if (subject.startsWith("业务：")) subject = subject.substring(3);
+            row.put("subject", subject.isBlank() ? row.get("title") : subject);
+            row.put("taskName", "流程抄送");
+            row.put("isRead", "done".equals(row.get("status")));
+            row.put("nodeType", "notify");
+            row.put("canApprove", false);
+            row.put("canHandle", false);
+        }
+        return new CopyPage(rows, total);
+    }
+
     @Transactional public Map<String,Object> read(long todo){
         return read(todo,true);
     }
     @Transactional public Map<String,Object> read(long todo,boolean acknowledge){
         long user=system.requireCurrentUser().userId(),tenant=system.requireCurrentUser().tenantId();
         var rows=jdbc.queryForList("SELECT n.title,n.content,n.link_json,n.source_type FROM oa_todo t JOIN oa_business_notice n ON n.id=t.business_id AND n.tenant_id=t.tenant_id AND n.user_id=t.user_id WHERE t.id=? AND t.user_id=? AND t.tenant_id=? AND t.business_type='configuredBusinessNotice'",todo,user,tenant);
-        if(rows.isEmpty())throw new ApiException(404,"业务提醒不存在或无权查看");var n=rows.get(0);if(acknowledge)jdbc.update("UPDATE oa_todo SET status='done' WHERE id=? AND user_id=? AND tenant_id=?",todo,user,tenant);
+        if(rows.isEmpty())throw new ApiException(404,"业务提醒不存在或无权查看");var n=rows.get(0);if(acknowledge)jdbc.update("UPDATE oa_todo SET status='done' WHERE id=? AND user_id=? AND tenant_id=? AND status IN ('todo','copy')",todo,user,tenant);
         return Map.of("title",text(n.get("title")),"message",text(n.get("content")),"link",object(n.get("link_json")));
     }
 }

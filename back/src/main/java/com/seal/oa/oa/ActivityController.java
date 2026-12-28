@@ -60,10 +60,11 @@ public class ActivityController {
         return tasksByStatus("done", pageNum, pageSize);
     }
 
-    @GetMapping("/project/activity/taskCopyList")
+    @GetMapping({"/project/activity/taskCopyList", "/activiti/mongoWorkflow/taskCopyList"})
     public Map<String, Object> copiedTasks(@RequestParam(defaultValue = "1") int pageNum,
-                                           @RequestParam(defaultValue = "10") int pageSize) {
-        return tasksByStatus("copy", pageNum, pageSize);
+                                           @RequestParam(defaultValue = "10") int pageSize,
+                                           @RequestParam(defaultValue = "") String queryAll) {
+        return workflowService.copyPage(AuthContext.userId(), pageNum, pageSize, queryAll);
     }
 
     @GetMapping("/project/activity/started")
@@ -292,7 +293,8 @@ public class ActivityController {
                 row.put("lastHistoricActivity",Map.of("comment","","assigneeName",""));
                 continue;
             }
-            if("configuredBusinessNotice".equals(type)){
+            if ("configuredBusinessNotice".equals(type) || "workflowNotice".equals(type)) {
+                row.put("isRead", "done".equals(row.get("status")));
                 row.put("form",Map.of("title",value(row.get("title"),"")));row.put("formId",row.get("businessId"));row.put("processName","业务提醒");row.put("taskName","查看业务进展");row.put("applyUserName","业务流程");row.put("lastHistoricActivity",Map.of("comment","","assigneeName",""));continue;
             }
             if("deliveryProjectLaunch".equals(type)){

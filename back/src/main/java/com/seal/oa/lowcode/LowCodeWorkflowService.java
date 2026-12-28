@@ -3,6 +3,7 @@ package com.seal.oa.lowcode;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.common.ApiException;
+import com.seal.oa.common.ApiResult;
 import com.seal.oa.workflow.WorkflowActionRequestService;
 import com.seal.oa.workflow.WorkflowApprovalContext;
 import com.seal.oa.workflow.ApprovalDecisionService;
@@ -231,6 +232,13 @@ public class LowCodeWorkflowService {
         return count == null ? 0L : count;
     }
 
+    public Map<String,Object> copyPage(long userId, int page, int size, String keyword) {
+        int limit = Math.min(100, Math.max(1, size));
+        long offset = (long) (Math.max(1, page) - 1) * limit;
+        var inbox = reminders.copies(userId, keyword, limit, offset);
+        return ApiResult.page(inbox.rows(), inbox.total());
+    }
+
     public List<Map<String, Object>> tasks(String kind, Long userId) {
         return tasks(kind, userId, 0);
     }
@@ -274,7 +282,7 @@ public class LowCodeWorkflowService {
             return rows;
         }
         if ("copy".equals(kind)) {
-            return List.of();
+            return reminders.copies(userId, "", limit, 0).rows();
         }
 
         String todoSql = """
@@ -679,6 +687,7 @@ public class LowCodeWorkflowService {
 
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("instanceId", value(instance.get("id"), ""));
+        row.put("instanceStatus", instance.get("status"));
         row.put("taskId", task == null ? "" : value(task.get("id"), ""));
         row.put("taskName", task == null ? "" : value(task.get("task_name"), ""));
         row.put("assigneeName", task == null ? "" : value(task.get("assignee_name"), ""));
@@ -1234,8 +1243,14 @@ public class LowCodeWorkflowService {
             String type=value(node.get("type"),"");
             if(Set.of("approval","handling").contains(type))break;
             if("notify".equals(type)){
-                if(node.get("notice") instanceof Map<?,?>)reminders.nodeReached(instance,node,visit);
-                else sendWorkflowNotice(instance,node); // Frozen legacy flows keep their historical message contract.
+                // Some frozen designs stored explicit CC recipients directly on the node.
+                if (node.get("notice") instanceof Map<?,?>
+                        || node.get("userIds") instanceof List<?> users && !users.isEmpty()
+                        || node.get("roleIds") instanceof List<?> roles && !roles.isEmpty()) {
+                    reminders.nodeReached(instance, node, visit);
+                } else {
+                    sendWorkflowNotice(instance, node); // Preserve the original handover detail for field-only notices.
+                }
             }
         }
     }

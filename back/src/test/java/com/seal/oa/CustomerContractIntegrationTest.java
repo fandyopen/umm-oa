@@ -615,6 +615,62 @@ class CustomerContractIntegrationTest {
     }
 
     @Test
+    void contractCcReachesMembersAtTheNodeAndStaysInTheirPersonalInboxAfterReading() throws Exception {
+        jdbc.update("INSERT INTO sys_role(role_id,tenant_id,role_name,role_key) VALUES (992,1,'合同抄送组','contract_cc')");
+        jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(901,992)");
+        var recipients = Map.of("enabled", true, "roleIds", List.of(992), "userIds", List.of(901));
+        var flow = Map.of("nodes", List.of(
+                Map.of("id","start","type","start","name","发起人"),
+                Map.of("id","review","type","approval","name","合同复核","approver","17690000901","completionNotice",recipients),
+                Map.of("id","notice","type","notify","name","合同结果知会","notice",Map.of("roleIds",List.of(992))),
+                Map.of("id","end","type","end","name","结束")),
+                "edges", List.of(Map.of("source","start","target","review"),Map.of("source","review","target","notice"),
+                        Map.of("source","notice","target","end")));
+        var button = Map.of("menuId",341201,"tenantAppId",1,"actionCode","submit","menuName","合同列表","processData",flow);
+        var draft = new LinkedHashMap<String,Object>(button);
+        draft.put("draft",true);
+        for (var design : List.of(draft, button)) {
+            call(admin,post("/activiti/mongo/setProcess"),design,200);
+            var nodes = call(admin,post("/activiti/mongo/detailProcess"),button,200).path("processData").path("nodes");
+            assertEquals(992,nodes.get(1).at("/completionNotice/roleIds/0").asInt());
+            assertEquals(992,nodes.get(2).at("/notice/roleIds/0").asInt());
+        }
+        String copies = "/project/activity/taskCopyList";
+        long id = createDraft(createCustomer("合同抄送测试客户")).path("id").asLong();
+        var pending = action(admin,id,"submit",Map.of("revision",0));
+        assertEquals(0,call(reviewer,get(copies),null,200).path("total").asInt());
+        jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(902,992)");
+        completeContractTask(reviewer,pending,true,"同意",200);
+        jdbc.update("DELETE FROM sys_user_role WHERE user_id=902 AND role_id=992");
+        for (String recipient : List.of(reviewer, outsider)) {
+            var inbox = call(recipient,get(copies).param("pageSize","1"),null,200);
+            assertEquals(2,inbox.path("total").asInt());
+            assertEquals(1,inbox.path("rows").size());
+            assertFalse(inbox.at("/rows/0/isRead").asBoolean(true));
+            assertFalse(inbox.at("/rows/0/canApprove").asBoolean(true));
+            assertFalse(inbox.at("/rows/0/canHandle").asBoolean(true));
+            assertEquals(1,call(recipient,get(copies).param("queryAll","合同复核"),null,200).path("total").asInt());
+            assertEquals(1,call(recipient,get(copies).param("queryAll","合同结果知会"),null,200).path("total").asInt());
+        }
+        assertEquals(0,call(admin,get(copies),null,200).path("total").asInt());
+        var inbox = call(outsider,get("/activiti/mongoWorkflow/taskCopyList"),null,200);
+        long todo = inbox.at("/rows/0/id").asLong();
+        String read = "/workflow/business-notices/"+todo+"/read";
+        call(reviewer,post(read),null,404);
+        call(outsider,post(read),null,200);
+        var after = call(outsider,get(copies),null,200);
+        assertEquals(2,after.path("total").asInt());
+        assertTrue(after.at("/rows/0/isRead").asBoolean());
+        assertFalse(after.at("/rows/1/isRead").asBoolean(true));
+        assertFalse(call(reviewer,get(copies),null,200).at("/rows/0/isRead").asBoolean(true));
+        var mobile = call(outsider,get("/mobile/tasks/copy"),null,200);
+        assertTrue(mobile.at("/rows/0/read").asBoolean());
+        call(outsider,post("/mobile/tasks/copy/"+mobile.at("/rows/1/mobileKey").asText()+"/read"),null,200);
+        assertTrue(call(outsider,get(copies),null,200).at("/rows/1/isRead").asBoolean());
+        assertEquals(0,call(outsider,get("/project/activity/taskWaitList"),null,200).path("total").asInt());
+    }
+
+    @Test
     void twoStepApprovalSharesTasksAndFreezesProcessDesignUntilFinalApproval() throws Exception {
         publishContractFlow("17690000901", "17690000902");
         long id = createDraft(createCustomer("两级审批客户")).path("id").asLong();

@@ -22,8 +22,9 @@
         <a-select-option v-for="item in actionOptions" :key="item.code" :value="item.code"> {{ item.name }}（{{ item.code }}） </a-select-option>
       </a-select>
       <span v-if="!catalogMode" class="workflow-actions__label">当前动作编码：{{ actionCode }}</span>
-      <div v-if="catalogMode || selectedAction" class="workflow-actions__switch">
-        <span>启用流程</span>
+      <span v-if="Number($route.query.menuId) === 341901">发布仅更新节点，发起开关请在「基础设置」中管理</span>
+      <div v-else-if="catalogMode || selectedAction" class="workflow-actions__switch">
+        <span>启用流程设计</span>
         <a-switch v-model="approvalEnabled" size="small" />
       </div>
       <a-button v-if="!catalogMode" size="small" icon="setting" @click="openActionManager"> 修改按钮配置 </a-button>

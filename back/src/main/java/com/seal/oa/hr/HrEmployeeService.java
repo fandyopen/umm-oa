@@ -800,6 +800,18 @@ public class HrEmployeeService {
                 .toList();
     }
 
+    public List<Map<String,Object>> regularApplications(long user) {
+        d.require(CHANGES,"edit");
+        d.employee(user);
+        return d.rows("""
+                SELECT r.id,r.title,r.complete_time FROM oa_workflow_request r
+                JOIN oa_process_instance i ON i.id=r.process_instance_id AND i.tenant_id=r.tenant_id
+                WHERE r.module_id=341901 AND r.action_code='regular' AND r.status='approved'
+                    AND i.starter_id=? AND i.status='approved' AND r.tenant_id=?
+                ORDER BY r.id DESC
+                """,user,d.system.requireCurrentUser().tenantId());
+    }
+
     @Transactional
     public Map<String, Object> change(long user, Map<String, Object> b) {
         d.require(CHANGES, "edit");
@@ -825,6 +837,9 @@ public class HrEmployeeService {
             throw new ApiException(409, "已有入职日期，无需重复办理入职");
         if ("regular".equals(type) && old.get("regularDate") != null)
             throw new ApiException(409, "已有转正记录");
+        if (b.get("regularApplicationId") != null && (!"regular".equals(type)
+                || regularApplications(user).stream().noneMatch(r -> id(r.get("id")) == id(b.get("regularApplicationId")))))
+            throw new ApiException(400,"请选择该员工已通过的转正申请");
         if ("rehire".equals(type)
                 && old.get("exitDate") != null
                 && !effective.isAfter(date(old.get("exitDate"))))

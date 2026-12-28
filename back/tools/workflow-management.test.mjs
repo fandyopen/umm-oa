@@ -40,6 +40,37 @@ test('overview submits all selected filters and resets them without changing con
   vm.$destroy()
 })
 
+test('category navigation groups workflows by purpose and preserves every row without splitting groups across pages', async () => {
+  const rows = [
+    { key: 'pay', category: '薪酬管理', flowName: '月度工资审批', state: 'active' },
+    { key: 'sign', category: '合同管理', flowName: '合同签署生效', sortOrder: 40, state: 'active' },
+    { key: 'request', category: '合同管理', flowName: '合同签署申请', sortOrder: 10, state: 'unconfigured' },
+    ...Array.from({ length: 17 }, (_, i) => ({ key: 'custom-' + i, category: '自定义组', flowName: '申请' + i }))
+  ]
+  const { vm } = workspace(async query => ({ data: {
+    rows: rows.filter(r => !query.state || query.state === r.state),
+    categories: ['合同管理', '薪酬管理', '自定义组', '无结果组'], modules: [], statistics: {}
+  } }))
+  await vm.load()
+  assert.deepEqual(vm.groups.map(group => group.name), ['合同管理', '薪酬管理', '自定义组'])
+  assert.equal(vm.groups[2].rows.length, 17)
+  assert.equal(vm.groups[0].pending, 1)
+  assert.deepEqual(vm.groups[0].rows.map(row => row.key), ['request','sign'])
+  vm.toggleAll()
+  assert.equal(vm.allCollapsed, true)
+  vm.selectCategory('薪酬管理')
+  assert.equal(vm.visibleGroups.length, 1)
+  assert.equal(vm.visibleGroups[0].rows[0].key, 'pay')
+  vm.toggleGroup('薪酬管理')
+  assert.ok(vm.collapsed.includes('薪酬管理'))
+  await vm.showPending()
+  assert.deepEqual(vm.visibleGroups.map(group => group.name), ['合同管理'])
+  assert.equal(vm.visibleGroups[0].rows[0].key, 'request')
+  await vm.reset()
+  assert.equal(vm.visibleGroups.length, 3)
+  vm.$destroy()
+})
+
 test('newer search results cannot be overwritten by a slower previous request', async () => {
   const finish = []
   const { vm } = workspace(() => new Promise(resolve => finish.push(resolve)))

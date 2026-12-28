@@ -193,6 +193,11 @@ public class HrController {
         return ApiResult.ok(employees.changes());
     }
 
+    @GetMapping("/employees/{user}/regular-applications")
+    public Map<String,Object> regularApplications(@PathVariable long user) {
+        return ApiResult.ok(employees.regularApplications(user));
+    }
+
     @PostMapping("/employees/{user}/changes")
     public Map<String, Object> change(@PathVariable long user, @RequestBody Map<String, Object> b) {
         return ApiResult.ok(employees.change(user, b));

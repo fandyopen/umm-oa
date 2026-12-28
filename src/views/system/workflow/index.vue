@@ -4,7 +4,7 @@
       <div class="workflow-heading">
         <div>
           <h2>{{ activeTab === 'approval' ? '审批流程' : activeTab === 'todo' ? '待办消息流程' : '审批工单' }}</h2>
-          <p>{{ activeTab === 'approval' ? '可先新建并发布审批流程，再关联模块按钮；也可继续从模块管理按钮配置流程。' : activeTab === 'todo' ? '查看审批节点和业务事件会向成员生成的待办消息。' : '查看全系统当前审批工单、发起人、当前节点与实际审批人。' }}</p>
+          <p>{{ activeTab === 'approval' ? '待配置的申请可先设计节点，再到「基础设置」中手动开启。仅保留开始和结束时，开启后提交即自动通过。' : activeTab === 'todo' ? '查看审批节点和业务事件会向成员生成的待办消息。' : '查看全系统当前审批工单、发起人、当前节点与实际审批人。' }}</p>
         </div>
         <a-space>
           <a-button v-if="activeTab === 'approval' && canDesign" type="primary" icon="plus" @click="openCreate">新增审批流程</a-button>
@@ -15,12 +15,25 @@
         <a-tab-pane key="approval" tab="审批流程">
       <div class="workflow-stats">
         <span>全部配置 <strong>{{ statistics.total }}</strong></span>
+        <a @click="showPending">待配置 <strong>{{ statistics.pending || 0 }}</strong></a>
         <span>已生效 <strong class="workflow-stats__active">{{ statistics.active }}</strong></span>
         <span>含未发布草稿 <strong>{{ statistics.draft }}</strong></span>
         <span>已关闭 <strong>{{ statistics.closed }}</strong></span>
       </div>
       <div class="workflow-filters">
-        <a-input v-model="query.keyword" allow-clear placeholder="搜索模块、审批动作或动作编码" class="workflow-search" @pressEnter="search" />
+        <a-input v-model="query.keyword" allow-clear placeholder="搜索流程用途、名称、分类或原按钮" class="workflow-search" @pressEnter="search" />
+        <a-select v-model="query.department" show-search allow-clear option-filter-prop="children" placeholder="可见部门" class="workflow-select" @change="search">
+          <a-select-option v-for="item in departments" :key="item.deptId" :value="item.deptId">{{ item.deptName }}</a-select-option>
+        </a-select>
+        <a-select v-model="query.startEnabled" allow-clear placeholder="开启状态" class="workflow-select" @change="search">
+          <a-select-option value="true">开启</a-select-option><a-select-option value="false">关闭</a-select-option>
+        </a-select>
+        <a-select v-model="query.showCenter" allow-clear placeholder="发起申请" class="workflow-select" @change="search">
+          <a-select-option value="true">设为展示</a-select-option><a-select-option value="false">隐藏</a-select-option>
+        </a-select>
+        <a-select v-model="query.mode" allow-clear placeholder="流转方式" class="workflow-select" @change="search">
+          <a-select-option v-for="item in ['自动通过','需要审批','需要办理','审批及办理','提醒后通过']" :key="item" :value="item">{{ item }}</a-select-option>
+        </a-select>
         <a-select v-model="query.module" allow-clear show-search option-filter-prop="children" placeholder="所属模块" class="workflow-module-filter" @change="search">
           <a-select-option v-for="item in modules" :key="item.value" :value="item.value">{{ item.label }}</a-select-option>
         </a-select>
@@ -36,16 +49,39 @@
         <a-button @click="reset">重置</a-button>
       </div>
       <a-alert v-if="loadError" type="error" show-icon :message="loadError" class="workflow-error" />
+      <a-spin :spinning="loading">
+      <nav v-if="groups.length" class="category-bar" aria-label="流程分类">
+        <button type="button" :aria-pressed="!activeCategory" @click="selectCategory('')">全部 <span>{{ rows.length }}</span></button>
+        <button v-for="group in groups" :key="group.name" type="button" :aria-pressed="activeCategory === group.name" @click="selectCategory(group.name)">
+          {{ group.name }} <span>{{ group.rows.length }}</span>
+        </button>
+        <a-button v-if="!activeCategory && groups.length > 1" type="link" size="small" @click="toggleAll">{{ allCollapsed ? '全部展开' : '全部收起' }}</a-button>
+      </nav>
+      <a-empty v-if="!loading && !loadError && !groups.length" description="暂无符合条件的流程配置" class="workflow-empty">
+        <a-button size="small" @click="reset">清除筛选</a-button>
+      </a-empty>
+      <section v-for="group in visibleGroups" :key="group.name" class="workflow-group">
+        <button type="button" class="group-heading" :aria-expanded="!collapsed.includes(group.name)" @click="toggleGroup(group.name)">
+          <a-icon :type="collapsed.includes(group.name) ? 'right' : 'down'" />
+          <strong>{{ group.name }}</strong><span>{{ group.rows.length }} 项</span>
+          <span v-if="group.pending" class="group-pending">{{ group.pending }} 项待配置</span>
+        </button>
       <a-table
+        v-if="!collapsed.includes(group.name)"
         row-key="key"
         size="small"
-        :loading="loading"
         :columns="columns"
-        :data-source="rows"
-        :scroll="{ x: 1360 }"
-        :pagination="{ current: page, pageSize: 15, showTotal: total => '共 ' + total + ' 条配置', onChange: value => page = value }"
+        :data-source="group.rows"
+        :scroll="{ x: 1210 }"
+        :pagination="false"
       >
-        <span slot="module" slot-scope="text"><a-tooltip :title="text">{{ text }}</a-tooltip></span>
+        <div slot="flow" slot-scope="text, row" class="flow-cell">
+          <a-tooltip :title="row.description || text"><b>{{ text }}</b></a-tooltip>
+          <small :title="row.entryLocation || row.modulePath">{{ row.entryOnly ? '待办 / 发起申请 · 复用签署生效流程' : row.modulePath }}</small>
+        </div>
+        <span slot="enabled" slot-scope="enabled"><a-badge :status="enabled ? 'success' : 'default'" :text="enabled ? '开启' : '关闭'" /></span>
+        <span slot="center" slot-scope="show, row">{{ row.hasApplicationEntry ? '独立入口' : !show ? '隐藏' : row.state === 'active' ? '展示' : '暂不展示' }}</span>
+        <span slot="mode" slot-scope="text, row">{{ row.state === 'unconfigured' ? '—' : text }}</span>
         <code slot="code" slot-scope="text">{{ text }}</code>
         <span slot="source" slot-scope="text">{{ sourceLabel(text) }}</span>
         <span slot="state" slot-scope="text, row">
@@ -55,16 +91,17 @@
         <span slot="time" slot-scope="text">{{ dateTime(text) }}</span>
         <span slot="operation" slot-scope="text, row">
           <a @click="view(row)">查看</a>
-          <template v-if="canDesign"><a-divider type="vertical" /><a @click="openRename(row)">修改名称</a></template>
+          <template v-if="canDesign"><a-divider type="vertical" /><a @click="settingsRow = row">基础设置</a></template>
           <template v-if="canDesign && row.moduleEnabled && (row.workflowId || (row.flowDesignEnabled && row.actionStatus === '0'))">
             <a-divider type="vertical" /><a @click="design(row)">流程设计</a>
           </template>
-          <template v-if="canDesign && row.workflowId && row.published && row.moduleEnabled">
+          <template v-if="canDesign && !row.entryOnly && row.workflowId && row.published && row.moduleEnabled">
             <a-divider type="vertical" /><a @click="openAssociate(row)">{{ row.bound ? '查看关联' : '关联按钮' }}</a>
           </template>
         </span>
-        <div slot="emptyText" class="workflow-empty">暂无符合条件的流程配置</div>
       </a-table>
+      </section>
+      </a-spin>
         </a-tab-pane>
         <a-tab-pane key="todo" tab="待办消息流程">
           <a-alert type="info" show-icon class="workflow-error" message="审批待办按已发布并启用的流程配置展示；业务提醒按实际触发条件自动生成，不代表每条记录当前都有待办。" />
@@ -134,10 +171,7 @@
     <a-modal title="业务提醒接收人配置" :visible="reminderVisible" :confirm-loading="reminderSaving" :ok-button-props="{ props: { disabled: reminderLoading } }" :mask-closable="!reminderSaving" @ok="saveReminder" @cancel="closeReminder">
       <a-spin :spinning="reminderLoading"><template v-if="reminderConfig"><p>{{ reminderRow && reminderRow.flowName }}</p><reminder-recipients v-model="reminderConfig" :event-key="reminderRow.eventKey" /><a-alert type="info" show-icon message="旧配置已按原接收规则默认选中。保存后用于后续业务触发，历史消息保留；审批待办仍按流程节点配置流转。" /></template></a-spin>
     </a-modal>
-    <a-modal title="修改流程名称" :visible="renameVisible" :confirm-loading="renameSaving" @ok="saveName" @cancel="closeRename">
-      <a-input ref="workflowNameInput" v-model="renamedFlowName" :max-length="120" placeholder="请输入流程名称" @pressEnter="saveName" />
-      <p class="workflow-draft-setting">仅修改流程名称，节点配置、关联按钮和历史审批记录保持原样。</p>
-    </a-modal>
+    <workflow-settings v-if="settingsRow" :row="settingsRow" :departments="departments" :categories="categories" @close="settingsRow = null" @saved="settingsSaved" />
     <a-modal title="新增审批流程" :visible="createVisible" :confirm-loading="saving" @ok="create" @cancel="createVisible = false">
       <a-form layout="vertical">
         <a-form-item label="流程名称"><a-input v-model="newFlow.flowName" :max-length="120" placeholder="例如：新增商机审批" /></a-form-item>
@@ -166,8 +200,13 @@
         <template v-if="detail">
           <a-descriptions bordered size="small" :column="2" class="workflow-detail-info">
             <a-descriptions-item label="流程名称" :span="2">{{ detail.flowName }}</a-descriptions-item>
+            <a-descriptions-item label="流程分类">{{ detail.category }}</a-descriptions-item>
+            <a-descriptions-item label="发起状态">{{ detail.startEnabled ? '开启' : '关闭' }}</a-descriptions-item>
+            <a-descriptions-item label="可见范围" :span="2">{{ detail.scopeLabel }}</a-descriptions-item>
+            <a-descriptions-item label="说明" :span="2">{{ detail.description || '—' }}</a-descriptions-item>
             <a-descriptions-item label="所属模块" :span="2">{{ detail.modulePath }}</a-descriptions-item>
             <a-descriptions-item label="流程来源">{{ sourceLabel(detail.source) }}</a-descriptions-item>
+            <a-descriptions-item label="关联按钮 / 表单">{{ detail.actionName || '—' }}</a-descriptions-item>
             <a-descriptions-item label="动作编码"><code>{{ detail.actionCode }}</code></a-descriptions-item>
             <a-descriptions-item label="实际业务位置">{{ detail.entryLocation || detail.modulePath + ' → ' + detail.actionName }}</a-descriptions-item>
             <a-descriptions-item label="流程状态"><a-tag :color="stateColors[detail.state]">{{ detail.stateLabel }}</a-tag></a-descriptions-item>
@@ -225,16 +264,17 @@
 
 <script>
 import moment from 'moment'
-import { listWorkflowConfigurations, listTodoMessageFlows, getWorkflowConfiguration, getWorkflowCatalogOptions, createWorkflowCatalog, associateWorkflowCatalog, listWorkflowOrders, getWorkflowOrder, cancelWorkflowOrder, renameWorkflowConfiguration } from '/src/api/system/workflow.js'
+import { listWorkflowConfigurations, listTodoMessageFlows, getWorkflowConfiguration, getWorkflowCatalogOptions, createWorkflowCatalog, associateWorkflowCatalog, listWorkflowOrders, getWorkflowOrder, cancelWorkflowOrder } from '/src/api/system/workflow.js'
 import WorkflowPreview from './WorkflowPreview.vue'
 import ReminderRecipients from './ReminderRecipients.vue'
 import { getBusinessReminder, saveBusinessReminder } from '/src/api/workflow/reminders.js'
 
 export default {
   name: 'WorkflowManage',
-  components: { WorkflowPreview, ReminderRecipients },
+  components: { WorkflowPreview, ReminderRecipients, WorkflowSettings: () => import('./WorkflowSettings.vue') },
   data: () => ({
-    renameVisible: false, renameSaving: false, renameRow: null, renamedFlowName: '',
+    settingsRow: null, departments: [], categories: [],
+    activeCategory: '', collapsed: [],
     reminderVisible: false, reminderLoading: false, reminderSaving: false, reminderConfig: null, reminderRow: null, reminderSequence: 0,
     activeTab: 'approval', todoRows: [], todoLoading: false, todoLoaded: false,
     canManageOrders: false, ordersLoading: false, ordersError: '', orderRows: [], orderModules: [], orderStatistics: {},
@@ -252,15 +292,14 @@ export default {
     ],
     stateColors: { unbound: 'blue', active: 'green', unconfigured: undefined, integration: 'orange', unpublished: 'blue', disabled: 'orange', closed: undefined },
     columns: [
-      { title: '所属模块', dataIndex: 'modulePath', width: 220, ellipsis: true, scopedSlots: { customRender: 'module' } },
-      { title: '流程名称', dataIndex: 'flowName', width: 180, ellipsis: true },
-      { title: '关联按钮 / 表单', dataIndex: 'actionName', width: 160, ellipsis: true },
-      { title: '实际业务位置', dataIndex: 'entryLocation', width: 280 },
-      { title: '动作编码', dataIndex: 'actionCode', width: 110, ellipsis: true, scopedSlots: { customRender: 'code' } },
-      { title: '流程来源', dataIndex: 'source', width: 120, scopedSlots: { customRender: 'source' } },
-      { title: '流程状态', dataIndex: 'state', width: 195, ellipsis: true, scopedSlots: { customRender: 'state' } },
-      { title: '最近修改时间', dataIndex: 'updateTime', width: 175, scopedSlots: { customRender: 'time' } },
-      { title: '操作', key: 'operation', width: 280, align: 'center', fixed: 'right', scopedSlots: { customRender: 'operation' } }
+      { title: '流程名称 / 所属模块', dataIndex: 'flowName', width: 235, scopedSlots: { customRender: 'flow' } },
+      { title: '可见范围', dataIndex: 'scopeLabel', width: 158, ellipsis: true },
+      { title: '发起申请', dataIndex: 'showCenter', width: 94, scopedSlots: { customRender: 'center' } },
+      { title: '开启状态', dataIndex: 'startEnabled', width: 88, scopedSlots: { customRender: 'enabled' } },
+      { title: '流程状态', dataIndex: 'state', width: 120, scopedSlots: { customRender: 'state' } },
+      { title: '流转方式', dataIndex: 'mode', width: 100, scopedSlots: { customRender: 'mode' } },
+      { title: '最近修改时间', dataIndex: 'updateTime', width: 155, scopedSlots: { customRender: 'time' } },
+      { title: '操作', key: 'operation', width: 260, align: 'center', fixed: 'right', scopedSlots: { customRender: 'operation' } }
     ],
     todoColumns: [
       { title: '所属模块', dataIndex: 'modulePath', width: 220, ellipsis: true, scopedSlots: { customRender: 'module' } },
@@ -286,6 +325,20 @@ export default {
     ]
   }),
   computed: {
+    groups() {
+      const grouped = new Map(this.categories.map(name => [name, []]))
+      for (const row of this.rows) {
+        const name = row.category || '其他业务'
+        if (!grouped.has(name)) grouped.set(name, [])
+        grouped.get(name).push(row)
+      }
+      return [...grouped].filter(([, rows]) => rows.length).map(([name, rows]) => ({
+        name, pending: rows.filter(row => row.state === 'unconfigured').length,
+        rows: rows.sort((a, b) => (a.sortOrder ?? 100) - (b.sortOrder ?? 100) || (a.flowName || '').localeCompare(b.flowName || '', 'zh-CN'))
+      }))
+    },
+    visibleGroups() { return this.groups.filter(group => !this.activeCategory || group.name === this.activeCategory) },
+    allCollapsed() { return this.groups.every(group => this.collapsed.includes(group.name)) },
     replacement() { return !!this.buttons.find(item => item.actionCode === this.selectedButton)?.currentProcessId },
     orderPagination() {
       return { current: this.orderPage, pageSize: 15, total: this.orderTotal, showSizeChanger: false, showTotal: total => '共 ' + total + ' 条', onChange: page => { this.orderPage = page; this.loadOrders() } }
@@ -295,26 +348,22 @@ export default {
   activated() { if (this.rows.length) this.load(); if (this.todoLoaded) this.loadTodoMessages() },
   beforeDestroy() { this.sequence++; this.detailSequence++; this.optionSequence++ },
   methods: {
-    openRename(row) {
-      if (!this.canDesign) return
-      this.renameRow = { ...row }
-      this.renamedFlowName = row.flowName || ''
-      this.renameVisible = true
-      this.$nextTick(() => { this.$nextTick(() => this.$refs.workflowNameInput?.focus()) })
+    selectCategory(name) {
+      this.activeCategory = name
+      this.collapsed = []
     },
-    closeRename() { if (!this.renameSaving) this.renameVisible = false },
-    async saveName(event) {
-      if (this.renameSaving || !this.canDesign || event?.isComposing || event?.target?.composing) return
-      const flowName = this.renamedFlowName.trim()
-      if (!flowName) return this.$message.warning('请输入流程名称')
-      this.renameSaving = true
-      try {
-        await renameWorkflowConfiguration({ key: this.renameRow.key, expectedName: this.renameRow.flowName, flowName })
-        this.renameVisible = false
-        this.$message.success('流程名称已修改')
-        this.todoLoaded = false
-        await this.load()
-      } finally { this.renameSaving = false }
+    toggleGroup(name) {
+      this.collapsed = this.collapsed.includes(name) ? this.collapsed.filter(item => item !== name) : [...this.collapsed, name]
+    },
+    toggleAll() { this.collapsed = this.allCollapsed ? [] : this.groups.map(group => group.name) },
+    showPending() {
+      this.query = { state: 'unconfigured' }
+      return this.search()
+    },
+    settingsSaved() {
+      this.settingsRow = null
+      this.todoLoaded = false
+      this.load()
     },
     designReminder(row) {
       if (!this.canDesign || !row.moduleEnabled) return
@@ -402,6 +451,9 @@ export default {
         const response = await listWorkflowConfigurations({ ...this.query })
         if (sequence !== this.sequence) return
         this.rows = response.data.rows
+        this.departments = response.data.departments || []
+        this.categories = response.data.categories || []
+        if (!this.groups.some(group => group.name === this.activeCategory)) this.activeCategory = ''
         this.modules = response.data.modules
         this.statistics = response.data.statistics
         this.canDesign = response.data.canDesign === true
@@ -470,7 +522,7 @@ export default {
       } catch (error) { this.$message.error(error.message || '撤销失败，请刷新后重试') }
       finally { this.saving = false }
     },
-    search() { this.page = 1; return this.load() },
+    search() { this.page = 1; this.selectCategory(''); return this.load() },
     reset() {
       this.query = { keyword: '', module: undefined, source: undefined, state: undefined }
       return this.search()
@@ -508,6 +560,19 @@ export default {
 </script>
 
 <style lang="less" scoped>
+.category-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 18px; }
+.category-bar button:not(.ant-btn) { border: 1px solid #e1e7ef; border-radius: 6px; background: #fff; padding: 6px 12px; color: #48596d; cursor: pointer; }
+.category-bar button:not(.ant-btn):hover, .category-bar button[aria-pressed="true"]:not(.ant-btn) { border-color: #5acbc0; background: #e9faf7; color: #007c72; }
+.category-bar button span { margin-left: 4px; font-size: 12px; }
+.category-bar .ant-btn { margin-left: auto; }
+.workflow-group { margin: 0 0 18px; border: 1px solid #e4eaf0; border-radius: 8px; overflow: hidden; }
+.group-heading { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: #f6f9fb; color: #687d90; padding: 12px 16px; cursor: pointer; font-size: 13px; }
+.group-heading:hover { background: #edf7f7; }
+.group-heading strong { font-size: 15px; color: #23384c; }
+.group-pending { color: #a26008; margin-left: auto; }
+.flow-cell b, .flow-cell small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.flow-cell b { font-weight: 500; color: #243649; }
+.flow-cell small { margin-top: 4px; font-size: 12px; color: #748397; }
 .workflow-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .workflow-heading h2 { margin: 0 0 8px; font-size: 20px; color: #263445; }
 .workflow-heading p { margin: 0; color: #8a94a2; font-size: 13px; }

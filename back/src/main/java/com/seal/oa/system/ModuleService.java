@@ -65,7 +65,8 @@ public class ModuleService {
             if (Set.of(341510L, 341511L, 341512L, 341513L).contains(moduleId) && (!admin || jdbc.queryForObject(
                     "SELECT COUNT(*) FROM sys_admin_identity a JOIN sys_user u ON u.user_name=a.user_name WHERE u.user_id=? AND u.del_flag='0'",
                     Long.class, com.seal.oa.auth.AuthContext.userId()) == 0)) continue;
-            if (!admin && !isModuleAllowed(row, moduleId, permissions, expandedAllowedIds)) {
+            if (!admin && moduleId != ApplicationFlows.MODULE && moduleId != 340340L && moduleId != 340527L
+                    && !isModuleAllowed(row, moduleId, permissions, expandedAllowedIds)) {
                 continue;
             }
             Map<String, Object> meta = new LinkedHashMap<>();

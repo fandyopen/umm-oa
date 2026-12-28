@@ -66,9 +66,18 @@ class HandoverWorkflowIntegrationTest {
         complete(review,true,Map.of("handlerUserId",handler));assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type='workflowNotice' AND business_id=?",Integer.class,started.get("requestId")));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_approval_decision a JOIN oa_process_task t ON t.id=a.task_id WHERE t.instance_id=? AND t.task_kind='handling'",Integer.class,started.get("instanceId")));
         long notice=jdbc.queryForObject("SELECT id FROM oa_todo WHERE business_type='workflowNotice' AND business_id=? AND user_id=?",Long.class,started.get("requestId"),sales);
-        login(stranger);assertThrows(ApiException.class,()->notices.read(notice));
-        login(sales);var detail=(Map<?,?>)notices.read(notice).get("data");assertEquals(false,detail.get("canApprove"));assertEquals(false,detail.get("canHandle"));assertEquals("notify",detail.get("nodeType"));assertEquals("done",jdbc.queryForObject("SELECT status FROM oa_todo WHERE id=?",String.class,notice));
+        login(stranger);assertTrue(engine.tasks("copy",stranger).isEmpty());assertThrows(ApiException.class,()->notices.read(notice));
+        login(sales);
+        var copies=engine.tasks("copy",sales);
+        assertEquals(1,copies.size());
+        assertEquals(notice,((Number)copies.get(0).get("id")).longValue());
+        assertEquals(false,copies.get(0).get("isRead"));
+        var detail=(Map<?,?>)notices.read(notice).get("data");assertEquals(false,detail.get("canApprove"));assertEquals(false,detail.get("canHandle"));assertEquals("notify",detail.get("nodeType"));assertEquals("done",jdbc.queryForObject("SELECT status FROM oa_todo WHERE id=?",String.class,notice));
+        assertEquals(true,engine.tasks("copy",sales).get(0).get("isRead"));
+        assertEquals(403,assertThrows(ApiException.class,()->space.view(project)).code(),"收到交接抄送不授予项目资料查看权限");
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341802)",manager);
+        for(String view:List.of("view_space","view_handover","view_members"))
+            jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,?)",manager,view);
         login(manager);var projectView=space.view(project);
         var version=(Map<?,?>)((List<?>)projectView.get("handovers")).get(0);
         assertEquals("交接成员"+handler,version.get("executorName"));

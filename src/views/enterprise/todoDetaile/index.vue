@@ -1,6 +1,7 @@
 <template>
   <page-header-wrapper :breadcrumb="$store.getters.breadcrumb">
-    <div class="todo-container">
+    <a-card v-if="Number(currentId) === 3" title="抄送我的" :bordered="false"><Copy /></a-card>
+    <div v-else class="todo-container">
       <div class="todoDetaile" v-if="currentId !== 4">
         <div class="container-header">{{ menuFind[currentId] }}</div>
         <a-spin :spinning="spinning">
@@ -12,13 +13,10 @@
               </a-list-item-meta>
               <div class="projectState">
                 <div class="projectTitle">{{ item.basicSetting.flowName }}</div>
-                <div class="state" v-if="menuFind[currentId] !== '抄送我的'">
+                <div class="state">
                   <a-tag @click.stop="viewProcess(item)" class="tw-cursor-pointer" :color="item.data.status === 0 ? 'green' : item.data.status === 1 ? 'blue' : 'orange'" v-if="item">
                     {{ item.data.status === 0 ? '通过' : item.data.status === 1 ? '流程中' : '手动结束' }}
                   </a-tag>
-                </div>
-                <div class="copy" v-if="menuFind[currentId] === '抄送我的'">
-                  <span>{{ item.assigneeNickName }} 已审批</span>
                 </div>
               </div>
               <div class="projectType" v-if="item">
@@ -36,6 +34,7 @@
     </div>
     <!-- 分页 -->
     <a-pagination
+      v-if="Number(currentId) !== 3"
       class="ant-table-pagination"
       show-size-changer
       show-quick-jumper
@@ -51,7 +50,8 @@
 
 <script>
 // eslint-disable-next-line no-unused-vars
-import { getTaskList, getMongoWorkflowList, getTaskDoneList, getTaskCopyList, activitiProcess } from '/src/api/processDesign/index.js'
+import { getTaskList, getMongoWorkflowList, getTaskDoneList, activitiProcess } from '/src/api/processDesign/index.js'
+import Copy from '/src/views/eos/todoItem/copy/copy.vue'
 import { handleProcessHistory } from '/src/views/eos/config/busUtil.js'
 import detaile from './detaile.vue'
 
@@ -63,7 +63,7 @@ export default {
       require: true
     }
   },
-  compoments: { detaile },
+  components: { Copy },
   data() {
     return {
       menuFind: {
@@ -95,6 +95,7 @@ export default {
       this.changePage(this.currentId)
     },
     changePage(id) {
+      if (Number(id) === 3) return
       this.spinning = true
       switch (id) {
         case 0:
@@ -105,9 +106,6 @@ export default {
           break
         case 2:
           this.initTaskDoneLis()
-          break
-        case 3:
-          this.initTaskCopyLis()
           break
         default:
           console.log('新流程')
@@ -179,15 +177,6 @@ export default {
         this.spinning = false
         this.total = res.total
       })
-    },
-    /* 查询我处理的 */
-    initTaskCopyLis() {
-      getTaskCopyList(this.queryParams).then(res => {
-        const tmpData = res.rows
-        this.listData = [...tmpData]
-        this.spinning = false
-        this.total = res.total
-      })
     }
   },
   created() {
@@ -195,24 +184,7 @@ export default {
   },
   watch: {
     currentId(id) {
-      this.spinning = true
-      switch (id) {
-        case 0:
-          this.initTaskList()
-          break
-        case 1:
-          this.initMongoWorkflowList()
-          break
-        case 2:
-          this.initTaskDoneLis()
-          break
-        case 3:
-          this.initTaskCopyLis()
-          break
-        default:
-          console.log('新流程')
-          break
-      }
+      this.changePage(id)
     }
   }
 }

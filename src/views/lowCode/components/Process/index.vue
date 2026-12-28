@@ -66,13 +66,16 @@
             <template v-if="editableFieldOptions.length && !handoverMode">
               <label>{{ handoverMode ? '交接表单本节点可填写项' : '审批时可编辑字段' }}</label>
               <a-checkbox-group v-model="selectedNode.editableFields" :options="editableFieldOptions" />
-              <p class="property-hint">{{ handoverMode ? '人员选择放在同一张交接表内：项目经理填写项目负责人，中后台填写办事负责人；其他节点只读。选择与同意一起提交，通过后生效。' : '仅当前节点审批人可填写；审批通过后才写入业务记录。' }}</p>
+              <p class="property-hint">
+                {{ handoverMode ? '人员选择放在同一张交接表内：项目经理填写项目负责人，中后台填写办事负责人；其他节点只读。选择与同意一起提交，通过后生效。' : '仅当前节点审批人可填写；审批通过后才写入业务记录。' }}
+              </p>
             </template>
           </template>
 
           <template v-if="selectedNode.type === 'notify'">
-            <reminder-recipients v-model="selectedNode.notice" always-enabled :linked-projects="handoverMode" label="业务提醒接收人" />
-            <p class="property-hint">到达此节点时发送业务提醒，接收人只需查看，不生成审批或办理任务。同一人通过多种方式选中时只提醒一次。</p>
+            <reminder-recipients v-model="selectedNode.notice" always-enabled :roles="roles" :roles-loading="rolesLoading" :linked-projects="handoverMode" label="CC抄送(业务提醒)" />
+            <div v-if="rolesError" class="roles-error">角色加载失败，<a @click="loadRoles">点击重试</a></div>
+            <p class="property-hint">到达此节点时发送抄送，流程继续流转，无需接收人办理。</p>
           </template>
           <template v-if="selectedNode.type === 'condition'">
             <label>条件表达式</label>
@@ -80,13 +83,17 @@
           </template>
           <template v-if="selectedNode.type === 'handling'">
             <label>办理角色</label>
-            <a-select :value="approverValue" :loading="rolesLoading" show-search allow-clear :filter-option="filterRole" style="width:100%" placeholder="请选择办理角色，例如中后台" @change="selectRole"><a-select-option v-if="legacyApprover" :value="legacyApprover" disabled>{{ legacyApprover }}（原配置）</a-select-option><a-select-option v-for="role in roleOptions" :key="role.value" :value="role.value">{{ role.label }}</a-select-option></a-select>
+            <a-select :value="approverValue" :loading="rolesLoading" show-search allow-clear :filter-option="filterRole" style="width: 100%" placeholder="请选择办理角色，例如中后台" @change="selectRole"
+              ><a-select-option v-if="legacyApprover" :value="legacyApprover" disabled>{{ legacyApprover }}（原配置）</a-select-option
+              ><a-select-option v-for="role in roleOptions" :key="role.value" :value="role.value">{{ role.label }}</a-select-option></a-select
+            >
             <div v-if="rolesError" class="roles-error">角色加载失败，<a @click="loadRoles">点击重试</a></div>
             <div class="handling-permission"><a-checkbox v-model="selectedNode.assignExecutor">办理时指定执行人</a-checkbox></div>
             <p class="property-hint">角色成员共享待办，任一人提交后完成本节点。勾选后，办理人须选择具体执行人；整个流程通过后生效。</p>
           </template>
           <template v-if="['approval', 'handling'].includes(selectedNode.type)">
-            <reminder-recipients v-model="selectedNode.completionNotice" :linked-projects="handoverMode" :label="selectedNode.type === 'approval' ? '审批通过后业务提醒' : '办理完成后业务提醒'" />
+            <reminder-recipients v-model="selectedNode.completionNotice" :roles="roles" :roles-loading="rolesLoading" :linked-projects="handoverMode" label="CC抄送(业务提醒)" />
+            <p v-if="selectedNode.completionNotice.enabled" class="property-hint">{{ selectedNode.type === 'approval' ? '审批通过' : '办理完成' }}后发送抄送，退回时不发送。</p>
             <label>退回到</label
             ><a-select style="width: 100%" v-model="selectedNode.rejectTo" allow-clear placeholder="退回销售修改，重新提交"
               ><a-select-option v-for="node in nodes.filter(n => n.id !== selectedNode.id && ['approval', 'handling'].includes(n.type))" :key="node.id" :value="node.id">{{ node.name }}</a-select-option></a-select
@@ -179,7 +186,7 @@ export default {
       return !!role && (role.label + ' ' + role.value).toLowerCase().includes(input.trim().toLowerCase())
     },
     selectRole(value) {
-      if (['approval','handling'].includes(this.selectedNode?.type)) this.$set(this.selectedNode, 'approver', value || '')
+      if (['approval', 'handling'].includes(this.selectedNode?.type)) this.$set(this.selectedNode, 'approver', value || '')
     },
     normalize(conf) {
       if (Array.isArray(conf?.nodes) && conf.nodes.length >= 2) {
@@ -189,7 +196,14 @@ export default {
             if (node.type === 'start' && node.name === '销售提交') copy.name = '发起人'
             if (node.type === 'end' && node.name === '审批结束') copy.name = '流程结束'
           }
-          if (node.type === 'notify') copy.notice = { enabled: true, recipientFields: [...(node.notice?.recipientFields || node.recipientFields || [])], userIds: [...(node.notice?.userIds || node.userIds || [])] }
+          if (node.type === 'notify') {
+            const notice = node.notice || node
+            copy.notice = { enabled: true, recipientFields: [...(notice.recipientFields || [])], userIds: [...(notice.userIds || [])], roleIds: [...(notice.roleIds || [])] }
+            delete copy.completionNotice
+            delete copy.recipientFields
+            delete copy.userIds
+            delete copy.roleIds
+          }
           if (node.type === 'handling') {
             copy.businessPage = 'business_form'
             copy.assigneeSource = 'role'
@@ -203,7 +217,12 @@ export default {
           return copy
         })
       }
-      if (this.notificationOnly) return [{ id: 'start', type: 'start', name: '业务提交' }, { id: 'notice', type: 'notify', name: '业务提醒', notice: { enabled: true, recipientFields: [], userIds: [] } }, { id: 'end', type: 'end', name: '流程结束' }]
+      if (this.notificationOnly)
+        return [
+          { id: 'start', type: 'start', name: '业务提交' },
+          { id: 'notice', type: 'notify', name: '业务提醒', notice: { enabled: true, recipientFields: [], userIds: [] } },
+          { id: 'end', type: 'end', name: '流程结束' }
+        ]
       return [
         { id: 'start', type: 'start', name: '发起人' },
         { id: 'approval_1', type: 'approval', name: '审批节点', approver: '', approvalMode: 'any', completionNotice: { enabled: false, recipientFields: [], userIds: [] } },
@@ -233,7 +252,8 @@ export default {
       const endIndex = this.nodes.findIndex(item => item.type === 'end')
       if (type === 'notify') {
         node.name = '业务提醒'
-        node.notice = { enabled: true, recipientFields: [], userIds: [] }
+        node.notice = { enabled: true, recipientFields: [], userIds: [], roleIds: [] }
+        delete node.completionNotice
         delete node.approver
         delete node.approvalMode
       }
@@ -277,7 +297,9 @@ export default {
 </script>
 
 <style lang="less" scoped>
-.handling-permission { margin-top: 18px; }
+.handling-permission {
+  margin-top: 18px;
+}
 
 .process-designer {
   display: flex;

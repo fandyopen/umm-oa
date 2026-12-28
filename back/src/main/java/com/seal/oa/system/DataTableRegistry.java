@@ -134,6 +134,8 @@ final class DataTableRegistry {
             oa_workflow_request|审批业务请求|审批流程|审批流程
             oa_workflow_action_submission|按钮提交去重记录|审批流程
             oa_workflow_catalog|审批流程目录|审批流程|审批流程
+            oa_workflow_setting|流程基础设置|审批流程|审批流程
+            oa_workflow_favorite|常用申请|审批流程|审批流程
             biz_record|通用业务数据|审批流程
             """;
         for (String line : definitions.strip().split("\n")) {

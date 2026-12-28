@@ -4,5 +4,6 @@
   "editor.codeActionsOnSave": {
     "source.fixAll.eslint": "explicit"
   },
-  "files.eol": "\n"
+  "files.eol": "\n",
+  "i18n-ally.localesPaths": ["src/locales", "public/tinymce/langs", "src/locales/lang", "mobile/src/pages/messages"]
 }

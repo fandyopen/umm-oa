@@ -45,6 +45,7 @@ import {
   Pagination,
   FormModel,
   PageHeader,
+  Empty,
   Result,
   Statistic,
   Descriptions,
@@ -105,6 +106,7 @@ Vue.use(Popconfirm)
 Vue.use(Pagination)
 Vue.use(FormModel)
 Vue.use(PageHeader)
+Vue.use(Empty)
 Vue.use(Result)
 Vue.use(Statistic)
 Vue.use(Descriptions)

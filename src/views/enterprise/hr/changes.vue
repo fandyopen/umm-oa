@@ -32,13 +32,18 @@
       <a-modal v-model="visible" title="办理员工异动" :confirm-loading="busy" @ok="save"
         ><a-form-model layout="vertical"
           ><a-form-model-item label="员工"
-            ><a-select v-model="form.userId" show-search option-filter-prop="children" class="tw-w-full"
+            ><a-select v-model="form.userId" show-search option-filter-prop="children" class="tw-w-full" @change="clearRegular"
               ><a-select-option v-for="e in employees" :key="e.userId" :value="e.userId">{{ e.employeeNo }} {{ e.nickName }}</a-select-option></a-select
             ></a-form-model-item
           ><a-form-model-item label="异动类型"
-            ><a-select v-model="form.eventType"
+            ><a-select v-model="form.eventType" @change="clearRegular"
               ><a-select-option v-for="t in ['entry', 'regular', 'transfer', 'dismiss', 'rehire']" :key="t">{{ eventNames[t] }}</a-select-option></a-select
             ></a-form-model-item
+          ><a-form-model-item v-if="form.eventType === 'regular' && form.userId" label="关联已通过的转正申请（可选）">
+            <a-select v-model="form.regularApplicationId" allow-clear :loading="regularLoading" placeholder="选择该员工已通过的申请" @dropdownVisibleChange="loadRegular" @change="fillRegular">
+              <a-select-option v-for="item in regularOptions" :key="item.id" :value="item.id">#{{ item.id }} {{ item.title }}</a-select-option>
+            </a-select>
+          </a-form-model-item
           ><a-form-model-item v-if="form.eventType === 'transfer'" label="目标部门"
             ><a-select v-model="form.deptId"
               ><a-select-option v-for="dept in options.departments" :key="dept.deptId" :value="dept.deptId">{{ dept.deptName }}</a-select-option></a-select
@@ -78,7 +83,7 @@ export default {
   components: { HrTemplateDownloads },
   name: 'HrChanges',
   mixins: [withModuleContexts({ changes: { component: 'enterprise/hr/changes', label: '人事异动' } })],
-  data: () => ({ rows: [], employees: [], options: { departments: [], users: [] }, loading: false, busy: false, visible: false, form: {}, handoverUser: null, handovers: [], targets: {}, statusNames, eventNames }),
+  data: () => ({ rows: [], employees: [], regularOptions: [], regularLoading: false, options: { departments: [], users: [] }, loading: false, busy: false, visible: false, form: {}, handoverUser: null, handovers: [], targets: {}, statusNames, eventNames }),
   mounted() {
     this.load()
     if (this.$route.query.handoverUserId) this.showHandover({ userId: Number(this.$route.query.handoverUserId) })
@@ -87,6 +92,23 @@ export default {
     })
   },
   methods: {
+    clearRegular() {
+      this.regularOptions = []
+      this.$delete(this.form, 'regularApplicationId')
+    },
+    async loadRegular(open) {
+      if (!open || !this.form.userId || this.form.eventType !== 'regular') return
+      const userId = this.form.userId
+      this.regularLoading = true
+      try {
+        const result = await hr('/employees/' + userId + '/regular-applications')
+        if (userId === this.form.userId) this.regularOptions = result.data || []
+      } finally { this.regularLoading = false }
+    },
+    fillRegular(id) {
+      const application = this.regularOptions.find(item => item.id === id)
+      if (application && !this.form.reason) this.$set(this.form, 'reason', application.title)
+    },
     dateText,
     async exportRows() {
       if (!(await this.checkModuleAction({ module: 'changes', action: 'export', label: '导出人事异动' }))) return
@@ -104,6 +126,7 @@ export default {
       if (!(await this.checkModuleAction({ module: 'changes', action: 'edit', label: '新建异动' }))) return
       this.employees = this.options.users
       this.form = { eventType: 'transfer', effectiveDate: null }
+      this.regularOptions = []
       this.visible = true
     },
     async edit(row) {
@@ -113,6 +136,7 @@ export default {
         after = JSON.parse(row.afterJson || '{}')
       } catch (error) {}
       this.form = { ...after, userId: row.userId, eventId: row.id, eventRevision: row.revision, eventType: row.eventType, effectiveDate: row.effectiveDate ? String(row.effectiveDate).slice(0, 10) : null, reason: row.reason }
+      if (this.form.regularApplicationId) await this.loadRegular(true)
     },
     async save() {
       this.busy = true

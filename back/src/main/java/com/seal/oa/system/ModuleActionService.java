@@ -67,6 +67,8 @@ public class ModuleActionService {
     );
 
     private static final Map<Long, List<ActionDefinition>> MODULE_ACTIONS = Map.ofEntries(
+            Map.entry(ApplicationFlows.MODULE, ApplicationFlows.TEMPLATES.stream()
+                    .map(t -> new ActionDefinition(t.code(),t.name(),ApplicationFlows.HANDLER)).toList()),
             Map.entry(341806L, List.of(new ActionDefinition("add", "新建测算方案"),new ActionDefinition("edit", "修改测算方案"),new ActionDefinition("remove", "删除测算方案"),new ActionDefinition("view_profit", "查看与填写成本及毛利"))),
             Map.entry(341207L, List.of(new ActionDefinition("view_business", "查看经营金额与本人提成"),new ActionDefinition("view_profit", "查看成本与预计毛利"))),
             Map.entry(341804L, List.of(new ActionDefinition("view_business", "查看经营金额与本人提成"), new ActionDefinition("view_profit", "查看成本与预计毛利"))),
@@ -258,6 +260,7 @@ public class ModuleActionService {
         migrateWorkflowOverview();
         migrateContractNavigation();
         migrateContractSigning();
+        ApplicationFlows.initialize(jdbc);
         if(!migrationApplied("contract_lifecycle_actions_v1")) {
             for(var action:MODULE_ACTIONS.get(341201L))if(Set.of("void","terminate","withdraw").contains(action.code()))
                 insertAction(341201L,action,"module:341201:"+action.code());

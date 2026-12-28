@@ -7,7 +7,14 @@
       <a-select mode="multiple" :value="value.recipientFields || []" :loading="loading" placeholder="选择业务关联人员" @change="change('recipientFields', $event)"><a-select-option v-for="field in fields" :key="field.value" :value="field.value">{{ linkedProjects && field.value==='managerUserId' ? '关联项目负责人（可能多人）' : field.label }}</a-select-option></a-select>
       <label>指定成员（可多选）</label>
       <a-select mode="multiple" show-search option-filter-prop="children" :value="value.userIds || []" :loading="loading" placeholder="选择具体成员" @change="change('userIds', $event)"><a-select-option v-for="user in options.users" :key="user.id" :value="user.id">{{ user.department || '公司' }} / {{ user.name }}</a-select-option></a-select>
-      <p class="reminder-hint">关联人员跟随业务负责人变更，指定成员按所选人员提醒。同一人重复选中，只提醒一次。</p>
+      <template v-if="roles">
+        <label>指定角色（可多选）</label>
+        <a-select mode="multiple" show-search option-filter-prop="children" :value="value.roleIds || []" :loading="rolesLoading" placeholder="抄送给角色下的所有成员" @change="change('roleIds', $event)">
+          <a-select-option v-for="role in roles" :key="role.roleId" :value="role.roleId">{{ role.roleName }}</a-select-option>
+        </a-select>
+        <p class="reminder-hint">抄送给业务关联人员、指定成员和发送时所选角色下的全部有效成员。每人只收一份，可在「待办 → 抄送我的」查阅。</p>
+      </template>
+      <p v-else class="reminder-hint">关联人员跟随业务负责人变更，指定成员按所选人员提醒。同一人重复选中，只提醒一次。</p>
     </template>
   </div>
 </template>
@@ -15,7 +22,15 @@
 import { getReminderOptions } from '/src/api/workflow/reminders.js'
 export default {
   name: 'ReminderRecipients',
-  props: { value: { type: Object, default: () => ({ enabled: false }) }, label: { type: String, default: '发送业务提醒' }, eventKey: { type: String, default: '' }, linkedProjects: { type: Boolean, default: false }, alwaysEnabled: Boolean },
+  props: {
+    value: { type: Object, default: () => ({ enabled: false }) },
+    label: { type: String, default: '发送业务提醒' },
+    eventKey: { type: String, default: '' },
+    linkedProjects: Boolean,
+    alwaysEnabled: Boolean,
+    roles: { type: Array, default: null },
+    rolesLoading: Boolean
+  },
   data: () => ({ loading: false, error: '', options: { fields: [], users: [] } }),
   created() { this.load() },
   computed: { fields() { const allowed=this.options.eventFields?.[this.eventKey];return allowed?this.options.fields.filter(field=>allowed.includes(field.value)):this.options.fields } },

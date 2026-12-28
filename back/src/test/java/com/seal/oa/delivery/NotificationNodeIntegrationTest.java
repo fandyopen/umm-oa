@@ -40,6 +40,19 @@ class NotificationNodeIntegrationTest extends ProjectLaunchIntegrationTest {
         long todo=jdbc.queryForObject("SELECT id FROM oa_todo WHERE business_type='configuredBusinessNotice' AND user_id=?",Long.class,creator);login(creator);
         var detail=notices.read(todo);assertTrue(String.valueOf(detail.get("message")).contains("已生效"));assertFalse(detail.containsKey("canHandle"));assertEquals("active",jdbc.queryForObject("SELECT status FROM oa_delivery_project WHERE id=?",String.class,project));
     }
+    @Test void legacyNotificationWithTopLevelMembersAndRolesDeliversToBoth() throws Exception {
+        long project = create();
+        launchFlow(List.of(Map.of("id","legacy","type","notify","name","旧版知会",
+                "userIds",List.of(creator),"roleIds",List.of(stranger))));
+        login(manager);
+        assertEquals("completed",submit(project).get("status"));
+        for (long user : List.of(creator,stranger)) {
+            login(user);
+            var copies = engine.tasks("copy",user);
+            assertEquals(1,copies.size());
+            assertEquals("业务提醒：旧版知会",copies.get(0).get("title"));
+        }
+    }
     @Test void initialAndFinalNotificationsUseFrozenRecipientsAndCorrectBusinessStage()throws Exception{
         long project=create();launchFlow(List.of(notification("submitted",List.of("salesUserId"),List.of(creator)),review("review"),notification("effective",List.of("salesUserId"),List.of(creator))));
         login(manager);var task=submit(project);assertEquals("pendingApproval",task.get("status"));assertEquals(1,count(creator));
@@ -71,9 +84,43 @@ class NotificationNodeIntegrationTest extends ProjectLaunchIntegrationTest {
         assertEquals(1,count(executor));assertNull(jdbc.queryForObject("SELECT handler_user_id FROM oa_delivery_project WHERE id=?",Long.class,project));
         assertTrue(jdbc.queryForObject("SELECT id FROM oa_process_task WHERE instance_id=? AND status='todo'",String.class,task.get("instanceId")).contains("::final-review::"));
     }
+    @Test void handlingCcCombinesUsersAndRolesWithoutAssigningWorkOrNotifyingInactiveMembers() throws Exception {
+        long project = create();
+        var cc = Map.of("enabled", true, "recipientFields", List.of("salesUserId"),
+                "userIds", List.of(creator, manager), "roleIds", List.of(creator, stranger));
+        var handle = Map.<String,Object>of("id","handle","type","handling","name","中后台确认",
+                "businessPage","business_form","assigneeSource","role","approver","launch_role"+reviewer,
+                "assignExecutor",false,"completionNotice",cc);
+        launchFlow(List.of(review("first"), handle, review("last")));
+        login(manager);
+        var task = submit(project);
+        login(reviewer);
+        decide(task,true);
+        assertEquals(0,count(creator));
+        jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,?),(?,?)",stranger,creator,executor,stranger);
+        jdbc.update("UPDATE sys_user SET status='1' WHERE user_id=?",executor);
+        jdbc.update("INSERT INTO sys_user(user_id,tenant_id,user_name,nick_name,password) VALUES(97699,2,'cc-other-tenant','其他企业','unused')");
+        jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(97699,?)",creator);
+        String id = jdbc.queryForObject("SELECT id FROM oa_process_task WHERE instance_id=? AND status='todo'",String.class,task.get("instanceId"));
+        engine.complete(Map.of("taskId",id,"instanceId",task.get("instanceId"),"variables",Map.of("pass",true,"handlingData",Map.of())),reviewer);
+        for (long user : List.of(creator,manager,stranger)) {
+            login(user);
+            var rows = engine.tasks("copy",user);
+            assertEquals(1,rows.size());
+            assertTrue(rows.get(0).get("title").toString().contains("中后台确认"));
+        }
+        assertEquals(0,count(executor));
+        assertEquals(0,count(97699));
+        assertEquals(0,count(reviewer));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_process_task WHERE instance_id=? AND status='todo'",Integer.class,task.get("instanceId")));
+    }
     @Test void publishingChecksExplicitTargetsAndMissingRelationsAreRecordedWithoutCreatingWork()throws Exception{
         assertThrows(ApiException.class,()->notices.validateProcess(chain(List.of(notification("empty",List.of(),List.of()))),1));
         assertThrows(ApiException.class,()->notices.validateProcess(chain(List.of(notification("foreign",List.of(),List.of(999999L)))),1));
+        jdbc.update("INSERT INTO sys_role(role_id,tenant_id,role_name,role_key) VALUES (97699,2,'外部角色','cc_other')");
+        var foreign = Map.<String,Object>of("id","foreign","type","notify","notice",Map.of("roleIds",List.of(97699)));
+        var draft = notices.editableProcess(chain(List.of(foreign)),1);
+        assertEquals(400,assertThrows(ApiException.class,()->notices.validateProcess(draft,1)).code());
         long project=create();launchFlow(List.of(notification("missing",List.of("employeeUserId"),List.of())));login(manager);assertEquals("completed",submit(project).get("status"));assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_business_notice_issue WHERE source_type='workflowNode'",Integer.class));
     }
     @Test void unifiedCatalogListsEachNotificationAtItsOriginalConfigurationSource()throws Exception{

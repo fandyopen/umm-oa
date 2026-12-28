@@ -43,8 +43,10 @@ public class LowCodeController {
     private final ModuleActionService moduleActionService;
     private final SystemService systemService;
     private final WorkflowCatalogService catalog;
+    private final com.seal.oa.system.WorkflowStartSettings starts;
 
     public LowCodeController(
+            com.seal.oa.system.WorkflowStartSettings starts,
             JdbcTemplate jdbc,
             ObjectMapper objectMapper,
             LowCodeWorkflowService workflowService,
@@ -60,6 +62,7 @@ public class LowCodeController {
         this.moduleActionService = moduleActionService;
         this.systemService = systemService;
         this.catalog = catalog;
+        this.starts = starts;
     }
 
     @GetMapping("/workflow/roles")
@@ -184,6 +187,8 @@ public class LowCodeController {
 
     @PostMapping("/data/create")
     public Map<String, Object> createData(@RequestBody Map<String, Object> body) {
+        String key = value(body.get("formId"), "");
+        starts.requireStart(systemService.requireCurrentUser(),"form:" + key,"form:" + key);
         Long id = JdbcGeneratedKeys.insert(jdbc, """
                 INSERT INTO oa_form_submission (
                     tenant_id, tenant_app_id, form_key, data_json, create_by
@@ -267,6 +272,13 @@ public class LowCodeController {
             actionCode = "page";
         }
         boolean approvalEnabled = bool(body.get("approvalEnabled"), true);
+        // Publishing a design must not open a pending application or revive a disabled one.
+        if (menuId == com.seal.oa.system.ApplicationFlows.MODULE) {
+            approvalEnabled = Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT CASE WHEN start_enabled=1 THEN TRUE ELSE FALSE END FROM oa_workflow_setting
+                    WHERE tenant_id=? AND flow_key=?
+                    """, Boolean.class, systemService.requireCurrentUser().tenantId(), "button:1:" + menuId + ":" + actionCode));
+        }
         if ("page".equals(actionCode)) throw new ApiException(400, "流程设计已调整到按钮级别，请选择具体按钮");
         requireDesignModule(menuId);
         body=new LinkedHashMap<>(body);body.put("processData",reminders.editableProcess(object(body.get("processData")),systemService.requireCurrentUser().tenantId()));
@@ -433,20 +445,20 @@ public class LowCodeController {
     }
 
     @GetMapping({"/activiti/mongoWorkflow/taskWaitList", "/activiti/mongoWorkflow/taskStartList",
-            "/activiti/mongoWorkflow/taskDoneList", "/activiti/mongoWorkflow/taskCopyList"})
+            "/activiti/mongoWorkflow/taskDoneList"})
     @com.seal.oa.workflow.PendingWorkflowView({"task"}) public Map<String, Object> workflowTasks(HttpServletRequest request) {
         String uri = request.getRequestURI();
         String kind = uri.endsWith("taskStartList")
                 ? "start"
-                : uri.endsWith("taskDoneList")
-                ? "done"
-                : uri.endsWith("taskCopyList") ? "copy" : "todo";
+                : uri.endsWith("taskDoneList") ? "done" : "todo";
         List<Map<String, Object>> rows = workflowService.tasks(kind, AuthContext.userId());
         return ApiResult.page(rows, rows.size());
     }
 
     @PostMapping("/activiti/mongo/submitProcess")
     public Map<String, Object> submitProcess(@RequestBody Map<String, Object> body) {
+        String key = value(body.get("formId"), "");
+        starts.requireStart(systemService.requireCurrentUser(),"form:" + key,"form:" + key);
         return ApiResult.ok(workflowService.submit(
                 body,
                 AuthContext.userId(),
