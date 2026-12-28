@@ -44,6 +44,16 @@ class SelectMysqlTargetTest(unittest.TestCase):
             self.assertIn("DB_TARGET=prod", content)
             self.assertIn("APP_DATABASE_MIGRATIONS_ENABLED=true", content)
 
+    def test_current_database_with_no_final_newline_keeps_last_value_and_enables_migrations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = pathlib.Path(directory) / "back.env"
+            original = "DB_URL=jdbc:mysql://db.example:3306/umm_oa_dev\nDB_USERNAME=svc\nDB_PASSWORD=secret"
+            env_file.write_text(original, encoding="utf-8")
+            select_target(env_file, "current")
+            select_target(env_file, "current")
+            self.assertEqual(env_file.read_text(encoding="utf-8"),
+                             original + "\nDB_TARGET=dev\nAPP_DATABASE_MIGRATIONS_ENABLED=true\n")
+
 
 if __name__ == "__main__":
     unittest.main()

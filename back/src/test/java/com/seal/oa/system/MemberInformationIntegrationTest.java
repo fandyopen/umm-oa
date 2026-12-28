@@ -48,6 +48,8 @@ class MemberInformationIntegrationTest {
         assertEquals("13987710001",jdbc.queryForObject("SELECT phonenumber FROM sys_user WHERE user_id=?",String.class,TARGET));
     }
     @Test void loginAndProfileGrantsAreIndependent() throws Exception {
+        // The shared business test fixture enables login by default. This toggle starts closed.
+        jdbc.update("UPDATE sys_user SET login_enabled=0 WHERE user_id=?", TARGET);
         var toggle = Map.<String,Object>of("userId",TARGET,"loginEnabled",1,"expectedLoginEnabled",0);
         grantEdit();
         edit(toggle,403);

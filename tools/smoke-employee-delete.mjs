@@ -59,6 +59,8 @@ async function until(expression, label) {
 }
 const remaining = new Set()
 const checks = []
+const visibleMenu = "Array.from(document.querySelectorAll('.member-action-menu')).find(menu => menu.offsetWidth && menu.offsetHeight)"
+const menuDelete = visibleMenu + "?.querySelector('.delete-member')"
 try {
   for (const [index, path] of ['/hr/members', '/system/zzjg', '/hr/members'].entries()) {
     const suffix = String(Date.now()).slice(-7)
@@ -82,15 +84,18 @@ try {
     }
     await until("Array.from(document.querySelectorAll('tr')).some(r => r.innerText.includes(" + JSON.stringify(name) + '))', 'test employee rendered in ' + path)
     const bulk = index === 1
-    const clicked = await evaluate(bulk
-      ? "(() => {const row=Array.from(document.querySelectorAll('tr')).find(r=>r.dataset.rowKey===" + JSON.stringify(String(id)) + ");row.querySelector('input[type=checkbox]').click();return true})()"
-      : "(() => { const rows=Array.from(document.querySelectorAll('tr')).filter(r=>r.dataset.rowKey===" + JSON.stringify(String(id)) + "); const button=rows.flatMap(row=>Array.from(row.querySelectorAll('button'))).find(b=>b.textContent.replace(/\\s/g,'')==='删除'); if(!button)return false;button.click();return true })()")
-    if (!clicked) throw new Error('Missing row delete action in ' + path)
+    const row = 'tr[data-row-key="' + id + '"]'
     if (bulk) {
+      await evaluate('document.querySelector(' + JSON.stringify('.member-table ' + row + ' input[type=checkbox]') + ').click()')
       await until("Array.from(document.querySelectorAll('.member-btn-pane button')).some(b=>b.textContent.includes('删除员工')&&!b.disabled)", 'bulk delete enabled')
       await evaluate("Array.from(document.querySelectorAll('.member-btn-pane button')).find(b=>b.textContent.includes('删除员工')).click()")
+    } else {
+      await evaluate('document.querySelector(' + JSON.stringify('.member-table .ant-table-fixed-right ' + row + ' .member-action-trigger') + ').click()')
+      await until('Boolean(' + menuDelete + ')', 'row delete action in ' + path)
+      await evaluate(menuDelete + '.click()')
     }
     await until("Boolean(document.querySelector('.ant-modal-confirm'))", 'delete confirmation')
+    if (!bulk && !await evaluate("document.querySelector('.ant-modal-confirm').innerText.includes(" + JSON.stringify(name) + ")")) throw new Error('Unexpected employee in confirmation')
     const drawerOpened = await evaluate("Boolean(document.querySelector('.ant-drawer-open'))")
     if (drawerOpened) throw new Error('Delete click incorrectly opened employee details')
     await evaluate("Array.from(document.querySelectorAll('.ant-modal-confirm button')).find(b=>b.innerText.replace(/\\s/g,'')==='确认删除').click()")
@@ -108,7 +113,9 @@ try {
   }, sessionId)
   await send('Page.navigate', { url: web + '/qs/hr/members' }, sessionId)
   await until("document.querySelectorAll('.member-table tr').length > 1", 'ordinary HR manager list')
-  const ordinaryDeleteVisible = await evaluate("Array.from(document.querySelectorAll('.member-btn-pane button, .member-table button')).some(b => ['删除员工','删除'].includes(b.innerText.replace(/\\s/g,'')))")
+  const opened = await evaluate("(() => { const trigger = document.querySelector('.member-table .ant-table-fixed-right .member-action-trigger'); trigger?.click(); return !!trigger })()")
+  if (opened) await until('Boolean(' + visibleMenu + ')', 'ordinary HR member actions')
+  const ordinaryDeleteVisible = await evaluate("Array.from(document.querySelectorAll('.member-btn-pane button')).some(b => b.innerText.includes('删除员工')) || Boolean(" + menuDelete + ")")
   if (ordinaryDeleteVisible) throw new Error('Ordinary HR manager can see super-admin deletion controls')
   checks.push({ ordinaryHrDeleteHidden: true })
   console.log(JSON.stringify({ checks, runtimeErrors }, null, 2))

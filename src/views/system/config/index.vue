@@ -9,12 +9,19 @@
             <a-tab-pane key="account" tab="账号与登录">
               <a-form-model layout="vertical" class="settings-form">
                 <a-form-model-item label="成员默认登录密码">
-                  <a-input-password v-model="form.initialPassword" autocomplete="new-password" :max-length="20" placeholder="输入新默认密码；留空保持不变" />
-                  <div class="setting-help">{{ passwordConfigured ? '已配置自定义默认密码，已保存的密码不回显。' : '当前沿用系统内置默认密码，建议设置公司统一的初始密码。' }}</div>
-                  <div class="setting-help">8–20位，字母、数字、符号至少包含两种。用于后续新增成员，以及管理员未指定新密码时的密码重置；已存在成员的密码不变。</div>
-                </a-form-model-item>
-                <a-form-model-item v-if="form.initialPassword" label="确认默认密码">
-                  <a-input-password v-model="confirmPassword" autocomplete="new-password" :max-length="20" placeholder="请再次输入默认密码" />
+                  <div v-if="loaded" class="current-password">
+                    <template v-if="passwordViewable">
+                      <span>{{ passwordConfigured ? '当前默认密码' : '系统内置密码' }}</span>
+                      <code>{{ visiblePassword || '••••••••' }}</code>
+                      <a-button type="link" size="small" :icon="visiblePassword ? 'eye-invisible' : 'eye'" :loading="!!passwordRequest" :disabled="saving" @click="togglePassword">
+                        {{ visiblePassword ? '隐藏' : '查看密码' }}
+                      </a-button>
+                    </template>
+                    <span v-else>已设置默认密码。旧版保存的密码无法显示，重新输入并保存后即可查看。</span>
+                  </div>
+                  <a-input-password v-model="form.initialPassword" autocomplete="new-password" :disabled="!loaded || saving" :max-length="20" placeholder="输入新默认密码，留空保持不变" />
+                  <div class="setting-help">8–20 位，字母、数字、符号至少包含两种，不能包含中文或空格。</div>
+                  <div class="setting-help">仅用于新增成员和未指定新密码的密码重置。修改默认密码不会更改已有成员的密码。</div>
                 </a-form-model-item>
                 <a-form-model-item label="登录有效期">
                   <a-input-number v-model="form.sessionDays" :min="1" :max="30" :precision="0" /> 天
@@ -74,7 +81,7 @@
 </template>
 
 <script>
-import { getSystemSettings, saveSystemSettings } from '/src/api/system/config.js'
+import { getInitialPassword, getSystemSettings, saveSystemSettings } from '/src/api/system/config.js'
 import { setSiteName, setDocumentTitle } from '/src/utils/common/domUtil.js'
 
 const editableFields = ['sessionDays', 'siteName', 'adminContact', 'uploadMaxMb', 'loginNotice', 'docsEnabled', 'docsTitle']
@@ -83,25 +90,47 @@ export default {
   components: { RawParameters: () => import('./RawParameters.vue') },
   data() {
     return {
-      activeTab: 'account', loading: false, loaded: false, saving: false, revision: 0, passwordConfigured: false, confirmPassword: '',
+      activeTab: 'account', loading: false, loaded: false, saving: false, revision: 0,
+      passwordConfigured: false, passwordViewable: false, visiblePassword: '', passwordRequest: null,
       form: { initialPassword: '', sessionDays: 7, siteName: '', adminContact: '', uploadMaxMb: 50, loginNotice: '', docsEnabled: true, docsTitle: '使用文档' }
     }
   },
   computed: {
     canManage() { return (this.$store.getters.roles || []).includes('admin') }
   },
+  watch: {
+    activeTab() { this.hidePassword() }
+  },
   mounted() { if (this.canManage) this.load() },
+  deactivated() { this.hidePassword() },
+  beforeDestroy() { this.hidePassword() },
   methods: {
+    hidePassword() {
+      this.visiblePassword = ''
+      this.passwordRequest = null
+    },
+    async togglePassword() {
+      if (this.visiblePassword) return this.hidePassword()
+      if (!this.canManage || !this.loaded || !this.passwordViewable || this.saving || this.passwordRequest) return
+      const request = getInitialPassword(this.revision)
+      this.passwordRequest = request
+      try {
+        const { data } = await request
+        if (this.passwordRequest === request && this.canManage) this.visiblePassword = data
+      } catch (_) { /* 拦截器显示查看失败的原因。 */ }
+      finally { if (this.passwordRequest === request) this.passwordRequest = null }
+    },
     apply(data) {
       for (const field of editableFields) this.$set(this.form, field, data[field])
       this.form.initialPassword = ''
-      this.confirmPassword = ''
       this.revision = data.revision
       this.passwordConfigured = data.initialPasswordConfigured
+      this.passwordViewable = data.initialPasswordViewable
       this.loaded = true
     },
     async load() {
       if (this.loading || this.saving || !this.canManage) return
+      this.hidePassword()
       this.loading = true
       this.loaded = false
       try { const { data } = await getSystemSettings(); this.apply(data) }
@@ -110,7 +139,7 @@ export default {
     },
     async save() {
       if (!this.loaded || this.loading || this.saving || !this.canManage) return
-      if (this.form.initialPassword && this.form.initialPassword !== this.confirmPassword) return this.$message.warning('两次输入的默认密码不一致')
+      this.hidePassword()
       this.saving = true
       try {
         const values = Object.fromEntries(editableFields.map(field => [field, this.form[field]]))
@@ -130,5 +159,7 @@ export default {
 
 <style scoped>
 .settings-form { max-width: 680px; padding: 12px 0; }
+.current-password { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; line-height: 1.6; color: #595959; }
+.current-password code { color: #262626; user-select: all; overflow-wrap: anywhere; }
 .setting-help { color: #8c8c8c; line-height: 1.8; margin-top: 6px; font-size: 12px; }
 </style>

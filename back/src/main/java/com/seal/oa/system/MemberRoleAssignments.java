@@ -3,6 +3,7 @@ package com.seal.oa.system;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.common.JdbcMaps;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -10,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -29,11 +31,25 @@ public class MemberRoleAssignments {
         return users.requireCurrentUser().tenantId();
     }
 
+    // Some shared databases run without startup migrations. Never run DDL from a permission request.
+    private boolean hasDelegationTable() {
+        return Boolean.TRUE.equals(jdbc.execute((ConnectionCallback<Boolean>) connection -> {
+            var metadata = connection.getMetaData();
+            String table = "sys_role_assignable_role";
+            String pattern = metadata.storesUpperCaseIdentifiers() ? table.toUpperCase(java.util.Locale.ROOT) : table;
+            try (var rows = metadata.getTables(connection.getCatalog(), connection.getSchema(), pattern, new String[]{"TABLE", "BASE TABLE"})) {
+                while (rows.next()) if (table.equalsIgnoreCase(rows.getString("TABLE_NAME"))) return true;
+                return false;
+            }
+        }));
+    }
+
     public List<Map<String,Object>> options(boolean delegatedOnly) {
         String filter = "";
         var params = new java.util.ArrayList<Object>();
         params.add(tenant());
         if (delegatedOnly && !users.isUnrestricted(AuthContext.userId())) {
+            if (!hasDelegationTable()) return List.of();
             filter = """
                     AND EXISTS (SELECT 1 FROM sys_role_assignable_role allowed
                       JOIN sys_role operator_role ON operator_role.role_id=allowed.role_id
@@ -55,8 +71,16 @@ public class MemberRoleAssignments {
         return options(delegatedOnly).stream().map(row -> ((Number)row.get("roleId")).longValue()).collect(Collectors.toSet());
     }
 
-    public List<Long> configured(long role) {
-        return jdbc.queryForList("SELECT target_role_id FROM sys_role_assignable_role WHERE role_id=? ORDER BY target_role_id", Long.class, role);
+    /** Absent means the database cannot store delegation, distinct from an empty selection. */
+    public Optional<List<Long>> configured(long role) {
+        if (!hasDelegationTable()) return Optional.empty();
+        return Optional.of(jdbc.queryForList("SELECT target_role_id FROM sys_role_assignable_role WHERE role_id=? ORDER BY target_role_id", Long.class, role));
+    }
+
+    public void removeRoleBindings(long role) {
+        if (hasDelegationTable()) {
+            jdbc.update("DELETE FROM sys_role_assignable_role WHERE role_id=? OR target_role_id=?", role, role);
+        }
     }
 
     public void validateOwner(long role) {
@@ -65,6 +89,10 @@ public class MemberRoleAssignments {
     }
 
     public void configure(long role, List<?> targets) {
+        if (!hasDelegationTable()) {
+            if (!targets.isEmpty()) throw new ApiException(409, "当前数据库尚未启用角色分配范围，无法保存可分配的角色");
+            return;
+        }
         Set<Long> requested = new LinkedHashSet<>();
         for (Object value : targets) {
             try { requested.add(Long.parseLong(String.valueOf(value))); }

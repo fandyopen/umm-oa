@@ -247,8 +247,10 @@ public class AppController {
 
         Map<String, Object> result = ApiResult.ok();
         result.put("menus", roots);
-        result.put("assignableRoleIds", roleAssignments.configured(roleId));
-        result.put("roleOptions", roleAssignments.options(false));
+        var configured = roleAssignments.configured(roleId);
+        result.put("roleDelegationAvailable", configured.isPresent());
+        result.put("assignableRoleIds", configured.orElse(List.of()));
+        result.put("roleOptions", configured.isPresent() ? roleAssignments.options(false) : List.of());
         result.put("permissionModel", "separate-read-write");
         result.put("checkedKeys", checkedKeys);
         result.put("superAdmin", roleKeys.contains("admin"));
@@ -304,9 +306,9 @@ public class AppController {
         }
         String scope = body.containsKey("dataScope") ? DataScopeService.validatedScope(body.get("dataScope"), "5") : null;
         roleAssignments.validateOwner(roleId);
-        moduleActionService.syncRole(roleId, moduleIds, moduleIds);
         if (!moduleIds.contains("action:340782:assign_roles")) roleAssignments.configure(roleId,List.of());
         else if (body.get("assignableRoleIds") instanceof List<?> targets) roleAssignments.configure(roleId,targets);
+        moduleActionService.syncRole(roleId, moduleIds, moduleIds);
         if (scope != null) jdbc.update("UPDATE sys_role SET data_scope=?,update_time=CURRENT_TIMESTAMP WHERE role_id=? AND role_key<>'admin'",scope,roleId);
     }
 

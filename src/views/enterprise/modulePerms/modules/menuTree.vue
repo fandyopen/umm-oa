@@ -27,10 +27,13 @@
         />
       </a-form-model-item>
       <a-form-model-item v-if="!superAdmin && menuCheckedKeys.includes('action:340782:assign_roles')" label="可分配的角色">
-        <a-select v-model="form.assignableRoleIds" mode="multiple" option-filter-prop="children" placeholder="选择允许分配和移除的角色">
-          <a-select-option v-for="role in roleOptions" :key="role.roleId" :value="role.roleId">{{ role.roleName }}</a-select-option>
-        </a-select>
-        <small>留空时，此角色不能分配或移除任何成员角色。</small>
+        <template v-if="roleDelegationAvailable">
+          <a-select v-model="form.assignableRoleIds" mode="multiple" option-filter-prop="children" placeholder="选择允许分配和移除的角色">
+            <a-select-option v-for="role in roleOptions" :key="role.roleId" :value="role.roleId">{{ role.roleName }}</a-select-option>
+          </a-select>
+          <small>留空时，此角色不能分配或移除任何成员角色。</small>
+        </template>
+        <a-alert v-else type="warning" show-icon message="当前数据库尚未启用角色分配范围，此角色暂时不能分配或移除成员角色。其他模块权限可正常保存。" />
       </a-form-model-item>
       <div class="bottom-control">
         <a-space>
@@ -58,6 +61,7 @@ export default {
       loading: false,
       sourcesVisible: false,
       roleOptions: [],
+      roleDelegationAvailable: true,
       superAdmin: false,
       menuExpandedKeys: [],
       autoExpandParent: false,
@@ -183,8 +187,9 @@ export default {
       this.formTitle = '角色模块'
       return this.getRoleMenuTreeselect(row.roleId).then(res => {
         this.superAdmin = Boolean(res.superAdmin)
+        this.roleDelegationAvailable = res.roleDelegationAvailable !== false
         this.roleOptions = res.roleOptions || []
-        this.form.assignableRoleIds = res.assignableRoleIds || []
+        this.form.assignableRoleIds = this.roleDelegationAvailable ? (res.assignableRoleIds || []) : undefined
         this.form.dataScope = res.dataScope || '5'
         this.menuCheckedKeys = permissionTreeState(this.menuOptions, res.checkedKeys).checked
         this.open = true

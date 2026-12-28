@@ -17,13 +17,13 @@ const parsed = compiler.parseComponent(read('src/views/enterprise/modulePerms/mo
 const template = compiler.compile(parsed.template.content)
 assert.deepEqual(template.errors, [])
 
-function editor(initial = saved) {
+function editor(initial = saved, extra = {}) {
   const calls = []
   let persisted = [...initial]
   const options = new Function('addMenuPerm', 'roleMenuTree', 'RoleDataScope', 'PermissionSources', ...Object.keys(helpers),
     parsed.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(
     async body => { calls.push(JSON.parse(JSON.stringify(body))); persisted = [...body.tenantModuleIds] },
-    async () => ({ menus: tree, checkedKeys: [...persisted] }), {}, {}, ...Object.values(helpers))
+    async () => ({ menus: tree, checkedKeys: [...persisted], ...extra }), {}, {}, ...Object.values(helpers))
   const vm = new Vue({ ...options, render: new Function(template.render), staticRenderFns: template.staticRenderFns.map(source => new Function(source)) })
   vm.$store = { getters: { tenantAppId: 1 } }
   vm.$message = { success() {} }
@@ -72,6 +72,27 @@ test('opening and saving without edits preserves exact grants despite linked sel
   assert.deepEqual(calls[0].tenantModuleIds, saved)
   await vm.handleUpdate({ roleId: 22 })
   assert.equal(vm.treeCheckedKeys.checked.includes(track), false)
+  vm.$destroy()
+})
+
+test('a missing delegation table leaves the module editor usable without posting an empty role range', async () => {
+  const extra = { roleDelegationAvailable: false, assignableRoleIds: [], roleOptions: [] }
+  const keys = [...saved, 'action:340782:assign_roles']
+  const { vm, calls } = editor(keys, extra)
+  await vm.handleUpdate({ roleId: 35 })
+  assert.ok(vm.open)
+  assert.equal(vm.roleDelegationAvailable, false)
+  assert.ok(findTree(vm._render()))
+  vm.submitForm()
+  await Promise.resolve()
+  assert.deepEqual(calls[0].tenantModuleIds, keys)
+  assert.equal(Object.hasOwn(calls[0], 'assignableRoleIds'), false)
+  Object.assign(extra, { roleDelegationAvailable: true, assignableRoleIds: [42] })
+  await vm.handleUpdate({ roleId: 36 })
+  assert.equal(vm.roleDelegationAvailable, true)
+  vm.submitForm()
+  await Promise.resolve()
+  assert.deepEqual(calls[1].assignableRoleIds, [42])
   vm.$destroy()
 })
 

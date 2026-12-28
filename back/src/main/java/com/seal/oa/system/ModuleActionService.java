@@ -31,6 +31,7 @@ public class ModuleActionService {
     private static final ActionDefinition DISMISS =
             new ActionDefinition("dismiss", "转为离职", "hr.member.dismiss");
     private static final ActionDefinition MANAGE = new ActionDefinition("manage", "管理");
+    private static final Set<String> EXPLICIT_MEMBER_ACTIONS = Set.of("assign_roles", "member_delete", "login_manage");
 
     private static final List<ActionDefinition> CRUD_ACTIONS = List.of(ADD, EDIT, REMOVE, EXPORT);
     private static final List<ActionDefinition> ADD_EDIT_REMOVE = List.of(ADD, EDIT, REMOVE);
@@ -821,6 +822,11 @@ public class ModuleActionService {
             long moduleId = longValue(roleModule.get("moduleId"));
             List<Map<String, Object>> actions = actions(moduleId);
             for (Map<String, Object> action : actions) {
+                // MySQL migrations can seed these actions before the first legacy grant backfill.
+                if ((moduleId == 340782L || moduleId == 341001L)
+                        && EXPLICIT_MEMBER_ACTIONS.contains(action.get("actionCode"))) {
+                    continue;
+                }
                 jdbc.update("""
                         INSERT INTO sys_role_module_action (role_id, module_id, action_code)
                         VALUES (?, ?, ?)

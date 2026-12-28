@@ -113,12 +113,22 @@
   }
 }
 
-.dept-action {
-  white-space: nowrap;
+.member-action-trigger.ant-btn {
+  width: 36px;
+  height: 30px;
+  padding: 0;
+  border-radius: 6px;
+  font-size: 20px;
+  line-height: 1;
 
-  .cancel-principal {
-    color: #f5222d;
+  &:hover,
+  &:focus,
+  &.ant-dropdown-open {
+    background: var(--umm-primary-soft, #e6f7f5);
   }
+}
+.member-action-menu {
+  min-width: 128px;
 }
 .editNameInput {
   margin-bottom: 10px;

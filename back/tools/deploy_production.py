@@ -16,14 +16,22 @@ import tempfile
 import time
 import urllib.request
 import zipfile
-import shutil
+
+PROJECT_DIR = pathlib.Path(__file__).resolve().parents[2]
+BACK_DIR = PROJECT_DIR / "back"
+LOCAL_RUNTIME = BACK_DIR / ".runtime.local"
+python_cache = (
+    pathlib.Path(os.environ.get("LOCALAPPDATA", pathlib.Path.home() / "AppData/Local")) / "umm-oa" / "python-deps"
+    if os.name == "nt" else LOCAL_RUNTIME / "python-deps"
+)
+if python_cache.is_dir():
+    sys.path.insert(0, str(python_cache))
 
 try:
     import paramiko
 except ModuleNotFoundError as error:
     if error.name != "paramiko":
         raise
-    python_cache = pathlib.Path(os.environ.get("LOCALAPPDATA", pathlib.Path.home() / "AppData/Local")) / "umm-oa" / "python-deps"
     python_cache.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--target", str(python_cache), "paramiko==3.5.1"],
@@ -33,8 +41,6 @@ except ModuleNotFoundError as error:
     import paramiko
 
 
-PROJECT_DIR = pathlib.Path(__file__).resolve().parents[2]
-BACK_DIR = PROJECT_DIR / "back"
 DIST_DIR = PROJECT_DIR / "dist"
 JAR_NAME = "umm-oa-back.jar"
 HOST = os.environ.get("UMM_OA_SSH_HOST", "8.138.221.191")
@@ -75,6 +81,10 @@ def ensure_java_17() -> pathlib.Path:
     configured = os.environ.get("JAVA_HOME")
     if configured and valid_jdk(pathlib.Path(configured)):
         return pathlib.Path(configured)
+
+    local_jdk = LOCAL_RUNTIME / "amazon-corretto-17.jdk/Contents/Home"
+    if valid_jdk(local_jdk):
+        return local_jdk
 
     java = shutil.which("java")
     if java:
@@ -151,8 +161,12 @@ def build(include_frontend: bool, include_backend: bool) -> tuple[pathlib.Path |
     shutil.copytree(BACK_DIR / ".mvn", build_dir / ".mvn")
     shutil.copytree(BACK_DIR / "src", build_dir / "src")
 
-    wrapper = str(build_dir / "mvnw.cmd") if os.name == "nt" else "./mvnw"
-    subprocess.run([wrapper, "-q", "-DskipTests", "package"], cwd=build_dir, check=True, env=build_env)
+    wrapper = [str(build_dir / "mvnw.cmd")] if os.name == "nt" else ["sh", "mvnw"]
+    local_maven = LOCAL_RUNTIME / "m2"
+    if "MAVEN_USER_HOME" not in build_env and (local_maven / "repository").is_dir():
+        build_env["MAVEN_USER_HOME"] = str(local_maven)
+        wrapper.append(f"-Dmaven.repo.local={local_maven / 'repository'}")
+    subprocess.run([*wrapper, "-q", "-DskipTests", "package"], cwd=build_dir, check=True, env=build_env)
     jars = [p for p in (build_dir / "target").glob("umm-oa-back-*.jar") if not p.name.endswith(".original")]
     if not jars:
         workspace.cleanup()

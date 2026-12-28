@@ -2,7 +2,9 @@ package com.seal.oa.system;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.auth.JwtService;
+import com.seal.oa.common.ApiException;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -10,8 +12,11 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
+import java.nio.file.Path;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -20,6 +25,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:system_settings;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1","app.test.business-login-fixtures=false"})
 @AutoConfigureMockMvc @Transactional
 class SystemSettingsIntegrationTest {
+    @TempDir static Path keys;
+    @DynamicPropertySource static void configureKeys(DynamicPropertyRegistry properties) {
+        properties.add("app.settings.password-key-file", () -> keys.resolve("display.key").toString());
+    }
     @Autowired MockMvc mvc; @Autowired JdbcTemplate jdbc; @Autowired ObjectMapper json; @Autowired JwtService jwt;
     @Autowired SystemSettingsService settings; @Autowired HrMemberService members; @Autowired PasswordEncoder encoder;
     String admin,member;
@@ -40,6 +49,51 @@ class SystemSettingsIntegrationTest {
         mvc.perform(get("/system/settings").header("Authorization",admin)).andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.initialPasswordConfigured").value(true)).andExpect(jsonPath("$.data.initialPassword").doesNotExist());
     }
+    @Test void onlySuperAdminCanRevealTheCurrentTemplateOnDemand()throws Exception{
+        save(Map.of("initialPassword","Initial567!"));
+        String path="/system/settings/initial-password";
+        String revision=settings.view().get("revision").toString();
+        mvc.perform(get(path).param("revision",revision)).andExpect(jsonPath("$.code").value(401));
+        mvc.perform(get(path).param("revision",revision).header("Authorization",member)).andExpect(jsonPath("$.code").value(403));
+        mvc.perform(get(path).param("revision",revision).header("Authorization",admin))
+                .andExpect(header().string("Cache-Control","no-store")).andExpect(jsonPath("$.data").value("Initial567!"));
+
+        save(Map.of("sessionDays",10));
+        mvc.perform(get(path).param("revision",revision).header("Authorization",admin)).andExpect(jsonPath("$.code").value(409));
+        assertEquals("Initial567!",settings.revealInitialPassword((long)settings.view().get("revision")));
+        save(Map.of("initialPassword","Changed789!"));
+        assertEquals("Changed789!",settings.revealInitialPassword((long)settings.view().get("revision")));
+    }
+    @Test void hashOnlySettingsStayUnchangedAndNeverRevealAnOlderTemplate(){
+        jdbc.update("DELETE FROM sys_config WHERE config_key IN (?,?)",SystemSettingsService.PASSWORD_KEY,SystemSettingsService.PASSWORD_DISPLAY_KEY);
+        assertTrue(encoder.matches(settings.revealInitialPassword((long)settings.view().get("revision")),settings.initialPasswordHash()));
+        save(Map.of("initialPassword","Initial567!"));
+        long revision=(long)settings.view().get("revision");
+        String legacyHash=encoder.encode("Legacy789!");
+        jdbc.update("UPDATE sys_config SET config_value=? WHERE config_key=?",legacyHash,SystemSettingsService.PASSWORD_KEY);
+        assertThrows(ApiException.class,()->settings.revealInitialPassword(revision));
+        jdbc.update("DELETE FROM sys_config WHERE config_key=?",SystemSettingsService.PASSWORD_DISPLAY_KEY);
+        assertEquals(false,settings.view().get("initialPasswordViewable"));
+        assertThrows(ApiException.class,()->settings.revealInitialPassword(revision));
+        save(Map.of("sessionDays",12));
+        assertEquals(legacyHash,settings.initialPasswordHash());
+        assertThrows(ApiException.class,()->save(Map.of("initialPassword","short")));
+        assertEquals(legacyHash,settings.initialPasswordHash());
+    }
+    @Test void viewingAfterRestartUsesTheSameKeyAndNeverReplacesAMissingKey(@TempDir Path other){
+        save(Map.of("initialPassword","Initial567!"));
+        String hash=settings.initialPasswordHash();
+        String encrypted=settings.value(SystemSettingsService.PASSWORD_DISPLAY_KEY,"");
+        var restarted=new InitialPasswordDisplay(keys.resolve("display.key").toString());
+        assertEquals("Initial567!",restarted.decrypt(encrypted,hash));
+        Path missing=other.resolve("missing.key");
+        var anotherServer=new InitialPasswordDisplay(missing.toString());
+        assertThrows(ApiException.class,()->anotherServer.decrypt(encrypted,hash));
+        assertFalse(java.nio.file.Files.exists(missing));
+        anotherServer.encrypt("Other567!",hash);
+        assertThrows(ApiException.class,()->anotherServer.decrypt(encrypted,hash));
+        assertEquals(hash,settings.initialPasswordHash());
+    }
     @Test void defaultPasswordAppliesOnlyToFutureInvitesAndExplicitDefaultResets()throws Exception{
         String existing=jdbc.queryForObject("SELECT password FROM sys_user WHERE user_id=4",String.class);
         save(Map.of("initialPassword","Initial567!"));
@@ -54,6 +108,14 @@ class SystemSettingsIntegrationTest {
     }
     @Test void managedSettingsCannotBeReadAsPasswordsOrChangedThroughGenericParameters()throws Exception{
         save(Map.of("initialPassword","Initial567!"));
+        String displayKey=SystemSettingsService.PASSWORD_DISPLAY_KEY;
+        String encrypted=settings.value(displayKey,"");
+        assertFalse(encrypted.isBlank());
+        assertFalse(encrypted.contains("Initial567!"));
+        assertThrows(ApiException.class,()->SystemSettingsService.requireGenericWritable(displayKey));
+        mvc.perform(get("/system/config/configKey/"+displayKey).header("Authorization",admin)).andExpect(jsonPath("$.code").value(403));
+        mvc.perform(get("/system/config/list").param("configKey",displayKey).header("Authorization",admin))
+                .andExpect(jsonPath("$.rows[0].configValue").value("***")).andExpect(jsonPath("$.rows[0].settingsManaged").value(true));
         String stored=jdbc.queryForObject("SELECT config_value FROM sys_config WHERE config_key=?",String.class,SystemSettingsService.PASSWORD_KEY);
         assertNotEquals("Initial567!",stored);assertTrue(encoder.matches("Initial567!",stored));
         Long id=jdbc.queryForObject("SELECT config_id FROM sys_config WHERE config_key=?",Long.class,SystemSettingsService.PASSWORD_KEY);

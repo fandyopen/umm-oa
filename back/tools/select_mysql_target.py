@@ -81,6 +81,8 @@ def select_target(environment_file, target, config_file=None):
 
     if not url_updated:
         raise ValueError("DB_URL is missing from the server environment file")
+    if updated and not updated[-1].endswith("\n"):
+        updated[-1] += "\n"
     if not target_updated:
         updated.append("DB_TARGET=" + target + "\n")
     if not any(line.startswith("APP_DATABASE_MIGRATIONS_ENABLED=") for line in updated):

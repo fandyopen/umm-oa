@@ -18,7 +18,9 @@
 
 要求 JDK 17。Maven 通过项目自带的 Wrapper 获取。
 
-`start-local.bat` 会读取本机的 `back/.env.database`，`DB_TARGET=dev` 连接开发库 `umm_oa_dev`，`DB_TARGET=prod` 连接生产库 `umm_oa_prod`。本地仅当目标为 `dev` 时自动运行版本化 MySQL 迁移；选择 `prod` 本地启动不会迁移生产库。后端部署命令读取同一个 `DB_TARGET`，先备份当前线上库和目标库，再把服务器运行配置切到目标数据库并应用尚未执行的迁移。前端单独发布不会切换数据库。业务记录不会在 dev/prod 之间复制。当前单一 MySQL 凭据取自这个 Git 忽略文件；所配置的 `root2` 有全局管理员权限，线上应用也会继承该权限。其他电脑首次使用时，从 `.env.database.example` 复制一份为 `.env.database` 并填写数据库连接信息。
+macOS 的 `start-local.command` 和程序坞启动器读取 `back/.env.database.local` 与登录钥匙串，连接 `umm_oa_dev`。本地启动会跳过数据库初始化和自动迁移。页面操作会直接读写共享库。
+
+Windows 的 `start-local.bat` 读取 `back/.env.database`，首次使用可从 `.env.database.example` 复制后填写连接信息。`DB_TARGET=dev` 连接 `umm_oa_dev` 并启用版本化迁移，`DB_TARGET=prod` 连接 `umm_oa_prod` 并关闭版本化迁移。
 
 ```powershell
 cd E:\www\umm-oa\back
@@ -33,6 +35,20 @@ cd E:\www\umm-oa\back
 - 用户名：`17600000001`（人事经理，独立管理组织架构与成员）
 - 密码均为 `admin123123`
 - 验证码校验默认关闭，开发时 `debugCode` 会随验证码接口返回
+
+### 成员默认登录密码
+
+超级管理员在“系统设置 → 账号与登录”中输入一次默认密码并保存后，可点击“查看密码”。留空保存其他设置会保留原密码。旧版只保存了哈希，原值无法回显。新设置仅适用于后续新增成员和未指定新密码的重置操作。
+
+服务端首次保存默认密码时在运行用户的 `~/.umm-oa/initial-password.key` 生成独立密钥，可用 `app.settings.password-key-file` 指定路径。密钥与数据库分开保管。多个后端需要查看同一默认密码时，应配置相同的密钥文件。密钥不可用或旧版后端更新过默认密码时，查看功能会提示失败，成员登录和密码重置仍使用原有哈希。
+
+### 发布数据库升级
+
+发布前请在“数据库备份”页面核对当前数据库并创建备份。发布脚本不会自动备份数据库。
+
+在项目根目录执行 `npm run deploy:production` 时，后端默认沿用服务器当前数据库。新后端启动时按顺序执行 JAR 中尚未应用的 `db/mysql/migrations/V*.sql`，并在 `sys_schema_migration` 记录版本和校验值。无需导入全量初始化脚本。单独发布前端不会触发迁移。
+
+成员权限升级后，在“系统 → 角色权限 → 添加模块 → 系统 → 组织机构 → 业务操作”分别勾选“分配成员角色”“删除员工”“开关成员账号登录”。勾选“分配成员角色”后还需选择下方的“可分配的角色”。“人事管理 → 成员管理”下可单独授权删除和登录开关。新增权限默认不分配给普通角色。
 
 ### 模块与动作权限
 

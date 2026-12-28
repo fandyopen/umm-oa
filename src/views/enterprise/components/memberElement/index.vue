@@ -81,14 +81,22 @@
     <div class="member-table-content">
       <div class="member-table">
         <!-- 数据表格 -->
-        <s-table ref="table" size="default" rowKey="userId" :columns="visibleColumns" :data="loadData" :rowSelection="rowSelection" :customRow="customRow" :scroll="tableScroll">
+        <s-table ref="table" size="default" rowKey="userId" :columns="visibleColumns" :data="loadData" :rowSelection="rowSelection" :customRow="customRow" :scroll="tableScroll" :body-style="{ overflowX: 'auto' }">
           <span slot="memberName" slot-scope="text, record">{{ text }}<pending-workflow :record="record" /></span>
           <a-tag slot="loginEnabled" slot-scope="text" :color="Number(text) === 1 ? 'green' : undefined">{{ Number(text) === 1 ? '已开启' : '未开启' }}</a-tag>
-          <span slot="memberAction" slot-scope="text, record" class="dept-action" @click.stop>
-            <a-button v-if="(canEditMembers || canManageLogin) && Number(record.userId) !== 1" type="link" @click.stop="editMember(record)">{{ canEditMembers ? '编辑信息' : '设置登录' }}</a-button>
-            <a-button v-if="canAssignRoles && Number(record.userId) !== 1" type="link" @click.stop="openRoleAssignment(record)">修改角色</a-button>
-            <a-button v-if="canDeleteMembers && Number(record.userId) !== 1" type="link" class="delete-member" @click.stop="deleteMembers(record)">删除</a-button>
-            <span v-else-if="canDeleteMembers">固定超级管理员</span>
+          <span slot="memberAction" slot-scope="text, record" @click.stop>
+            <a-tooltip v-if="Number(record.userId) === 1" title="固定超级管理员">
+              <a-icon type="lock" aria-label="固定超级管理员" />
+            </a-tooltip>
+            <a-dropdown v-else :trigger="['click']" placement="bottomRight">
+              <a-button class="member-action-trigger" type="link" icon="ellipsis" title="更多操作" :aria-label="(record.nickName || '成员') + '的更多操作'" aria-haspopup="menu" @click.stop />
+              <a-menu slot="overlay" class="member-action-menu">
+                <a-menu-item v-if="canEditMembers || canManageLogin" key="edit" @click="editMember(record)"><a-icon type="edit" />{{ canEditMembers ? '编辑信息' : '设置登录' }}</a-menu-item>
+                <a-menu-item v-if="canAssignRoles" key="roles" @click="openRoleAssignment(record)"><a-icon type="team" />修改角色</a-menu-item>
+                <a-menu-divider v-if="canDeleteMembers && (canEditMembers || canManageLogin || canAssignRoles)" />
+                <a-menu-item v-if="canDeleteMembers" key="delete" class="delete-member" @click="deleteMembers(record)"><a-icon type="delete" />删除</a-menu-item>
+              </a-menu>
+            </a-dropdown>
           </span>
         </s-table>
       </div>
@@ -333,7 +341,7 @@ export default {
         {
           title: '姓名',
           dataIndex: 'nickName',
-          width: 110,
+          width: 88,
           align: 'center',
           scopedSlots: { customRender: 'memberName' },
           ellipsis: false
@@ -348,7 +356,7 @@ export default {
         {
           title: '是否开启登录',
           dataIndex: 'loginEnabled',
-          width: 120,
+          width: 112,
           align: 'center',
           scopedSlots: { customRender: 'loginEnabled' }
         },
@@ -371,21 +379,21 @@ export default {
           dataIndex: 'roles',
           roleRelated: true,
           align: 'center',
-          width: 120,
+          width: 126,
           ellipsis: true,
           customRender: roles => (roles || []).map(role => role.roleName).filter(Boolean).join('、') || '未分配角色'
         },
         {
           title: '新增日期',
           dataIndex: 'createTime',
-          width: 155,
+          width: 110,
           align: 'center',
-          customRender: text => text || '-'
+          customRender: text => (text ? String(text).replace('T', ' ') : '-')
         },
         {
           title: '部门身份',
           dataIndex: 'departmentIdentity',
-          width: 150,
+          width: 126,
           align: 'center',
           customRender: (text, record) => text || (Number(record.deptPrincipal) === 1 ? '部门主管' : '成员')
         }
@@ -911,20 +919,23 @@ export default {
       return columns.concat({
         title: '操作',
         key: 'memberAction',
-        width: (this.canDeleteMembers ? 90 : 0) + (this.canAssignRoles ? 100 : 0) + (this.canEditMembers || this.canManageLogin ? 100 : 0),
-        fixed: this.tableScroll ? 'right' : undefined,
+        width: 68,
+        fixed: 'right',
         align: 'center',
         scopedSlots: { customRender: 'memberAction' }
       })
     },
     tableScroll() {
-      return window.innerWidth <= 1200 && (this.canDeleteMembers || this.canAssignRoles || this.canEditMembers || this.canManageLogin) ? { x: 1120 } : undefined
+      // 部门列随容器伸缩，侧栏展开时也保留最小可读宽度。
+      const selectionWidth = this.rowSelection ? this.rowSelection.columnWidth : 0
+      return { x: this.visibleColumns.reduce((total, column) => total + (column.width || 110), selectionWidth) }
     },
     rowSelection() {
       if (!this.canManageMembers && !this.canAssignRoles) {
         return null
       }
       return {
+        columnWidth: 48,
         selectedRowKeys: this.selectedRowKeys,
         onChange: this.onSelectChange,
         getCheckboxProps: record => ({ props: { disabled: Number(record.userId) === 1 } })

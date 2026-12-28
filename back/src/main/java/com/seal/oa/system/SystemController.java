@@ -872,7 +872,7 @@ public class SystemController {
         jdbc.update("DELETE FROM sys_role_menu WHERE role_id = ?", roleId);
         jdbc.update("DELETE FROM sys_role_group_member WHERE role_id = ?", roleId);
         jdbc.update("DELETE FROM sys_user_role WHERE role_id = ?", roleId);
-        jdbc.update("DELETE FROM sys_role_assignable_role WHERE role_id=? OR target_role_id=?", roleId,roleId);
+        roleAssignments.removeRoleBindings(roleId);
         jdbc.update("DELETE FROM sys_role WHERE role_id = ?", roleId);
         return ApiResult.ok();
     }

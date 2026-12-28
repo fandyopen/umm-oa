@@ -44,6 +44,7 @@ DROP TABLE IF EXISTS sys_dict_type;
 DROP TABLE IF EXISTS sys_role_menu;
 DROP TABLE IF EXISTS sys_role_module;
 DROP TABLE IF EXISTS sys_role_module_action;
+DROP TABLE IF EXISTS sys_role_assignable_role;
 DROP TABLE IF EXISTS sys_module_action;
 DROP TABLE IF EXISTS sys_dept_module;
 DROP TABLE IF EXISTS sys_role_group_member;
@@ -208,6 +209,12 @@ CREATE TABLE sys_role_module_action (
     module_id BIGINT NOT NULL,
     action_code VARCHAR(32) NOT NULL,
     PRIMARY KEY (role_id, module_id, action_code)
+);
+
+CREATE TABLE sys_role_assignable_role (
+    role_id BIGINT NOT NULL,
+    target_role_id BIGINT NOT NULL,
+    PRIMARY KEY (role_id, target_role_id)
 );
 
 CREATE TABLE sys_role_module (
