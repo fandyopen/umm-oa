@@ -27,11 +27,36 @@ class MobileDeploymentTest(unittest.TestCase):
                 deploy.main()
                 self.assertEqual([call.args[0] for call in mobile.call_args_list],['mp-weixin','h5'])
                 build.assert_called_once_with(True,True)
-                h5.assert_called_once_with()
+                h5.assert_called_once_with(client)
+                client.close.assert_called_once_with()
                 script=remote.call_args_list[0].args[1]
                 self.assertIn('deploy_frontend=1',script)
                 self.assertIn('deploy_backend=1',script)
                 self.assertNotIn('mp-weixin',script)
+
+    def test_missing_or_rejected_key_prompts_once_and_retries_only_with_password(self):
+        for error in (deploy.paramiko.SSHException("No authentication methods available"),
+                      deploy.paramiko.AuthenticationException("Authentication failed")):
+            with self.subTest(error=error), patch.dict(deploy.os.environ, {"UMM_OA_SSH_PASSWORD": ""}), \
+                    patch.object(deploy.paramiko, "SSHClient") as factory, \
+                    patch.object(deploy.getpass, "getpass", return_value="test-value") as prompt:
+                client = factory.return_value
+                client.connect.side_effect = [error, None]
+                self.assertIs(deploy.connect(), client)
+                prompt.assert_called_once()
+                self.assertEqual(client.connect.call_count, 2)
+                retry = client.connect.call_args.kwargs
+                self.assertEqual(retry["password"], "test-value")
+                self.assertFalse(retry["allow_agent"])
+                self.assertFalse(retry["look_for_keys"])
+                self.assertNotIn("key_filename", retry)
+
+    def test_transport_errors_do_not_trigger_password_prompt(self):
+        with patch.object(deploy.paramiko, "SSHClient") as factory, patch.object(deploy.getpass, "getpass") as prompt:
+            factory.return_value.connect.side_effect = deploy.paramiko.SSHException("Host key mismatch")
+            with self.assertRaisesRegex(deploy.paramiko.SSHException, "Host key mismatch"):
+                deploy.connect()
+            prompt.assert_not_called()
 
     def test_proxy_alias_preserves_the_existing_backend_port_headers_and_other_routes(self):
         original = "server { server_name oa.ummtec.com; location ^~ /api-qs/ { proxy_pass http://127.0.0.1:18080/; proxy_set_header Host $host; } location / { try_files $uri /index.html; } }"

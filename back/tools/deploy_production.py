@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing, nullcontext
 import getpass
 import hashlib
 import json
@@ -197,10 +198,15 @@ def connect() -> paramiko.SSHClient:
         if password:
             options["password"] = password
         client.connect(**options)
-    except paramiko.AuthenticationException:
-        if password:
+    except paramiko.SSHException as error:
+        client.close()
+        # Paramiko raises the base SSHException when there is no usable local key.
+        no_key = str(error) == "No authentication methods available"
+        if password or not (no_key or isinstance(error, paramiko.AuthenticationException)):
             raise
-        client.connect(**options, password=getpass.getpass(f"SSH password for {USER}@{HOST}: "))
+        options.pop("key_filename", None)
+        client.connect(**options, allow_agent=False, look_for_keys=False,
+                       password=getpass.getpass(f"SSH password for {USER}@{HOST}: "))
     client.get_transport().set_keepalive(20)
     return client
 
@@ -232,12 +238,11 @@ def build_mobile(platform: str) -> None:
     subprocess.run([shutil.which("node") or "node", str(PROJECT_DIR / "tools/build-mobile.cjs"), platform], cwd=PROJECT_DIR, check=True)
 
 
-def deploy_h5() -> None:
+def deploy_h5(client: paramiko.SSHClient | None = None) -> None:
     """Publish /mobile/ with an independent backup and rollback."""
     release = time.strftime("%Y%m%d%H%M%S")
     remote_archive = f"/tmp/umm-oa-h5-{release}.tgz"
-    client = connect()
-    try:
+    with (closing(connect()) if client is None else nullcontext(client)) as client:
         with tempfile.TemporaryDirectory(prefix="umm-oa-h5-") as temp:
             bundle = pathlib.Path(temp) / "h5.tgz"
             with tarfile.open(bundle, "w:gz") as archive:
@@ -284,8 +289,6 @@ trap - EXIT
 echo "H5 $release published: https://oa.ummtec.com/mobile/"
 """
         remote_run(client, "bash -lc " + q(script), timeout=240)
-    finally:
-        client.close()
 
 
 def main() -> None:
@@ -490,10 +493,10 @@ echo "Release $release is healthy. Temporary rollback files were removed."
                 remote_run(client, "systemctl show oa-umm-back -p ActiveState -p SubState; curl -fk -sS --max-time 20 -o /dev/null -w 'public_api_http=%{http_code}\\n' https://oa.ummtec.com/api-qs/captchaImage", timeout=45)
             if include_frontend:
                 remote_run(client, "curl -fk -sS --max-time 20 -o /dev/null -w 'frontend_http=%{http_code}\\n' https://oa.ummtec.com/", timeout=45)
+            if include_h5:
+                deploy_h5(client)
         finally:
             client.close()
-    if include_h5:
-        deploy_h5()
 
 
 if __name__ == "__main__":
