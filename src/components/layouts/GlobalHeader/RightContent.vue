@@ -9,7 +9,7 @@
       </a-menu>
     </div>
     <div class="header-right-content" :class="{ 'header-msg-bkc': layout !== 'sidemenu' }">
-      <theme-switcher />
+      <theme-switcher v-if="$store.getters.themeSwitcherEnabled" />
       <a-tooltip v-if="docsEntry" :title="docsTitle">
         <a class="docs-entry" @click="openDocs"><a-icon type="book" /><span v-if="!isMobile">{{ docsTitle }}</span></a>
       </a-tooltip>

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import compiler from 'vue-template-compiler'
+import Vue from 'vue'
 
 const read = file => fs.readFileSync(new URL('../../' + file, import.meta.url), 'utf8')
 const component = (file, dependencies) => new Function(...Object.keys(dependencies), compiler.parseComponent(read(file)).script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(...Object.values(dependencies))
@@ -25,6 +26,30 @@ test('login form shows plain error text without the Error prefix', () => {
   const message = '该账号尚未开通登录权限，请联系管理员开通'
   options.methods.requestFailed.call(vm, new Error(message))
   assert.equal(shown, message); assert.equal(refreshed, 1); assert.equal(vm.loginForm.code, '')
+})
+
+test('the header renders the session department and job below the name without dangling separators', () => {
+  const file = 'src/components/layouts/GlobalHeader/AvatarDropdown.vue'
+  const options = component(file, { SettingDrawer: {}, mapGetters: () => ({}), mapState: () => ({}) })
+  const template = compiler.parseComponent(read(file)).template.content
+  assert.deepEqual(compiler.compile(template).errors, [])
+  const { render } = compiler.compileToFunctions(template.match(/<span class="text">[\s\S]*?<\/span>\s*<\/span>/)[0])
+  for (const [deptName, positionName, expected] of [
+    [' 财务部 ', ' 会计 ', '（财务部-会计）'],
+    ['财务部', '', '（财务部）'],
+    [null, '会计', '（会计）'],
+    [null, ' ', '']
+  ]) {
+    const vm = new Vue({
+      data: { nickname: '李明', userInfo: { dept: deptName ? { deptName } : null, positionName } },
+      computed: { departmentPosition: options.computed.departmentPosition }
+    })
+    const lines = render.call(vm).children.filter(node => node.tag === 'span')
+    assert.equal(lines[0].children[0].text, '李明')
+    assert.equal(lines[1]?.children[0].text || '', expected)
+    assert.equal(lines[1]?.data.attrs.title || '', expected)
+    vm.$destroy()
+  }
 })
 
 test('personal settings templates compile', () => {

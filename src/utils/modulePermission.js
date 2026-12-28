@@ -25,7 +25,7 @@ export function hasModuleAction(permissions, meta, action) {
   }
   const granted = permissions || []
   const moduleManage = `module:${meta.moduleId}:manage`
-  const independentRead = ['access', 'view_projects', 'view_department', 'view_business', 'view_profit', 'view_commission', 'salary_view', 'salary_export', 'contact', 'preview', 'reconcile', 'export', 'download', 'workforce_export', 'view_space', 'view_handover', 'view_workforce', 'view_payroll', 'view_jobs', 'view_pipeline', 'view_monthly', 'view_files', 'view_members'].includes(action)
+  const independentRead = ['access', 'view_projects', 'view_department', 'view_business', 'view_profit', 'view_commission', 'salary_view', 'salary_export', 'contact', 'preview', 'reconcile', 'export', 'download', 'workforce_export', 'view_space', 'view_handover', 'view_workforce', 'view_payroll', 'view_jobs', 'view_pipeline', 'view_monthly', 'view_files', 'view_members', 'view_events'].includes(action)
   const explicit = Number(meta.moduleId) === 341802 && action === 'service_void'
     || [340782, 341001, 340597].includes(Number(meta.moduleId))
     || Number(meta.moduleId) === 341002 && action === 'profile_import'

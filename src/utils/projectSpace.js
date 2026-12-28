@@ -1,4 +1,4 @@
-const tabs = new Set(['overview', 'handover', 'people', 'finance', 'changes', 'files', 'members', 'jobs', 'progress', 'monthly'])
+const tabs = new Set(['overview', 'events', 'handover', 'people', 'finance', 'changes', 'files', 'members', 'jobs', 'progress', 'monthly'])
 export function projectSpaceTab(value, financeVisible = true, recruitment = true) {
   const aliases = { forms: 'handover', serviceForms: 'handover', workforce: 'people', employees: 'people', pipeline: 'progress', recruitment: 'progress', applications: 'progress' }
   const tab = aliases[value] || value
@@ -7,7 +7,7 @@ export function projectSpaceTab(value, financeVisible = true, recruitment = true
 export function authorizedProjectSpaceTab(value, info = {}) {
   const project = info.project || {}
   const tab = projectSpaceTab(value, info.financeVisible, project.recruitmentRequired === true)
-  const grants = { handover: info.canViewHandover, changes: info.canViewHandover, jobs: info.canViewJobs, progress: info.canViewPipeline, people: info.canViewPeople || info.canViewPayroll, monthly: project.billingMode === 'monthly' && info.canViewMonthly, files: info.canViewFiles, members: info.canViewMembers }
+  const grants = { events: info.canViewEvents, handover: info.canViewHandover, changes: info.canViewHandover, jobs: info.canViewJobs, progress: info.canViewPipeline, people: info.canViewPeople || info.canViewPayroll, monthly: project.billingMode === 'monthly' && info.canViewMonthly, files: info.canViewFiles, members: info.canViewMembers }
   return tab === 'overview' || tab === 'finance' || grants[tab] === true ? tab : 'overview'
 }
 export function projectPayrollMonth(project, candidate) {

@@ -56,6 +56,13 @@
                   <a-textarea v-model="form.loginNotice" :max-length="300" :auto-size="{ minRows: 3, maxRows: 6 }" placeholder="例如系统维护时间、账号开通方式（选填，最多300字）" />
                   <div class="setting-help">公告会公开显示在登录页。业务审批、办理提醒仍在审批流程和业务提醒中配置。</div>
                 </a-form-model-item>
+                <a-form-model-item label="显示顶部主题选择入口">
+                  <a-switch v-model="form.themeSwitcherEnabled" :disabled="!themeSwitcherSupported || !loaded || saving" checked-children="显示" un-checked-children="隐藏" />
+                  <div v-if="loaded && !themeSwitcherSupported" class="setting-help" role="status">
+                    当前后端版本暂不支持主题入口设置。更新后端后，请点击「重新加载」。其他设置可正常保存。
+                  </div>
+                  <div v-else class="setting-help">对所有成员生效。隐藏顶部的衣服图标后，成员已选的主题保持不变。</div>
+                </a-form-model-item>
                 <a-form-model-item label="显示顶部使用文档入口">
                   <a-switch v-model="form.docsEnabled" checked-children="显示" un-checked-children="隐藏" />
                   <div class="setting-help">控制顶部入口的显示，不改变成员已有的菜单权限。</div>
@@ -84,15 +91,15 @@
 import { getInitialPassword, getSystemSettings, saveSystemSettings } from '/src/api/system/config.js'
 import { setSiteName, setDocumentTitle } from '/src/utils/common/domUtil.js'
 
-const editableFields = ['sessionDays', 'siteName', 'adminContact', 'uploadMaxMb', 'loginNotice', 'docsEnabled', 'docsTitle']
+const editableFields = ['sessionDays', 'siteName', 'adminContact', 'uploadMaxMb', 'loginNotice', 'themeSwitcherEnabled', 'docsEnabled', 'docsTitle']
 export default {
   name: 'Config',
   components: { RawParameters: () => import('./RawParameters.vue') },
   data() {
     return {
-      activeTab: 'account', loading: false, loaded: false, saving: false, revision: 0,
+      activeTab: 'account', loading: false, loaded: false, saving: false, revision: 0, themeSwitcherSupported: false,
       passwordConfigured: false, passwordViewable: false, visiblePassword: '', passwordRequest: null,
-      form: { initialPassword: '', sessionDays: 7, siteName: '', adminContact: '', uploadMaxMb: 50, loginNotice: '', docsEnabled: true, docsTitle: '使用文档' }
+      form: { initialPassword: '', sessionDays: 7, siteName: '', adminContact: '', uploadMaxMb: 50, loginNotice: '', themeSwitcherEnabled: true, docsEnabled: true, docsTitle: '使用文档' }
     }
   },
   computed: {
@@ -121,7 +128,9 @@ export default {
       finally { if (this.passwordRequest === request) this.passwordRequest = null }
     },
     apply(data) {
+      this.themeSwitcherSupported = typeof data.themeSwitcherEnabled === 'boolean'
       for (const field of editableFields) this.$set(this.form, field, data[field])
+      if (!this.themeSwitcherSupported) this.form.themeSwitcherEnabled = true
       this.form.initialPassword = ''
       this.revision = data.revision
       this.passwordConfigured = data.initialPasswordConfigured
@@ -143,12 +152,14 @@ export default {
       this.saving = true
       try {
         const values = Object.fromEntries(editableFields.map(field => [field, this.form[field]]))
+        if (!this.themeSwitcherSupported) delete values.themeSwitcherEnabled
         if (this.form.initialPassword) values.initialPassword = this.form.initialPassword
         const { data } = await saveSystemSettings({ revision: this.revision, values })
         this.apply(data)
         setSiteName(data.siteName)
         setDocumentTitle('系统设置 - ' + data.siteName)
         this.$store.commit('SET_DOCS_CONFIG', { enabled: data.docsEnabled, title: data.docsTitle })
+        this.$store.commit('SET_THEME_SWITCHER_ENABLED', data.themeSwitcherEnabled)
         this.$message.success('系统设置已保存；其他已打开的页面刷新或重新登录后更新显示')
       } catch (_) { /* 保留本次输入；拦截器显示具体错误。 */ }
       finally { this.saving = false }

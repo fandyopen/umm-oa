@@ -145,6 +145,27 @@ class SystemSettingsIntegrationTest {
         mvc.perform(multipart("/common/upload").file(new MockMultipartFile("file","large.txt","text/plain",new byte[1024*1024+1])).header("Authorization",admin))
                 .andExpect(jsonPath("$.code").value(400));
     }
+    @Test void themeSwitcherDefaultsToVisibleAndIsIndependentOfTheDocumentEntry() throws Exception {
+        assertTrue(SystemSettingsService.managedKey("sys.theme.switcherEnabled"));
+        assertThrows(ApiException.class, () -> save(Map.of("themeSwitcherEnabled", "false")));
+        assertEquals(true, settings.view().get("themeSwitcherEnabled"));
+        mvc.perform(get("/auth/session").header("Authorization",member))
+                .andExpect(jsonPath("$.themeSwitcherEnabled").value(true));
+        var body = json.writeValueAsString(Map.of("revision", settings.view().get("revision"),
+                "values", Map.of("themeSwitcherEnabled", false, "docsEnabled", true)));
+        mvc.perform(put("/system/settings").header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.themeSwitcherEnabled").value(false));
+        assertEquals(false, settings.view().get("themeSwitcherEnabled"));
+        mvc.perform(get("/auth/session").header("Authorization",member))
+                .andExpect(jsonPath("$.themeSwitcherEnabled").value(false))
+                .andExpect(jsonPath("$.docs.enabled").value("true"));
+        save(Map.of("themeSwitcherEnabled", true, "docsEnabled", false));
+        mvc.perform(get("/auth/session").header("Authorization",member))
+                .andExpect(jsonPath("$.themeSwitcherEnabled").value(true))
+                .andExpect(jsonPath("$.docs.enabled").value("false"));
+    }
     @Test void existingDocumentParametersAndNewPageUseTheSameStorage()throws Exception{
         save(Map.of("docsEnabled",false,"docsTitle","公司手册"));
         mvc.perform(get("/auth/session").header("Authorization",admin))

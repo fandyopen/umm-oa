@@ -307,7 +307,7 @@ export const moduleGroups = [
     audience: '超级管理员、被授权的系统管理员、流程管理员',
     prerequisites: ['使用具有相应管理权限的账号；先确定组织职责、业务分工与数据可见范围。'],
     flow: ['组织与成员', '角色及数据权限', '基础数据', '模块与按钮维护', '动作审批配置', '业务运行', '通知与审计'],
-    pages: ['组织机构', '角色权限', '基础数据', '模块管理', '按钮流程配置', '流程设计器', '按钮管理', '参数设置', '通知公告', '操作日志', '登录日志'],
+    pages: ['组织机构', '角色权限', '基础数据', '模块管理', '按钮流程配置', '流程设计器', '按钮管理', '系统设置', '通知公告', '操作日志', '登录日志'],
     permissions: ['sys:module', 'system:dict:list', 'system:config:list', 'system:notice:list', 'monitor:operlog:list', 'monitor:logininfor:list'],
     backend: ['SystemController', 'ModuleController', 'MetadataController', 'OrganizationPermissionService', 'LowCodeController', 'ModuleActionService'],
     data: ['sys_dept', 'sys_role', 'sys_user_role', 'sys_module', 'sys_module_action', 'sys_role_module', 'sys_role_module_action', 'sys_config', 'sys_dict_type', 'sys_dict_data', 'sys_notice', 'sys_oper_log', 'sys_logininfor'],
@@ -439,16 +439,16 @@ export const moduleGroups = [
         tips: ['仅新增一条动作配置不会自动生成业务按钮或新的业务实现，仍需已有前后端功能支持。']
       },
       {
-        name: '参数设置',
-        entry: '系统 → 参数设置',
-        roles: '系统管理员',
+        name: '系统设置',
+        entry: '系统 → 系统设置',
+        roles: '超级管理员',
         steps: [
-          { title: '按参数键定位', description: '查询需要调整的系统参数，核对参数含义、当前值和用途。' },
-          { title: '修改并保存', description: '按业务需要填写有效参数值并保存，避免创建含义重复的键。' },
-          { title: '回到使用入口核验', description: '刷新或重新登录后查看使用该参数的页面；使用文档的名称、显示与授权统一在模块管理和角色权限中配置。' }
+          { title: '选择设置分类', description: '按需打开账号与登录、公司与显示、文件上传或通知与入口。其他参数可在高级参数中按键查询。' },
+          { title: '设置顶部入口', description: '在「通知与入口」分别选择是否显示主题选择和使用文档，也可修改使用文档入口名称。' },
+          { title: '保存并核对', description: '点击「保存系统设置」后检查顶部入口。其他已打开的页面刷新后可看到新设置。' }
         ],
-        outcome: '系统按实际读取到的参数值显示或运行。',
-        tips: ['旧 sys.docs.enabled、sys.docs.title 参数仅保留兼容，使用文档的入口及标题以模块管理配置为准。']
+        outcome: '设置保存在当前连接的数据库中。',
+        tips: ['隐藏主题选择入口会保留成员已选的主题。使用文档入口还受菜单权限控制。']
       },
       {
         name: '通知公告',

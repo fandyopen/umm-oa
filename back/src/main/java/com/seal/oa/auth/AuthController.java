@@ -121,10 +121,6 @@ public class AuthController {
         List<String> roles = systemService.roleKeys(user.userId());
         List<String> permissions = systemService.permissions(user.userId(), roles);
 
-        Map<String, Object> docs = new java.util.LinkedHashMap<>();
-        docs.put("enabled", configValue("sys.docs.enabled", "true"));
-        docs.put("title", configValue("sys.docs.title", "使用文档"));
-
         Map<String, Object> result = ApiResult.ok();
         result.put("user", systemService.userDetails(user, roles));
         result.put("roles", roles);
@@ -137,8 +133,7 @@ public class AuthController {
                 Set.copyOf(permissions),
                 moduleService.roleModuleIds(user.userId())
         ));
-        result.put("docs", docs);
-        result.put("site", settings.publicSettings());
+        result.putAll(settings.sessionSettings());
         result.put("currentCompany", currentCompany(user.tenantId()));
         result.put("organizationPermissions", organizationPermissionService.evaluate(user.userId()));
         return result;
@@ -196,17 +191,6 @@ public class AuthController {
 
     private String text(Object value) {
         return value == null ? "" : String.valueOf(value);
-    }
-
-    private String configValue(String key, String defaultValue) {
-        List<String> values = jdbc.queryForList(
-                "SELECT config_value FROM sys_config WHERE config_key = ?",
-                String.class,
-                key
-        );
-        return values.isEmpty() || values.get(0) == null || values.get(0).isBlank()
-                ? defaultValue
-                : values.get(0);
     }
 
     private String currentCompany(Long tenantId) {

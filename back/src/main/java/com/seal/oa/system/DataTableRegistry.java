@@ -95,6 +95,7 @@ final class DataTableRegistry {
             oa_project_monthly_fulfillment|项目月度履约记录|项目管理|项目总览
             oa_project_cost_estimate|项目费用测算方案|项目管理|项目费用测算
             oa_project_space_file|项目空间文件|项目管理|项目总览
+            oa_project_event_node|项目事件节点|项目管理|项目空间
             oa_shared_category|资料库目录|资料库|公司资料库
             oa_shared_file|公司共享资料|资料库|公司资料库
             oa_project_form_employee|服务表单员工补充资料|项目管理|项目台账

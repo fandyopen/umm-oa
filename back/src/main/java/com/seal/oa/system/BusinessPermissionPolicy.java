@@ -11,7 +11,7 @@ public final class BusinessPermissionPolicy {
             "salary_view", "view_payroll", "contact", "preview");
     private static final Set<String> READ = Set.of("access", "view_projects", "view_department", "reconcile",
             "view_space", "view_handover", "view_workforce", "view_jobs", "view_pipeline", "view_monthly",
-            "view_files", "view_members");
+            "view_files", "view_members", "view_events");
 
     public static String category(long module, String action) {
         if (Set.of("export", "salary_export", "download", "workforce_export").contains(action)) return "export";
@@ -52,6 +52,7 @@ public final class BusinessPermissionPolicy {
                 case "monthly_manage" -> "项目空间 → 月度履约 → 月度履约办理 → 保存办理情况";
                 case "month_complete" -> "项目空间 → 月度履约 → 确认本月完成";
                 case "space_files" -> "项目空间 → 文件 → 上传项目文件";
+                case "space_events" -> "项目空间 → 事件节点 → 新增、编辑、调整层级或删除节点";
                 case "space_members" -> "项目空间 → 成员 → 补充其他协作成员 → 保存补充成员";
                 case "launch_submit" -> "项目空间 → 提交项目办理 → 核对项目资料并提交办理";
                 default -> "";

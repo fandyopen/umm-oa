@@ -81,7 +81,20 @@ public class SystemService {
         result.put("isOwner", isOwner(user.userId()) ? "1" : "0");
         result.put("deptId", user.deptId());
         result.put("dept", dept(user.deptId()));
-        result.put("workforceType", isOutsourced(user.userId()) ? "outsourced" : "internal");
+        var employment = jdbc.queryForMap("""
+                SELECT CASE WHEN d.dept_type='outsourced' THEN 'outsourced' ELSE 'internal' END AS workforce_type,
+                       COALESCE(NULLIF(TRIM(e.position_name), ''), (
+                           SELECT TRIM(p.post_name) FROM sys_user_post up JOIN sys_post p ON p.post_id=up.post_id
+                           WHERE up.user_id=u.user_id AND p.status='0' AND TRIM(p.post_name)<>''
+                           ORDER BY p.post_sort, p.post_id LIMIT 1
+                       ), '') AS position_name
+                FROM sys_user u
+                LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id
+                LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id
+                WHERE u.user_id=? AND u.tenant_id=?
+                """, user.userId(), user.tenantId());
+        result.put("workforceType", employment.get("workforce_type"));
+        result.put("positionName", employment.get("position_name"));
         result.put("roles", roles);
         return result;
     }

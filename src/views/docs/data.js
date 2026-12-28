@@ -182,10 +182,10 @@ export const routeMapEntries = [
   {
     related: ['src/views/system/config/modules/CreateForm.vue'],
     api: ['src/api/system/config.js'],
-    backend: ['MetadataController'],
-    note: '系统参数和首页地址配置',
+    backend: ['SystemSettingsController', 'SystemSettingsService', 'MetadataController'],
+    note: '账号与登录、公司与显示、文件上传、通知与入口（含主题选择、使用文档）、高级参数',
     group: '系统',
-    menu: '参数设置',
+    menu: '系统设置',
     route: '/system/config',
     component: 'system/config/index',
     file: 'src/views/system/config/index.vue',

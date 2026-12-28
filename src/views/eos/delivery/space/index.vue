@@ -52,6 +52,16 @@
             ></a-card
           ></a-tab-pane
         >
+        <a-tab-pane v-if="info.canViewEvents" key="events" tab="事件节点">
+          <project-event-nodes
+            v-if="tab === 'events'"
+            :key="project.id"
+            :project-id="project.id"
+            :rows="info.eventNodes || []"
+            :can-manage="info.canManageEvents === true"
+            @changed="load"
+          />
+        </a-tab-pane>
         <a-tab-pane v-if="info.canViewHandover" key="handover" tab="交接资料">
           <a-alert class="notice" type="info" show-icon message="交接单的填写、办理、审批和版本变更已统一到项目交接管理，此处仅展示关联资料。" />
           <a-button type="primary" @click="manageHandover">进入项目交接管理</a-button>
@@ -192,6 +202,7 @@ import { projectSpaceTab, projectSpaceStep, authorizedProjectSpaceTab } from '/s
 export default {
   name: 'DeliveryProjectSpace',
   components: {
+    ProjectEventNodes: () => import('./modules/ProjectEventNodes.vue'),
     ProjectRecruitmentProgress,
     ProjectMonthlyFulfillment,
     ProjectJobs,

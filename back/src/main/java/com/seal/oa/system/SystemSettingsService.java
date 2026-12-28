@@ -20,11 +20,12 @@ public class SystemSettingsService {
     private static final Map<String,String> KEYS = Map.of(
             "sessionDays", "sys.account.sessionDays", "siteName", "sys.site.name",
             "adminContact", "sys.site.adminContact", "uploadMaxMb", "sys.upload.maxMb",
-            "loginNotice", "sys.site.loginNotice", "docsEnabled", "sys.docs.enabled", "docsTitle", "sys.docs.title");
+            "loginNotice", "sys.site.loginNotice", "themeSwitcherEnabled", "sys.theme.switcherEnabled",
+            "docsEnabled", "sys.docs.enabled", "docsTitle", "sys.docs.title");
     private static final Map<String,String> LABELS = Map.of(
             "sessionDays", "登录有效期（天）", "siteName", "系统名称", "adminContact", "管理员联系方式",
             "uploadMaxMb", "通用附件上传上限（MB）", "loginNotice", "登录页公告",
-            "docsEnabled", "使用文档入口", "docsTitle", "使用文档标题");
+            "themeSwitcherEnabled", "主题选择入口", "docsEnabled", "使用文档入口", "docsTitle", "使用文档标题");
     private final JdbcTemplate jdbc;
     private final PasswordEncoder encoder;
     private final InitialPasswordDisplay passwordDisplay;
@@ -57,13 +58,29 @@ public class SystemSettingsService {
                 "adminContact",values.getOrDefault(KEYS.get("adminContact"),""),"loginNotice",values.getOrDefault(KEYS.get("loginNotice"),""));
     }
 
+    public Map<String,Object> sessionSettings() {
+        var values = snapshot(Set.of(KEYS.get("siteName"), KEYS.get("adminContact"), KEYS.get("loginNotice"),
+                KEYS.get("docsEnabled"), KEYS.get("docsTitle"), KEYS.get("themeSwitcherEnabled")));
+        String title = values.getOrDefault(KEYS.get("docsTitle"), "");
+        return Map.of("site", publicSettings(values),
+                "docs", Map.of("enabled", String.valueOf(entryEnabled(values, "docsEnabled")),
+                        "title", title.isBlank() ? "使用文档" : title),
+                "themeSwitcherEnabled", entryEnabled(values, "themeSwitcherEnabled"));
+    }
+
+    private boolean entryEnabled(Map<String,String> values, String field) {
+        String value = values.getOrDefault(KEYS.get(field), "true").trim().toLowerCase(java.util.Locale.ROOT);
+        return !Set.of("false", "0", "n", "disabled").contains(value);
+    }
+
     public Map<String,Object> view() {
         var keys=new java.util.HashSet<>(KEYS.values());keys.addAll(Set.of(PASSWORD_KEY,PASSWORD_DISPLAY_KEY,REVISION_KEY));
         var values=snapshot(keys);
         var result=new LinkedHashMap<String,Object>(publicSettings(values));
         result.put("sessionDays",integerValue(values.getOrDefault(KEYS.get("sessionDays"),"7"),7,1,30));
         result.put("uploadMaxMb",integerValue(values.getOrDefault(KEYS.get("uploadMaxMb"),"50"),50,1,50));
-        result.put("docsEnabled",!Set.of("false","0","n","disabled").contains(values.getOrDefault(KEYS.get("docsEnabled"),"true").toLowerCase(java.util.Locale.ROOT)));
+        result.put("themeSwitcherEnabled", entryEnabled(values, "themeSwitcherEnabled"));
+        result.put("docsEnabled", entryEnabled(values, "docsEnabled"));
         result.put("docsTitle",values.getOrDefault(KEYS.get("docsTitle"),"使用文档"));
         boolean configured=!values.getOrDefault(PASSWORD_KEY,"").isBlank();
         result.put("initialPasswordConfigured",configured);
@@ -102,7 +119,7 @@ public class SystemSettingsService {
                 case "siteName", "docsTitle" -> { if(text.isEmpty()||text.length()>60)throw new ApiException(400,LABELS.get(field)+"必填且不能超过60字"); }
                 case "adminContact" -> { if(text.length()>100)throw new ApiException(400,"管理员联系方式不能超过100字"); }
                 case "loginNotice" -> { if(text.length()>300)throw new ApiException(400,"登录页公告不能超过300字"); }
-                case "docsEnabled" -> { if(!(raw instanceof Boolean))throw new ApiException(400,"请选择是否显示使用文档入口"); }
+                case "docsEnabled", "themeSwitcherEnabled" -> { if(!(raw instanceof Boolean))throw new ApiException(400,"请选择是否显示"+LABELS.get(field)); }
                 case "initialPassword" -> {
                     text=raw==null?"":String.valueOf(raw);
                     if (!text.matches("^(?![0-9]+$)(?![a-zA-Z]+$)(?![^0-9a-zA-Z]+$)[^\\p{IsHan}\\s]{8,20}$"))

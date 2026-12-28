@@ -26,6 +26,7 @@ const user = {
     userPermission: {},
     tenantAppId: null,
     defaultCompany: '',
+    themeSwitcherEnabled: true,
     docsEnabled: true,
     docsTitle: '使用文档'
   },
@@ -54,6 +55,7 @@ const user = {
       state.defaultCompany = defaultCompany
       storage.set('DEFAULT_COMPANY', defaultCompany, 0)
     },
+    SET_THEME_SWITCHER_ENABLED: (state, enabled) => { state.themeSwitcherEnabled = enabled !== false },
     SET_DOCS_CONFIG: (state, docs = {}) => {
       const enabled = String(docs.enabled ?? 'true').trim().toLowerCase()
       state.docsEnabled = !['false', '0', 'n', 'disabled'].includes(enabled)
@@ -76,12 +78,14 @@ const user = {
         commit('SET_ROLES', res.roles && res.roles.length ? res.roles : ['ROLE_DEFAULT'])
         commit('SET_PERMISSIONS', res.permissions || [])
         setModuleActionConfigurations(res.moduleActions || [])
+        commit('SET_INFO', currentUser)
         commit('SET_NAME', currentUser.nickName || '')
         commit('SET_USER_NAME', currentUser.userName || '')
         commit('SET_AVATAR', avatar)
         commit('SET_SEX', currentUser.sex || '')
         commit('SET_POSTS', (res.posts || []).includes('ptyg') ? '0' : '1')
         commit('SET_DEFAULT_COMPANY', res.currentCompany || '')
+        commit('SET_THEME_SWITCHER_ENABLED', res.themeSwitcherEnabled)
         commit('SET_DOCS_CONFIG', res.docs || {})
         commit('SET_USERPERMISSION', res.organizationPermissions || {})
         storage.set(TENANT_ID, currentUser.tenantId_, 7 * 24 * 60 * 60 * 1000)
@@ -123,6 +127,7 @@ const user = {
       return logout(state.token).finally(() => {
         resetModuleContexts()
         commit('SET_TOKEN', '')
+        commit('SET_INFO', {})
         commit('SET_ROLES', [])
         commit('SET_PERMISSIONS', [])
         setModuleActionConfigurations([])

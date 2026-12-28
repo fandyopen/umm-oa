@@ -13,12 +13,17 @@
       </div>
       <a-tabs v-model="activeTab" @change="tabChanged">
         <a-tab-pane key="approval" tab="审批流程">
-      <div class="workflow-stats">
-        <span>全部配置 <strong>{{ statistics.total }}</strong></span>
-        <a @click="showPending">待配置 <strong>{{ statistics.pending || 0 }}</strong></a>
-        <span>已生效 <strong class="workflow-stats__active">{{ statistics.active }}</strong></span>
-        <span>含未发布草稿 <strong>{{ statistics.draft }}</strong></span>
-        <span>已关闭 <strong>{{ statistics.closed }}</strong></span>
+      <div class="workflow-stats workflow-quick-filters" role="group" aria-label="按流程状态快速筛选">
+        <button
+          v-for="item in quickFilters"
+          :key="item.value || 'total'"
+          type="button"
+          :aria-pressed="(query.state || '') === item.value"
+          :title="item.hint"
+          @click="filterByState(item.value)"
+        >
+          {{ item.label }} <strong :class="{ 'workflow-stats__active': item.value === 'active' }">{{ item.count }}</strong>
+        </button>
       </div>
       <div class="workflow-filters">
         <a-input v-model="query.keyword" allow-clear placeholder="搜索流程用途、名称、分类或原按钮" class="workflow-search" @pressEnter="search" />
@@ -287,8 +292,14 @@ export default {
     canDesign: false, loading: false, loadError: '', sequence: 0, page: 1,
     detail: null, detailVisible: false, detailLoading: false, detailError: '', detailSequence: 0, previewVersion: 'published',
     states: [
-      { value: 'unbound', label: '待关联' }, { value: 'active', label: '已生效' }, { value: 'unconfigured', label: '待配置' }, { value: 'integration', label: '待接入' },
-      { value: 'unpublished', label: '未发布' }, { value: 'disabled', label: '未启用' }, { value: 'closed', label: '已关闭' }
+      { value: 'unconfigured', label: '待配置', stat: 'pending' },
+      { value: 'active', label: '已生效' },
+      { value: 'draft', label: '含未发布草稿', hint: '包含已生效但还有修改未发布的流程' },
+      { value: 'closed', label: '已关闭' },
+      { value: 'disabled', label: '未启用', hideWhenEmpty: true },
+      { value: 'unbound', label: '待关联', hideWhenEmpty: true },
+      { value: 'integration', label: '待接入', hideWhenEmpty: true },
+      { value: 'unpublished', label: '未发布', hideWhenEmpty: true }
     ],
     stateColors: { unbound: 'blue', active: 'green', unconfigured: undefined, integration: 'orange', unpublished: 'blue', disabled: 'orange', closed: undefined },
     columns: [
@@ -325,6 +336,11 @@ export default {
     ]
   }),
   computed: {
+    quickFilters() {
+      return [{ value: '', label: '全部配置', stat: 'total' }, ...this.states]
+        .map(item => ({ ...item, count: this.statistics[item.stat || item.value] || 0 }))
+        .filter(item => !item.hideWhenEmpty || item.count || this.query.state === item.value)
+    },
     groups() {
       const grouped = new Map(this.categories.map(name => [name, []]))
       for (const row of this.rows) {
@@ -356,8 +372,9 @@ export default {
       this.collapsed = this.collapsed.includes(name) ? this.collapsed.filter(item => item !== name) : [...this.collapsed, name]
     },
     toggleAll() { this.collapsed = this.allCollapsed ? [] : this.groups.map(group => group.name) },
-    showPending() {
-      this.query = { state: 'unconfigured' }
+    filterByState(state) {
+      // Top-level counts are company totals, independent of the search and category.
+      this.query = { keyword: '', module: undefined, source: undefined, state: state || undefined }
       return this.search()
     },
     settingsSaved() {
@@ -448,7 +465,12 @@ export default {
       this.loading = true
       this.loadError = ''
       try {
-        const response = await listWorkflowConfigurations({ ...this.query })
+        const params = { ...this.query }
+        if (params.state === 'draft') {
+          delete params.state
+          params.hasDraft = 'true'
+        }
+        const response = await listWorkflowConfigurations(params)
         if (sequence !== this.sequence) return
         this.rows = response.data.rows
         this.departments = response.data.departments || []
@@ -523,10 +545,7 @@ export default {
       finally { this.saving = false }
     },
     search() { this.page = 1; this.selectCategory(''); return this.load() },
-    reset() {
-      this.query = { keyword: '', module: undefined, source: undefined, state: undefined }
-      return this.search()
-    },
+    reset() { return this.filterByState('') },
     dateTime(value) { return value && moment(value).isValid() ? moment(value).format('YYYY-MM-DD HH:mm:ss') : '—' },
     async view(row) {
       const sequence = ++this.detailSequence
@@ -579,6 +598,12 @@ export default {
 .workflow-stats { display: flex; flex-wrap: wrap; gap: 16px 32px; padding: 18px 0; margin-bottom: 18px; border-bottom: 1px solid #edf0f5; color: #758195; font-size: 13px; }
 .workflow-stats strong { margin-left: 8px; color: #263445; font-size: 19px; font-weight: 600; }
 .workflow-stats .workflow-stats__active { color: #389e68; }
+.workflow-quick-filters { gap: 8px 12px; padding: 10px 0; }
+.workflow-quick-filters button { display: inline-flex; align-items: center; padding: 6px 12px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #53647c; cursor: pointer; }
+.workflow-quick-filters button:hover { background: #f1f9f9; color: #007c72; }
+.workflow-quick-filters button[aria-pressed="true"] { background: #e9faf7; border-color: #5acbc0; color: #007c72; }
+.workflow-quick-filters button[aria-pressed="true"] strong { color: inherit; }
+.workflow-quick-filters button:focus-visible { outline: 2px solid #008c81; outline-offset: 2px; }
 .workflow-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 20px; }
 .workflow-search { width: 280px; }
 .workflow-module-filter { width: 240px; }

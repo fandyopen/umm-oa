@@ -18,6 +18,7 @@ import static com.seal.oa.recruitment.RecruitmentService.*;
 public class ProjectSpaceService {
     @org.springframework.beans.factory.annotation.Autowired private ProjectLaunchService launch;
     @org.springframework.beans.factory.annotation.Autowired private ProjectSpaceOperationNotifications operationNotices;
+    @org.springframework.beans.factory.annotation.Autowired private ProjectEventNodes eventNodes;
     public static final long MODULE=341802;
     public static final long HANDOVER_MODULE=341807;
     @org.springframework.beans.factory.annotation.Autowired private ProjectHandoverLinks handoverLinks;
@@ -227,15 +228,40 @@ public class ProjectSpaceService {
         out.put("financeVisible",system.hasModuleAction(AuthContext.userId(),341400L,"access"));
         out.put("legacyFormCount",db.jdbc().queryForObject("SELECT COUNT(*) FROM oa_project_service_form WHERE project_id=?",Integer.class,id));
         if(Boolean.TRUE.equals(out.get("canViewFiles")))out.put("files",db.rows("SELECT f.*,u.nick_name AS operator_name FROM oa_project_space_file f LEFT JOIN sys_user u ON u.user_id=f.create_by WHERE f.project_id=? ORDER BY f.create_time DESC,f.id DESC",id));
+        boolean viewEvents = projects.canSpaceView(p, "view_events");
+        out.put("canViewEvents", viewEvents);
+        out.put("canManageEvents", viewEvents && writable && projects.canSpaceOperate(p, "space_events"));
+        if (viewEvents) out.put("eventNodes", eventNodes.list(id));
         if(Boolean.TRUE.equals(out.get("canManageMembers")))out.put("internalPeople",db.rows("SELECT u.user_id AS id,u.nick_name AS name,d.dept_name FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND "+MemberIdentity.internalCondition("u")+" ORDER BY u.nick_name,u.user_id",p.get("tenantId")));
         if(!Boolean.TRUE.equals(out.get("canViewJobs")))p.remove("jobs");
         if(!Boolean.TRUE.equals(out.get("canViewMembers")))p.remove("members");
         out.put("canViewLegacyForms",workforceAccess&&(allowed("workforce")||allowed("service_followup")||allowed("service_void")));
         if(!handoverVisible)out.remove("defaults");
-        out.put("readOnlyAccess",!Boolean.TRUE.equals(out.get("canEditProject"))&&!Boolean.TRUE.equals(out.get("canManagePeople"))&&!Boolean.TRUE.equals(out.get("canManagePayroll"))&&!Boolean.TRUE.equals(out.get("canManageRecruitment"))&&!Boolean.TRUE.equals(out.get("canManageFiles"))&&!Boolean.TRUE.equals(out.get("canManageMembers"))&&!projects.canSpaceOperate(p,"monthly_manage")&&!projects.canSpaceOperate(p,"month_complete")&&!Boolean.TRUE.equals(db.object(out.get("launch")).get("canSubmit")));
+        out.put("readOnlyAccess",!Boolean.TRUE.equals(out.get("canManageEvents"))&&!Boolean.TRUE.equals(out.get("canEditProject"))&&!Boolean.TRUE.equals(out.get("canManagePeople"))&&!Boolean.TRUE.equals(out.get("canManagePayroll"))&&!Boolean.TRUE.equals(out.get("canManageRecruitment"))&&!Boolean.TRUE.equals(out.get("canManageFiles"))&&!Boolean.TRUE.equals(out.get("canManageMembers"))&&!projects.canSpaceOperate(p,"monthly_manage")&&!projects.canSpaceOperate(p,"month_complete")&&!Boolean.TRUE.equals(db.object(out.get("launch")).get("canSubmit")));
         p.put("canAccept",Boolean.TRUE.equals(p.get("canAccept"))&&projects.canSpaceOperate(p,"accept"));
         return out;
     }
+    private void requireEventWrite(long projectId) {
+        require("space_events");
+        var project = project(projectId, true);
+        projects.requireSpaceOperation(project, "space_events");
+    }
+
+    @Transactional
+    public Map<String,Object> saveEvent(long projectId, Long nodeId, Map<String,Object> body) {
+        requireEventWrite(projectId);
+        long saved = eventNodes.save(projectId, nodeId, body);
+        event(projectId, "event_node", nodeId == null ? "新增项目事件节点" : "修改项目事件节点", Map.of("nodeId", saved));
+        return Map.of("id", saved);
+    }
+
+    @Transactional
+    public void deleteEvent(long projectId, long nodeId, long revision) {
+        requireEventWrite(projectId);
+        eventNodes.delete(projectId, nodeId, revision);
+        event(projectId, "event_node", "删除项目事件节点", Map.of("nodeId", nodeId));
+    }
+
     public Map<String,Object> approval(long project,long record){
         var p=project(project,false);var h=handover(project,record,false);
         projects.requireSpaceView(p,"view_handover");

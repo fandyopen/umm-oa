@@ -41,6 +41,7 @@ public class WorkflowManagementService {
         List<Map<String, Object>> rows = configurations.stream()
                 .filter(row -> matches(row, "source", query.get("source")))
                 .filter(row -> matches(row, "state", query.get("state")))
+                .filter(row -> matches(row, "hasDraft", query.get("hasDraft")))
                 .filter(row -> matches(row, "category", query.get("category")))
                 .filter(row -> matches(row, "startEnabled", query.get("startEnabled")))
                 .filter(row -> matches(row, "showCenter", query.get("showCenter")))
@@ -60,11 +61,22 @@ public class WorkflowManagementService {
                         }).thenComparing(Comparator.naturalOrder())).toList(),
                 "canDesign", canDesign(user.userId()),
                 "canManageOrders", system.isSuperAdminIdentity(user.userId()),
-                "statistics", Map.of("total", configurations.size(),
-                        "active", configurations.stream().filter(row -> "active".equals(row.get("state"))).count(),
-                        "pending", configurations.stream().filter(row -> "unconfigured".equals(row.get("state"))).count(),
-                        "draft", configurations.stream().filter(row -> Boolean.TRUE.equals(row.get("hasDraft"))).count(),
-                        "closed", configurations.stream().filter(row -> "closed".equals(row.get("state"))).count()));
+                "statistics", statistics(configurations));
+    }
+
+    private Map<String, Integer> statistics(List<Map<String, Object>> configurations) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        counts.put("total", configurations.size());
+        for (String key : List.of("pending", "active", "closed", "unbound", "integration", "unpublished", "disabled", "draft")) {
+            counts.put(key, 0);
+        }
+        for (var row : configurations) {
+            String state = text(row.get("state"));
+            counts.merge("unconfigured".equals(state) ? "pending" : state, 1, Integer::sum);
+            // A published workflow can also have unpublished edits.
+            if (Boolean.TRUE.equals(row.get("hasDraft"))) counts.merge("draft", 1, Integer::sum);
+        }
+        return counts;
     }
 
     public Map<String, Object> detail(SystemService.UserAccount user, Map<String, String> query) {

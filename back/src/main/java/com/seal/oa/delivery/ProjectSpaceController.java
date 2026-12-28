@@ -27,5 +27,18 @@ public class ProjectSpaceController {
     @PostMapping("/projects/{id}/handover/{record}/withdraw") public Map<String,Object> withdraw(@PathVariable long id,@PathVariable long record,@RequestBody Map<String,Object> b){space.withdraw(id,record,b);return ApiResult.ok();}
     @PutMapping("/projects/{id}/space/members") public Map<String,Object> members(@PathVariable long id,@RequestBody Map<String,Object> b){space.members(id,b);return ApiResult.ok();}
     @PostMapping("/projects/{id}/space/files") public Map<String,Object> file(@PathVariable long id,@RequestBody Map<String,Object> b){space.file(id,b);return ApiResult.ok();}
+    @PostMapping("/projects/{id}/space/events")
+    public Map<String,Object> addEvent(@PathVariable long id, @RequestBody Map<String,Object> body) {
+        return ApiResult.ok(space.saveEvent(id, null, body));
+    }
+    @PutMapping("/projects/{id}/space/events/{node}")
+    public Map<String,Object> updateEvent(@PathVariable long id, @PathVariable long node, @RequestBody Map<String,Object> body) {
+        return ApiResult.ok(space.saveEvent(id, node, body));
+    }
+    @DeleteMapping("/projects/{id}/space/events/{node}")
+    public Map<String,Object> deleteEvent(@PathVariable long id, @PathVariable long node, @RequestParam long revision) {
+        space.deleteEvent(id, node, revision);
+        return ApiResult.ok();
+    }
     @GetMapping("/space/handover-assignees") public Map<String,Object> assignees(@RequestParam String instanceId,@RequestParam String taskId){return ApiResult.ok(Map.of("rows",space.assignees(instanceId,taskId)));}
 }

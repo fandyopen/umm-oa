@@ -27,6 +27,7 @@ const getters = {
   tenantAppId: state => state.user.tenantAppId || storage.get('TENANT_APP_ID'),
   currentFirstLevelMenu: state => state.app.currentLevelOneMenu,
   defaultCompany: state => state.user.defaultCompany || storage.get('DEFAULT_COMPANY'),
+  themeSwitcherEnabled: state => state.user.themeSwitcherEnabled,
   docsEnabled: state => state.user.docsEnabled,
   docsTitle: state => state.user.docsTitle
 }

@@ -98,6 +98,36 @@ class WorkflowManagementIntegrationTest {
     }
 
     @Test
+    void overviewCountsMatchQuickFiltersAndDraftCanCoexistWithActive() throws Exception {
+        grantPage();
+        publish("overview_test", true, "生效流程");
+        mvc.perform(get("/system/workflows").header("Authorization", token)
+                        .param("keyword", "overview_test").param("hasDraft", "true"))
+                .andExpect(jsonPath("$.data.total").value(0));
+        draft("overview_test", "尚未发布的修改");
+        mvc.perform(get("/system/workflows").header("Authorization", token)
+                        .param("keyword", "overview_test").param("hasDraft", "true"))
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.rows[0].state").value("active"));
+        jdbc.update("UPDATE oa_module_action_flow SET approval_enabled=0 WHERE action_code='overview_test'");
+        var all = json.readTree(mvc.perform(get("/system/workflows").header("Authorization", token))
+                .andReturn().getResponse().getContentAsByteArray()).path("data");
+        var counts = all.path("statistics");
+        assertTrue(counts.path("disabled").asInt() >= 1);
+        int sum = 0;
+        for (String state : List.of("unconfigured", "active", "closed", "unbound", "integration", "unpublished", "disabled")) {
+            int expected = counts.path("unconfigured".equals(state) ? "pending" : state).asInt(-1);
+            mvc.perform(get("/system/workflows").header("Authorization", token).param("state", state))
+                    .andExpect(jsonPath("$.data.total").value(expected))
+                    .andExpect(jsonPath("$.data.statistics.total").value(all.path("total").asInt()));
+            sum += expected;
+        }
+        assertEquals(all.path("total").asInt(), sum);
+        mvc.perform(get("/system/workflows").header("Authorization", token).param("hasDraft", "true"))
+                .andExpect(jsonPath("$.data.total").value(counts.path("draft").asInt()));
+    }
+
+    @Test
     void publishedVersionAndDraftRemainIndependentAndDisabledConfigurationsStayVisible() throws Exception {
         grantPage();
         publish("overview_test", true, "已发布节点");

@@ -55,6 +55,26 @@ class UserProfileIntegrationTest {
         mvc.perform(get("/system/user/profile")).andExpect(jsonPath("$.code").value(401));
     }
 
+    @Test void headerUsesTheCurrentMembersDepartmentAndProfilePositionBeforeTheAssignedPost() throws Exception {
+        jdbc.update("UPDATE sys_user SET dept_id=(SELECT MIN(dept_id) FROM sys_dept WHERE tenant_id=1 AND del_flag='0'), department_identity='部门称谓' WHERE user_id=4");
+        String dept = jdbc.queryForObject("SELECT d.dept_name FROM sys_user u JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.user_id=4", String.class);
+        jdbc.update("DELETE FROM sys_user_post WHERE user_id=4");
+        jdbc.update("INSERT INTO sys_post(post_id,post_name,post_code,status) VALUES (95101,'备用岗位','header_test','0')");
+        jdbc.update("INSERT INTO sys_user_post(user_id,post_id) VALUES (4,95101)");
+        jdbc.update("INSERT INTO oa_hr_employee(user_id,employee_no) SELECT 4,'HEADER-004' WHERE NOT EXISTS (SELECT 1 FROM oa_hr_employee WHERE user_id=4)");
+        jdbc.update("UPDATE oa_hr_employee SET position_name='  项目经理  ' WHERE user_id=4");
+        mvc.perform(get("/auth/session").header("Authorization", token))
+                .andExpect(jsonPath("$.user.dept.deptName").value(dept))
+                .andExpect(jsonPath("$.user.positionName").value("项目经理"))
+                .andExpect(jsonPath("$.user.salaryDescription").doesNotExist());
+        jdbc.update("UPDATE oa_hr_employee SET position_name=' ' WHERE user_id=4");
+        mvc.perform(get("/auth/session").header("Authorization", token))
+                .andExpect(jsonPath("$.user.positionName").value("备用岗位"));
+        jdbc.update("UPDATE sys_post SET status='1' WHERE post_id=95101");
+        mvc.perform(get("/auth/session").header("Authorization", token))
+                .andExpect(jsonPath("$.user.positionName").value(""));
+    }
+
     @Test void editingSelfUpdatesOnlyBasicFieldsAndRejectsPrivilegedFieldsAtomically() throws Exception {
         var protectedBefore=jdbc.queryForMap("SELECT dept_id,user_name,status,login_enabled,password FROM sys_user WHERE user_id=4");
         var otherBefore=jdbc.queryForMap("SELECT * FROM sys_user WHERE user_id=1");

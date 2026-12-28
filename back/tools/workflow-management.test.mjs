@@ -63,11 +63,56 @@ test('category navigation groups workflows by purpose and preserves every row wi
   assert.equal(vm.visibleGroups[0].rows[0].key, 'pay')
   vm.toggleGroup('薪酬管理')
   assert.ok(vm.collapsed.includes('薪酬管理'))
-  await vm.showPending()
+  await vm.filterByState('unconfigured')
   assert.deepEqual(vm.visibleGroups.map(group => group.name), ['合同管理'])
   assert.equal(vm.visibleGroups[0].rows[0].key, 'request')
   await vm.reset()
   assert.equal(vm.visibleGroups.length, 3)
+  vm.$destroy()
+})
+
+test('each overview count is a clickable filter, including drafts of active flows and zero-count states', async () => {
+  const rows = [
+    { key: 'live', state: 'active', hasDraft: true },
+    { key: 'done', state: 'closed', hasDraft: false },
+    { key: 'unused', state: 'disabled', hasDraft: false }
+  ]
+  const statistics = { total: 3, active: 1, draft: 1, closed: 1, pending: 0, disabled: 1 }
+  const calls = []
+  const { vm } = workspace(async params => {
+    calls.push(params)
+    return { data: { rows: rows.filter(r => (!params.state || r.state === params.state)
+      && (!params.hasDraft || String(r.hasDraft) === params.hasDraft)), statistics, modules: [] } }
+  })
+  const markup = page.template.content.match(/<div class="workflow-stats workflow-quick-filters"[\s\S]*?<\/div>/)[0]
+  const { render } = compiler.compileToFunctions(markup)
+  const buttons = () => render.call(vm).children.filter(node => node.tag === 'button')
+  await vm.load()
+  assert.deepEqual(vm.quickFilters.map(item => [item.label, item.count]), [
+    ['全部配置', 3], ['待配置', 0], ['已生效', 1], ['含未发布草稿', 1], ['已关闭', 1], ['未启用', 1]
+  ])
+  vm.query = { keyword: '其他流程', department: 8, source: 'button', startEnabled: 'false' }
+  vm.activeCategory = '其他业务'
+  vm.collapsed = ['其他业务']
+  for (const [key, expected] of [
+    ['unconfigured', []], ['active', ['live']], ['draft', ['live']], ['closed', ['done']],
+    ['disabled', ['unused']], ['total', ['live', 'done', 'unused']]
+  ]) {
+    await buttons().find(node => node.key === key).data.on.click()
+    assert.deepEqual(vm.rows.map(row => row.key), expected)
+    assert.deepEqual(buttons().filter(node => node.data.attrs['aria-pressed']).map(node => node.key), [key])
+    assert.equal(vm.query.state, key === 'total' ? undefined : key)
+    assert.equal(vm.activeCategory, '')
+    assert.equal(vm.collapsed.length, 0)
+    assert.equal(calls.at(-1).keyword, '')
+    assert.equal(calls.at(-1).department, undefined)
+    assert.equal(calls.at(-1).hasDraft, key === 'draft' ? 'true' : undefined)
+  }
+  vm.query.state = 'integration'
+  await vm.search()
+  assert.ok(buttons().some(node => node.key === 'integration' && node.data.attrs['aria-pressed']))
+  await vm.reset()
+  assert.equal(buttons().length, 6)
   vm.$destroy()
 })
 

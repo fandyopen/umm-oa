@@ -46,7 +46,7 @@ public class ProjectSpaceAccessService {
         if(overview(p,user)||responsible(p,user))return true;
         Set<String> roles=participation.roles(num(p.get("id")),num(p.get("tenantId")),user);
         if(!participation.personalAccess(user))return false;
-        if("space_files".equals(action))return !roles.isEmpty();
+        if("space_files".equals(action)||"space_events".equals(action))return !roles.isEmpty();
         return Set.of("accept","jobs","unlink_job","assign_job").contains(action)&&roles.contains("owner");
     }
 
@@ -75,6 +75,7 @@ public class ProjectSpaceAccessService {
             case "view_jobs" -> canOperate(p,user,"jobs")||canOperate(p,user,"accept");
             case "view_monthly" -> canOperate(p,user,"monthly_manage")||canOperate(p,user,"month_complete");
             case "view_files" -> canOperate(p,user,"space_files");
+            case "view_events" -> canOperate(p,user,"space_events");
             case "view_members" -> canOperate(p,user,"space_members");
             case "view_pipeline" -> system.hasModuleAccess(user,341303);
             default -> false;

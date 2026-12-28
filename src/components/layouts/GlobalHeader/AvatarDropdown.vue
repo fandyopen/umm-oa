@@ -6,7 +6,10 @@
         <a-space class="avatar-box">
           <a-avatar size="large" :src="avatar" class="antd-pro-global-header-index-avatar avatar" v-if="avatar !== null" />
           <a-avatar size="large" :src="imgAvatar" class="avatar" v-else />
-          <span class="text">{{ nickname }}</span>
+          <span class="text">
+            <span class="account-name" :title="nickname">{{ nickname }}</span>
+            <span v-if="departmentPosition" class="account-position" :title="departmentPosition">{{ departmentPosition }}</span>
+          </span>
           <a-icon type="caret-down" class="icon" />
         </a-space>
       </span>
@@ -75,7 +78,7 @@ export default {
     }
   },
   computed: {
-    ...mapGetters(['avatar', 'nickname', 'sex', 'postGroup', 'layout']),
+    ...mapGetters(['avatar', 'nickname', 'userInfo', 'layout']),
     ...mapState({
       // 动态主路由
       mainMenu: state => state.permission.addRouters,
@@ -93,6 +96,12 @@ export default {
       menuIconHorizontal: state => state.app.menuIconHorizontal,
       tenantAppId: state => state.user.tenantAppId
     }),
+    departmentPosition() {
+      const department = this.userInfo?.dept?.deptName?.trim()
+      const position = this.userInfo?.positionName?.trim()
+      const label = [department, position].filter(Boolean).join('-')
+      return label ? `（${label}）` : ''
+    },
     settings() {
       return {
         // 布局类型

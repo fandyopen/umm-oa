@@ -6,6 +6,7 @@ import java.util.*;
 public final class BusinessCleanupSql {
     private BusinessCleanupSql() {}
     public static final Set<String> TABLES=Set.of(
+        "oa_project_event_node",
         "biz_record","oa_merchant","oa_merchant_contact","oa_merchant_account","oa_merchant_collaborator","oa_customer_followup",
         "oa_crm_contract","oa_crm_contract_version","oa_crm_contract_receipt","oa_crm_contract_monthly_settlement","oa_crm_contract_reminder_log","oa_crm_contract_history",
         "oa_delivery_project","oa_delivery_project_member","oa_delivery_project_job","oa_delivery_project_event","oa_project_employee","oa_project_handover","oa_project_handover_link","oa_project_space_file","oa_project_payroll_source","oa_project_monthly_fulfillment","oa_project_service_form","oa_project_form_employee","oa_project_recruit_entry","oa_project_cost_estimate",

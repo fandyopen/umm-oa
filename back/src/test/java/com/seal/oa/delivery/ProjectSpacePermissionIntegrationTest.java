@@ -17,7 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.*;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 @SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:space_permissions;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1","logging.level.root=WARN"})
@@ -55,6 +55,81 @@ class ProjectSpacePermissionIntegrationTest {
     Map<String,Object> assignment(){return Map.of("deptId",jdbc.queryForObject("SELECT MIN(dept_id) FROM sys_dept WHERE dept_type='outsourced' AND status='0'",Long.class),"initialPassword","test-password-97501","rows",List.of(Map.of("name","空间测试员工","phone","13897501001","positionName","测试服务岗位","startDate",LocalDate.now().withDayOfMonth(1).toString())));}
     @SuppressWarnings("unchecked") List<Map<String,Object>> children(Map<String,Object> row){return (List<Map<String,Object>>)row.getOrDefault("children",List.of());}
     List<Map<String,Object>> flatten(List<Map<String,Object>> roots){var out=new ArrayList<Map<String,Object>>();for(var r:roots){out.add(r);out.addAll(flatten(children(r)));}return out;}
+
+    private void grantEvent(long role, String action) {
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,?)",role,action);
+    }
+
+    @Test void eventsUseExistingSpaceHttpAccessAndRoleGrouping() throws Exception {
+        assertEquals(341808, ProjectSpacePermissions.group(341802,"view_events"));
+        assertEquals("view", grants.action(341802,"view_events").get("permissionCategory"));
+        assertEquals("operation", grants.action(341802,"space_events").get("permissionCategory"));
+        grantEvent(pm,"space_events");
+        String auth="Bearer "+jwt.createToken(pm,"space_permission"+pm);
+        String path="/project/delivery/projects/"+project+"/space";
+        String payload=json.writeValueAsString(node(0,"交接会议","2026-12-10 14:30"));
+        var added=mvc.perform(post(path+"/events").header("Authorization",auth)
+                        .contentType("application/json").content(payload))
+                .andExpect(jsonPath("$.code").value(200)).andReturn();
+        long id=json.readTree(added.getResponse().getContentAsByteArray()).path("data").path("id").asLong();
+        assertTrue(id>0);
+        mvc.perform(put(path+"/events/"+id).header("Authorization",auth).contentType("application/json")
+                        .content(json.writeValueAsString(node(0,"客户确认","2026-12-10 15:30"))))
+                .andExpect(jsonPath("$.code").value(200));
+        mvc.perform(get(path).header("Authorization",auth))
+                .andExpect(jsonPath("$.data.canViewEvents").value(true))
+                .andExpect(jsonPath("$.data.eventNodes[0].eventAt").value("2026-12-10 15:30"))
+                .andExpect(jsonPath("$.data.eventNodes[0].revision").value(2));
+        mvc.perform(delete(path+"/events/"+id).param("revision","2").header("Authorization",auth))
+                .andExpect(jsonPath("$.code").value(200));
+        mvc.perform(get(path).header("Authorization",auth))
+                .andExpect(jsonPath("$.data.eventNodes").isEmpty());
+    }
+
+    private Map<String,Object> node(long parent, String name, String time) {
+        return Map.of("parentId",parent,"nodeName",name,"eventAt",time,"eventType","客户沟通",
+                "status","doing","remark","核对方案","revision",1);
+    }
+
+    @Test void eventTreeRetainsTimesAndProtectsDescendantsAndConcurrentEdits() {
+        grantEvent(pm,"space_events");
+        var root = node(0,"启动","2026-07-01 09:30");
+        long id = (long) space.saveEvent(project,null,root).get("id");
+        long child = (long) space.saveEvent(project,null,node(id,"回访","2026-07-06 10:15")).get("id");
+        space.saveEvent(project,null,node(id,"确认需求","2026-07-02 14:00"));
+        var view = space.view(project);
+        assertEquals(true,view.get("canManageEvents"));
+        var nodes = children(Map.of("children",view.get("eventNodes")));
+        assertEquals(List.of("启动","确认需求","回访"),nodes.stream().map(row -> row.get("nodeName")).toList());
+        assertEquals(id,nodes.get(2).get("parentId"));
+        assertEquals("2026-07-06 10:15",nodes.get(2).get("eventAt"));
+        assertEquals(400,assertThrows(ApiException.class,()->space.saveEvent(project,id,node(child,"循环","2026-07-03 10:30"))).code());
+        assertEquals(400,assertThrows(ApiException.class,()->space.saveEvent(project,null,node(0,"错误时间","2026-02-30 10:30"))).code());
+        assertEquals(409,assertThrows(ApiException.class,()->space.deleteEvent(project,id,1)).code());
+        space.saveEvent(project,child,node(0,"独立回访","2026-07-04 09:30"));
+        assertEquals(409,assertThrows(ApiException.class,()->space.saveEvent(project,child,root)).code());
+        assertEquals(409,assertThrows(ApiException.class,()->space.deleteEvent(project,child,1)).code());
+        space.deleteEvent(project,child,2);
+        assertEquals(2,((List<?>)space.view(project).get("eventNodes")).size());
+    }
+
+    @Test void eventNodesRequireAccessToTheExactProjectAndRespectReadOnlyState() {
+        var body=node(0,"合同交接","2026-07-01 09:30");
+        grantEvent(pm,"space_events");
+        long id=(long)space.saveEvent(project,null,body).get("id");
+        assertEquals(403,assertThrows(ApiException.class,()->space.saveEvent(other,null,body)).code());
+        login(sales);
+        assertFalse(space.view(project).containsKey("eventNodes"));
+        grantEvent(sales,"view_events");
+        assertEquals(1,((List<?>)space.view(project).get("eventNodes")).size());
+        assertEquals(403,assertThrows(ApiException.class,()->space.deleteEvent(project,id,1)).code());
+        login(1);
+        assertEquals(400,assertThrows(ApiException.class,()->space.saveEvent(other,null,node(id,"跨项目","2026-07-01 09:30"))).code());
+        assertEquals(404,assertThrows(ApiException.class,()->space.deleteEvent(other,id,1)).code());
+        jdbc.update("UPDATE oa_delivery_project SET status='paused' WHERE id=?",project);
+        assertEquals(false,space.view(project).get("canManageEvents"));
+        assertEquals(409,assertThrows(ApiException.class,()->space.saveEvent(project,id,body)).code());
+    }
 
     @Test void managerCanUseOwnSpaceEmployeesPayrollAndMonthsWithoutOverview() {
         assertFalse(system.hasModuleAccess(pm,341802));
