@@ -45,6 +45,31 @@ test('handover destination compiles and waits for options before prefilling the 
   assert.equal(vm.visible, false, 'refreshing the filtered list must not reopen creation')
 })
 
+test('the overview shortcut opens the editor once and prefills only a single pending contract', async () => {
+  for (const count of [0, 1, 2]) {
+    const choices = contracts.map((c, i) => ({ ...c, pendingHandover: i >= contracts.length - count }))
+    const { vm, warnings, writes } = makeVm({
+      query: { create: '1' },
+      request: async path => ({ data: path.endsWith('/options') ? { contracts: choices } : [] })
+    })
+    await vm.load()
+    assert.equal(vm.visible, true)
+    assert.equal(vm.contractId, count === 1 ? 21 : undefined)
+    if (count === 1) {
+      assert.equal(vm.form.partyAName, '客户21')
+      assert.equal(vm.contractChoices[0].id, 21)
+    }
+    assert.equal(warnings.length, 0)
+    assert.equal(writes.length, 0)
+    vm.cancelEditor()
+    await vm.readRoute()
+    assert.equal(vm.visible, false)
+  }
+  const denied = makeVm({ allowed: false, query: { create: '1' } })
+  await denied.vm.load()
+  assert.equal(denied.vm.visible, false)
+})
+
 test('reusing the handover page switches the selected contract and clears prior editor data', async () => {
   const { vm } = makeVm()
   await vm.load()

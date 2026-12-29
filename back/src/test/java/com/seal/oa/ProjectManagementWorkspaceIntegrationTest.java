@@ -62,6 +62,25 @@ class ProjectManagementWorkspaceIntegrationTest {
 
     int total(Map<String,Object> result){return ((Number)result.get("total")).intValue();}
     Map<String,Object> business(Map<String,Object> result){return db.object(result.get("businessSummary"));}
+    @Test void pendingHandoversCountCreatableContractsOnceEvenWithoutProjects()throws Exception{
+        assertEquals(0,summary(workspace.view(Map.of())).get("pendingHandover"));
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341807)",actor);
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341807,'add')",actor);
+        jdbc.update("UPDATE sys_role SET data_scope='5' WHERE role_id=?",actor);
+        contract(customer,"UNSIGNED",false);
+        long outside=db.insert("INSERT INTO oa_merchant(name,owner_user_id,status,public_pool) VALUES('其他客户',?,'0','0')",other);
+        contract(outside,"OUTSIDE",true);
+        long pending=contract(customer,"NO-PROJECT",true);
+        assertEquals(2,summary(workspace.view(Map.of("pageSize","1"))).get("pendingHandover"));
+        long handover=db.insert("INSERT INTO oa_project_handover(tenant_id,contract_id,version_no,data_json,create_by) VALUES(1,?,0,'{}',?)",pending,actor);
+        assertEquals(1,delivery.pendingHandoverCount());
+        jdbc.update("UPDATE oa_project_handover SET status='cancelled' WHERE id=?",handover);
+        assertEquals(2,delivery.pendingHandoverCount());
+        jdbc.update("UPDATE oa_project_handover SET status='draft',deleted=1 WHERE id=?",handover);
+        assertEquals(2,delivery.pendingHandoverCount());
+        jdbc.update("UPDATE oa_crm_contract SET status='terminated' WHERE id=?",pending);
+        assertEquals(1,delivery.pendingHandoverCount());
+    }
     @Test void bothViewsUseOneProjectSetAndListStateDoesNotChangeTotals(){
         var result=workspace.view(Map.of());assertEquals(1,total(result));assertEquals(3,summary(result).get("total"));amount(business(result),"settlementAmount",3000);amount(business(result),"grossMargin",800);
         var person=((List<Map<String,Object>>)result.get("people")).stream().filter(p->((Number)p.get("userId")).longValue()==actor).findFirst().orElseThrow();assertEquals(3L,person.get("projectCount"));amount(person,"settlementAmount",3000);

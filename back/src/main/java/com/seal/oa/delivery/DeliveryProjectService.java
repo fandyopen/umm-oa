@@ -430,6 +430,7 @@ public class DeliveryProjectService {
     }
     public Map<String,Object> workspace(Map<String,String> query){return managementWorkspace.getObject().view(query);}
     public List<Map<String,Object>> pendingContracts(){return system.hasModuleAction(AuthContext.userId(),LEDGER,"add")?eligibleContracts().stream().filter(c->num(c.get("projectCount"))==0).toList():List.of();}
+    public int pendingHandoverCount(){return projectSpace.getObject().pendingHandoverContractIds().size();}
     public List<Map<String,Object>> workspaceServiceTypes(List<Map<String,Object>> projects){
         var types=new LinkedHashMap<String,Map<String,Object>>();
         for(var type:s.rows("SELECT dict_value,dict_label FROM sys_dict_data WHERE dict_type=? AND status='0' ORDER BY dict_sort,dict_code",ContractServiceType.DICT_TYPE))types.put(text(type.get("dictValue")),Map.of("value",type.get("dictValue"),"label",type.get("dictLabel")));

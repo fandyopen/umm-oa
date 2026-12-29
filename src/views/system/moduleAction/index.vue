@@ -21,12 +21,12 @@
         type="info"
         show-icon
         message="这里维护页面内的按钮权限与流程动作。新增按钮时，动作编码由系统自动生成并显示。"
-        description="所有按钮统一维护，不再区分内置或自定义。在修改页开启流程设计后，可配置该按钮的审批；关闭会保留原设计与审批记录。"
+        description="所有按钮统一维护，不再区分内置或自定义。流程启停请在流程管理的基础设置中处理，已提交的历史申请继续按原流程执行。"
       />
 
       <a-table row-key="actionCode" :loading="loading" :columns="columns" :data-source="filteredActions" :pagination="false">
         <span slot="workflow" slot-scope="text, record">
-          <a-tag :color="record.flowDesignEnabled ? 'blue' : undefined">{{ record.workflowState || '未开启' }}</a-tag>
+          <a-tag :color="record.workflowState === '已启用' ? 'blue' : undefined">{{ record.workflowState || '待配置' }}</a-tag>
         </span>
         <span slot="status" slot-scope="text">
           <a-tag :color="String(text) === '0' ? 'green' : undefined">
@@ -39,8 +39,8 @@
           <span v-else class="action-empty">未配置</span>
         </span>
         <span slot="operation" slot-scope="text, record">
-          <a v-if="!record.approvalPermissionOnly && canManageWorkflow && record.flowDesignEnabled && String(record.status) === '0'" @click="configureWorkflow(record)">流程设计</a>
-          <a-divider v-if="!record.approvalPermissionOnly && canManageWorkflow && record.flowDesignEnabled && String(record.status) === '0'" type="vertical" />
+          <a v-if="!record.approvalPermissionOnly && canManageWorkflow && record.handlerKey && String(record.status) === '0'" @click="configureWorkflow(record)">流程设计</a>
+          <a-divider v-if="!record.approvalPermissionOnly && canManageWorkflow && record.handlerKey && String(record.status) === '0'" type="vertical" />
           <a v-if="canManageStructure || canManageWorkflow" @click="openEdit(record)">修改</a>
           <a-divider v-if="canManageStructure" type="vertical" />
           <a-popconfirm v-if="canManageStructure" title="确认删除该按钮？已有审批记录会保留。" ok-text="删除" cancel-text="取消" @confirm="removeAction(record)">

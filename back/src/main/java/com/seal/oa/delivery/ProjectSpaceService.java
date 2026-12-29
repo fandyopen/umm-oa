@@ -83,9 +83,25 @@ public class ProjectSpaceService {
         var company=db.one("SELECT name,industry,address,tax_number FROM oa_merchant WHERE id=? AND tenant_id=?",contract.get("customerId"),tenant);context.put("industry",company.get("industry"));context.put("defaults",signed);return context;
     }
     private boolean hasHandoverAccess(long contractId){try{contractContext(contractId);return true;}catch(ApiException e){if(e.code()==403)return false;throw e;}}
+    Set<Long> pendingHandoverContractIds(){
+        long actor=AuthContext.userId();
+        if(!system.hasModuleAccess(actor,HANDOVER_MODULE)||!system.hasModuleAction(actor,HANDOVER_MODULE,"add"))return Set.of();
+        var candidates=db.jdbc().queryForList("""
+                SELECT c.id FROM oa_crm_contract c
+                WHERE c.tenant_id=? AND c.deleted=0 AND c.effective_version>0
+                  AND c.status NOT IN ('completed','cancelled','void','terminated')
+                  AND NOT EXISTS (SELECT 1 FROM oa_project_handover h
+                      WHERE h.tenant_id=c.tenant_id AND h.contract_id=c.id AND h.deleted=0 AND h.status<>'cancelled')
+                """,Long.class,system.requireCurrentUser().tenantId());
+        var pending=new HashSet<Long>();
+        handoverCreationBlocks(candidates).forEach((id,reason)->{if(reason.isBlank())pending.add(id);});
+        return pending;
+    }
     public Map<String,Object> handoverManagementOptions(){
         if(!system.hasModuleAccess(AuthContext.userId(),HANDOVER_MODULE))throw new ApiException(403,"没有项目交接管理权限");var tenant=system.requireCurrentUser().tenantId();
         var contracts=db.rows("SELECT c.id,c.name,c.code,c.customer_id,c.effective_version,c.start_date,c.end_date,c.service_type,m.name AS customer_name,m.owner_user_id,u.dept_id AS sales_dept_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN sys_user u ON u.user_id=m.owner_user_id AND u.tenant_id=m.tenant_id WHERE c.tenant_id=? AND c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','cancelled','void','terminated') ORDER BY c.create_time DESC,c.id DESC",tenant).stream().filter(c->{try{var context=contractContext(num(c.get("id")));c.put("defaults",cleanData(new LinkedHashMap<>(),context));c.put("serviceTypeLabel",context.get("serviceTypeLabel"));return true;}catch(ApiException e){if(e.code()==403||e.code()==409)return false;throw e;}}).toList();
+        var pending=pendingHandoverContractIds();
+        contracts.forEach(c->c.put("pendingHandover",pending.contains(num(c.get("id")))));
         return Map.of("contracts",contracts,"serviceTypes",serviceTypes(),"handoverFields",List.of("positions","socialInsurance","housingFund","commercialInsurance","settlementNote","invoiceFields","requirements","agreements","risks"));
     }
     private List<Map<String,Object>> serviceTypes(){

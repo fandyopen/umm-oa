@@ -93,7 +93,7 @@
         <span slot="operation" slot-scope="text, row">
           <a @click="view(row)">查看</a>
           <template v-if="canDesign"><a-divider type="vertical" /><a @click="settingsRow = row">基础设置</a></template>
-          <template v-if="canDesign && row.moduleEnabled && (row.workflowId || (row.flowDesignEnabled && row.actionStatus === '0'))">
+          <template v-if="canDesign && row.moduleEnabled && (row.workflowId || (row.handlerKey && row.actionStatus === '0'))">
             <a-divider type="vertical" /><a @click="design(row)">流程设计</a>
           </template>
           <template v-if="canDesign && !row.entryOnly && row.workflowId && row.published && row.moduleEnabled">

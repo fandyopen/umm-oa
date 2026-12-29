@@ -41,8 +41,8 @@
           </a-tag>
         </span>
         <span slot="workflow" slot-scope="text, record">
-          <a-tag v-if="record.nodeType === 'action'" :color="record.flowDesignEnabled ? 'blue' : undefined">
-            {{ record.workflowState || '未开启' }}
+          <a-tag v-if="record.nodeType === 'action'" :color="record.workflowState === '已启用' ? 'blue' : undefined">
+            {{ record.workflowState || '待配置' }}
           </a-tag>
           <span v-else>—</span>
         </span>
@@ -64,7 +64,7 @@
           <template v-else-if="record.nodeType === 'action'">
             <template>
               <a v-if="canManageStructure || canManageWorkflow" @click="openActionForm(record)">修改</a>
-              <template v-if="!record.approvalPermissionOnly && canManageWorkflow && record.flowDesignEnabled && String(record.status) === '0'">
+              <template v-if="!record.approvalPermissionOnly && canManageWorkflow && record.handlerKey && String(record.status) === '0'">
                 <a-divider type="vertical" />
                 <a @click="openFlowDesign(record)">流程设计</a>
               </template>

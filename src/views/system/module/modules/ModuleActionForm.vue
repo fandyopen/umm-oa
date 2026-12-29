@@ -44,10 +44,8 @@
       <a-form-model-item label="说明" prop="actionDescription">
         <a-textarea v-model="form.actionDescription" :disabled="!canManageStructure" :max-length="500" :rows="2" />
       </a-form-model-item>
-      <a-form-model-item v-if="!approvalPermissionOnly" label="流程设计">
-        <a-switch v-model="form.flowDesignEnabled" :disabled="!canManageWorkflow" checked-children="开启" un-checked-children="关闭" />
-        <p class="action-flow-hint">开启仅开放流程设计入口，未配置或仅保存草稿不改变按钮行为。发布并启用审批后，新操作才进入审批；关闭保留流程与历史，已发起的审批继续处理。</p>
-        <a-alert v-if="Number(moduleId) === 341201 && form.actionCode === 'submit'" type="warning" show-icon message="合同提交必须审批：关闭流程设计将阻止新提交，不会直接通过。" />
+      <a-form-model-item v-if="!approvalPermissionOnly" label="流程启停">
+        <span class="action-flow-hint">请在“流程管理 → 基础设置”中开启或关闭。开启后若只有开始和结束节点，提交会自动通过并保留流程记录。</span>
       </a-form-model-item>
       <a-form-model-item v-if="!approvalPermissionOnly && editing && canManageWorkflow" label="关联已有流程">
         <a-select v-model="selectedWorkflowId" allow-clear :loading="catalogLoading" placeholder="保留当前流程；可选择已发布的独立流程" @change="selectWorkflow">

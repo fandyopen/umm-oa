@@ -4,7 +4,38 @@
       <div class="page-heading"><div><h2>{{ pageTitle }}</h2><p>{{ pageDescription }}</p></div><div class="heading-actions"><a-button v-if="isWorkspace && showModuleAction('projects', 'add')" type="primary" icon="plus" @click="openForm('add')">新建项目</a-button><a-button v-if="mode !== 'people'" icon="reload" :loading="loading" @click="load">刷新</a-button></div></div>
       <a-alert v-if="$route.query.returnHandoverId" type="info" show-icon class="space-bottom" message="项目建立完成后，请返回交接办理页面关联项目并提交中后台审核。"><template #description><a @click="returnToHandover">返回交接办理页面</a></template></a-alert>
       <template v-if="isWorkspace">
-        <div class="summary-grid"><a-card v-for="metric in overviewMetrics" :key="metric.key" size="small" class="metric" :class="{ selected: metricSelected(metric) }" role="button" tabindex="0" @click="selectMetric(metric)" @keydown.enter.native="selectMetric(metric)"><span>{{ metric.label }}</span><strong>{{ summary[metric.key] || 0 }}</strong><small>{{ metricSelected(metric) ? '已筛选，点击取消' : '筛选项目明细' }}</small></a-card></div>
+        <div class="summary-grid">
+          <a-card
+            v-for="metric in overviewMetrics"
+            :key="metric.key"
+            size="small"
+            class="metric"
+            :class="{ selected: metricSelected(metric) }"
+            role="button"
+            tabindex="0"
+            @click="selectMetric(metric)"
+            @keydown.enter.native="selectMetric(metric)"
+            @keydown.space.prevent.native="selectMetric(metric)"
+          >
+            <span>{{ metric.label }}</span>
+            <strong>{{ summary[metric.key] || 0 }}</strong>
+            <small>{{ metricSelected(metric) ? '已筛选，点击取消' : '筛选项目明细' }}</small>
+          </a-card>
+          <a-card
+            v-if="showModuleAction('handovers') && showModuleAction('handovers', 'add')"
+            size="small"
+            class="metric"
+            role="button"
+            tabindex="0"
+            @click="createHandover"
+            @keydown.enter.native="createHandover"
+            @keydown.space.prevent.native="createHandover"
+          >
+            <span>待创建交接单</span>
+            <strong>{{ summary.pendingHandover ?? '—' }}</strong>
+            <small>按生效合同统计，点击创建交接单</small>
+          </a-card>
+        </div>
         <div v-if="canViewBusiness||canViewCommission" class="management-metrics"><div v-for="metric in managementMetrics" :key="metric.key" class="management-metric"><span>{{ metric.label }}</span><strong :class="{danger:Number(businessSummary[metric.key])<0}">{{ managementMoney(businessSummary[metric.key]) }}</strong></div></div>
         <p class="filter-note">项目总数与人员统计包含历史，下方项目列表默认履约中。状态、招聘进度与逾期只筛选项目列表；月份只影响金额，不隐藏无账单项目。</p>
         <a-alert v-if="canViewBusiness&&businessSummary.businessProjectCount<businessSummary.projectCount" class="space-bottom" type="info" show-icon :message="`经营金额覆盖 ${businessSummary.businessProjectCount} 个已授权项目，其余项目仅展示业务资料。`" />
@@ -145,8 +176,13 @@ export default {
     managementDepartments(){return [...new Map(this.managementMembers.map(m=>[m.deptId,{id:m.deptId,name:m.deptName}])).values()]},
     selectedManagementMember(){return this.managementMembers.find(m=>String(m.userId)===String(this.query.userId))?.userName||'指定人员'},
     managementMetrics(){return [...(this.canViewBusiness?[{key:'settlementAmount',label:'客户结算总额'},{key:'netReceivedAmount',label:'净回款总额'},{key:'outstandingAmount',label:'待回款总额'}]:[]),...(this.canViewProfit?[{key:'costAmount',label:'已核对成本'},{key:'grossMargin',label:'已核对项目毛利'}]:[]),...(this.canViewCommission?[{key:'accountedCommission',label:'人员已核算提成'},{key:'pendingApprovalCommission',label:'待审批提成'}]:[])]},
-    overviewMetrics(){return [{key:'total',label:'关联项目总数（含历史）',query:{status:'all'}},{key:'draft',label:'草稿',query:{status:'draft'}},{key:'active',label:'履约中',query:{status:'active'}},{key:'paused',label:'已暂停',query:{status:'paused'}},{key:'completed',label:'已结案',query:{status:'completed'}},{key:'cancelled',label:'已取消',query:{status:'cancelled'}},...this.legacyRecruitmentMetrics]},
-    legacyRecruitmentMetrics(){return [{key:'pending',label:'招聘待接单',query:{status:'active',recruitmentStage:'pending'}},{key:'guarantee',label:'招聘保证期跟踪',query:{status:'active',recruitmentStage:'guarantee'}},{key:'overdue',label:'履约逾期',query:{overdue:'1'}}].filter(metric=>this.query.recruitmentRequired!=='0'||!['pending','guarantee'].includes(metric.key))},
+    overviewMetrics() {
+      return [
+        { key: 'total', label: '关联项目总数（含历史）', query: { status: 'all' } },
+        { key: 'active', label: '履约中', query: { status: 'active' } },
+        { key: 'overdue', label: '履约逾期' }
+      ]
+    },
     projectColumns() { const columns = [{ title: '项目 / 客户合同', key: 'project', width: 245, scopedSlots: { customRender: 'project' } }, { title: '负责人', key: 'owners', width: 205, scopedSlots: { customRender: 'owners' } }, { title: '岗位 / 服务进度', key: 'progress', width: 155, scopedSlots: { customRender: 'progress' } }, { title: '招聘服务', key: 'recruitmentService', width: 105, scopedSlots: { customRender: 'recruitmentService' } }, { title: '关联职位 / 服务内容', key: 'associatedJobs', width: 245, scopedSlots: { customRender: 'associatedJobs' } }, { title: '项目时间', key: 'projectPeriod', width: 215, scopedSlots: { customRender: 'projectPeriod' } }, { title: '状态', key: 'state', width: 180, scopedSlots: { customRender: 'state' } }, { title: '创建时间', dataIndex: 'createTime', key: 'createTime', width: 180, scopedSlots: { customRender: 'createdTime' } }, { title: '操作', key: 'actions', width: this.isWorkspace ? 230 : 170, fixed: 'right', scopedSlots: { customRender: 'actions' } }];if(this.isWorkspace){if(this.canViewProfit)columns.splice(columns.length-2,0,this.netProfitColumn);if(this.canViewBusiness||this.canViewCommission)columns.splice(columns.length-2,0,{title:'经营情况（元）',key:'managementMoney',scopedSlots:{customRender:'managementMoney'}});if(this.canViewProfit)columns.splice(columns.length-2,0,{title:'毛利 / 成本（元）',key:'managementProfit',scopedSlots:{customRender:'managementProfit'}});return columns.map(({width,fixed,...column})=>column)}return columns },
     projectTableWidth() { return this.projectColumns.reduce((total, column) => total + Number(column.width || 0), 0) },
     jobColumns() { return [{ title: '招聘职位', key: 'job', scopedSlots: { customRender: 'job' } }, { title: '需求确认', dataIndex: 'demandStatus', key: 'demandStatus', scopedSlots: { customRender: 'jobDemand' } }, { title: '执行负责人', key: 'jobOwner', scopedSlots: { customRender: 'jobOwner' } }, { title: '交付进展', key: 'jobProgress', scopedSlots: { customRender: 'jobProgress' } }, { title: '创建时间', dataIndex: 'createTime', key: 'createTime', width: 170, customRender: value => formatTime(value) }, { title: '操作', key: 'jobAction', scopedSlots: { customRender: 'jobAction' } }] },
@@ -169,8 +205,24 @@ export default {
     isNonRecruitment(row) { return row?.recruitmentRequired === false || row?.recruitmentRequired === 0 },
     projectState(row) { return statusInfo(projectLifecycleStatus(row)) },
     showGuidance(row) { return this.isWorkspace && row.status !== 'draft' && !finished(row) && row.status!=='paused' && row.workflowStatus!=='running' && (!row.managerUserId || this.isNonRecruitment(row) || row.status==='unassigned') },
-    metricSelected(metric) { return metric.key==='overdue' ? this.overdue : this.query.status===metric.query.status && this.query.recruitmentStage===metric.query.recruitmentStage },
-    selectMetric(metric) { this.managementTab='projects';if(metric.key==='overdue')this.overdue=!this.overdue;else { const selected=this.metricSelected(metric);this.query.status=selected?'active':metric.query.status;this.query.recruitmentStage=selected?undefined:metric.query.recruitmentStage;this.query.managerUnassigned=undefined }this.refresh() },
+    async createHandover() {
+      if (await this.checkModuleAction({ module: 'handovers', action: 'add', label: '创建交接单' })) {
+        await this.$router.push({ path: '/delivery/handovers', query: { create: '1' } })
+      }
+    },
+    metricSelected(metric) {
+      return metric.key === 'overdue' ? this.overdue : this.query.status === metric.query.status && !this.query.recruitmentStage
+    },
+    selectMetric(metric) {
+      this.managementTab = 'projects'
+      if (metric.key === 'overdue') this.overdue = !this.overdue
+      else {
+        this.query.status = this.metricSelected(metric) ? 'active' : metric.query.status
+        this.query.recruitmentStage = undefined
+        this.query.managerUnassigned = undefined
+      }
+      this.refresh()
+    },
     recruitmentFilterChanged() { if(this.query.recruitmentRequired==='0')this.query.recruitmentStage=undefined;if(!this.availableStatuses.some(item=>item.value===this.query.status))this.query.status='active';this.refresh() },
     error(error) { this.$message.error(error.message || '操作失败，请刷新后重试') },
     payload(event) { try { return event.payloadJson ? JSON.parse(event.payloadJson) : event } catch (_) { return {} } },

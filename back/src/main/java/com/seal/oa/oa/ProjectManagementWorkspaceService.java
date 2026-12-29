@@ -55,7 +55,10 @@ public class ProjectManagementWorkspaceService {
             if(business)copy(p,amount,BUSINESS);if(profit)copy(p,amount,PROFIT);if(commission)copy(p,amount,COMMISSION);p.remove("userRoles");p.remove("roleCodes");
             if(projects.listMatches(p,tableQuery))rows.add(p);
         }
-        var result=new LinkedHashMap<String,Object>(db.page(rows,query));result.put("summary",projects.summarize(new ArrayList<>(selected.values())));
+        var result=new LinkedHashMap<String,Object>(db.page(rows,query));
+        var projectSummary=projects.summarize(new ArrayList<>(selected.values()));
+        projectSummary.put("pendingHandover",projects.pendingHandoverCount());
+        result.put("summary",projectSummary);
         var summary=new LinkedHashMap<String,Object>();var financialSummary=db.object(amounts.get("summary"));if(business)copy(summary,financialSummary,BUSINESS);if(profit)copy(summary,financialSummary,PROFIT);if(commission)copy(summary,financialSummary,COMMISSION);summary.put("projectCount",selected.size());summary.put("businessProjectCount",financeProjects.size());result.put("businessSummary",summary);
         var financialPeople=new HashMap<Long,Map<String,Object>>();for(Object value:(List<?>)amounts.getOrDefault("people",List.of())){var row=db.object(value);financialPeople.put(num(row.get("userId")),row);}
         var people=new ArrayList<Map<String,Object>>();if(action("view_department"))for(var member:subjects){long user=num(member.get("userId"));var row=new LinkedHashMap<>(member);row.put("projectCount",selected.keySet().stream().filter(id->!relations.getOrDefault(id,Map.of()).getOrDefault(user,Set.of()).isEmpty()).count());var amount=financialPeople.getOrDefault(user,Map.of());if(business)copy(row,amount,BUSINESS);if(profit)copy(row,amount,PROFIT);if(commission)copy(row,amount,COMMISSION);people.add(row);}

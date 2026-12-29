@@ -22,7 +22,7 @@
     </a-card>
     <a-modal :visible="visible" :title="changeSource ? '变更项目交接单' : editing?.id ? '修改项目交接单' : '新建项目交接单'" width="min(1100px,96vw)" :footer="null" :mask-closable="!saving" :closable="!saving" :keyboard="!saving" @cancel="cancelEditor">
       <a-form-model layout="vertical">
-        <a-form-model-item label="已签署生效合同" required><a-select v-model="contractId" show-search option-filter-prop="children" :disabled="!!editing?.id || !!changeSource" placeholder="选择合同，客户和合同信息自动带入" @change="selectContract"><a-select-option v-for="c in options.contracts || []" :key="c.id" :value="c.id">{{ c.customerName }} · {{ c.name }} · {{ c.code }}</a-select-option></a-select></a-form-model-item>
+        <a-form-model-item label="已签署生效合同" required><a-select v-model="contractId" show-search option-filter-prop="children" :disabled="!!editing?.id || !!changeSource" placeholder="选择合同，客户和合同信息自动带入" @change="selectContract"><a-select-option v-for="c in contractChoices" :key="c.id" :value="c.id">{{ c.customerName }} · {{ c.name }} · {{ c.code }}{{ c.pendingHandover ? ' · 待创建交接单' : '' }}</a-select-option></a-select></a-form-model-item>
         <a-form-model-item label="交接主题" required><a-input v-model="title" :max-length="200" placeholder="例如：成都门店人员外包交接" /></a-form-model-item>
       </a-form-model>
       <handover-editor v-if="contract" v-model="form" :project="contract" :is-change="!!changeSource || Number(editing?.sourceVersionNo)>1" :service-types="options.serviceTypes || []" />
@@ -47,6 +47,10 @@ export default {
   mixins: [withModuleContexts({ handovers: { component: 'eos/delivery/handovers/index', label: '项目交接' },projects:{component:'eos/delivery/projects/index',label:'项目总览'} })],
   data: () => ({ query:{keyword:'',status:undefined,projectStatus:'active',executionStatus:undefined},handoverStatuses,projectStatuses, rows: [], options: { contracts: [], serviceTypes: [] }, loading: false, saving: false, visible: false, viewing: null, editing: null,changeSource:null, handlingTask: null, contractId: undefined, title: '', form: {} }),
   computed: {
+    contractChoices() {
+      const contracts = this.options.contracts || []
+      return [...contracts.filter(c => c.pendingHandover), ...contracts.filter(c => !c.pendingHandover)]
+    },
     contract() { return (this.options.contracts || []).find(c => Number(c.id) === Number(this.contractId)) },
     filterContractId() { const id = Number(this.$route.query.contractId); return Number.isSafeInteger(id) && id > 0 ? id : null },
     filteredRows() { return this.rows.filter(row => (!this.filterContractId || Number(row.contractId) === this.filterContractId) && (!this.$route.query.projectId || String(row.projectId) === String(this.$route.query.projectId))) }
@@ -96,7 +100,10 @@ export default {
       }
       if (this.$route.query.create !== '1') return
       const contractId = Number(this.$route.query.contractId)
-      if (!(this.options.contracts || []).some(contract => Number(contract.id) === contractId)) this.$message.warning('该合同暂不可交接，请核对合同状态和数据权限')
+      if (this.$route.query.contractId === undefined) {
+        const pending = (this.options.contracts || []).filter(c => c.pendingHandover)
+        if (await this.create() && pending.length === 1) this.selectContract(pending[0].id)
+      } else if (!(this.options.contracts || []).some(contract => Number(contract.id) === contractId)) this.$message.warning('该合同暂不可交接，请核对合同状态和数据权限')
       else if (await this.create()) this.selectContract(contractId)
       const query = { ...this.$route.query }
       delete query.create

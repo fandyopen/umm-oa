@@ -220,8 +220,8 @@ export default {
         }
         const actionsRes = await getModuleActions(moduleId, { includeDisabled: true })
         if (sequence !== this.loadSequence) return
-        this.moduleActions = (actionsRes.data || []).filter(item => item.flowDesignEnabled && String(item.status) === '0')
-        if (!this.selectedAction) throw new Error('该按钮不存在、已停用或尚未开启流程设计')
+        this.moduleActions = (actionsRes.data || []).filter(item => item.handlerKey && String(item.status) === '0')
+        if (!this.selectedAction) throw new Error('该按钮不存在、已停用或尚未接入业务执行器')
         const res = await detailProcess({ tenantAppId: Number(tenantAppId) || 1, menuId: moduleId, actionCode })
         if (sequence !== this.loadSequence) return
         const data = res && (res._id || res.draft) ? res : await GET_MOCK_CONF()

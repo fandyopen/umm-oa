@@ -92,13 +92,39 @@ test('an unavailable or unapproved handover is not silently attached to the new 
  await vm.readRoute();assert.equal(vm.form.handoverId,undefined);assert.equal(messages[0].type,'warning');vm.$destroy()
 })
 
-test('project status choices separate lifetime from recruitment progress and filter cards send both dimensions', async () => {
+test('the simplified overview keeps all statuses and recruitment stages in the list filters', async () => {
   const calls=[]
   const {vm}=component(workspace,{deliveryRequest:async(path,query)=>{calls.push({...query});return {rows:[],total:0}}})
   assert.deepEqual(vm.availableStatuses.map(s=>s.value),['all','draft','active','paused','completed','cancelled'])
-  vm.selectMetric(vm.overviewMetrics.find(metric=>metric.key==='pending'))
+  assert.deepEqual(vm.overviewMetrics.map(metric=>metric.key),['total','active','overdue'])
+  assert(vm.recruitmentStages.some(item=>item.value==='pending'))
+  vm.query.recruitmentStage='pending'
+  vm.refresh()
   await Vue.nextTick();assert.equal(calls.at(-1).status,'active');assert.equal(calls.at(-1).recruitmentStage,'pending')
   vm.query.recruitmentRequired='0';vm.recruitmentFilterChanged();assert.equal(vm.query.recruitmentStage,undefined)
+  vm.$destroy()
+})
+
+test('the handover shortcut checks permission and leaves project filters alone', async () => {
+  const {vm}=component(workspace)
+  assert.match(workspace.template.content,/待创建交接单/)
+  assert.match(workspace.template.content,/@click="createHandover"/)
+  const targets=[]
+  vm.$router={push:target=>targets.push(target)}
+  vm.page=3
+  vm.query.status='paused'
+  vm.checkModuleAction=async check=>{
+    assert.equal(check.module,'handovers')
+    assert.equal(check.action,'add')
+    return false
+  }
+  await vm.createHandover()
+  assert.equal(targets.length,0)
+  vm.checkModuleAction=async()=>true
+  await vm.createHandover()
+  assert.deepEqual(targets,[{path:'/delivery/handovers',query:{create:'1'}}])
+  assert.equal(vm.query.status,'paused')
+  assert.equal(vm.page,3)
   vm.$destroy()
 })
 
