@@ -51,13 +51,21 @@ class RecruitmentProjectSpaceIntegrationTest {
         assertEquals(0,db.jdbc().queryForObject("SELECT COUNT(*) FROM sys_user WHERE phonenumber='13877001234'",Integer.class));
         assertThrows(ApiException.class,()->action(onboarding(((Number)rows().get(0).get("id")).longValue())));
         assertThrows(ApiException.class,()->workforce.associate(project,Map.of("deptId",dept,"rows",List.of(Map.of("phone","13877001234","name","招聘测试人员","positionName","项目客服","startDate",today.toString())))));
+        assertEquals("在职中",rows().get(0).get("personnelStatus"));
+        assertEquals(1,pipeline.list(Map.of("projectId",String.valueOf(project),"stage","employed","guaranteeStatus","active")).size());
+        assertTrue(pipeline.list(Map.of("projectId",String.valueOf(project),"stage","employed","guaranteeStatus","completed")).isEmpty());
+        pipeline.action(application,"guarantee",Map.of("revision",1,"operation","exit","exitDate",today.toString()));
+        assertEquals(today.toString(),String.valueOf(rows().get(0).get("endDate")));
+        assertEquals("已离职",rows().get(0).get("personnelStatus"));
     }
     @Test void ownCompanyConfirmedRecruitmentCreatesAnExternalAccountOnlyAfterOnboardingAndExitRetainsTheAccount(){
-        company();confirm();long entry=((Number)rows().get(0).get("id")).longValue();assertEquals("待建立外包档案",rows().get(0).get("personnelStatus"));
-        action(onboarding(entry));assertEquals("在岗",rows().get(0).get("personnelStatus"));
+        company();confirm();long entry=((Number)rows().get(0).get("id")).longValue();assertEquals("在职中",rows().get(0).get("personnelStatus"));
+        assertEquals("待建立外包档案",rows().get(0).get("profileStatus"));
+        assertEquals(1,pipeline.list(Map.of("projectId",String.valueOf(project),"stage","employed")).size());
+        action(onboarding(entry));assertEquals("在职中",rows().get(0).get("personnelStatus"));assertEquals("已建档",rows().get(0).get("profileStatus"));
         long user=db.jdbc().queryForObject("SELECT user_id FROM sys_user WHERE phonenumber='13877001234'",Long.class);assertEquals("outsourced",db.jdbc().queryForObject("SELECT d.dept_type FROM sys_user u JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.user_id=?",String.class,user));
         assertThrows(ApiException.class,()->action(onboarding(entry)));assertEquals(1,workforce.roster(project).size());
-        pipeline.action(application,"guarantee",Map.of("revision",1,"operation","exit","exitDate",today.toString()));assertEquals("已离场",rows().get(0).get("personnelStatus"));
+        pipeline.action(application,"guarantee",Map.of("revision",1,"operation","exit","exitDate",today.toString()));assertEquals("已离职",rows().get(0).get("personnelStatus"));assertTrue(pipeline.list(Map.of("projectId",String.valueOf(project),"stage","employed")).isEmpty());
         assertEquals(1,db.jdbc().queryForObject("SELECT COUNT(*) FROM sys_user WHERE user_id=? AND del_flag='0'",Integer.class,user));assertNotNull(db.jdbc().queryForObject("SELECT end_date FROM oa_project_employee WHERE project_id=? AND user_id=?",java.sql.Date.class,project,user));
     }
     @Test void pipelineFiltersCannotEscapeTheProjectAndUnrelatedUsersCannotReadTheSpace(){

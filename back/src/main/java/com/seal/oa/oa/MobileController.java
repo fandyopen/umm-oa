@@ -3,7 +3,11 @@ package com.seal.oa.oa;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.common.ApiResult;
+import com.seal.oa.delivery.WorkflowProjectHandover;
 import com.seal.oa.system.SystemService;
+import com.seal.oa.workflow.WorkflowHandlingController;
+import com.seal.oa.workflow.WorkflowNoticeController;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 import java.nio.charset.StandardCharsets;
@@ -14,7 +18,10 @@ import java.util.*;
 @RestController
 @RequestMapping("/mobile")
 public class MobileController {
-    @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.workflow.BusinessReminderService reminders;
+    @Autowired private com.seal.oa.workflow.BusinessReminderService reminders;
+    @Autowired private WorkflowHandlingController executions;
+    @Autowired private WorkflowNoticeController notices;
+    @Autowired private WorkflowProjectHandover handovers;
     private final ActivityController activity;
     private final SystemService system;
     private final JdbcTemplate jdbc;
@@ -42,9 +49,32 @@ public class MobileController {
 
     @GetMapping("/tasks/{kind}/{key}")
     @com.seal.oa.workflow.PendingWorkflowView({"task"}) public Map<String,Object> detail(@PathVariable String kind, @PathVariable String key) {
-        system.requireCurrentUser();
+        var user=system.requireCurrentUser();
         var task=find(kind,key);
-        if("configuredBusinessNotice".equals(task.get("businessType"))){var notice=reminders.read(((Number)task.get("id")).longValue(),false);task.put("form",Map.of("title",notice.get("title"),"message",notice.get("message")));}
+        String type=Objects.toString(task.get("businessType"),"");
+        if ("configuredBusinessNotice".equals(type)) {
+            var notice=reminders.read(((Number)task.get("id")).longValue(),false);
+            var form=new LinkedHashMap<String,Object>();
+            form.put("title",notice.get("title"));
+            form.put("message",notice.get("message"));
+            if (notice.containsKey("handover")) form.put("_workflowHandover",notice.get("handover"));
+            task.put("form",form);
+        } else if ("workflowExecution".equals(type) || "workflowNotice".equals(type)) {
+            // Reuse the recipient-checked detail without marking a notice read or changing the task type.
+            long todo=((Number)task.get("id")).longValue();
+            Object detail="workflowExecution".equals(type) ? executions.detail(todo).get("data") : notices.detail(todo);
+            if (detail instanceof Map<?,?> view) {
+                task.put("form",view.get("form"));
+                task.put("nodeType",view.get("nodeType"));
+                task.put("taskName",view.get("taskName"));
+                task.put("canApprove",false);
+            }
+        } else if (Set.of("deliveryProject","deliveryProjectLaunch").contains(type) && task.get("businessId") instanceof Number project) {
+            var form=new LinkedHashMap<String,Object>();
+            if (task.get("form") instanceof Map<?,?> existing) existing.forEach((k,v)->form.put(String.valueOf(k),v));
+            form.put("_workflowHandover",handovers.forNotice(user.tenantId(),type,project.longValue(),Map.of()));
+            task.put("form",form);
+        }
         return ApiResult.ok(task);
     }
 

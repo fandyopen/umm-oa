@@ -58,9 +58,7 @@
       <p v-if="!available.length">暂无可关联职位，可在当前项目直接新建 JD。</p></a-modal
     >
     <a-modal :visible="assignVisible" :title="assignmentJob ? '单独分配职位负责人' : '分配招聘交付人员'" width="min(1050px,96vw)" :body-style="{ maxHeight: '70vh', overflow: 'auto' }" :confirm-loading="busy" @cancel="assignVisible = false" @ok="assign"
-      ><p v-if="assignmentJob">仅调整当前职位分工，保留项目主负责人、接单状态及已有候选人的顾问与提成归属。</p><delivery-people v-if="assignVisible" v-model="ownerId" selectable /><a-select v-if="!assignmentJob" v-model="collaborators" mode="multiple" style="width: 100%; margin-top: 16px" placeholder="内部协作人员（选填）"
-        ><a-select-option v-for="u in people" :key="u.id" :value="u.id" :disabled="u.id === ownerId">{{ u.name }}</a-select-option></a-select
-      ></a-modal
+      ><p v-if="assignmentJob">仅调整当前职位分工，保留项目主负责人、接单状态及已有候选人的顾问与提成归属。</p><delivery-people v-if="assignVisible" v-model="ownerId" selectable /><department-member-select v-if="!assignmentJob" v-model="collaborators" :members="people" :disabled-id="ownerId" multiple style="margin-top: 16px" placeholder="内部协作人员（选填）" /></a-modal
     >
   </div>
 </template>

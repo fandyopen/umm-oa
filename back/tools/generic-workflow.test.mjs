@@ -19,6 +19,28 @@ const options = (file, dependencies) => {
   return new Function(...Object.keys(dependencies), parsed.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(...Object.values(dependencies))
 }
 
+test('project approvals, handling, notifications and execution show one handover and never show contract fees', () => {
+  const component = options('src/views/workflow/todoDetail.vue', { SDescriptions: {}, followupDisplayFields, formatApprovalValue, HrApprovalDetail: {}, ProjectServiceFollowupForm: {}, ProjectServiceFormDetails: {}, serviceFormSnapshot })
+  const row = { contractId: 7, deliveryProjectLaunch:true, _workflowHandover:{title:'项目交接 V2',data:{requirements:'派驻人员'}} }
+  const vm = new Vue({...component,propsData:{row,todoItem:{formKey:'business:341802:launch_submit'}},render:h=>h('div')})
+  const view = options('src/views/workflow/ProjectTaskHandover.vue',{HandoverView:{}})
+  for (const [nodeType,expected] of [['approval',/审批意见/],['handling',/指定执行人/],['notify',/无需审批/],['execution',/确认本次办理完成/]]) {
+    const task = {nodeType,canApprove:nodeType==='approval',canHandle:nodeType==='handling',canCompleteExecution:nodeType==='execution',assignExecutor:true}
+    assert.match(view.computed.instruction.call({task}),expected)
+    assert.equal(vm.projectSheet.title,'项目交接 V2')
+    assert.equal(vm.contractApplication,false)
+  }
+  vm.row={contractId:7,standaloneHandover:true,handoverData:{}}
+  assert.equal(vm.projectSheet,null)
+  vm.row={contractId:7,feeTerms:[]}
+  vm.todoItem={formKey:'business:341201:submit'}
+  assert.equal(vm.contractApplication,true)
+  assert.equal(vm.hasFeeTerms,false)
+  vm.row={contractId:7,feeTerms:[{title:'首笔服务费',amount:600}]}
+  assert.equal(vm.hasFeeTerms,true)
+  vm.$destroy()
+})
+
 test('shared submitter freezes payload and coalesces duplicate clicks on the existing gateway', async () => {
   let resolve, sent
   const submitter = createWorkflowActionSubmitter(input => { sent = input; return new Promise(done => { resolve = done }) })

@@ -10,3 +10,5 @@ export const restoreBusinessCleanup = id => request({ url: `${base}/history/${en
 export const downloadBusinessCleanup = id => request({ url: `${base}/history/${encodeURIComponent(id)}/backup`, responseType: 'blob' })
 export const previewProjectDeletion = id => request({ url: `${base}/projects/${encodeURIComponent(id)}/preview` })
 export const executeProjectDeletion = (id, data) => request({ url: `${base}/projects/${encodeURIComponent(id)}/execute`, method: 'post', data })
+export const previewHandoverDeletion = id => request({ url: `${base}/handovers/${encodeURIComponent(id)}/preview` })
+export const executeHandoverDeletion = (id, data) => request({ url: `${base}/handovers/${encodeURIComponent(id)}/execute`, method: 'post', data })

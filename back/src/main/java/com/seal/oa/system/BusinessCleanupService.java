@@ -200,7 +200,7 @@ public class BusinessCleanupService {
     public List<Map<String,Object>> history(){return raw(()->jdbc.queryForList("SELECT h.*,(SELECT COUNT(*) FROM sys_business_deleted_record d WHERE d.cleanup_id=h.id AND d.tenant_id=h.tenant_id) AS restorable_count FROM sys_business_cleanup_history h WHERE tenant_id=? ORDER BY create_time DESC,id DESC LIMIT 200",admin().tenantId()));}
     public Map<String,Object> restore(String id){
         var user=admin();
-        if(jdbc.queryForObject("SELECT COUNT(*) FROM sys_business_cleanup_history WHERE id=? AND tenant_id=? AND page_key=?",Integer.class,id,user.tenantId(),ProjectDeletionService.PAGE)>0)
+        if(jdbc.queryForObject("SELECT COUNT(*) FROM sys_business_cleanup_history WHERE id=? AND tenant_id=? AND page_key IN (?,?)",Integer.class,id,user.tenantId(),ProjectDeletionService.PAGE,ProjectDeletionService.HANDOVER_PAGE)>0)
             return projectDeletion.getObject().restore(id);
         return raw(()->gate.exclusive(()->tx.execute(status->{
         var histories=jdbc.queryForList("SELECT * FROM sys_business_cleanup_history WHERE id=? AND tenant_id=? FOR UPDATE",id,admin().tenantId());if(histories.isEmpty())throw new ApiException(404,"清理记录不存在");

@@ -1,5 +1,6 @@
 package com.seal.oa.oa;
 
+import com.seal.oa.system.DepartmentMemberOptions;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.delivery.*;
@@ -22,6 +23,10 @@ public class ProjectManagementWorkspaceService {
     private static final List<String> PROFIT=List.of("costAmount","grossMargin","grossMarginRate","costPending","costStatus","pendingCostCount","projectNetProfit","netProfitCommissionAmount","netProfitGrossMargin","netProfitPendingCount","netProfitStatus","netProfitFormula");
     private static final List<String> COMMISSION=List.of("accountedCommission","pendingApprovalCommission","payrollCommission");
     public ProjectManagementWorkspaceService(DeliveryProjectService projects,ProjectParticipationService participation,PersonalDashboardService financials,SystemService system,RecruitmentService db){this.projects=projects;this.participation=participation;this.financials=financials;this.system=system;this.db=db;}
+    private boolean inDepartment(Map<String,Object> member,long dept){
+        return num(member.get("deptId"))==dept || member.get("deptPath") instanceof List<?> path &&
+                path.stream().anyMatch(d->d instanceof Map<?,?> part && num(part.get("id"))==dept);
+    }
     private boolean action(String code){return system.hasModuleAction(AuthContext.userId(),341802,code);}
     private boolean related(Map<Long,Set<String>> relations,Set<Long> users){return users.stream().anyMatch(u->!relations.getOrDefault(u,Set.of()).isEmpty());}
     private Set<Long> ids(List<Map<String,Object>> members){var result=new LinkedHashSet<Long>();members.forEach(m->result.add(num(m.get("userId"))));return result;}
@@ -31,8 +36,8 @@ public class ProjectManagementWorkspaceService {
         if(!system.hasModuleAccess(actor,341802)||!action("view_projects")&&!action("view_department"))throw new ApiException(403,"没有项目列表或人员统计查看权限");
         for(String key:List.of("deptId","userId","customerId"))if(!text(query.get(key)).isBlank()&&!text(query.get(key)).matches("[1-9][0-9]*"))throw new ApiException(400,"筛选条件无效");
         String status=query.getOrDefault("status","active");if(!Set.of("all","draft","active","paused","completed","cancelled","manager_unassigned","unassigned","pending","guarantee").contains(status))throw new ApiException(400,"项目状态筛选无效");
-        var members=participation.projectDepartmentMembers();
-        var subjects=members.stream().filter(m->(text(query.get("deptId")).isBlank()||num(query.get("deptId"))==num(m.get("deptId")))&&(text(query.get("userId")).isBlank()||num(query.get("userId"))==num(m.get("userId")))).toList();
+        var members=DepartmentMemberOptions.paths(db.jdbc(),tenant,participation.projectDepartmentMembers(),DepartmentMemberOptions.projectDepartments(db.jdbc(),tenant));
+        var subjects=members.stream().filter(m->(text(query.get("deptId")).isBlank()||inDepartment(m,num(query.get("deptId"))))&&(text(query.get("userId")).isBlank()||num(query.get("userId"))==num(m.get("userId")))).toList();
         var baseQuery=new LinkedHashMap<>(query);for(String key:List.of("status","overdue","managerUnassigned","recruitmentStage","userId","mine","startMonth","endMonth"))baseQuery.remove(key);baseQuery.put("status","all");
         var all=projects.projects(baseQuery);var relations=participation.relations(all.stream().map(p->num(p.get("id"))).toList(),tenant,null);
         var selected=new LinkedHashMap<Long,Map<String,Object>>();boolean memberFilter=!text(query.get("deptId")).isBlank()||!text(query.get("userId")).isBlank();
@@ -57,7 +62,7 @@ public class ProjectManagementWorkspaceService {
         }
         var result=new LinkedHashMap<String,Object>(db.page(rows,query));
         var projectSummary=projects.summarize(new ArrayList<>(selected.values()));
-        projectSummary.put("pendingHandover",projects.pendingHandoverCount());
+        projectSummary.putAll(projects.pendingHandoverSummary());
         result.put("summary",projectSummary);
         var summary=new LinkedHashMap<String,Object>();var financialSummary=db.object(amounts.get("summary"));if(business)copy(summary,financialSummary,BUSINESS);if(profit)copy(summary,financialSummary,PROFIT);if(commission)copy(summary,financialSummary,COMMISSION);summary.put("projectCount",selected.size());summary.put("businessProjectCount",financeProjects.size());result.put("businessSummary",summary);
         var financialPeople=new HashMap<Long,Map<String,Object>>();for(Object value:(List<?>)amounts.getOrDefault("people",List.of())){var row=db.object(value);financialPeople.put(num(row.get("userId")),row);}

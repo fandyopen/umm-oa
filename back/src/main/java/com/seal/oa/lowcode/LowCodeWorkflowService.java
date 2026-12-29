@@ -100,9 +100,9 @@ public class LowCodeWorkflowService {
         jdbc.update("""
                 INSERT INTO oa_process_instance (
                     id, tenant_id, process_key, business_type, business_id, starter_id,
-                    starter_name, status, start_time
-                ) VALUES (?, 1, ?, 'lowcode', ?, ?, ?, 'running', ?)
-                """, instanceId, processKey, dataId, starterId, starterName, now);
+                    starter_name, status, start_time, form_process_json
+                ) VALUES (?, 1, ?, 'lowcode', ?, ?, ?, 'running', ?, ?)
+                """, instanceId, processKey, dataId, starterId, starterName, now, json(processData));
         insertTaskAndTodo(
                 instanceId,
                 taskId,
@@ -416,8 +416,8 @@ public class LowCodeWorkflowService {
                     """, now, instanceId);
             updateBusinessState(instanceId, "审批通过", taskId, "");
             handlingService.completed(instanceId);
-            dispatchNotifications(row("SELECT * FROM oa_process_instance WHERE id=?",instanceId),nodes,currentNodeId,taskId+":"+now);
             reminders.nodeCompleted(instance,row("SELECT * FROM oa_process_task WHERE id=?",taskId),currentNode);
+            dispatchNotifications(row("SELECT * FROM oa_process_instance WHERE id=?",instanceId),nodes,currentNodeId,taskId+":"+now);
             return existingResult(instance);
         }
 
@@ -663,7 +663,8 @@ public class LowCodeWorkflowService {
         Map<String, Object> formData = object(value(definition.get("form_data"), "{}"));
         Map<String, Object> processData = object(value(definition.get("process_data"), "{}"));
         long dataId = number(instance.get("business_id"), 0L);
-        Map<String, Object> data = businessData(instance);
+        Map<String, Object> data = "workflowAction".equals(instance.get("business_type"))
+                ? actionRequestService.taskPayload(dataId,number(instance.get("tenant_id"),0L)) : businessData(instance);
         if(Boolean.TRUE.equals(data.get("standaloneHandover"))){
             for(var field:Map.of("projectOperatorUserId","projectOperatorName","handlerUserId","handlerName").entrySet()){
                 var person=row("SELECT nick_name FROM sys_user WHERE user_id=? AND tenant_id=?",number(data.get(field.getKey()),0),instance.get("tenant_id"));
@@ -898,7 +899,12 @@ public class LowCodeWorkflowService {
             result.put("process_data", design.get("process_data"));
             return result;
         }
-        return form(processKey(instance));
+        var form = form(processKey(instance));
+        if (instance.get("form_process_json") != null) {
+            form = new LinkedHashMap<>(form);
+            form.put("process_data", instance.get("form_process_json"));
+        }
+        return form;
     }
 
     private Map<String, Object> frozenBusinessDesign(String businessType, long businessId) {
@@ -1236,6 +1242,8 @@ public class LowCodeWorkflowService {
         }return null;
     }
     private void dispatchNotifications(Map<String,Object> instance,List<Map<String,Object>> nodes,String after,String visit){
+        if (after == null && !nodes.isEmpty() && "start".equals(nodes.get(0).get("type")))
+            reminders.nodeReached(instance, nodes.get(0), visit);
         boolean found=after==null;
         for(var node:nodes){
             if(!found){if(after.equals(value(node.get("id"),"")))found=true;continue;}
@@ -1251,6 +1259,12 @@ public class LowCodeWorkflowService {
                     sendWorkflowNotice(instance, node); // Preserve the original handover detail for field-only notices.
                 }
             }
+        }
+        // A form predating snapshots must not use the current design's end recipients.
+        boolean hasSnapshot = "workflowAction".equals(instance.get("business_type")) || instance.get("form_process_json") != null;
+        if (hasSnapshot && "approved".equals(instance.get("status")) && !nodes.isEmpty()) {
+            var last = nodes.get(nodes.size() - 1);
+            if ("end".equals(last.get("type"))) reminders.nodeReached(instance, last, visit);
         }
     }
     private Map<String,Object> executableDefinition(Object raw) {
@@ -1272,7 +1286,7 @@ public class LowCodeWorkflowService {
         String automaticTask=taskId(instanceId,"automatic");Timestamp now=Timestamp.valueOf(LocalDateTime.now());
         long tenant=number(row("SELECT tenant_id FROM sys_user WHERE user_id=?",starter).get("tenant_id"),1);
         publishDefinition(processKey,flowName,processData);
-        jdbc.update("INSERT INTO oa_process_instance(id,tenant_id,process_key,business_type,business_id,starter_id,starter_name,status,start_time) VALUES(?,?,?,?,?,?,?,'running',?)",instanceId,tenant,processKey,businessType,businessId,starter,starterName,now);
+        jdbc.update("INSERT INTO oa_process_instance(id,tenant_id,process_key,business_type,business_id,starter_id,starter_name,status,start_time,form_process_json) VALUES(?,?,?,?,?,?,?,'running',?,?)",instanceId,tenant,processKey,businessType,businessId,starter,starterName,now,"lowcode".equals(businessType) ? json(processData) : null);
         jdbc.update("INSERT INTO oa_process_task(id,instance_id,task_name,assignee_id,assignee_name,status,create_time,task_kind) VALUES(?,?,'系统自动执行（无需办理）',?,'系统','todo',?,'notify')",automaticTask,instanceId,starter,now);
         if("workflowAction".equals(businessType))actionRequestService.attachWorkflow(businessId,instanceId,automaticTask,"系统自动执行");
         updateBusinessState(instanceId,"审批通过",automaticTask,"");

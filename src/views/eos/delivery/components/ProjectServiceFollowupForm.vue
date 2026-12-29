@@ -2,11 +2,7 @@
   <div>
     <a-form-model-item v-if="value.jobTitle" label="服务 JD"><a-input :value="value.jobTitle" disabled /></a-form-model-item>
     <a-form-model-item label="办事负责人">
-      <a-select style="width: 100%" v-if="mode === 'approval' && canEditHandler" v-model="form.handlerUserId" show-search option-filter-prop="children" :loading="loading" placeholder="选择办事负责人" @change="emitApproval">
-        <a-select-option v-for="person in assignees" :key="person.id" :value="person.id"
-          >{{ person.name }}<template v-if="person.deptName"> · {{ person.deptName }}</template></a-select-option
-        >
-      </a-select>
+      <department-member-select v-if="mode === 'approval' && canEditHandler" v-model="form.handlerUserId" :members="assignees" :loading="loading" placeholder="选择办事负责人" @change="emitApproval" />
       <a-input v-else :value="mode === 'submit' ? '由审批人指定' : form.handlerUserName || '尚未指定'" disabled />
     </a-form-model-item>
     <a-alert v-if="mode === 'submit'" type="info" show-icon message="办事负责人由审批人指定；审批通过后，该成员会收到项目待办提醒。" class="tw-mb-4" />

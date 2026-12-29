@@ -22,6 +22,24 @@ test('recruitment and customer narrative fields are optional on mobile without r
   assert.ok(!business.formDefinition('customers', 'track', { id: 9 }).fields.find(f => f.key === 'content').required)
 })
 
+test('project workflow tasks show the adopted handover, with read-only summaries for limited CC recipients', () => {
+  const { approvalGroups } = environment().load(path.resolve(__dirname, '../src/services/business.js'))
+  const data = { requirements: '确认到岗日期', positions: [{ name: '专员', count: 4, remark: '岗位备注' }], invoiceBankAccount: 'private-bank' }
+  const form = { contractId: 18, deliveryProjectLaunch: true, _workflowDisplay: [{ label: '办理说明', value: '核对' }],
+    _workflowHandover: { title: '服务交接', versionNo: 3, data }, feeTerms: [{ title: '无关费用' }] }
+  const groups = approvalGroups(form)
+  assert.equal(groups[1].title, '项目交接单')
+  assert.match(JSON.stringify(groups), /V3/)
+  assert.match(JSON.stringify(groups), /专员 · 4 人/)
+  assert.doesNotMatch(JSON.stringify(groups), /无关费用/)
+  form._workflowHandover.summaryOnly = true
+  const summary = JSON.stringify(approvalGroups(form))
+  assert.match(summary, /确认到岗日期/)
+  assert.doesNotMatch(summary, /private-bank|岗位备注/)
+  assert.match(JSON.stringify(approvalGroups({ standaloneHandover: true, handoverData: data })), /确认到岗日期/)
+  assert.match(JSON.stringify(approvalGroups({ deliveryProjectLaunch: true })), /未找到/)
+})
+
 test('workflow API display configuration controls which payload values are shown', () => {
   const env = environment(),
     business = env.load(path.resolve(__dirname, '../src/services/business.js'))

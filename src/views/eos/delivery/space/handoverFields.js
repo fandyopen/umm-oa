@@ -23,8 +23,20 @@ export function handoverSchedule(data, key) {
   return `${data[key + 'MonthOffset'] ? '次月' : '每月'} ${data[key + 'Day']} 日${data[key + 'Timing'] === 'by' ? '前' : ''}`
 }
 
-export function handoverDraft(value = {}) {
+export function contractCooperationType(contract = {}) {
+  const defaults = contract.defaults || {}
+  const value = defaults.serviceType ?? contract.serviceType
+  const label = defaults.serviceTypeLabel || (value === contract.serviceType && contract.serviceTypeLabel)
+  return { value: value || undefined, label: label || value || '' }
+}
+
+export function handoverDraft(value = {}, contract) {
   const draft = JSON.parse(JSON.stringify(value))
+  if (!draft.serviceType && contract) {
+    const type = contractCooperationType(contract)
+    draft.serviceType = type.value
+    draft.serviceTypeLabel = type.label
+  }
   return {
     positions: [],
     collectionMonthOffset: 0,

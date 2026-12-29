@@ -20,7 +20,7 @@ import static com.seal.oa.system.ProjectDeletionPlan.s;
 
 @Service
 public class ProjectDeletionService {
-    static final String PAGE="project-tree";
+    static final String PAGE="project-tree", HANDOVER_PAGE="handover-tree";
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final SystemService system;
@@ -67,34 +67,52 @@ public class ProjectDeletionService {
         return gate.exclusive(()->transaction.execute(status->BusinessCleanupScope.raw(action)));
     }
     public Map<String,Object> preview(long project){
+        return preview(project,false);
+    }
+    public Map<String,Object> preview(long project,boolean handover){
         var user=admin();
         return BusinessCleanupScope.raw(()->{
-            var plan=new ProjectDeletionPlan(jdbc,json,user.tenantId(),project);
+            var plan=new ProjectDeletionPlan(jdbc,json,user.tenantId(),project,handover);
             var hidden=markers(plan);
-            return Map.of("projectId",project,"name",plan.root.get("name"),"code",plan.root.get("code"),
+            var preview=new LinkedHashMap<String,Object>(Map.of(handover?"handoverId":"projectId",project,"name",plan.root.get("name"),"code",plan.root.get("code"),
                     "tables",counts(plan),"total",plan.tables.values().stream().mapToInt(Map::size).sum(),
-                    "signature",signature(plan,hidden),"hidden",hidden.containsKey("oa_delivery_project:"+project),
-                    "sharedReceipts",plan.sharedReceipts.size(),"sharedPayrollItems",plan.sharedItems.size(),"sharedCommissionBatches",plan.sharedBatches.size());
+                    "signature",signature(plan,hidden),"hidden",hidden.containsKey((handover?"oa_project_handover:":"oa_delivery_project:")+project),
+                    "sharedReceipts",plan.sharedReceipts.size(),"sharedPayrollItems",plan.sharedItems.size(),"sharedCommissionBatches",plan.sharedBatches.size()));
+            if(handover) {
+                preview.put("versions",plan.rows("oa_project_handover").size());
+                preview.put("projects",plan.rows("oa_delivery_project").stream().map(r->
+                        Map.of("id",r.get("id"),"name",r.get("name"),"code",r.get("code"))).toList());
+            }
+            return preview;
         });
     }
     public Map<String,Object> execute(long project,Map<String,Object> body){
+        return execute(project,body,false);
+    }
+    public Map<String,Object> execute(long project,Map<String,Object> body,boolean handover){
         var user=admin();
         String mode=s(body.get("mode"));
         if(!Set.of("soft","physical").contains(mode))throw new ApiException(400,"请选择删除方式");
         return write(()->{
-            var plan=new ProjectDeletionPlan(jdbc,json,user.tenantId(),project);
+            var plan=new ProjectDeletionPlan(jdbc,json,user.tenantId(),project,handover);
             var hidden=markers(plan);
             if(!signature(plan,hidden).equals(body.get("signature")))throw new ApiException(409,"关联数据已变化，请重新预览");
             boolean physical=mode.equals("physical");
-            if(physical&&!plan.root.get("code").equals(body.get("code")))throw new ApiException(400,"请输入正确的项目编号");
-            if(!physical&&hidden.containsKey("oa_delivery_project:"+project))throw new ApiException(409,"项目已经软删除");
+            if((physical || handover)&&!plan.root.get("code").equals(body.get("code")))
+                throw new ApiException(400,handover?"请输入正确的交接单确认编号":"请输入正确的项目编号");
+            String prior=hidden.get((handover?"oa_project_handover:":"oa_delivery_project:")+project);
+            if(!physical && prior!=null)throw new ApiException(409,"此记录已经软删除");
+            if(handover && hidden.values().stream().anyMatch(op->!op.equals(prior)))
+                throw new ApiException(409,"部分数据已被其他清理批次隐藏，请先恢复相关批次后重新预览");
+            if(!handover && prior!=null && jdbc.queryForObject("SELECT COUNT(*) FROM sys_business_cleanup_history WHERE id=? AND tenant_id=? AND page_key=?",Integer.class,prior,user.tenantId(),HANDOVER_PAGE)>0)
+                throw new ApiException(409,"项目随交接单整批隐藏，请通过交接单清理记录操作");
             String operation=UUID.randomUUID().toString();
             var result=new LinkedHashMap<String,Object>();
-            result.put("projectId",project); result.put("code",plan.root.get("code")); result.put("tables",counts(plan));
-            String title="项目删除 · "+plan.root.get("name");
+            result.put(handover?"handoverId":"projectId",project); if(handover)result.put("projectIds",plan.projects); result.put("code",plan.root.get("code")); result.put("tables",counts(plan));
+            String title=(handover?"交接单删除 · ":"项目删除 · ")+plan.root.get("name");
             if(title.codePointCount(0,title.length())>200)title=title.substring(0,title.offsetByCodePoints(0,200));
             jdbc.update("INSERT INTO sys_business_cleanup_history(id,tenant_id,page_key,page_title,operation,operator_id,operator_name,result_json) VALUES(?,?,?,?,?,?,?,?)",
-                    operation,user.tenantId(),PAGE,title,mode,user.userId(),user.username(),"{}");
+                    operation,user.tenantId(),handover?HANDOVER_PAGE:PAGE,title,mode,user.userId(),user.username(),"{}");
             for(var batch:plan.sharedBatches.values()){
                 boolean changed=plan.rows("oa_commission_line").stream().anyMatch(line->s(batch.get("id")).equals(s(line.get("batch_id")))
                         && !hidden.containsKey("oa_commission_line:"+line.get("id")));
@@ -187,11 +205,12 @@ public class ProjectDeletionService {
         "oa_commission_attribution","oa_commission_plan","oa_hr_payment","oa_hr_attachment","oa_hr_payroll_item","oa_hr_payroll",
         "oa_finance_collection","oa_finance_record","oa_crm_contract_receipt","oa_finance_receivable","oa_crm_contract_monthly_settlement",
         "oa_recruit_interview","oa_recruit_exception","oa_recruit_replacement","oa_recruit_guarantee_handling","oa_recruit_attachment",
-        "oa_recruit_version","oa_recruit_application","oa_recruit_job","oa_form_submission","biz_record","oa_workflow_request","oa_delivery_project");
+        "oa_recruit_version","oa_recruit_application","oa_recruit_job","oa_form_submission","biz_record","oa_workflow_request","oa_project_handover","oa_delivery_project");
     private int erase(ProjectDeletionPlan plan){
         if(!DELETE_ORDER.containsAll(plan.tables.keySet()))throw new IllegalStateException("项目删除顺序缺少关联表");
         // Older installations had ON DELETE CASCADE on the source handover's legacy origin.
-        jdbc.update("UPDATE oa_project_handover SET project_id=NULL WHERE project_id=? AND tenant_id=?",plan.project,plan.tenant);
+        for(long project:plan.projects)
+            jdbc.update("UPDATE oa_project_handover SET project_id=NULL WHERE project_id=? AND tenant_id=?",project,plan.tenant);
         int count=0;
         for(String table:DELETE_ORDER){
             var fields=BusinessCleanupSql.recordKeys(table);
@@ -210,21 +229,30 @@ public class ProjectDeletionService {
         }
         return count;
     }
+    private com.fasterxml.jackson.databind.JsonNode planResult(Object raw) {
+        try {return json.readTree(s(raw));}
+        catch(Exception e){throw new ApiException(409,"无法核对原清理记录");}
+    }
     public Map<String,Object> restore(String operation){
         var user=admin();
         return write(()->{
-            var histories=jdbc.queryForList("SELECT result_json FROM sys_business_cleanup_history WHERE id=? AND page_key=? AND tenant_id=? AND operation='soft' FOR UPDATE",operation,PAGE,user.tenantId());
-            if(histories.isEmpty())throw new ApiException(404,"项目删除记录不存在");
+            var histories=jdbc.queryForList("SELECT result_json,page_key FROM sys_business_cleanup_history WHERE id=? AND page_key IN (?,?) AND tenant_id=? AND operation='soft' FOR UPDATE",operation,PAGE,HANDOVER_PAGE,user.tenantId());
+            if(histories.isEmpty())throw new ApiException(404,"删除记录不存在");
+            boolean handover=HANDOVER_PAGE.equals(histories.get(0).get("page_key"));
+            var result=planResult(histories.get(0).get("result_json"));
+            long rootId=result.path(handover?"handoverId":"projectId").asLong();
             var markers=jdbc.queryForList("SELECT table_name,record_id FROM sys_business_deleted_record WHERE cleanup_id=? AND tenant_id=?",operation,user.tenantId());
-            var root=markers.stream().filter(r->"oa_delivery_project".equals(r.get("table_name"))).findFirst().orElseThrow(()->new ApiException(409,"项目已恢复或已物理删除"));
-            var plan=new ProjectDeletionPlan(jdbc,json,user.tenantId(),Long.parseLong(s(root.get("record_id"))));
+            if(markers.stream().noneMatch(r->(handover?"oa_project_handover":"oa_delivery_project").equals(r.get("table_name")) && s(rootId).equals(s(r.get("record_id")))))
+                throw new ApiException(409,"记录已恢复或已物理删除");
+            var plan=new ProjectDeletionPlan(jdbc,json,user.tenantId(),rootId,handover);
             if(markers.stream().anyMatch(r->!plan.owns(s(r.get("table_name")),r.get("record_id"))))throw new ApiException(409,"部分业务归属已变化，无法整批恢复");
             for(String table:List.of("oa_merchant","oa_crm_contract")){
                 Object parent=plan.root.get(table.equals("oa_merchant")?"customer_id":"contract_id");
                 int visible=BusinessCleanupScope.business(()->jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE id=?",Integer.class,parent));
                 if(visible!=1)throw new ApiException(409,"请先恢复关联客户及合同");
             }
-            var result=plan.tree(histories.get(0).get("result_json"));
+            if(handover && plan.tables.values().stream().mapToInt(Map::size).sum()!=markers.size())
+                throw new ApiException(409,"交接单关联范围已变化，无法整批恢复");
             if(result.path("softDeleted").asInt()!=markers.size())throw new ApiException(409,"部分关联记录已单独清理，无法整批恢复");
             var deltas=result.path("sharedPayrollDeltas").fields();
             while(deltas.hasNext()){

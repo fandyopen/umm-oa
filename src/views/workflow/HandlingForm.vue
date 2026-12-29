@@ -5,7 +5,7 @@
     <a-divider>{{ task.taskName || '业务办理' }}</a-divider>
     <a-form-model layout="vertical">
       <a-form-model-item v-if="task.assignExecutor" label="执行人" :required="task.canHandle && !readonly">
-        <a-select v-if="task.canHandle && !readonly" v-model="executorUserId" :loading="executorsLoading" show-search option-filter-prop="children" placeholder="请选择具体执行人" style="width:100%"><a-select-option v-for="person in executors" :key="person.id" :value="person.id">{{ person.name }}{{ person.deptName ? ' · ' + person.deptName : '' }}{{ person.phone ? ' · ' + person.phone : '' }}</a-select-option></a-select>
+        <department-member-select v-if="task.canHandle && !readonly" v-model="executorUserId" :members="executors" :loading="executorsLoading" placeholder="请选择具体执行人" />
         <span v-else>{{ task.handlingData?._executorName || row.handlerUserName || row.handlerName || '未指定' }}</span>
         <small>整个流程通过后生效，并向执行人发送业务待办。</small>
       </a-form-model-item>

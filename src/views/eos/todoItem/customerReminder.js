@@ -3,6 +3,7 @@ import { crmModules } from '/src/views/eos/crm/moduleContexts.js'
 import { hrModules } from './hrReminder.js'
 import request from '/src/utils/axios/request.js'
 import BusDetail from './todo/busDetail.vue'
+import ProjectTaskHandover from '/src/views/workflow/ProjectTaskHandover.vue'
 import { handoverHandlingLocation } from '/src/utils/handoverWorkflow.js'
 import { projectSpaceLocation } from '/src/utils/projectPortfolio.js'
 
@@ -14,7 +15,14 @@ export default {
   methods: {
     async openConfiguredBusinessNotice(row) {
       const {data}=await request({url:`/workflow/business-notices/${row.id}/read`,method:'post'})
-      this.$info({title:data.title||'业务提醒',content:data.message||'相关业务已更新，请按权限查看。',okText:data.link?.path?'查看关联业务':'知道了',onOk:()=>data.link?.path?this.$router.push(data.link).catch(error=>{if(error.name!=='NavigationDuplicated')this.$message.warning('当前账号无法打开该业务，请检查页面权限')}):undefined})
+      if (data.handover) {
+        this.$createAntdDrawer({
+          drawerProps: { title: data.title || '业务提醒', width: 'min(1100px,96vw)' },
+          content: { template: ProjectTaskHandover, props: { sheet: data.handover, notice: data } }
+        })
+      } else {
+        this.$info({title:data.title||'业务提醒',content:data.message||'相关业务已更新，请按权限查看。',okText:data.link?.path?'查看关联业务':'知道了',onOk:()=>data.link?.path?this.$router.push(data.link).catch(error=>{if(error.name!=='NavigationDuplicated')this.$message.warning('当前账号无法打开该业务，请检查页面权限')}):undefined})
+      }
       this.$emit('read');if(this.refresh)this.refresh()
     },
     async openProjectLaunchReminder(row) {

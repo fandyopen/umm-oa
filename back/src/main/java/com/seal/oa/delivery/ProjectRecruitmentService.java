@@ -24,7 +24,7 @@ public class ProjectRecruitmentService {
     private Map<String,Object> project(long id){return projects.spaceProject(id);}
     public List<Map<String,Object>> progress(long project){
         projects.requireSpaceView(project(project),"view_pipeline");
-        return db.rows("SELECT a.id,t.name AS talent_name,j.title AS job_title,a.stage,u.nick_name AS consultant_name,a.submitted_date,a.actual_entry_date FROM oa_delivery_project_job pj JOIN oa_recruit_job j ON j.id=pj.job_id JOIN oa_recruit_application a ON a.job_id=j.id AND a.tenant_id=j.tenant_id JOIN oa_recruit_talent t ON t.id=a.talent_id AND t.tenant_id=a.tenant_id LEFT JOIN sys_user u ON u.user_id=a.consultant_id AND u.tenant_id=a.tenant_id WHERE pj.project_id=? AND a.tenant_id=? ORDER BY a.create_time DESC,a.id DESC",project,tenant());
+        return db.rows("SELECT a.id,t.name AS talent_name,j.title AS job_title,a.stage,a.guarantee_status,a.guarantee_end,u.nick_name AS consultant_name,a.submitted_date,a.actual_entry_date FROM oa_delivery_project_job pj JOIN oa_recruit_job j ON j.id=pj.job_id JOIN oa_recruit_application a ON a.job_id=j.id AND a.tenant_id=j.tenant_id JOIN oa_recruit_talent t ON t.id=a.talent_id AND t.tenant_id=a.tenant_id LEFT JOIN sys_user u ON u.user_id=a.consultant_id AND u.tenant_id=a.tenant_id WHERE pj.project_id=? AND a.tenant_id=? ORDER BY a.create_time DESC,a.id DESC",project,tenant());
     }
     private String employer(Map<String,Object> p){return text(db.object(p.get("serviceConfig")).getOrDefault("employmentEmployer","client"));}
     /** Called only after the existing recruitment entry validation and evidence checks succeed. */
@@ -53,8 +53,11 @@ public class ProjectRecruitmentService {
         projects.requireSpaceView(p,"view_workforce");
         if(!Boolean.TRUE.equals(p.get("recruitmentRequired")))throw new ApiException(409,"该项目按服务人员台账管理");
         var rows=db.rows("""
-                SELECT e.*,COALESCE(j.title,pe.position_name) AS job_title,pe.revision AS employee_revision,a.stage,a.guarantee_status,u.user_id,u.nick_name AS employee_name,
-                       h.employee_no,pe.end_date,w.status AS onboarding_status
+                SELECT e.*,COALESCE(j.title,pe.position_name) AS job_title,pe.revision AS employee_revision,a.stage,a.guarantee_status,a.guarantee_end,u.user_id,u.nick_name AS employee_name,
+                       h.employee_no,COALESCE(pe.end_date, CASE WHEN a.stage='exited' THEN
+                           (SELECT MAX(g.event_date) FROM oa_recruit_guarantee_handling g
+                            WHERE g.application_id=a.id AND g.operation IN ('exit','refund','replacement')) END) AS end_date,
+                       w.status AS onboarding_status
                 FROM oa_project_recruit_entry e LEFT JOIN oa_recruit_job j ON j.id=e.job_id
                 LEFT JOIN oa_recruit_application a ON a.id=e.application_id
                 LEFT JOIN oa_project_employee pe ON pe.id=e.project_employee_id
@@ -64,7 +67,16 @@ public class ProjectRecruitmentService {
                 WHERE e.project_id=? AND (e.application_id IS NULL OR (a.actual_entry_date IS NOT NULL AND a.stage IN ('entered','guarantee','completed','exited')))
                 ORDER BY e.create_time DESC,e.id DESC
                 """,project);
-        rows.forEach(r->{boolean ended=r.get("endDate")!=null||"exited".equals(r.get("stage"));r.put("personnelStatus",ended?"已离场":"company".equals(r.get("employmentEmployer"))&&num(r.get("projectEmployeeId"))==0?"待建立外包档案":"在岗");r.put("canOnboard",!ended&&"company".equals(r.get("employmentEmployer"))&&num(r.get("projectEmployeeId"))==0&&!"running".equals(r.get("onboardingStatus")));});
+        rows.forEach(r->{
+            boolean ended=r.get("endDate")!=null||"exited".equals(r.get("stage"));
+            boolean company="company".equals(r.get("employmentEmployer"));
+            boolean linked=num(r.get("projectEmployeeId"))>0;
+            boolean reviewing="running".equals(r.get("onboardingStatus"));
+            r.put("personnelStatus",ended?"已离职":"在职中");
+            r.put("staffSource",num(r.get("applicationId"))>0?"招聘入职":"已有员工派驻");
+            r.put("profileStatus",!company?"客户聘用，无需建档":linked?"已建档":reviewing?"增员审批中":ended?"未建档":"待建立外包档案");
+            r.put("canOnboard",!ended&&company&&!linked&&!reviewing);
+        });
         boolean allowed=db.system().hasModuleAction(AuthContext.userId(),341802L,"recruit_staff")&&db.system().hasModuleAction(AuthContext.userId(),341802L,"workforce");
         var result=new LinkedHashMap<String,Object>();result.put("rows",rows);result.put("employmentEmployer",employer(p));result.put("canManage",allowed);return result;
     }

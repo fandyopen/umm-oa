@@ -4,14 +4,14 @@
       <template #responsibilities>
         <a-descriptions-item label="项目负责人（项目部）">
           <template v-if="editable.includes('projectOperatorUserId')">
-            <a-select v-model="form.projectOperatorUserId" :loading="loading" show-search option-filter-prop="children" style="width:100%" placeholder="请选择项目部人员" @change="emit"><a-select-option v-for="p in projectPeople" :key="p.id" :value="p.id">{{ p.name }} · {{ p.deptName }}</a-select-option></a-select>
+            <department-member-select v-model="form.projectOperatorUserId" :members="projectPeople" :loading="loading" placeholder="请选择项目部人员" @change="emit" />
             <small>流程流转到对应办理节点后，由指定人员进入业务表单办理。</small>
           </template>
           <span v-else>{{ row.projectOperatorName || '尚未指定' }}</span>
         </a-descriptions-item>
         <a-descriptions-item label="执行人">
           <template v-if="editable.includes('handlerUserId')">
-            <a-select v-model="form.handlerUserId" :loading="loading" show-search option-filter-prop="children" style="width:100%" placeholder="请选择后续执行人" @change="emit"><a-select-option v-for="p in handlerPeople" :key="p.id" :value="p.id">{{ p.name }} · {{ p.deptName }}</a-select-option></a-select>
+            <department-member-select v-model="form.handlerUserId" :members="handlerPeople" :loading="loading" placeholder="请选择后续执行人" @change="emit" />
             <small>由获授权的流程节点指定，全部流程通过后生效并生成对应待办。</small>
           </template>
           <span v-else>{{ row.handlerName || '待流程指定' }}</span>

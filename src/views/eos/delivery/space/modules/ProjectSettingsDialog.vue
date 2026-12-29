@@ -19,9 +19,7 @@
           <p v-if="selectedCommissionScheme?.netProfitType"><small>项目净利润＝{{ selectedCommissionScheme.netProfitFormula }}</small></p>
         </a-form-model-item>
         <a-form-model-item label="项目负责人"
-          ><a-select v-model="form.managerUserId" show-search allow-clear option-filter-prop="children" placeholder="选择项目部及其下属部门人员"
-            ><a-select-option v-for="u in managers" :key="u.id" :value="u.id" :disabled="u.disabled">{{ u.name }}{{ u.disabled ? '（已不在可选范围，请重新选择）' : u.deptName ? ' · ' + u.deptName : '' }}</a-select-option></a-select
-          ></a-form-model-item
+          ><department-member-select v-model="form.managerUserId" :members="managers" allow-clear placeholder="选择项目部及其下属部门人员" /></a-form-model-item
         >
         <a-row :gutter="16"
           ><a-col :span="12"

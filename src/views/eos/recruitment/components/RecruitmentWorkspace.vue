@@ -24,6 +24,9 @@
         <a-select v-model="query[statusKey]" placeholder="全部状态" allow-clear class="tw-w-[150px]" @change="refresh"
           ><a-select-option v-for="item in stateOptions" :key="item.value" :value="item.value">{{ item.label }}</a-select-option></a-select
         >
+        <a-select v-if="kind === 'applications'" v-model="query.guaranteeStatus" placeholder="全部保证期状态" allow-clear class="tw-w-[165px]" @change="refresh">
+          <a-select-option v-for="item in guaranteeFilters" :key="item.value" :value="item.value">{{ item.label }}</a-select-option>
+        </a-select>
         <a-select v-if="kind !== 'talents' && !fixedProjectId" v-model="query.customerId" placeholder="全部客户" show-search :filter-option="filterOption" allow-clear class="tw-w-[190px]" @change="refresh"
           ><a-select-option v-for="c in options.customers || []" :key="c.id" :value="c.id">{{ c.name }}</a-select-option></a-select
         >
@@ -328,6 +331,7 @@ import {
   recruitmentAvailabilityStates,
   talentRecommendationOptions,
   stages,
+  applicationStageFilters,
   approvalStates,
   feedbackStates,
   offerStates,
@@ -451,7 +455,10 @@ export default {
       return this.kind === 'jobs' ? jobStates : this.kind === 'talents' ? talentStates : stages
     },
     stateOptions() {
-      return choices(this.stateMap)
+      return choices(this.kind === 'applications' ? applicationStageFilters : this.stateMap)
+    },
+    guaranteeFilters() {
+      return choices(guaranteeStates)
     },
     availabilityOptions() {
       return choices(recruitmentAvailabilityStates)
@@ -1391,6 +1398,10 @@ export default {
       const saved = (this.options.searches || []).find(s => s.id === id)
       if (saved) {
         this.query = JSON.parse(saved.queryJson)
+        if (this.kind === 'applications' && ['entered', 'guarantee', 'completed'].includes(this.query.stage)) {
+          if (!this.query.guaranteeStatus) this.query.guaranteeStatus = { guarantee: 'active', completed: 'completed' }[this.query.stage]
+          this.query.stage = 'employed'
+        }
         this.refresh()
       }
     },

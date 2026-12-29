@@ -62,6 +62,49 @@ class ProjectManagementWorkspaceIntegrationTest {
 
     int total(Map<String,Object> result){return ((Number)result.get("total")).intValue();}
     Map<String,Object> business(Map<String,Object> result){return db.object(result.get("businessSummary"));}
+    @Autowired PersonalWorkspaceService personal;
+    @Test void personalAndDepartmentListsShareTheSameOperationalFactsWithoutSharingGrants() throws Exception {
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341804)",actor);
+        jdbc.update("UPDATE oa_delivery_project SET launch_status='approved',target_date='2020-01-01' WHERE id=?",active);
+        long sheet=db.insert("INSERT INTO oa_project_handover(tenant_id,contract_id,version_no,data_json,status,create_by) VALUES(1,?,2,'{}','approved',?)",contract,actor);
+        jdbc.update("INSERT INTO oa_project_handover_link(project_id,tenant_id,handover_id,handover_source_id,version_no,snapshot_json) VALUES(?,1,?,?,2,?)",
+                active,sheet,sheet,json.writeValueAsString(Map.of("status","approved","data","交接单敏感原文")));
+        String month=ProjectListFacts.currentMonth();
+        jdbc.update("INSERT INTO oa_project_monthly_fulfillment(tenant_id,project_id,service_month,status,details_json,create_by) VALUES(1,?,?,'approving','{}',?)",active,month,actor);
+        jdbc.update("INSERT INTO oa_project_monthly_fulfillment(tenant_id,project_id,service_month,status,details_json,create_by) VALUES(1,?,?,'completed','{}',?)",active,java.time.YearMonth.parse(month).plusMonths(1).toString(),actor);
+        var mine=rows(personal.view("delivery",Map.of())).get(0);
+        var overview=rows(workspace.view(Map.of())).get(0);
+        for(String key:List.of("id","lifecycleStatus","recruitmentStage","executionProgress","monthlyProgress","managerName",
+                "salesName","ownerName","targetDate","overdue","projectStartDate","projectEndDate","serviceTypeLabel","contractStatus",
+                "handoverStatus","confirmedHandoverVersion","canAccept"))assertEquals(overview.get(key),mine.get(key),key);
+        assertEquals(true,mine.get("overdue"));
+        assertEquals("approving",db.object(mine.get("monthlyProgress")).get("status"));
+        assertEquals("completed",mine.get("latestFulfillmentStatus"));
+        assertEquals(2,((Number)mine.get("confirmedHandoverVersion")).intValue());
+        assertFalse(json.writeValueAsString(mine).contains("交接单敏感原文"));
+        assertFalse(mine.containsKey("settlementAmount"));
+        assertTrue(overview.containsKey("settlementAmount"));
+    }
+    @Test void recruitingProjectGuidanceAgreesAcrossLists() throws Exception {
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341804)",actor);
+        jdbc.update("UPDATE oa_delivery_project SET status='unassigned',service_settings_version=1,service_settings_json=? WHERE id=?",
+                json.writeValueAsString(Map.of("serviceConfig",Map.of("recruitmentRequired",true))),active);
+        long job=db.insert("INSERT INTO oa_recruit_job(customer_id,contract_id,owner_user_id,title,code,headcount,create_by,collaborators_json,status,demand_status) VALUES(?,?,?,'职位','AGREE-JOB',4,?,'[]','recruiting','approved')",customer,contract,actor,actor);
+        jdbc.update("INSERT INTO oa_delivery_project_job(project_id,job_id) VALUES(?,?)",active,job);
+        long talent=db.insert("INSERT INTO oa_recruit_talent(owner_user_id,name,phone,create_by) VALUES(?,'已离场','13933334444',?)",actor,actor);
+        jdbc.update("INSERT INTO oa_recruit_application(job_id,talent_id,consultant_id,stage,actual_entry_date,guarantee_status) VALUES(?,?,?,'exited','2026-10-01','exit')",job,talent,actor);
+        for(String state:List.of("unassigned","pending")){
+            jdbc.update("UPDATE oa_delivery_project SET status=? WHERE id=?",state,active);
+            var mine=rows(personal.view("delivery",Map.of())).get(0);
+            var overview=rows(workspace.view(Map.of())).get(0);
+            for(String key:List.of("jobCount","headcount","hired","guaranteed"))assertEquals(RecruitmentService.num(overview.get(key)),RecruitmentService.num(mine.get(key)),key);
+            assertEquals(0,RecruitmentService.num(mine.get("hired")));
+            for(String key:List.of("lifecycleStatus","recruitmentStage","canAccept","readyForAssignment"))assertEquals(overview.get(key),mine.get(key),key);
+            assertEquals(true,mine.get("readyForAssignment"));
+            assertEquals(state.equals("pending"),mine.get("canAccept"));
+        }
+    }
+
     @Test void pendingHandoversCountCreatableContractsOnceEvenWithoutProjects()throws Exception{
         assertEquals(0,summary(workspace.view(Map.of())).get("pendingHandover"));
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341807)",actor);
@@ -80,6 +123,52 @@ class ProjectManagementWorkspaceIntegrationTest {
         assertEquals(2,delivery.pendingHandoverCount());
         jdbc.update("UPDATE oa_crm_contract SET status='terminated' WHERE id=?",pending);
         assertEquals(1,delivery.pendingHandoverCount());
+    }
+    @Test void approvedContractsCountBeforeSignatureButExistingHandoversNeverCountAsMissing()throws Exception{
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341807)",actor);
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341807,'add')",actor);
+        jdbc.update("UPDATE sys_role SET data_scope='5' WHERE role_id=?",actor);
+        long waiting=contract(customer,"APPROVED-UNSIGNED",false);
+        long signed=contract(customer,"SIGNED-EMPTY",true);
+        contract(customer,"UNAPPROVED",false);
+        jdbc.update("UPDATE oa_crm_contract SET status='approved' WHERE id=?",waiting);
+        jdbc.update("INSERT INTO oa_project_handover(tenant_id,contract_id,version_no,data_json,create_by,status) VALUES(1,?,0,'{}',?,'approved')",contract,actor);
+        var counts=summary(workspace.view(Map.of("pageSize","1","status","completed")));
+        assertEquals(2,counts.get("pendingHandover"));
+        assertEquals(1,counts.get("pendingHandoverSignature"));
+        long handover=db.insert("INSERT INTO oa_project_handover(tenant_id,contract_id,version_no,data_json,create_by) VALUES(1,?,0,'{}',?)",signed,actor);
+        for(String status:List.of("draft","approving","approved","confirmed")){
+            jdbc.update("UPDATE oa_project_handover SET status=? WHERE id=?",status,handover);
+            assertEquals(1,delivery.pendingHandoverCount());
+        }
+        jdbc.update("UPDATE oa_crm_contract SET status='void' WHERE id=?",waiting);
+        assertEquals(0,delivery.pendingHandoverCount());
+    }
+    @Test void overviewFollowsTheLatestHandoverBeforeSuggestingProjectCreation()throws Exception{
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341807)",actor);
+        long pending=contract(customer,"APPROVAL-FIRST",true);
+        long first=db.insert("INSERT INTO oa_project_handover(tenant_id,contract_id,version_no,data_json,create_by) VALUES(1,?,0,'{}',?)",pending,actor);
+        var drafts=delivery.pendingContracts().stream().filter(c->c.get("id").equals(pending)).toList();
+        assertEquals(1,drafts.size());
+        assertEquals("draft",drafts.get(0).get("handoverStatus"));
+        jdbc.update("UPDATE oa_project_handover SET status='approved' WHERE id=?",first);
+        assertTrue(delivery.pendingContracts().stream().noneMatch(c->c.get("id").equals(pending)));
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,'add')",actor);
+        long change=db.insert("INSERT INTO oa_project_handover(tenant_id,contract_id,version_no,data_json,create_by,source_id,source_version_no,status) VALUES(1,?,0,'{}',?,?,2,'approving')",pending,actor,first);
+        var queue=delivery.pendingContracts().stream().filter(c->c.get("id").equals(pending)).toList();
+        assertEquals(1,queue.size());
+        assertEquals(change,queue.get(0).get("handoverId"));
+        assertEquals("approving",queue.get(0).get("handoverStatus"));
+        jdbc.update("UPDATE oa_project_handover SET status='cancelled' WHERE id=?",change);
+        var ready=delivery.pendingContracts().stream().filter(c->c.get("id").equals(pending)).toList();
+        assertEquals(1,ready.size());
+        assertEquals(first,ready.get(0).get("handoverId"));
+        assertEquals("approved",ready.get(0).get("handoverStatus"));
+        long created=project(pending,customer,"APPROVAL-FIRST","draft");
+        for(String state:List.of("draft","active","completed")){
+            jdbc.update("UPDATE oa_delivery_project SET status=? WHERE id=?",state,created);
+            assertTrue(delivery.pendingContracts().stream().noneMatch(c->c.get("id").equals(pending)));
+        }
     }
     @Test void bothViewsUseOneProjectSetAndListStateDoesNotChangeTotals(){
         var result=workspace.view(Map.of());assertEquals(1,total(result));assertEquals(3,summary(result).get("total"));amount(business(result),"settlementAmount",3000);amount(business(result),"grossMargin",800);

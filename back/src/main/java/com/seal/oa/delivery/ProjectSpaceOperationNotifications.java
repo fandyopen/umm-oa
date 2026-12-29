@@ -35,7 +35,7 @@ public class ProjectSpaceOperationNotifications implements WorkflowActionHandler
         if(!ACTIONS.contains(action))throw new IllegalArgumentException("Unsupported space operation");
         return notificationDesign(action);
     }
-    /** Both recruitment onboarding and direct project imports use the user's project-onboarding reminder. */
+    /** The same onboarding design applies to recruitment and direct project imports. */
     public Map<String,Object> beforeStaffAddition(){
         var shared=notificationDesign("recruit_staff");
         return shared.isEmpty()?before("workforce"):shared;
@@ -45,10 +45,14 @@ public class ProjectSpaceOperationNotifications implements WorkflowActionHandler
         try{
             @SuppressWarnings("unchecked") Map<String,Object> process=design.get("process_data") instanceof Map<?,?> m?(Map<String,Object>)m:json.readValue(String.valueOf(design.get("process_data")),LinkedHashMap.class);
             validateDesign(341802,action,process);
-            if (com.seal.oa.workflow.WorkflowHandlingForm.startEndOnly(process)) return Map.of();
+            boolean automatic = WorkflowHandlingForm.startEndOnly(process);
+            boolean hasNotice = process.get("nodes") instanceof List<?> items && items.stream()
+                    .anyMatch(item -> item instanceof Map<?,?> node && ("notify".equals(node.get("type"))
+                            || automatic && BusinessReminderService.hasBoundaryNotice(node)));
+            if (automatic && !hasNotice) return Map.of();
             if("recruit_staff".equals(action)&&process.get("nodes") instanceof List<?> nodes&&nodes.stream().filter(Map.class::isInstance).map(Map.class::cast).anyMatch(n->Set.of("approval","handling").contains(n.get("type"))))
-                throw new ApiException(400,"直接录入项目员工使用“确认项目增员”的仅提醒流程；当前配置含审批或办理节点，请先调整流程后提交");
-            if(!(process.get("nodes") instanceof List<?> nodes)||nodes.stream().filter(Map.class::isInstance).map(Map.class::cast).noneMatch(n->"notify".equals(n.get("type"))))throw new ApiException(400,"请为该空间操作配置提醒节点后发布");
+                return Map.of("staffApproval",true);
+            if (!hasNotice) throw new ApiException(400,"请配置发起或结束抄送，或添加提醒节点后发布");
             return Map.of("processData",process,"menuName",String.valueOf(design.get("menu_name")),"configurationActionCode",action);
         }catch(ApiException e){throw e;}catch(Exception e){throw new ApiException(409,"提醒流程配置无效，请重新发布");}
     }

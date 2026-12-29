@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import compiler from 'vue-template-compiler'
+import Vue from 'vue'
+import * as fields from '../../src/views/eos/delivery/space/handoverFields.js'
 import { handoverDraft } from '../../src/views/eos/delivery/space/handoverFields.js'
 import { statusInfo,projectStatuses,handoverStatuses } from '../../src/views/eos/delivery/shared.js'
 import { handoverProjectCreateLocation } from '../../src/utils/projectPortfolio.js'
@@ -23,6 +25,19 @@ function makeVm({ allowed = true, request,writeRequest=async()=>({data:{id:99}})
   for (const [key, getter] of Object.entries(options.computed)) Object.defineProperty(vm, key, { get: () => getter.call(vm) })
   return { vm, warnings, replacements, checks,writes,successes }
 }
+
+test('cascade deletion is only in More when explicitly allowed for this handover', () => {
+  const { vm } = makeVm()
+  vm.showModuleAction = () => false
+  const row = { id: 8, status: 'approved', projectId: 10 }
+  assert.equal(vm.rowActions(row).more.some(a => a.key === 'deleteHandoverTree'), false)
+  const actions = vm.rowActions({ ...row, canDeleteHandoverTree: true })
+  assert.equal(actions.primary.key, 'project')
+  const remove = actions.more.find(a => a.key === 'deleteHandoverTree')
+  assert.equal(remove.danger, true)
+  remove.run()
+  assert.equal(vm.deletingHandover, 8)
+})
 
 test('handover destination compiles and waits for options before prefilling the reminder contract', async () => {
   assert.deepEqual(compiler.compile(parsed.template.content).errors, [])
@@ -151,11 +166,179 @@ test('approved unlinked handovers guide authorized users to create a project wit
 test('handover cooperation selector displays current dictionary labels while retaining stable codes', () => {
   const editor = compiler.parseComponent(fs.readFileSync(new URL('../../src/views/eos/delivery/space/modules/HandoverEditor.vue', import.meta.url), 'utf8'))
   assert.deepEqual(compiler.compile(editor.template.content).errors, [])
-  const options = new Function(editor.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))()
+  const options = new Function(...Object.keys(fields), editor.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(...Object.values(fields))
   const form = { serviceType: 'full_risk_transfer', serviceTypeLabel: '历史名称' }
   const renamed = [{ value: 'full_risk_transfer', label: '已更名的风险服务' }]
   assert.deepEqual(options.computed.serviceTypeOptions.call({ form, project: {}, serviceTypes: renamed }), renamed)
   const retained = options.computed.serviceTypeOptions.call({ form, project: {}, serviceTypes: [] })
   assert.deepEqual(retained, [{ value: 'full_risk_transfer', label: '历史名称', disabled: true }])
   assert.equal(form.serviceType, 'full_risk_transfer')
+})
+
+test('the editable contract classification follows the chosen contract and preserves a saved override without a reset control', async () => {
+  const options = [
+    { ...contracts[0], serviceType: 'partial_risk_transfer', defaults: { ...contracts[0].defaults, serviceTypeLabel: '旧名称' } },
+    { ...contracts[1], serviceType: 'partial_risk_transfer', defaults: { partyAName: '客户21' } }
+  ]
+  const { vm, writes } = makeVm({ request: async path => ({ data: path.endsWith('/options') ? { contracts: options, serviceTypes } : [] }) })
+  await vm.load()
+  assert.equal(vm.form.serviceType, 'full_risk_transfer')
+  const editor = compiler.parseComponent(fs.readFileSync(new URL('../../src/views/eos/delivery/space/modules/HandoverEditor.vue', import.meta.url), 'utf8'))
+  const component = new Function(...Object.keys(fields), editor.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(...Object.values(fields))
+  const child = new Vue({ ...component, propsData: { value: vm.form, project: vm.contract, serviceTypes } })
+  child.$on('input', value => { vm.form = value })
+  assert.doesNotMatch(editor.template.content, /恢复合同值|合同分类为/)
+  assert.equal(child.serviceTypeOptions.find(t => t.value === child.form.serviceType).label, '全风险转移外包')
+  child.selectServiceType('partial_risk_transfer')
+  await Vue.nextTick()
+  assert.equal(vm.form.serviceTypeLabel, '半风险转移外包')
+  assert.equal(options[0].defaults.serviceType, 'full_risk_transfer')
+  child.$destroy()
+  await vm.save()
+  const saved = writes[0][2].data
+  assert.equal(saved.serviceType, 'partial_risk_transfer')
+  const row = { id: 8, contractId: 20, title: '合作交接', status: 'approved', revision: 3, data: saved }
+  vm.edit(row)
+  assert.equal(vm.form.serviceType, 'partial_risk_transfer')
+  await vm.change(row)
+  assert.equal(vm.form.serviceType, 'partial_risk_transfer')
+  await vm.create()
+  vm.selectContract(20)
+  assert.equal(vm.form.serviceType, 'full_risk_transfer')
+  vm.selectContract(21)
+  assert.equal(vm.form.serviceType, 'partial_risk_transfer')
+  vm.edit({ ...row, data: {} })
+  assert.equal(vm.form.serviceType, 'full_risk_transfer')
+})
+
+test('contracts without a classification need a manual choice before saving a handover', async () => {
+  const contract = { ...contracts[0], defaults: { serviceType: '' } }
+  const { vm, writes, warnings } = makeVm({ request: async path => ({ data: path.endsWith('/options') ? { contracts: [contract], serviceTypes } : [] }) })
+  await vm.load()
+  assert.equal(vm.form.serviceType, undefined)
+  await vm.save()
+  assert.deepEqual(warnings, ['请选择合作类型'])
+  assert.equal(writes.length, 0)
+  vm.form.serviceType = 'partial_risk_transfer'
+  await vm.save()
+  assert.equal(writes[0][2].data.serviceType, 'partial_risk_transfer')
+  assert.equal(contract.defaults.serviceType, '')
+})
+
+function handoverActions(row, grants = ['handovers.edit', 'handovers.submit', 'projects.add']) {
+  const { vm } = makeVm({ query: {} })
+  const calls = []
+  vm.$store = { getters: { userInfo: { userId: 17 } } }
+  vm.showModuleAction = (module, action) => grants.includes(module + '.' + action)
+  for (const name of ['view', 'edit', 'submit', 'change', 'createProject', 'openProject', 'cancelHandover', 'removeHandover']) {
+    vm[name] = (...args) => calls.push([name, ...args])
+  }
+  vm.rows = [row]
+  const { primary, more } = vm.tableRows[0].actions
+  assert.ok(!primary?.danger)
+  const all = [primary, ...more].filter(Boolean)
+  assert.equal(new Set(all.map(item => item.key)).size, all.length)
+  assert.ok(all.every(item => item.key !== 'details'))
+  assert.equal(row.actions, undefined)
+  assert.deepEqual(calls, [])
+  return { vm, primary, more, calls }
+}
+
+test('one draft action is prominent and secondary actions retain the original record and confirmations', () => {
+  const row = { id: 8, revision: 3, status: 'draft', canCancel: true, canDelete: true }
+  const { vm, primary, more, calls } = handoverActions(row)
+  assert.equal(primary.label, '提交审批')
+  assert.deepEqual(more.map(a => a.label), ['修改', '取消交接单', '删除'])
+  assert.deepEqual(more.filter(a => a.danger).map(a => a.key), ['cancel', 'delete'])
+  primary.run()
+  more.forEach(a => a.run())
+  assert.equal(vm.viewing, null)
+  assert.deepEqual(calls, [['submit', row], ['edit', row], ['cancelHandover', row], ['removeHandover', row]])
+})
+
+test('the title always opens the row snapshot, independently of an active or completed workflow', () => {
+  const column = parsed.template.content.match(/<a-table-column title="交接主题"[\s\S]*?<\/a-table-column>/)[0]
+  for (const status of ['draft', 'approving', 'handling', 'approved']) {
+    const row = { id: 5, title: '交接主题', status, workflowRequestId: 41, data: { requirements: '本版本' } }
+    const { vm, calls } = handoverActions(row)
+    const component = new Vue({ ...compiler.compileToFunctions(column), methods: { showHandover: vm.showHandover.bind(vm) } })
+    const link = component._render().data.scopedSlots.default(null, row).find(node => node.tag === 'a')
+    assert.equal(link.children[0].text, row.title)
+    link.data.on.click({ preventDefault() {} })
+    assert.equal(vm.viewing, row)
+    assert.deepEqual(calls, [])
+    component.$destroy()
+  }
+})
+
+test('the overview link filters the selected handover and can return to all records', async () => {
+  const { vm } = makeVm({ query: { contractId: '20', focusHandoverId: '8' } })
+  vm.rows = [{ id: 7, contractId: 20 }, { id: 8, contractId: 20 }, { id: 9, contractId: 21 }]
+  assert.deepEqual(vm.filteredRows.map(r => r.id), [8])
+  await vm.clearContractFilter()
+  assert.equal(vm.filteredRows.length, 3)
+})
+
+test('the rendered action column exposes one primary button and a click-only menu with no duplicate action', () => {
+  const column = parsed.template.content.match(/<a-table-column title="操作"[\s\S]*?<\/a-table-column>/)[0]
+  const component = new Vue(compiler.compileToFunctions(column))
+  const slot = component._render().data.scopedSlots.default
+  const render = actions => slot(null, { actions })[0].children.filter(node => node.tag)
+  const row = { id: 9, status: 'draft', canCancel: true, canDelete: true }
+  const actions = handoverActions(row)
+  const children = render(actions)
+  assert.deepEqual(children.map(node => node.tag), ['a-button', 'a-dropdown'])
+  const [button, dropdown] = children
+  assert.equal(button.children[0].text.trim(), '提交审批')
+  assert.deepEqual(dropdown.data.attrs.trigger, ['click'])
+  const menu = dropdown.children.find(node => node.data?.slot === 'overlay')
+  assert.deepEqual(menu.children.map(node => node.key), ['edit', 'cancel', 'delete'])
+  button.data.on.click()
+  menu.children.find(node => node.key === 'edit').data.on.click()
+  assert.deepEqual(actions.calls, [['submit', row], ['edit', row]])
+  assert.deepEqual(render(handoverActions({ status: 'draft' }, [])).map(node => node.tag), ['span'])
+  component.$destroy()
+})
+
+test('returned handovers prioritize corrections and action permissions control fallback and empty menus', () => {
+  const rejected = { status: 'rejected', workflowRequestId: 10, reviewRequestId: 10 }
+  assert.equal(handoverActions(rejected).primary.key, 'edit')
+  assert.equal(handoverActions(rejected, ['handovers.submit']).primary.key, 'submit')
+  assert.equal(handoverActions({ status: 'withdrawn' }).primary.label, '重新提交')
+  assert.equal(handoverActions({ status: 'submitted' }).primary.key, 'submit')
+  assert.equal(handoverActions({ status: 'draft' }, ['handovers.edit']).primary.key, 'edit')
+  const readOnly = handoverActions({ status: 'draft' }, [])
+  assert.equal(readOnly.primary, undefined)
+  assert.deepEqual(readOnly.more, [])
+  const cancelled = handoverActions({ status: 'cancelled', canDelete: true })
+  assert.equal(cancelled.primary, undefined)
+  assert.deepEqual(cancelled.more.map(item => item.key), ['delete'])
+})
+
+test('workflow actions distinguish current approvers, handlers and observers and preserve the previous review record', () => {
+  const row = { id: 2, status: 'approving', workflowRequestId: 3, reviewRequestId: 3 }
+  const assigned = (userId, nodeType) => [{ nodeType, people: [{ userId }] }]
+  assert.equal(handoverActions({ ...row, pendingWorkflows: assigned('17', 'approval') }).primary.label, '去审批')
+  assert.equal(handoverActions({ ...row, pendingWorkflows: assigned(18, 'approval') }).primary.label, '查看进度')
+  assert.equal(handoverActions(row).primary.readOnly, true)
+  const handling = { ...row, status: 'backoffice', workflowRequestId: 4, assignmentRequestId: 4, pendingWorkflows: assigned(17, 'handling') }
+  const { primary, more, calls } = handoverActions(handling)
+  assert.equal(primary.label, '去办理')
+  primary.run()
+  more.find(a => a.key === 'review').run()
+  assert.deepEqual(calls, [['view', handling], ['view', handling, 'review']])
+})
+
+test('effective handovers guide project creation or open the linked project without promoting a change', () => {
+  const row = { id: 7, contractId: 3, status: 'approved' }
+  const create = handoverActions(row)
+  assert.equal(create.primary.label, '去创建项目')
+  assert.deepEqual(create.more.map(a => a.key), ['change'])
+  create.primary.run()
+  assert.deepEqual(create.calls, [['createProject', row]])
+  assert.equal(handoverActions(row, ['handovers.edit']).primary, undefined)
+  const linked = handoverActions({ ...row, projectId: 26, status: 'confirmed' })
+  assert.equal(linked.primary.label, '进入项目')
+  linked.primary.run()
+  assert.deepEqual(linked.calls, [['openProject', { id: 26 }]])
 })

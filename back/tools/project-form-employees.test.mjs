@@ -16,7 +16,7 @@ const read = file => compiler.parseComponent(fs.readFileSync(new URL('../../src/
 const editor=read('ProjectEmployeeWages'),workforce=read('ProjectWorkforce')
 const editorOptions=new Function('AutoComplete','projectEmployeeCostFieldsFor',editor.script.content.replace(/^import .*$/gm,'').replace('export const','const').replace('export default','return'))(Antd.AutoComplete,projectEmployeeCostFieldsFor)
 function create(api=async()=>({data:{}})) {
-  const deps={serviceFormView,serviceFormGuidance,DocumentVoidDialog:{},withdrawDocument:async()=>{},employeeCostFields,projectEmployeeCostFieldsFor,projectEmployeeInput,hasEmployeeServices,aggregateEmployeeCosts,detailedEmployeeCosts,serviceFeeRuleDefinition,XLSX,saveAs:()=>{},workforceRequest:api,withModuleContexts:()=>({}),settlementSchema,calculateCustomerBill,customerLineAmount,newSettlementLine:()=>({}),normalizeSettlementLine:r=>r,readSettlementRows:r=>r,downloadSettlementTemplate:()=>{},previousServiceMonth:()=> '2026-11',ProjectServiceFormDetails:{},ProjectEmployeeWages:editorOptions,employeeWageFields:editorOptions.data().fields}
+  const deps={serviceFormView,serviceFormGuidance,DocumentVoidDialog:{},withdrawDocument:async()=>{},employeeCostFields,projectEmployeeCostFieldsFor,projectEmployeeInput,hasEmployeeServices,aggregateEmployeeCosts,detailedEmployeeCosts,serviceFeeRuleDefinition,XLSX,saveAs:()=>{},workforceRequest:api,withModuleContexts:()=>({}),settlementSchema,calculateCustomerBill,customerLineAmount,newSettlementLine:()=>({}),normalizeSettlementLine:r=>r,readSettlementRows:r=>r,downloadSettlementTemplate:()=>{},previousServiceMonth:()=> '2026-11',ProjectPersonnelLedger:{},ProjectServiceFormDetails:{},ProjectEmployeeWages:editorOptions,employeeWageFields:editorOptions.data().fields}
   const options=new Function(...Object.keys(deps),workforce.script.content.replace(/^import .*$/gm,'').replace('export default','return'))(...Object.values(deps))
   delete options.mounted
   options.methods.showModuleAction=()=>true
@@ -243,4 +243,42 @@ test('guide actions retain permission checks and navigate to the exact existing 
  vm.runServiceStep('bill',row);vm.runServiceStep('generate',row);assert.equal(bills,0);assert.equal(wages,0)
  vm.$router={push:value=>route=value};vm.checkModuleAction=async()=>false;await vm.openStatement({...row,statementId:17});assert.equal(route,undefined)
  vm.checkModuleAction=async()=>true;await vm.openStatement({...row,statementId:17});assert.deepEqual(route,{path:'/finance/statements',query:{statementId:'17'}});vm.$destroy()
+})
+
+test('direct staff uses a single approval request, retaining source on return and exporting only filtered employees',async()=>{
+  const calls=[]
+  const {vm,messages}=create(async (id,path,method,body)=>{
+    calls.push({path,method,body})
+    return path==='/workforce/export' ? {data:[{id:13,nickName:'在岗'},{id:14,nickName:'其他'}]} : {data:{status:'pendingApproval'}}
+  })
+  const row={name:'张三',phone:'13800000001',positionName:'测试岗位',startDate:'2026-11-03'}
+  vm.options={canManage:true,canExport:true,staffApproval:true,departments:[{id:4}]}
+  vm.showModuleAction=()=>false
+  assert.equal(vm.canAddPeople,false)
+  vm.options={...vm.options,staffApproval:false}
+  assert.equal(vm.canAddPeople,true)
+  vm.options={...vm.options,staffApproval:true}
+  vm.showModuleAction=()=>true
+  assert.equal(vm.canAddPeople,true)
+  vm.openPeople()
+  assert.equal(vm.peopleForm.source,'manual')
+  const book=XLSX.utils.book_new()
+  const sheet=XLSX.utils.aoa_to_sheet([vm.personFields.map(([,label])=>label),vm.personFields.map(([key])=>row[key]||'')])
+  XLSX.utils.book_append_sheet(book,sheet,'数据')
+  await vm.importPeople({arrayBuffer:async()=>XLSX.write(book,{bookType:'xlsx',type:'array'})})
+  assert.equal(vm.peopleForm.source,'import')
+  for (const [key,value] of Object.entries(row)) assert.equal(vm.peopleForm.rows[0][key],value)
+  await vm.savePeople()
+  assert.equal(calls.length,1)
+  assert.match(messages[0].msg,/已提交审批/)
+  vm.retryBatch({deptId:4,source:'import',rows:[row]})
+  vm.peopleForm.rows[0].name='张四'
+  assert.equal(vm.peopleForm.source,'import')
+  assert.equal(vm.peopleForm.deptId,4)
+  assert.equal(row.name,'张三')
+  assert.equal(vm.peopleForm.initialPassword,'')
+  let exported=[]
+  vm.excel=(_,rows)=>{exported=rows}
+  await vm.exportPeople([{id:13}])
+  assert.deepEqual(exported.map(r=>r.name),['在岗'])
 })

@@ -3,11 +3,59 @@ import fs from 'node:fs'
 import test from 'node:test'
 import Vue from 'vue'
 import compiler from 'vue-template-compiler'
+import { isNonRecruitment, projectListColumns, projectStep, recruitmentNextStep } from '../../src/views/eos/delivery/projectList.js'
+import { departmentMemberTree } from '../../src/utils/departmentMembers.js'
 import { jobAssignmentInfo, projectLifecycleStatus, projectStatuses, statusInfo, recruitmentStages, recruitmentStageInfo, handoverStatusLabels, handoverStatuses } from '../../src/views/eos/delivery/shared.js'
 
 const read = name => compiler.parseComponent(fs.readFileSync(new URL('../../src/views/eos/delivery/components/' + name + '.vue', import.meta.url), 'utf8'))
 const workspace = read('DeliveryWorkspace')
 const people = read('DeliveryPeople')
+
+test('member tree scopes by department ID, preserves descendants and distinguishes names', () => {
+  const company = { id: 1, name: '公司' }, project = { id: 2, name: '项目管理部' }
+  const members = [
+    { id: 3, name: '小李', phone: '13800002345', deptPath: [company, project, { id: 4, name: '一组' }] },
+    { userId: 7, userName: '小李', employeeNo: 'U007', deptPath: [company, project, { id: 5, name: '一组' }] },
+    { id: '3', name: '小李', deptPath: [company, project] },
+    { id: 9, name: '小林', deptPath: [company, { id: 6, name: '其他部门' }] },
+    { id: 10, name: '小王' }
+  ]
+  const tree = departmentMemberTree(members, { rootId: '2', disabledId: '7' })
+  assert.equal(tree.length, 1)
+  assert.equal(tree[0].title, '项目管理部')
+  assert.equal(tree[0].selectable, false)
+  assert.deepEqual(tree[0].children.map(n => n.key), ['dept:4', 'dept:5'])
+  const leaves = tree[0].children.flatMap(n => n.children)
+  assert.deepEqual(leaves.map(n => n.value), [3, 7])
+  assert.match(leaves[0].title, /2345/)
+  assert.match(leaves[0].search, /项目管理部 一组 小李/)
+  assert.match(leaves[1].title, /U007/)
+  assert.equal(leaves[1].disabled, true)
+  assert.equal(departmentMemberTree(members).find(n => n.title === '公司直属成员').children[0].value, 10)
+  assert.deepEqual(departmentMemberTree(members, { rootId: 999 }), [])
+})
+
+test('handover deletion requires its own preview, confirmation and signature even for soft deletion', async () => {
+  const dialog = read('ProjectDeletionDialog')
+  const executions = []
+  const options = new Function('previewHandoverDeletion', 'executeHandoverDeletion',
+    dialog.script.content.replace(/^import .*$/gm, '').replace('export default', 'return'))(
+    async id => ({ data: { code: 'JJ-' + id, signature: 'snapshot', tables: [], projects: [], versions: 2, hidden: false } }),
+    async (id, body) => executions.push({ id, body })
+  )
+  const vm = new Vue({ ...options, propsData: { handoverId: 8 } })
+  vm.$message = { success() {} }
+  await vm.load()
+  assert.equal(vm.mode, 'soft')
+  await vm.submit()
+  vm.code = 'JJ-9'
+  await vm.submit()
+  assert.equal(executions.length, 0)
+  vm.code = 'JJ-8'
+  await vm.submit()
+  assert.deepEqual(executions, [{ id: 8, body: { mode: 'soft', code: 'JJ-8', signature: 'snapshot' } }])
+  vm.$destroy()
+})
 
 test('new projects offer the shared basic commission schemes without requiring one',async()=>{
   const schemes=[{code:'company-base',name:'公司基础方案',config:{salesRate:30,pmRate:15,commercialRate:5,backofficeRate:1}}]
@@ -62,9 +110,33 @@ test('project overview adapts to the container and only overflows at readable mi
  const {vm}=component(workspace);assert(vm.projectColumns.every(column=>!column.width&&!column.fixed));assert.match(workspace.template.content,/isWorkspace \? undefined : \{ x: projectTableWidth \}/);assert.match(workspace.styles[0].content,/min-width:1120px/);vm.$destroy()
 })
 
+test('project status prioritizes a named task and the execution receipt over routine monthly work', () => {
+  const {vm} = component(workspace)
+  const row = { status: 'active', managerUserId: 15, recruitmentRequired: false, monthlyProgress: { status: 'missing', month: '2026-12' } }
+  row.executionProgress = {status:'pending_submit'}
+  assert.equal(vm.nextStep(row).action,'launch')
+  row.workflowStatus = 'running'
+  row.pendingWorkflows = [{nodeType:'approval',taskName:'销售资料审核'}]
+  assert.equal(projectStep(row).node,'销售资料审核')
+  assert.match(projectStep(row).action,/审批意见/)
+  row.pendingWorkflows = [{nodeType:'handling',taskName:'分配执行人'}]
+  row.executionProgress = {status:'handling',assignExecutor:true}
+  assert.match(projectStep(row).action,/指定执行人/)
+  row.pendingWorkflows = []
+  row.workflowStatus = 'approved'
+  row.executionProgress = {status:'pending',assigneeName:'测试执行人'}
+  assert.equal(projectStep(row).node,'执行办理')
+  assert.match(projectStep(row).person,/测试执行人/)
+  assert.match(projectStep(row).action,/我的待办/)
+  assert.equal(vm.showGuidance(row),false)
+  row.executionProgress = {status:'done'}
+  assert.match(projectStep(row).action,/登记本月/)
+  vm.$destroy()
+})
+
 function component(parsed, overrides = {}) {
   const dependencies = {
-    withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), handoverRequest: async () => ({ data: [] }), ProjectDeletionDialog: {}, ProjectDepartmentPeople: {}, ProjectServiceSettings: {}, DeliveryPeople: {}, RecruitmentForm: {}, ProjectWorkforce: {},
+    ProjectListCell: {}, isNonRecruitment, projectListColumns, recruitmentNextStep, withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), handoverRequest: async () => ({ data: [] }), ProjectDeletionDialog: {}, ProjectDepartmentPeople: {}, ProjectServiceSettings: {}, DeliveryPeople: {}, RecruitmentForm: {}, ProjectWorkforce: {},
     jobAssignmentInfo, field: (key, label, type, extra) => ({ key, label, type, ...extra }), saveServiceJob: async () => ({ data: {} }), completeServiceJob: async () => ({}), jobFields: () => [], recruitmentRequest: async () => ({ data: {} }),
     deliveryModules: {}, projectStatuses, projectLifecycleStatus, statusInfo, recruitmentStages, recruitmentStageInfo, handoverStatusLabels, handoverStatuses, confirmProjectRecordDeletion:async()=>{}, formatTime: String,
     finished: row => ['completed', 'cancelled'].includes(row.status), eventLabels: {}, ...overrides
@@ -79,11 +151,67 @@ function component(parsed, overrides = {}) {
   return { vm, messages }
 }
 
+test('overview reminders separate unsubmitted handovers, pending reviews and approved work', async () => {
+  const { vm } = component(workspace)
+  const targets = []
+  vm.$router = { push: target => targets.push(target) }
+  vm.openForm = () => assert.fail('a pending handover must not open project creation')
+  vm.pendingContracts = [{ id: 1 }, { id: 2, handoverId: 20, handoverStatus: 'draft' }, { id: 2, handoverId: 21, handoverStatus: 'approving' }]
+  assert.deepEqual(vm.pendingGroups.map(group => group.key), ['submit', 'review'])
+  assert.deepEqual(vm.pendingGroups.map(group => group.button), ['去提交审批', '查看审批进度'])
+  await vm.openPendingGroup(vm.pendingGroups[0])
+  await vm.openPendingGroup(vm.pendingGroups[1])
+  assert.deepEqual(targets, [
+    { path: '/delivery/handovers', query: { contractId: '2', focusHandoverId: '20' } },
+    { path: '/delivery/handovers', query: { contractId: '2', focusHandoverId: '21', handoverId: '21' } }
+  ])
+  vm.checkModuleAction = async () => false
+  await vm.openPendingGroup(vm.pendingGroups[0])
+  assert.equal(targets.length, 2)
+  vm.pendingContracts = [{ id: 2, handoverId: 22, handoverStatus: 'handling' }]
+  assert.deepEqual(vm.pendingGroups.map(group => group.button), ['查看办理进度'])
+  vm.$destroy()
+})
+
+test('the overview preselects only the chosen approved handover on its own contract', async () => {
+  const { vm } = component(workspace, {
+    deliveryRequest: async () => ({ data: { contracts: [{ id: 9, name: '已签合同' }] } }),
+    handoverRequest: async path => {
+      assert.equal(path, '/contracts/9/handovers/available')
+      return { data: [{ id: 66, data: { serviceType: 'payroll_only' } }, { id: 67, data: { serviceType: 'position_outsourcing' } }] }
+    }
+  })
+  vm.pendingContracts = [{ id: 9, handoverId: 66, handoverStatus: 'approved' }, { id: 9, handoverId: 67, handoverStatus: 'confirmed' }]
+  assert.equal(vm.pendingGroups.length, 1)
+  await vm.openPendingGroup(vm.pendingGroups[0])
+  assert.equal(vm.pendingGroup.key, 'create')
+  assert.equal(vm.formMode, '')
+  await vm.followPending(vm.pendingGroup.rows[1])
+  assert.equal(vm.pendingVisible, false)
+  assert.equal(vm.formMode, 'add')
+  assert.equal(vm.form.contractId, 9)
+  assert.equal(vm.form.handoverId, 67)
+  assert.equal(vm.form.serviceType, 'position_outsourcing')
+  vm.$destroy()
+})
+
+test('a stale approval reminder does not leave an unlinked project form open', async () => {
+  const { vm, messages } = component(workspace, { deliveryRequest: async () => ({ data: { contracts: [{ id: 9 }] } }) })
+  let reloaded = false
+  vm.load = async () => { reloaded = true }
+  vm.pendingContracts = [{ id: 9, handoverId: 66, handoverStatus: 'approved' }]
+  await vm.openPendingGroup(vm.pendingGroups[0])
+  assert.equal(vm.formMode, '')
+  assert.equal(reloaded, true)
+  assert.equal(messages[0].type, 'warning')
+  vm.$destroy()
+})
+
 test('creating from an approved handover preselects that handover and consumes the one-time route action',async()=>{
  const {vm,messages}=component(workspace,{deliveryModules:{projects:{component:'eos/delivery/projects/index'}}});let replaced
  Object.defineProperty(vm,'$route',{value:{path:'/delivery/projects',meta:{component:'eos/delivery/projects/index'},query:{create:'1',contractId:'20',handoverId:'7'}}});vm.$router={replace:async target=>{replaced=target}}
- vm.openForm=async()=>{vm.form={};return true};vm.selectProjectContract=async id=>{vm.form.contractId=id;vm.availableHandovers=[{id:7,title:'已审批交接单'}]}
- await vm.readRoute();assert.equal(vm.form.contractId,20);assert.equal(vm.form.handoverId,7);assert.equal(replaced.query.create,undefined);assert.equal(replaced.query.handoverId,undefined);assert.equal(replaced.query.contractId,'20');assert.equal(messages.length,0);vm.$destroy()
+ vm.openForm=async()=>{vm.form={};return true};vm.selectProjectContract=async id=>{vm.form.contractId=id;vm.availableHandovers=[{id:7,title:'已审批交接单',data:{serviceType:'payroll_only'}}]}
+ await vm.readRoute();assert.equal(vm.form.contractId,20);assert.equal(vm.form.handoverId,7);assert.equal(vm.form.serviceType,'payroll_only');assert.equal(replaced.query.create,undefined);assert.equal(replaced.query.handoverId,undefined);assert.equal(replaced.query.contractId,'20');assert.equal(messages.length,0);vm.$destroy()
 })
 
 test('an unavailable or unapproved handover is not silently attached to the new project',async()=>{
@@ -125,6 +253,12 @@ test('the handover shortcut checks permission and leaves project filters alone',
   assert.deepEqual(targets,[{path:'/delivery/handovers',query:{create:'1'}}])
   assert.equal(vm.query.status,'paused')
   assert.equal(vm.page,3)
+  vm.summary = { pendingHandover: 1, pendingHandoverSignature: 1 }
+  let info
+  vm.$message.info = text => { info = text }
+  await vm.createHandover()
+  assert.match(info, /签署/)
+  assert.equal(targets.length, 1)
   vm.$destroy()
 })
 
@@ -252,6 +386,59 @@ test('handover association remains visible before selecting a contract and when 
   assert(find(vm._render(), '关联交接单'))
   vm.formMode = 'edit'
   assert.equal(find(vm._render(), '关联交接单'), undefined)
+  vm.$destroy()
+})
+
+test('project creation uses a wide form with a separate footer and compact service options', () => {
+  const { vm } = component(workspace, { window: { innerWidth: 1440 }, ProjectServiceSettings: { props: { compact: Boolean } } })
+  vm.$route = { query: {} }
+  Object.assign(vm.$options, compiler.compileToFunctions(workspace.template.content))
+  vm.formMode = 'add'
+  const visit = (node, match) => match(node) ? node : (node.children || []).map(child => visit(child, match)).find(Boolean)
+  const modal = visit(vm._render(), node => node.tag === 'a-modal' && node.data.attrs.title === vm.formTitle)
+  assert.equal(modal.data.attrs.width, 'min(1240px, 96vw)')
+  assert.equal(vm.projectBodyStyle.overflowY, 'auto')
+  assert.ok(visit(modal, node => node.data?.staticClass === 'project-basics'))
+  const settings = visit(modal, node => node.componentOptions?.tag === 'project-service-settings')
+  assert.equal(settings.componentOptions.propsData.compact, '')
+  assert.ok(modal.children.some(node => node.data?.slot === 'footer'))
+  const service = read('ProjectServiceSettings')
+  assert.deepEqual(compiler.compile(service.template.content).errors, [])
+  vm.formMode = 'jobs'
+  assert.deepEqual(vm.projectBodyStyle, {})
+  vm.$destroy()
+})
+
+test('handover codes prefill new projects and empty legacy drafts but never replace manual edits on reload', async () => {
+  const handovers = [{ id: 41, data: { serviceType: 'position_outsourcing' } }, { id: 42, data: { serviceType: 'payroll_only' } }]
+  const { vm } = component(workspace, { handoverRequest: async () => ({ data: handovers }) })
+  vm.form = { contractId: 12 }
+  await vm.loadAvailableHandovers()
+  vm.selectProjectHandover(41)
+  assert.equal(vm.form.serviceType, 'position_outsourcing')
+  vm.form.serviceType = 'custom'
+  await vm.loadAvailableHandovers()
+  assert.equal(vm.form.serviceType, 'custom')
+  assert.equal(handovers[0].data.serviceType, 'position_outsourcing')
+  vm.selectProjectHandover(42)
+  assert.equal(vm.form.serviceType, 'payroll_only')
+  vm.selectProjectHandover(undefined)
+  assert.equal(vm.form.serviceType, undefined)
+  vm.form = { contractId: 12, handoverId: 41 }
+  await vm.loadAvailableHandovers()
+  assert.equal(vm.form.serviceType, 'position_outsourcing')
+  vm.$destroy()
+})
+
+test('inactive handover service types prompt a new choice instead of showing an invalid code', async () => {
+  const { vm, messages } = component(workspace)
+  vm.options = { serviceTypes: [{ value: 'active' }] }
+  vm.availableHandovers = [{ id: 60, data: { serviceType: 'retired' } }]
+  vm.form = { contractId: 12, serviceType: 'active' }
+  vm.selectProjectHandover(60)
+  assert.equal(vm.form.handoverId, 60)
+  assert.equal(vm.form.serviceType, undefined)
+  assert.equal(messages[0].type, 'warning')
   vm.$destroy()
 })
 
@@ -520,7 +707,7 @@ test('shared project lists show all three responsibilities inside one column', (
   const { vm } = component(workspace)
   assert.equal(vm.projectColumns.filter(column => column.key === 'owners').length, 1)
   const template = workspace.template.content
-  const responsibilities = template.slice(template.indexOf('<template slot="owners"'), template.indexOf('<template slot="progress"'))
+  const responsibilities = read('ProjectListCell').template.content
   assert.match(responsibilities, /销售负责人：.*row.salesName/)
   assert.match(responsibilities, /项目负责人：.*row.managerName/)
   assert.match(responsibilities, /交付负责人：.*row.ownerName/)
@@ -568,7 +755,7 @@ test('personal project page uses its own list, detail and action module without 
   assert(!vm.canAct('assign', row))
   assert(!vm.canAct('status', row))
   assert(!vm.canAct('jobs', { ...row, canManageJobs: false }))
-  assert.deepEqual(vm.projectColumns.map(column => column.key), ['project', 'owners', 'progress', 'recruitmentService', 'associatedJobs', 'projectPeriod', 'state', 'createTime', 'actions'])
+  assert.deepEqual(vm.projectColumns.map(column => column.key), ['project', 'state', 'owners', 'progress', 'recruitmentService', 'associatedJobs', 'projectPeriod', 'createTime', 'actions'])
   assert.match(vm.pageDescription, /招聘进度/)
   assert.doesNotMatch(vm.pageDescription, /登记跟进/)
   assert.equal(vm.query.bucket, undefined)
@@ -742,8 +929,8 @@ test('department person drilldown selects all related projects and preserves com
 })
 
 test('merged project overview hides business profit and staff commission independently',()=>{
- const {vm}=component(workspace);assert(!vm.projectColumns.some(c=>c.key==='managementMoney'));assert(!vm.projectColumns.some(c=>c.key==='managementProfit'))
- vm.canViewBusiness=true;assert(vm.projectColumns.some(c=>c.key==='managementMoney'));assert(!vm.projectColumns.some(c=>c.key==='managementProfit'));vm.canViewProfit=true;assert(vm.projectColumns.some(c=>c.key==='managementProfit'))
+ const {vm}=component(workspace);assert(!vm.projectColumns.some(c=>c.key==='settlement'));assert(!vm.projectColumns.some(c=>c.key==='profit'))
+ vm.canViewBusiness=true;assert(vm.projectColumns.some(c=>c.key==='settlement'));assert(!vm.projectColumns.some(c=>c.key==='profit'));vm.canViewProfit=true;assert(vm.projectColumns.some(c=>c.key==='profit'))
  assert(!vm.managementMetrics.some(c=>c.key==='accountedCommission'));vm.canViewCommission=true;assert(vm.managementMetrics.some(c=>c.key==='accountedCommission'));vm.$destroy()
 })
 

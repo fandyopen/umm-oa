@@ -13,7 +13,7 @@
           <span v-else-if="node.type === 'condition'">{{ node.condition || '未设置条件表达式' }}</span>
           <span v-else-if="node.type === 'notify'">{{ node.noticeRecipientLabel || '未设置提醒接收人' }}<small>仅知会，无需办理</small></span>
           <span v-else class="preview-node__note">{{ types[node.type] || node.type }}</span>
-          <span v-if="node.completionNotice && node.completionNotice.enabled" class="preview-node__note">完成后提醒：{{ node.noticeRecipientLabel || '已配置接收人' }}</span>
+          <span v-if="node.completionNotice && node.completionNotice.enabled" class="preview-node__note">{{ noticeTiming[node.type] || '完成后抄送' }} · {{ node.noticeRecipientLabel || '已配置接收人' }}</span>
         </div>
       </div>
       <a-icon v-if="index < nodes.length - 1" :key="'arrow-' + index" type="arrow-down" class="preview-arrow" />
@@ -30,6 +30,7 @@ export default {
   props: { nodes: { type: Array, default: () => [] } },
   data: () => ({
     simpleImage: Empty.PRESENTED_IMAGE_SIMPLE,
+    noticeTiming: { start: '发起成功后抄送', approval: '审批通过后抄送', handling: '办理完成后抄送', end: '流程成功结束后抄送' },
     types: { start: '发起人', approval: '审批节点', handling: '办理节点', notify: '提醒节点', condition: '条件节点', end: '流程结束' },
     icons: { start: 'user', approval: 'audit', handling: 'form', notify: 'bell', condition: 'branches', end: 'check-circle' }
   })

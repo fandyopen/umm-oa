@@ -2,17 +2,18 @@
   <div class="reminder-recipients">
     <div class="reminder-switch"><span>{{ label }}</span><a-switch v-if="!alwaysEnabled" :checked="!!value.enabled" @change="change('enabled', $event)" /></div>
     <template v-if="value.enabled || alwaysEnabled">
+      <slot />
       <a-alert v-if="error" type="error" show-icon :message="error"><a slot="description" @click="load">重新加载可选人员</a></a-alert>
       <label>业务关联人员（可多选）</label>
       <a-select mode="multiple" :value="value.recipientFields || []" :loading="loading" placeholder="选择业务关联人员" @change="change('recipientFields', $event)"><a-select-option v-for="field in fields" :key="field.value" :value="field.value">{{ linkedProjects && field.value==='managerUserId' ? '关联项目负责人（可能多人）' : field.label }}</a-select-option></a-select>
       <label>指定成员（可多选）</label>
-      <a-select mode="multiple" show-search option-filter-prop="children" :value="value.userIds || []" :loading="loading" placeholder="选择具体成员" @change="change('userIds', $event)"><a-select-option v-for="user in options.users" :key="user.id" :value="user.id">{{ user.department || '公司' }} / {{ user.name }}</a-select-option></a-select>
+      <department-member-select multiple :members="options.users" :value="value.userIds || []" :loading="loading" allow-clear placeholder="按部门选择成员，可搜索姓名" @change="change('userIds', $event)" />
       <template v-if="roles">
         <label>指定角色（可多选）</label>
         <a-select mode="multiple" show-search option-filter-prop="children" :value="value.roleIds || []" :loading="rolesLoading" placeholder="抄送给角色下的所有成员" @change="change('roleIds', $event)">
           <a-select-option v-for="role in roles" :key="role.roleId" :value="role.roleId">{{ role.roleName }}</a-select-option>
         </a-select>
-        <p class="reminder-hint">抄送给业务关联人员、指定成员和发送时所选角色下的全部有效成员。每人只收一份，可在「待办 → 抄送我的」查阅。</p>
+        <p class="reminder-hint">角色按发送时的有效成员计算。同一节点重复选中同一人只发一份，不同节点分别发送。接收人可在「待办 → 抄送我的」查阅。</p>
       </template>
       <p v-else class="reminder-hint">关联人员跟随业务负责人变更，指定成员按所选人员提醒。同一人重复选中，只提醒一次。</p>
     </template>

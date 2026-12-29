@@ -58,7 +58,7 @@ public final class BusinessPermissionPolicy {
                 default -> "";
             };
             row.put("entryLocation", location);
-            if ("workforce".equals(action)) row.put("entryNote", "人员维护权限；新增员工的提醒优先使用“确认项目增员 recruit_staff”的流程配置，不是一个名为 workforce 的页面按钮。");
+            if ("workforce".equals(action)) row.put("entryNote", "人员录入和导入共用“项目增员与入职派驻”流程。配置审批或办理时还需授予确认项目增员权限，通过后才正式建档。");
         }
     }
 }

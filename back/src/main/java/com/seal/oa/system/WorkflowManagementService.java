@@ -172,8 +172,19 @@ public class WorkflowManagementService {
                 var row=new LinkedHashMap<String,Object>();
                 row.put("key","notice:"+flow.get("key")+":"+node.get("id"));row.put("modulePath",flow.get("modulePath"));row.put("flowName",flow.get("flowName")+" · "+node.get("name"));
                 row.put("entryName",flow.get("actionName"));row.put("actionCode",flow.get("actionCode"));row.put("messageType","业务提醒");
-                row.put("recipient",reminders.labels(notice,tenant));row.put("triggerMethod",notification?"流程提醒节点":"节点完成提醒");row.put("handlingMode","仅知会，无需办理");
-                row.put("trigger",notification?"到达该节点时自动提醒，发送后继续流转；接收人查看或标记已读即可。":"该审批／办理节点成功完成后提醒，接收人无需审批或办理。");
+                row.put("recipient",reminders.labels(notice,tenant));row.put("handlingMode","仅知会，无需办理");
+                row.put("triggerMethod",switch(text(node.get("type"))){
+                    case "start" -> "发起成功后抄送";
+                    case "end" -> "流程成功结束后抄送";
+                    case "notify" -> "流程提醒节点";
+                    default -> "节点完成提醒";
+                });
+                row.put("trigger",switch(text(node.get("type"))){
+                    case "start" -> "提交成功后立即通知。保存草稿或提交失败时不发送。";
+                    case "end" -> "流程成功结束后通知，包括自动通过。退回、拒绝或撤回时不发送。";
+                    case "notify" -> "到达该节点时自动提醒，发送后继续流转。接收人查看或标记已读即可。";
+                    default -> "该审批／办理节点成功完成后提醒，接收人无需审批或办理。";
+                });
                 for(String field:List.of("source","workflowId","moduleId","moduleName","tenantAppId","formId","moduleEnabled","flowDesignEnabled","actionStatus"))if(flow.containsKey(field))row.put(field,flow.get(field));
                 row.put("nodeId",node.get("id"));row.put("configurationSource","workflow");result.add(row);
             }

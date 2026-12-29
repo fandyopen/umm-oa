@@ -1,5 +1,6 @@
 package com.seal.oa.workflow;
 
+import com.seal.oa.system.DepartmentMemberOptions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.system.MemberIdentity;
@@ -13,16 +14,52 @@ public class WorkflowHandlingService {
     private final ObjectMapper json;
     public WorkflowHandlingService(JdbcTemplate jdbc,ObjectMapper json) {this.jdbc=jdbc;this.json=json;}
 
+    private Map<String,Object> pendingNode(Map<String,Object> row,boolean launch) {
+        boolean handling = "handling".equals(row.get("task_kind"));
+        var node = new LinkedHashMap<String,Object>();
+        node.put("status",handling ? "handling" : "approving");
+        node.put("label",handling ? (launch ? "项目办理中" : "待办理") : (launch ? "项目待审批" : "待审批"));
+        node.put("taskName",Objects.toString(row.get("task_name"),""));
+        node.put("assigneeName",Objects.toString(row.get("assignee_name"),""));
+        if (handling) {
+            String[] parts = Objects.toString(row.get("task_id"),"").split("::");
+            var definition = object(object(row.get("payload_json")).get("_workflowDefinition"));
+            if (parts.length >= 3 && object(definition.get("processData")).get("nodes") instanceof List<?> nodes)
+                node.put("assignExecutor",nodes.stream().map(this::object).anyMatch(n ->
+                        parts[2].equals(n.get("id")) && WorkflowHandlingForm.assignsExecutor(n)));
+        }
+        return node;
+    }
+
+    private Map<String,Object> executionProgress(Map<String,Object> todo,String label) {
+        return Map.of("status","pending","label",label,"taskName","执行办理",
+                "assigneeName",Objects.toString(todo.get("nick_name"),""));
+    }
+
     public Map<String,Object> projectProgress(long project,long tenant) {
-        var launches=jdbc.queryForList("SELECT p.status AS project_status,p.launch_status,p.launch_request_id,w.status AS workflow_status,w.process_instance_id,t.task_kind FROM oa_delivery_project p LEFT JOIN oa_workflow_request w ON w.id=p.launch_request_id AND w.tenant_id=p.tenant_id LEFT JOIN oa_process_task t ON t.id=w.process_task_id AND t.instance_id=w.process_instance_id WHERE p.id=? AND p.tenant_id=?",project,tenant);
+        var launches=jdbc.queryForList("""
+                SELECT p.status AS project_status,p.launch_status,w.process_instance_id,t.task_kind,t.task_name,t.assignee_name,
+                       t.id AS task_id,CASE WHEN w.status='running' AND t.task_kind='handling' THEN w.payload_json END AS payload_json
+                FROM oa_delivery_project p LEFT JOIN oa_workflow_request w ON w.id=p.launch_request_id AND w.tenant_id=p.tenant_id
+                LEFT JOIN oa_process_task t ON t.id=w.process_task_id AND t.instance_id=w.process_instance_id
+                WHERE p.id=? AND p.tenant_id=?
+                """,project,tenant);
         if(!launches.isEmpty()){
             var launch=launches.get(0);String state=String.valueOf(launch.get("launch_status"));
-            if("running".equals(state))return "handling".equals(launch.get("task_kind"))?Map.of("status","handling","label","项目办理中"):Map.of("status","approving","label","项目待审批");
+            if("running".equals(state))return pendingNode(launch,true);
             if("rejected".equals(state))return Map.of("status","rejected","label","项目办理已退回");
             if("withdrawn".equals(state))return Map.of("status","withdrawn","label","项目办理已撤回");
             if("approved".equals(state)){
-                var executions=jdbc.queryForList("SELECT status FROM oa_todo WHERE tenant_id=? AND business_type='workflowExecution' AND task_id=? ORDER BY id DESC LIMIT 1",tenant,"workflow-execution:"+launch.get("process_instance_id"));
-                return !executions.isEmpty()&&"todo".equals(executions.get(0).get("status"))?Map.of("status","pending","label","项目待执行"):Map.of("status","done","label","项目办理完成");
+                var executions=jdbc.queryForList("""
+                        SELECT td.status,u.nick_name FROM oa_todo td LEFT JOIN sys_user u ON u.user_id=td.user_id AND u.tenant_id=td.tenant_id
+                        WHERE td.tenant_id=? AND td.business_type='workflowExecution' AND td.task_id=? ORDER BY td.id DESC LIMIT 1
+                        """,tenant,"workflow-execution:"+launch.get("process_instance_id"));
+                if (!executions.isEmpty()) {
+                    var todo=executions.get(0);
+                    if ("todo".equals(todo.get("status"))) return executionProgress(todo,"项目待执行");
+                    if ("cancelled".equals(todo.get("status"))) return Map.of("status","cancelled","label","执行已取消");
+                }
+                return Map.of("status","done","label","项目办理完成");
             }
         }
         var assignments=jdbc.queryForList("""
@@ -33,38 +70,41 @@ public class WorkflowHandlingService {
         if(!assignments.isEmpty()) {
             String instance=String.valueOf(object(assignments.get(0).get("payload_json")).getOrDefault("instanceId",""));
             var tasks=jdbc.queryForList("""
-                    SELECT td.status FROM oa_todo td JOIN oa_delivery_project p ON p.id=? AND p.tenant_id=td.tenant_id
+                    SELECT td.status,u.nick_name FROM oa_todo td JOIN oa_delivery_project p ON p.id=? AND p.tenant_id=td.tenant_id
+                    LEFT JOIN sys_user u ON u.user_id=td.user_id AND u.tenant_id=td.tenant_id
                     WHERE td.tenant_id=? AND td.user_id=p.handler_user_id AND td.business_type='workflowExecution'
                       AND td.task_id=? ORDER BY td.id DESC LIMIT 1
                     """,project,tenant,"workflow-execution:"+instance);
             if(!tasks.isEmpty())return switch(String.valueOf(tasks.get(0).get("status"))) {
                 case "done" -> Map.of("status","done","label","本次办理完成");
-                case "todo" -> Map.of("status","pending","label","本次待执行");
+                case "todo" -> executionProgress(tasks.get(0),"本次待执行");
                 default -> Map.of("status","cancelled","label","执行已取消");
             };
         }
         var flows=jdbc.queryForList("""
-                SELECT w.status,t.task_kind FROM oa_delivery_project p
+                SELECT w.status,t.task_kind,t.task_name,t.assignee_name,t.id AS task_id,
+                       CASE WHEN w.status='running' AND t.task_kind='handling' THEN w.payload_json END AS payload_json
+                FROM oa_delivery_project p
                 JOIN oa_workflow_request w ON w.id=p.workflow_request_id AND w.tenant_id=p.tenant_id
                 LEFT JOIN oa_process_task t ON t.id=w.process_task_id AND t.instance_id=w.process_instance_id
                 WHERE p.id=? AND p.tenant_id=? AND w.handler_key IN ('delivery.project.add','delivery.project.assign_manager')
                 """,project,tenant);
         if(flows.isEmpty())return launches.isEmpty()||"draft".equals(launches.get(0).get("project_status"))?Map.of():Map.of("status","pending_submit","label","待提交项目办理");
         var flow=flows.get(0);
-        if("running".equals(flow.get("status")))return "handling".equals(flow.get("task_kind"))?Map.of("status","handling","label","待办理"):Map.of("status","approving","label","待审批");
+        if("running".equals(flow.get("status")))return pendingNode(flow,false);
         if(!launches.isEmpty()&&"pending".equals(launches.get(0).get("launch_status")))return Map.of("status","pending_submit","label","待提交项目办理");
         if(Set.of("approved","completed").contains(String.valueOf(flow.get("status"))))return Map.of("status","flow_completed","label","流程已完成");
         return Map.of();
     }
 
     public List<Map<String,Object>> executors(long tenant) {
-        return com.seal.oa.common.JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT u.user_id AS id,u.nick_name AS name,u.phonenumber AS phone,d.dept_name
+        return DepartmentMemberOptions.paths(jdbc,tenant,com.seal.oa.common.JdbcMaps.camelCase(jdbc.queryForList("""
+                SELECT u.user_id AS id,u.nick_name AS name,u.phonenumber AS phone,u.dept_id,d.dept_name
                 FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id
                 LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id
                 WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0'
                   AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND
-                """+MemberIdentity.internalCondition("u")+" ORDER BY u.nick_name,u.user_id",tenant));
+                """+MemberIdentity.internalCondition("u")+" ORDER BY u.nick_name,u.user_id",tenant)));
     }
 
     public Map<String,Object> requireExecutor(Object raw,long tenant) {

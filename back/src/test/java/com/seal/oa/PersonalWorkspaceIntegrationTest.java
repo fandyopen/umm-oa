@@ -126,7 +126,7 @@ class PersonalWorkspaceIntegrationTest {
         long job=db.insert("INSERT INTO oa_recruit_job(customer_id,contract_id,owner_user_id,title,code,headcount,create_by,collaborators_json,status) VALUES(?,?,?,'招聘岗位','MERGED-JOB',4,?,'[]','recruiting')",customer,contract,actor,actor);
         jdbc.update("INSERT INTO oa_delivery_project_job(project_id,job_id) VALUES(?,?)",active,job);
         long talent=db.insert("INSERT INTO oa_recruit_talent(owner_user_id,name,phone,create_by) VALUES(?,'候选人隐私','13933334444',?)",actor,actor);
-        jdbc.update("INSERT INTO oa_recruit_application(job_id,talent_id,consultant_id,stage,actual_entry_date,guarantee_status) VALUES(?,?,?,'entry','2026-10-01','completed')",job,talent,actor);
+        jdbc.update("INSERT INTO oa_recruit_application(job_id,talent_id,consultant_id,stage,actual_entry_date,guarantee_status) VALUES(?,?,?,'completed','2026-10-01','completed')",job,talent,actor);
         jdbc.update("INSERT INTO oa_project_monthly_fulfillment(tenant_id,project_id,service_month,status,details_json,create_by) VALUES(1,?,'2026-10','completed','{}',?)",active,actor);
         jdbc.update("INSERT INTO oa_project_monthly_fulfillment(tenant_id,project_id,service_month,status,details_json,create_by) VALUES(1,?,'2026-11','pending','{}',?)",active,actor);
         var result=workspace.view("recruitment",Map.of());var row=rows(result).get(0);assertEquals(1,((Number)row.get("candidateCount")).intValue());assertEquals(4,((Number)row.get("headcount")).intValue());assertEquals(1,((Number)row.get("hired")).intValue());assertEquals(1,((Number)row.get("guaranteed")).intValue());assertFalse(jsonString(result).contains("候选人隐私"));

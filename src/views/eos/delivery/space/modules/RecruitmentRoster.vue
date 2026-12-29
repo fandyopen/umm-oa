@@ -1,32 +1,18 @@
 <template>
   <div>
     <a-alert type="info" show-icon message="这里只统计招聘流程已确认实际入职的人员，以及已确认派驻的本公司外包员工。推荐、面试、Offer及预计到岗不增加正式人员。客户聘用人员不进入本公司工资名单。" />
-    <div class="tools"><a-button :loading="loading" @click="load">刷新台账</a-button><a-button v-if="canManage && employer === 'company'" type="primary" @click="openAssignment">派驻已有外包员工</a-button></div>
-    <a-table :data-source="rows" :loading="loading" row-key="id" size="small" :pagination="{ pageSize: 10 }">
-      <a-table-column title="人员"
-        ><template slot-scope="_, r"
-          >{{ r.staffName }}<small>{{ r.mobile }}</small
-          ><small v-if="r.employeeNo">{{ r.employeeNo }}</small></template
-        ></a-table-column
-      >
-      <a-table-column title="项目岗位" data-index="jobTitle" /><a-table-column title="实际入职／派驻" data-index="entryDate" />
-      <a-table-column title="劳动关系"
-        ><template slot-scope="_, r"
-          ><a-tag :color="r.employmentEmployer === 'company' ? 'blue' : undefined">{{ r.employmentEmployer === 'company' ? '本公司聘用' : '客户聘用' }}</a-tag></template
-        ></a-table-column
-      >
-      <a-table-column title="人员状态"
-        ><template slot-scope="_, r"
-          ><a-tag>{{ r.personnelStatus }}</a-tag
-          ><small v-if="r.onboardingStatus === 'running'">增员审批中</small><pending-workflow :record="r" /></template
-        ></a-table-column
-      >
-      <a-table-column title="操作"
-        ><template slot-scope="_, r"
-          ><a v-if="canManage && r.canOnboard" @click="onboard(r)">办理外包入职</a><a v-if="canManage&&!r.applicationId&&r.projectEmployeeId&&r.personnelStatus!=='已离场'" @click="ending=r;endDate=new Date().toLocaleDateString('sv-SE')">结束派驻</a><span v-if="!r.canOnboard">{{ r.projectEmployeeId ? '已关联员工档案' : r.employmentEmployer === 'client' ? '保留客户交付记录' : '—' }}</span></template
-        ></a-table-column
-      >
-    </a-table>
+    <project-personnel-ledger :rows="rows" :loading="loading" :members="members">
+      <template slot="tools">
+        <a-button :loading="loading" @click="load">刷新台账</a-button>
+        <a-button v-if="canViewPipeline" type="primary" @click="$emit('pipeline')">去招聘进度确认入职</a-button>
+        <a-button v-if="canManage && employer === 'company'" @click="openAssignment">派驻已有外包员工</a-button>
+      </template>
+      <template slot="actions" slot-scope="{person}">
+        <a v-if="canManage && person.canOnboard" @click="onboard(person)">办理外包入职</a>
+        <a v-else-if="canManage && !person.applicationId && person.projectEmployeeId && person.personnelStatus !== '已离职'" @click="ending=person;endDate=new Date().toLocaleDateString('sv-SE')">结束派驻</a>
+        <span v-else>{{ person.employmentEmployer === 'client' ? '保留客户交付记录' : '—' }}</span>
+      </template>
+    </project-personnel-ledger>
     <a-modal :visible="!!ending" title="结束本项目派驻" :confirm-loading="busy" @cancel="ending=null" @ok="endAssignment"><p>只结束本项目关联，保留员工账号、劳动关系及历史工资。</p><a-date-picker v-model="endDate" value-format="YYYY-MM-DD" /></a-modal>
     <a-modal :visible="!!form" :title="form?.entryId ? '确认本公司外包入职' : '确认已有员工派驻'" :confirm-loading="busy" :body-style="{ maxHeight: '70vh', overflow: 'auto' }" @cancel="form = null" @ok="submit">
       <a-form-model v-if="form" layout="vertical">
@@ -56,11 +42,13 @@
   </div>
 </template>
 <script>
+import ProjectPersonnelLedger from '../../components/ProjectPersonnelLedger.vue'
 import { workforceRequest } from '/src/api/eos/delivery/index.js'
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 export default {
   name: 'RecruitmentRoster',
-  props: { project: { type: Object, required: true }, canManage: Boolean },
+  components: { ProjectPersonnelLedger },
+  props: { members: { type: Array, default: () => [] }, canViewPipeline: Boolean, project: { type: Object, required: true }, canManage: Boolean },
   mixins: [withModuleContexts({ projects: { component: 'eos/delivery/projects/index' } })],
   data: () => ({ rows: [], employer: 'client', loading: false, busy: false, form: null,ending:null,endDate:'', departments: [], defaultDepartment: null, keyword: '', employees: [] }),
   mounted() {
@@ -122,14 +110,3 @@ export default {
   }
 }
 </script>
-<style scoped>
-.tools {
-  display: flex;
-  gap: 12px;
-  margin: 16px 0;
-}
-small {
-  display: block;
-  color: #8590a2;
-}
-</style>

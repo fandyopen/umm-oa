@@ -27,9 +27,10 @@ test('space uses project identity and returns to the originating authorized menu
   assert.equal(myProjectRoles.some(r=>r.code==='consultant'),true)
 })
 
+import { projectListColumns } from '../src/views/eos/delivery/projectList.js'
 const parsed=compiler.parseComponent(fs.readFileSync(new URL('../src/views/eos/components/MyProjectList.vue',import.meta.url),'utf8'))
 function list(fetcher){
-  const options=new Function('deliveryRequest','projectStatuses','statusInfo','projectLifecycleStatus','handoverStatusLabels','formatTime','myProjectRoles','projectSpaceLocation',parsed.script.content.replace(/^import .*$/gm,'').replace('export default','return'))(fetcher,[],()=>({}),()=>'',{},()=>'',myProjectRoles,projectSpaceLocation)
+  const options=new Function('ProjectListCell','projectListColumns','deliveryRequest','projectStatuses','statusInfo','projectLifecycleStatus','handoverStatusLabels','formatTime','myProjectRoles','projectSpaceLocation',parsed.script.content.replace(/^import .*$/gm,'').replace('export default','return'))({},projectListColumns,fetcher,[],()=>({}),()=>'',{},()=>'',myProjectRoles,projectSpaceLocation)
   return new Vue({...options,propsData:{area:'customer'}})
 }
 

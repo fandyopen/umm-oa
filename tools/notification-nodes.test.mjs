@@ -19,8 +19,15 @@ test('reminder nodes can be inserted, reordered, saved and reopened with multi-s
  const reopened=new Vue({...config,propsData:{conf:JSON.parse(JSON.stringify(saved))},mounted:[]});assert.deepEqual(JSON.parse(JSON.stringify(reopened.nodes[1].notice)),selected.notice)
  vm.$destroy();reopened.$destroy()
 })
-test('a direct space operation starts with a notification-only template and no human role',async()=>{
- const vm=new Vue({...designer(),propsData:{notificationOnly:true,conf:{}},mounted:[]});assert.deepEqual(vm.nodes.map(n=>n.type),['start','notify','end']);assert.equal(vm.nodes[1].notice.enabled,true);assert.equal(vm.nodes[1].approver,undefined);vm.$destroy()
+test('a direct space operation starts empty and accepts an explicit reminder without a human role',async()=>{
+ const vm=new Vue({...designer(),propsData:{notificationOnly:true,conf:{}},mounted:[]})
+ assert.deepEqual(vm.nodes.map(n=>n.type),['start','end'])
+ assert.ok(vm.nodes.every(n => n.completionNotice.enabled === false))
+ vm.addNode('notify')
+ assert.deepEqual(vm.nodes.map(n=>n.type),['start','notify','end'])
+ assert.equal(vm.nodes[1].notice.enabled,true)
+ assert.equal(vm.nodes[1].approver,undefined)
+ vm.$destroy()
 })
 test('legacy reminders remain visible and normalize without mutating their original configuration',()=>{
  const legacy={id:'legacy',type:'notify',name:'旧提醒',recipientFields:['salesUserId','handlerUserId']};const original=JSON.stringify(legacy)
@@ -30,7 +37,7 @@ test('notification recipients reuse the existing picker while keeping the notifi
  const picker=options('src/views/system/workflow/ReminderRecipients.vue',{getReminderOptions:async()=>({data:{fields:[],users:[]}})})
  const vm=new Vue({...picker,propsData:{alwaysEnabled:true,value:{enabled:false,recipientFields:['salesUserId'],userIds:[7]}},created:[]});const events=[];vm.$on('input',v=>events.push(v));vm.change('userIds',[7,8]);assert.equal(events[0].enabled,true);assert.deepEqual(events[0].recipientFields,['salesUserId']);assert.deepEqual(events[0].userIds,[7,8]);vm.$destroy()
 })
-test('all three node panels let the designer select multiple CC roles independently of the operator', async () => {
+test('start, approval, handling, reminder and end panels preserve independent CC recipients and timings', async () => {
  const conf = { nodes: [{ id: 's', type: 'start' }, { id: 'a', type: 'approval', approver: 'sales' },
    { id: 'h', type: 'handling', approver: 'hr' }, { id: 'n', type: 'notify' }, { id: 'e', type: 'end' }] }
  const pickerPath = 'src/views/system/workflow/ReminderRecipients.vue'
@@ -44,18 +51,37 @@ test('all three node panels let the designer select multiple CC roles independen
    panel.$on('input', binding.listeners.input)
    const field = renderedNodes(panel._render()).filter(n => n.tag === tag)[index]
    if (tag === 'a-select') assert.equal(field.data.attrs.mode, 'multiple')
-   if (index === 2) assert.deepEqual(field.children.map(n => n.data.attrs.value), [35, 36, 38, 39])
+   if (tag === 'department-member-select') assert.ok('multiple' in field.data.attrs)
+   if (tag === 'a-select' && index === 1) assert.deepEqual(field.children.map(n => n.data.attrs.value), [35, 36, 38, 39])
    field.data.on.change(value)
    panel.$destroy()
  }
- for (const [id, roleIds] of [['a', [35, 36]], ['h', [38, 39]], ['n', [36, 39]]]) {
+ assert.equal(vm.selectedId, 's')
+ for (const [id, roleIds] of [['s', [35, 39]], ['a', [35, 36]], ['h', [38, 39]], ['n', [36, 39]], ['e', [36, 38]]]) {
    vm.selectedId = id
+   if (['s','e'].includes(id)) {
+     assert.equal(vm.selectedNode.completionNotice.enabled, false)
+     assert.equal(renderedNodes(vm._render()).some(n => n.tag === 'a-select'), false)
+   }
    if (id !== 'n') change('a-switch', 0, true)
-   change('a-select', 1, [12])
-   change('a-select', 2, roleIds)
+   const rendered = renderedNodes(vm._render())
+   const timing = { s: '发起成功后抄送', a: '审批通过后抄送', h: '办理完成后抄送', n: '到达节点立即通知', e: '流程成功结束后抄送' }[id]
+   const pickerProps = rendered.find(n => n.componentOptions?.tag === 'reminder-recipients').componentOptions.propsData
+   assert.ok(pickerProps.label.includes(timing))
+   assert.ok(rendered.some(n => n.text?.includes(timing)))
+   change('a-select', 0, [id === 'e' ? 'handlerUserId' : 'salesUserId'])
+   change('department-member-select', 0, id === 'e' ? [13] : [12])
+   change('a-select', 1, roleIds)
  }
  const saved = JSON.parse(JSON.stringify((await vm.getData()).formData))
  const reopened = new Vue({ ...designer(), propsData: { conf: saved }, mounted: [] })
+ assert.deepEqual(reopened.nodes[0].completionNotice.roleIds, [35, 39])
+ assert.deepEqual(reopened.nodes[0].completionNotice.userIds, [12])
+ assert.deepEqual(reopened.nodes[0].completionNotice.recipientFields, ['salesUserId'])
+ assert.deepEqual(reopened.nodes[4].completionNotice.roleIds, [36, 38])
+ assert.deepEqual(reopened.nodes[4].completionNotice.userIds, [13])
+ assert.deepEqual(reopened.nodes[4].completionNotice.recipientFields, ['handlerUserId'])
+ assert.equal(reopened.nodes[4].completionNotice.enabled, true)
  assert.deepEqual(reopened.nodes[1].completionNotice.roleIds, [35, 36])
  assert.deepEqual(reopened.nodes[2].completionNotice.roleIds, [38, 39])
  assert.deepEqual(reopened.nodes[3].notice.roleIds, [36, 39])

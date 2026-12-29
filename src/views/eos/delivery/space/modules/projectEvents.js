@@ -18,10 +18,11 @@ export const eventIcons = {
 // Siblings follow event time. Never reorder a child outside its own branch.
 export function eventTree(rows) {
   const sorted = [...rows].sort((a, b) => a.eventAt.localeCompare(b.eventAt) || a.id - b.id)
-  const index = new Map(sorted.map(row => [row.id, { ...row, children: [] }]))
+  // Some API responses serialize the parent key as a string. Preserve the original IDs for edits.
+  const index = new Map(sorted.map(row => [String(row.id), { ...row, children: [] }]))
   const roots = []
   for (const node of index.values()) {
-    const parent = index.get(node.parentId)
+    const parent = index.get(String(node.parentId))
     if (parent) parent.children.push(node)
     else roots.push(node)
   }

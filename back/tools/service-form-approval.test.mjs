@@ -92,7 +92,7 @@ test('approval detail selects the specialized view and retains the existing hand
   const file=fs.readFileSync(new URL('../../src/views/workflow/todoDetail.vue',import.meta.url),'utf8')
   const parsed=compiler.parseComponent(file)
   assert.deepEqual(compiler.compile(parsed.template.content).errors,[])
-  const deps={SDescriptions:{},HrApprovalDetail:{},ProjectServiceFollowupForm:{},ProjectServiceFormDetails:{},serviceFormSnapshot,followupDisplayFields:[],formatApprovalValue:String,normalizeContractId:()=>null}
+  const deps={SDescriptions:{},HrApprovalDetail:{},ProjectServiceFollowupForm:{},ProjectServiceFormDetails:{},HandoverWorkflowFields:{},serviceFormSnapshot,followupDisplayFields:[],formatApprovalValue:String,normalizeContractId:()=>null}
   const component=new Function(...Object.keys(deps),parsed.script.content.replace(/^import .*$/gm,'').replace('export default','return'))(...Object.values(deps))
   const vm=new Vue({...component,propsData:{row:legacyRequest(),todoItem:{canApprove:true,approvalEditableFields:['handlerUserId']}},render:h=>h('div')})
   assert.equal(vm.serviceForm.serviceMonth,'2026-12')

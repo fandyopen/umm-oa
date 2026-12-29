@@ -1,5 +1,6 @@
 package com.seal.oa.workflow;
 
+import com.seal.oa.system.DepartmentMemberOptions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
@@ -27,14 +28,21 @@ public class BusinessReminderService {
         FIELDS.put("employeeUserId","对应员工");FIELDS.put("deptManagerUserId","部门负责人");FIELDS.put("projectOperatorUserId","交接指定负责人");
     }
     private final JdbcTemplate jdbc;private final ObjectMapper json;private final SystemService system;
-    public BusinessReminderService(JdbcTemplate jdbc,ObjectMapper json,SystemService system){this.jdbc=jdbc;this.json=json;this.system=system;}
+    private final com.seal.oa.delivery.WorkflowProjectHandover handovers;
+    public BusinessReminderService(JdbcTemplate jdbc,ObjectMapper json,SystemService system,com.seal.oa.delivery.WorkflowProjectHandover handovers){
+        this.jdbc=jdbc;this.json=json;this.system=system;this.handovers=handovers;
+    }
     private long id(Object value){try{return Long.parseLong(String.valueOf(value));}catch(Exception e){return 0;}}
     private String text(Object value){return value==null?"":String.valueOf(value);}
     private Map<String,Object> object(Object value){try{if(value instanceof Map<?,?> m){var out=new LinkedHashMap<String,Object>();m.forEach((k,v)->out.put(String.valueOf(k),v));return out;}if(value==null||value.toString().isBlank()||"null".equals(value.toString()))return new LinkedHashMap<>();return json.readValue(value.toString(),LinkedHashMap.class);}catch(Exception e){throw new ApiException(409,"提醒配置格式异常");}}
     private String encode(Object value){try{return json.writeValueAsString(value);}catch(Exception e){throw new ApiException(400,"提醒配置无法保存");}}
     private List<?> list(Object value){return value instanceof List<?> l?l:List.of();}
     private String token(String raw){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
-    private boolean enabled(Map<String,Object> c){return Boolean.TRUE.equals(c.get("enabled"))||"1".equals(text(c.get("enabled")));}
+    private static boolean enabled(Map<?,?> c){return Boolean.TRUE.equals(c.get("enabled"))||"1".equals(String.valueOf(c.get("enabled")));}
+    public static boolean hasBoundaryNotice(Map<?,?> node) {
+        return ("start".equals(node.get("type")) || "end".equals(node.get("type")))
+                && node.get("completionNotice") instanceof Map<?,?> notice && enabled(notice);
+    }
     /** Standalone business events keep their explicit-member configuration. */
     public Map<String,Object> editableConfiguration(Map<String,Object> input,long tenant){
         var c=new LinkedHashMap<>(input);var users=new LinkedHashSet<Object>(list(c.get("userIds")));
@@ -101,7 +109,7 @@ public class BusinessReminderService {
         long tenant=system.requireCurrentUser().tenantId();
         var eventFields=new LinkedHashMap<String,Object>();EVENTS.keySet().forEach(e->eventFields.put(e,fieldsForEvent(e)));
         return Map.of("fields",FIELDS.entrySet().stream().map(e->Map.of("value",e.getKey(),"label",e.getValue())).toList(),"eventFields",eventFields,
-            "users",jdbc.queryForList("SELECT u.user_id AS id,u.nick_name AS name,d.dept_name AS department FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' ORDER BY u.user_id",tenant));
+            "users",DepartmentMemberOptions.paths(jdbc,tenant,com.seal.oa.common.JdbcMaps.camelCase(jdbc.queryForList("SELECT u.user_id AS id,u.nick_name AS name,u.dept_id,d.dept_name AS department FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' ORDER BY u.user_id",tenant))));
     }
     public void requireDesigner(){long user=system.requireCurrentUser().userId();if(!system.hasModuleAction(user,340773,"design")&&!system.hasModuleAction(user,340772,"manage")&&!system.hasModuleAction(user,340772,"workflow")&&!system.hasModuleAction(user,340771,"manage"))throw new ApiException(403,"没有业务提醒配置权限");}
     public Map<String,Object> configuration(long tenant,String event){
@@ -187,13 +195,20 @@ public class BusinessReminderService {
     }
     /** Same delivery/read model as business events and completion notices; never creates a human task. */
     public void nodeReached(Map<String,Object> instance,Map<String,Object> node,String visit){
-        var config=notificationConfiguration(node);validateShape(config);
+        boolean start = "start".equals(node.get("type"));
+        boolean end = "end".equals(node.get("type"));
+        // A dedicated notify node is always enabled. Start and end CC are opt-in.
+        if ((start || end) && !hasBoundaryNotice(node)) return;
+        var config = start || end ? object(node.get("completionNotice")) : notificationConfiguration(node);
+        validateShape(config);
         long tenant=id(instance.get("tenant_id")),business=id(instance.get("business_id"));
         var payload=new LinkedHashMap<String,Object>();boolean effective="approved".equals(instance.get("status"));String handler="";
         if("workflowAction".equals(instance.get("business_type"))){
             var requests=jdbc.queryForList("SELECT payload_json,result_json,status,handler_key FROM oa_workflow_request WHERE id=? AND tenant_id=?",business,tenant);
             if(requests.isEmpty())throw new ApiException(409,"业务提醒对应的流程申请不存在");
             var request=requests.get(0);payload.putAll(object(request.get("payload_json")));var result=object(request.get("result_json"));
+            // Legacy requests can fall back to today's design for routing. It cannot authorize new CCs.
+            if (end && object(payload.get("_workflowDefinition")).isEmpty()) return;
             if(id(payload.get("projectId"))==0&&id(result.get("projectId"))>0)payload.put("projectId",result.get("projectId"));
             effective=Set.of("approved","completed").contains(text(request.get("status")));handler=text(request.get("handler_key"));
         }
@@ -202,12 +217,16 @@ public class BusinessReminderService {
         for(var handled:jdbc.queryForList("SELECT handling_data_json FROM oa_process_task WHERE instance_id=? AND status='done' ORDER BY complete_time DESC,create_time DESC,id DESC",instance.get("id"))){
             long executor=id(object(handled.get("handling_data_json")).get("_executorUserId"));if(executor>0){ctx.put("handlerUserId",executor);break;}
         }
-        String key="notification:"+instance.get("id")+":"+node.get("id")+":"+visit;
+        String key = start || end ? "workflow-cc:" + instance.get("id") + ":" + node.get("type")
+                : "notification:"+instance.get("id")+":"+node.get("id")+":"+visit;
         var recipients=resolve(config,tenant,ctx,key,"workflowNode");
         String stage=effective?"业务已生效":"业务申请已提交，流程尚未完成";
         if(com.seal.oa.delivery.ProjectSpaceOperationNotifications.HANDLER.equals(handler)&&!text(payload.get("noticeStage")).isBlank())stage=text(payload.get("noticeStage"));
-        deliver(tenant,key,"workflowNode",business,"业务提醒："+text(node.getOrDefault("name","业务进展")),
-                "业务："+text(payload.getOrDefault("title",instance.get("process_key")))+"\n"+stage+"。仅需知悉，无需审批或办理。",link(ctx),recipients,
+        String subject = text(payload.getOrDefault("title",instance.get("process_key")));
+        String title = start ? "流程已发起：" + subject : end ? "流程已成功结束：" + subject
+                : "业务提醒："+text(node.getOrDefault("name","业务进展"));
+        deliver(tenant,key,"workflowNode",business,title,
+                "业务："+subject+"\n"+stage+"。仅需知悉，无需审批或办理。",link(ctx),recipients,
                 alreadyNotified(tenant, handler, effective, ctx));
     }
     /** Keep a CC for recipients who already have a launch reminder, without a second pending item. */
@@ -280,8 +299,15 @@ public class BusinessReminderService {
     }
     @Transactional public Map<String,Object> read(long todo,boolean acknowledge){
         long user=system.requireCurrentUser().userId(),tenant=system.requireCurrentUser().tenantId();
-        var rows=jdbc.queryForList("SELECT n.title,n.content,n.link_json,n.source_type FROM oa_todo t JOIN oa_business_notice n ON n.id=t.business_id AND n.tenant_id=t.tenant_id AND n.user_id=t.user_id WHERE t.id=? AND t.user_id=? AND t.tenant_id=? AND t.business_type='configuredBusinessNotice'",todo,user,tenant);
+        var rows=jdbc.queryForList("SELECT n.title,n.content,n.link_json,n.source_type,n.source_id FROM oa_todo t JOIN oa_business_notice n ON n.id=t.business_id AND n.tenant_id=t.tenant_id AND n.user_id=t.user_id WHERE t.id=? AND t.user_id=? AND t.tenant_id=? AND t.business_type='configuredBusinessNotice'",todo,user,tenant);
         if(rows.isEmpty())throw new ApiException(404,"业务提醒不存在或无权查看");var n=rows.get(0);if(acknowledge)jdbc.update("UPDATE oa_todo SET status='done' WHERE id=? AND user_id=? AND tenant_id=? AND status IN ('todo','copy')",todo,user,tenant);
-        return Map.of("title",text(n.get("title")),"message",text(n.get("content")),"link",object(n.get("link_json")));
+        var link=object(n.get("link_json"));
+        var result=new LinkedHashMap<String,Object>();
+        result.put("title",text(n.get("title")));
+        result.put("message",text(n.get("content")));
+        result.put("link",link);
+        var sheet=handovers.forNotice(tenant,text(n.get("source_type")),id(n.get("source_id")),link);
+        if (!sheet.isEmpty()) result.put("handover",sheet);
+        return result;
     }
 }

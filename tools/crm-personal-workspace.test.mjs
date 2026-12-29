@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import dayjs from 'dayjs'
 import { crmWorkspaceLocation,crmWorkspaceCompatibilityRoutes,personalWorkspaceLocation,personalWorkspaceCompatibilityRoutes,projectSpaceReturn,myProjectRoles,projectSpaceLocation } from '../src/utils/projectPortfolio.js'
+import { projectListColumns, projectStep } from '../src/views/eos/delivery/projectList.js'
 import { projectStatuses,statusInfo,handoverStatusLabels,formatTime } from '../src/views/eos/delivery/shared.js'
 import { displayContractStatus } from '../src/views/eos/crm/contract/shared.js'
 import { deliveryCompatibilityRoutes } from '../src/utils/deliveryNavigation.js'
@@ -11,8 +12,8 @@ import { rememberRouteTab } from '../src/utils/multiTab.js'
 const require=createRequire(import.meta.url),Vue=require('vue'),compiler=require('vue-template-compiler')
 const source=compiler.parseComponent(fs.readFileSync(new URL('../src/views/eos/components/PersonalProjectWorkspace.vue',import.meta.url),'utf8'))
 function instance(list=async()=>({data:{rows:[],summary:{}}}),perspective='customer'){
- const factory=new Function('dayjs','getPersonalWorkspace','projectStatuses','statusInfo','handoverStatusLabels','formatTime','myProjectRoles','projectSpaceLocation','displayContractStatus',source.script.content.replace(/^import .*$/gm,'').replace('export default','return'))
- const options=factory(dayjs,(_,q)=>list(q),projectStatuses,statusInfo,handoverStatusLabels,formatTime,myProjectRoles,projectSpaceLocation,displayContractStatus)
+ const factory=new Function('ProjectListCell','projectListColumns','dayjs','getPersonalWorkspace','projectStatuses','statusInfo','handoverStatusLabels','formatTime','myProjectRoles','projectSpaceLocation','displayContractStatus',source.script.content.replace(/^import .*$/gm,'').replace('export default','return'))
+ const options=factory({},projectListColumns,dayjs,(_,q)=>list(q),projectStatuses,statusInfo,handoverStatusLabels,formatTime,myProjectRoles,projectSpaceLocation,displayContractStatus)
  const vm=new Vue({...options,propsData:{perspective},created:undefined});Object.defineProperty(vm,'$route',{value:{query:{},hash:''}});return vm
 }
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
@@ -143,4 +144,28 @@ test('old department URL maps to the merged staff tab and project-space return p
  assert(!deliveryCompatibilityRoutes([{moduleId:341306,path:'/recruitment/my-dashboard'}]).some(r=>r.path==='/delivery/department-dashboard'))
  assert.deepEqual(projectSpaceReturn('delivery-management',false,{returnState:JSON.stringify({userId:7,status:'all',view:'projects',startMonth:'2026-10',redirect:'https://untrusted.test'})}),{path:'/delivery/projects',label:'项目总览',query:{userId:7,status:'all',startMonth:'2026-10',view:'projects'}})
  const base={path:'/delivery/projects',fullPath:'/delivery/projects',meta:{}};assert.equal(rememberRouteTab([base],{...base,fullPath:'/delivery/projects?view=people'}).length,1)
+})
+
+test('same project status, common column order and financial boundaries for both dashboards', () => {
+  const h=(name,options)=>({name,...options.props})
+  const mine=projectListColumns(h,'ProjectListCell',{personal:true, business:true, profit:true, commission:true})
+  const dept=projectListColumns(h,'ProjectListCell',{overview:true,business:true,profit:true,commission:true})
+  const common=cols=>cols.filter(c=>!['roles','associatedJobs','commission'].includes(c.key)).map(c=>[c.key,c.title])
+  assert.deepEqual(common(mine),common(dept))
+  assert.equal(mine.find(c=>c.key==='commission').title,'本人提成（元）')
+  assert.equal(dept.find(c=>c.key==='commission').title,'人员提成（元）')
+  const row={status:'active',managerUserId:1,executionProgress:{status:'pending',assigneeName:'测试执行人',label:'项目待执行'}}
+  for(const columns of [mine,dept]){
+    const cell=columns.find(c=>c.key==='state').customRender(null,row)
+    assert.equal(cell.name,'ProjectListCell')
+    assert.equal(projectStep(cell.row).node,'执行办理')
+    assert.match(projectStep(cell.row).person,/测试执行人/)
+  }
+  const restricted=projectListColumns(h,'ProjectListCell',{overview:true,commission:true})
+  assert(restricted.some(c=>c.key==='commission'))
+  assert(!restricted.some(c=>['settlement','cash','profit','projectNetProfit'].includes(c.key)))
+  assert.equal(projectStep({status:'unassigned',managerUserId:1,jobCount:1,readyForAssignment:true}).action,'分配交付人员')
+  assert.equal(projectStep({status:'pending',managerUserId:1,canAccept:false}).node,'交付接单')
+  assert.equal(projectStep({status:'completed',monthlyProgress:{status:'missing'}}).node,'已结案')
+  assert.equal(projectStep({status:'active',pendingWorkflows:[{issue:'missing'}]}).node,'流程待核查')
 })

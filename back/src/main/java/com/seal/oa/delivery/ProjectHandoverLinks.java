@@ -44,6 +44,41 @@ public class ProjectHandoverLinks {
         for(var h:history){h.put("versionNo",version(h));h.put("linkedProjectId",project);h.put("adopted",false);out.add(h);}
         return out;
     }
+    /** Only publish status/version for the visible page. Never copy the handover form into list rows. */
+    public void addListProgress(long tenant,List<Map<String,Object>> projects) {
+        if(projects.isEmpty())return;
+        var ids=new LinkedHashMap<Long,Map<String,Object>>();
+        for(var project:projects)ids.put(num(project.get("id")),project);
+        String marks=String.join(",",Collections.nCopies(ids.size(),"?"));
+        var params=new ArrayList<Object>();params.add(tenant);params.addAll(ids.keySet());
+        var links=new HashMap<Long,Map<String,Object>>();
+        for(var link:db.rows("""
+                SELECT l.project_id,l.version_no,l.handover_source_id,l.snapshot_json,h.status
+                FROM oa_project_handover_link l LEFT JOIN oa_project_handover h ON h.id=l.handover_id AND h.tenant_id=l.tenant_id
+                WHERE l.tenant_id=? AND l.project_id IN (%s)
+                """.formatted(marks),params.toArray())) {
+            link.put("status",db.object(link.remove("snapshotJson")).getOrDefault("status",link.get("status")));
+            links.put(num(link.get("projectId")),link);
+        }
+        var records=new HashMap<Long,List<Map<String,Object>>>();
+        for(var h:db.rows("""
+                SELECT id,project_id,source_id,source_version_no,version_no,status FROM oa_project_handover
+                WHERE tenant_id=? AND project_id IN (%s) ORDER BY version_no DESC,id DESC
+                """.formatted(marks),params.toArray())) {
+            long id=num(h.get("projectId"));var link=links.get(id);
+            if(link!=null && (root(h)!=num(link.get("handoverSourceId")) || num(h.get("sourceVersionNo"))<=num(link.get("versionNo"))
+                    || APPROVED.contains(text(h.get("status")))))continue;
+            records.computeIfAbsent(id,k->new ArrayList<>()).add(h);
+        }
+        links.forEach((id,link)->records.computeIfAbsent(id,k->new ArrayList<>()).add(link));
+        ids.forEach((id,p)->{
+            var history=records.getOrDefault(id,List.of());
+            p.put("handoverStatus",history.isEmpty()?"missing":history.get(0).get("status"));
+            p.put("handoverVersion",history.isEmpty()?0:history.get(0).get("versionNo"));
+            p.put("confirmedHandoverVersion",history.stream().filter(h->APPROVED.contains(text(h.get("status"))))
+                    .map(h->h.get("versionNo")).findFirst().orElse(0));
+        });
+    }
     public Map<String,Object> effective(long project){return rows(project).stream().filter(h->APPROVED.contains(text(h.get("status")))).findFirst().orElse(Map.of());}
     public List<Map<String,Object>> visibleProjects(Map<String,Object> handover){return visibleProjects(handover,false);}
     public List<Map<String,Object>> visibleProjects(Map<String,Object> handover,boolean history){

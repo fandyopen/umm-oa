@@ -1,5 +1,5 @@
 <template>
-  <app-shell :title="task && task.businessType==='configuredBusinessNotice' ? '业务提醒' : '审批详情'" back>
+  <app-shell :title="pageTitle" back>
     <view v-if="error" class="error" @click="load">{{ error }}</view>
     <view v-if="task">
       <view class="card">
@@ -37,8 +37,12 @@
       </view>
       <view v-else class="notice">
         {{
-          task.businessType==='configuredBusinessNotice' ? '这是一条业务进展提醒，已标记为已读。' : kind === 'todo'
-            ? businessLink
+          pageTitle === '业务提醒' ? '这是一条业务进展提醒，无需审批或办理。' : kind === 'todo'
+            ? task.nodeType === 'execution'
+              ? '请按交接单和办理说明执行，完成后在电脑端「我的待办」确认。'
+              : task.nodeType === 'handling'
+              ? '请核对申请资料，在电脑端「我的待办」填写并提交办理结果。'
+              : businessLink
               ? '请打开关联业务完成办理，业务完成后提醒会自动关闭。'
               : '此业务需要在平台端工作台办理，可在这里查看提醒和审批记录。'
             : '此记录仅供查看。'
@@ -58,6 +62,11 @@ export default {
   components: { AppShell, ReadOnly },
   data: () => ({ kind: 'todo', key: '', task: null, error: '', historyError: '', history: [], comment: '', busy: false }),
   computed: {
+    pageTitle() {
+      if (!this.task) return '审批详情'
+      if (['configuredBusinessNotice', 'workflowNotice'].includes(this.task.businessType)) return '业务提醒'
+      return { handling: '办理详情', execution: '业务执行', notify: '业务提醒' }[this.task.nodeType] || '审批详情'
+    },
     instance() {
       return this.task && (this.task.instanceId || this.task.processInstanceId)
     },
@@ -66,6 +75,8 @@ export default {
         this.kind === 'todo' &&
         this.task &&
         this.task.taskId &&
+        this.task.canApprove !== false &&
+        !['handling', 'execution', 'notify'].includes(this.task.nodeType) &&
         ['lowcode', 'workflowAction', 'crmContractApproval'].includes(this.task.businessType) &&
         !!this.task.instanceId
       )
@@ -78,7 +89,8 @@ export default {
       const form = this.task.form || {}
       if (this.task.businessType === 'deliveryProject' && positiveId(this.task.businessId)) return { module: 'myProjects', id: this.task.businessId }
       if(this.task.businessType==='deliveryProjectLaunch'&&positiveId(this.task.businessId))return {module:'myProjects',id:this.task.businessId}
-      if (form.deliveryProject && positiveId(form.projectId)) return { module: 'myProjects', id: form.projectId }
+      if ((form.deliveryProject || form.deliveryProjectLaunch || form._workflowHandover) && positiveId(form.projectId)) return { module: 'myProjects', id: form.projectId }
+      if (form.standaloneHandover || form._workflowHandover) return null
       if (positiveId(form.contractId)) return { module: 'contracts', id: form.contractId }
       if (positiveId(form.customerId)) return { module: 'customers', id: form.customerId }
       const types = { crmCustomerFollowup: 'customers', crmRisk: 'customers', recruitment: 'applications', hrPayslip: 'payslips' }

@@ -19,28 +19,85 @@ final class ProjectDeletionPlan {
     final Set<String> sharedReceipts = new TreeSet<>();
     final JdbcTemplate jdbc;
     final ObjectMapper json;
-    final long tenant, project;
+    final long tenant;
+    final Set<Long> projects = new TreeSet<>();
     final Map<String,Object> root;
 
     ProjectDeletionPlan(JdbcTemplate jdbc, ObjectMapper json, long tenant, long project) {
+        this(jdbc,json,tenant,project,false);
+    }
+
+    ProjectDeletionPlan(JdbcTemplate jdbc,ObjectMapper json,long tenant,long id,boolean handover) {
         this.jdbc=jdbc;
         this.json=json;
         this.tenant=tenant;
-        this.project=project;
-        var roots=select("oa_delivery_project","tenant_id=? AND id=?",tenant,project);
-        if(roots.size()!=1) throw new ApiException(404,"项目不存在或不属于当前企业");
-        root=roots.get(0);
-        add("oa_delivery_project",root);
+        if (handover) root=handoverRoot(id);
+        else {
+            var roots=select("oa_delivery_project","tenant_id=? AND id=?",tenant,id);
+            if(roots.size()!=1) throw new ApiException(404,"项目不存在或不属于当前企业");
+            root=roots.get(0);
+            add("oa_delivery_project",root);
+            projects.add(id);
+        }
         for(String table: List.of("oa_delivery_project_member","oa_delivery_project_event","oa_delivery_project_job",
                 "oa_project_handover_link","oa_project_space_file","oa_project_employee","oa_project_service_form",
                 "oa_project_monthly_fulfillment","oa_project_payroll_source","oa_project_recruit_entry","oa_project_cost_estimate",
                 "oa_project_event_node","oa_project_commission_selection","oa_crm_contract_monthly_settlement"))
-            take(table,"project_id=?",project);
+            follow(table,"project_id","oa_delivery_project");
         follow("oa_project_form_employee","form_id","oa_project_service_form");
-        recruitment();
-        finance();
-        commissionsAndPayroll();
+        if (!projects.isEmpty()) {
+            recruitment();
+            finance();
+            commissionsAndPayroll();
+        }
         workflow();
+    }
+
+    // A contract may have several independent handovers. Follow only this source and its adopted versions.
+    private Map<String,Object> handoverRoot(long id) {
+        var selected=select("oa_project_handover","tenant_id=? AND id=?",tenant,id);
+        if(selected.size()!=1)throw new ApiException(404,"交接单不存在或不属于当前企业");
+        var h=selected.get(0);
+        long source=h.get("source_id") instanceof Number n && n.longValue()>0 ? n.longValue() : id;
+        take("oa_project_handover","tenant_id=? AND (id=? OR source_id=?)",tenant,source,source);
+        Object contract=h.get("contract_id");
+        if(!owns("oa_project_handover",source) || !owns("oa_project_handover",id)
+                || !values("oa_project_handover","contract_id").equals(Set.of(s(contract))))
+            throw new ApiException(409,"交接单版本归属不一致，请先核查");
+        var parents=select("oa_crm_contract","tenant_id=? AND id=?",tenant,contract);
+        if(parents.size()!=1)throw new ApiException(409,"交接单关联合同不存在");
+        var customer=parents.get(0).get("customer_id");
+        var ids=values("oa_project_handover","id");
+        for(var link:select("oa_project_handover_link","tenant_id=? AND handover_source_id=?",tenant,source)) {
+            if(!ids.contains(s(link.get("handover_id"))))throw new ApiException(409,"项目采用的交接版本不一致，请先核查");
+            projects.add(((Number)link.get("project_id")).longValue());
+        }
+        for(var link:matching("oa_project_handover_link","handover_id",ids)) {
+            if(!s(tenant).equals(s(link.get("tenant_id"))) || !s(source).equals(s(link.get("handover_source_id"))))
+                throw new ApiException(409,"关联项目的交接来源不一致，请先核查");
+        }
+        for(String legacy:values("oa_project_handover","project_id"))
+            if(Long.parseLong(legacy)>0)projects.add(Long.parseLong(legacy));
+        for(long project:projects) {
+            var projectRows=select("oa_delivery_project","tenant_id=? AND id=? AND contract_id=? AND customer_id=?",tenant,project,contract,customer);
+            if(projectRows.size()!=1)throw new ApiException(409,"项目和交接单的客户或合同不一致，请先核查");
+            for(var link:select("oa_project_handover_link","project_id=?",project))
+                if(!ids.contains(s(link.get("handover_id"))))throw new ApiException(409,"项目同时关联其他交接单，请先核查");
+            for(var old:select("oa_project_handover","project_id=?",project))
+                if(!ids.contains(s(old.get("id"))))throw new ApiException(409,"项目另有独立交接单，请先核查关联");
+            add("oa_delivery_project",projectRows.get(0));
+        }
+        return Map.of("name",s(h.get("title")),"code","JJ-"+id,"customer_id",customer,"contract_id",contract);
+    }
+
+    private boolean projectRef(JsonNode node) {
+        return projects.contains(node.path("projectId").asLong());
+    }
+
+    private boolean projectLink(JsonNode link) {
+        String path=link.path("path").asText();
+        return projects.stream().anyMatch(id->("/delivery/projects/"+id+"/space").equals(path))
+                || ("/delivery/handovers".equals(path) && refers(link.path("query"),"handoverId","oa_project_handover"));
     }
 
     static String key(String table,Map<String,Object> row) {
@@ -90,7 +147,7 @@ final class ProjectDeletionPlan {
         // Recruiting records the project at JD creation. A subsequently linked existing JD stays independent.
         var created=new HashSet<String>();
         for(var row:select("oa_recruit_event","entity_type='job' AND event_type='project_link'"))
-            if(tree(row.get("payload_json")).path("projectId").asLong()==project)created.add(s(row.get("entity_id")));
+            if(projectRef(tree(row.get("payload_json"))))created.add(s(row.get("entity_id")));
         for(var row:matching("oa_recruit_job","id",created)){
             var current=select("oa_delivery_project_job","job_id=?",row.get("id"));
             if(s(tenant).equals(s(row.get("tenant_id"))) && (current.isEmpty()||links.contains(s(row.get("id")))))add("oa_recruit_job",row);
@@ -100,7 +157,7 @@ final class ProjectDeletionPlan {
         // Project assignment events can also be attached to an independently created JD.
         for(var event:matching("oa_recruit_event","entity_id",links))
             if("job".equals(event.get("entity_type")) && "assign".equals(event.get("event_type"))
-                    && tree(event.get("payload_json")).path("projectId").asLong()==project)add("oa_recruit_event",event);
+                    && projectRef(tree(event.get("payload_json"))))add("oa_recruit_event",event);
         follow("oa_recruit_application","job_id","oa_recruit_job");
         follow("oa_recruit_version","job_id","oa_recruit_job");
         for(String table:List.of("oa_recruit_interview","oa_recruit_attachment","oa_recruit_exception","oa_recruit_guarantee_handling"))
@@ -121,14 +178,14 @@ final class ProjectDeletionPlan {
                 boolean exact=terms.contains(s(row.get("term_key")));
                 if(table.equals("oa_finance_record")){
                     var context=tree(row.get("context_json"));
-                    exact |= context.path("projectId").asLong()==project || refers(context,"statementId","oa_crm_contract_monthly_settlement");
+                    exact |= projectRef(context) || refers(context,"statementId","oa_crm_contract_monthly_settlement");
                 }
                 if(exact)add(table,row);
             }
         }
         // Costs can be entered against the customer with an explicit project in the frozen context.
         for(var row:select("oa_finance_record","customer_id=? AND contract_id IS NULL AND context_json IS NOT NULL",root.get("customer_id")))
-            if(tree(row.get("context_json")).path("projectId").asLong()==project)add("oa_finance_record",row);
+            if(projectRef(tree(row.get("context_json"))))add("oa_finance_record",row);
         follow("oa_finance_record","job_id","oa_recruit_job");
         int count;
         do {
@@ -141,7 +198,7 @@ final class ProjectDeletionPlan {
     }
 
     private void commissionsAndPayroll() {
-        take("oa_commission_plan","tenant_id=? AND entity_type='project' AND entity_id=?",tenant,project);
+        for(long project:projects)take("oa_commission_plan","tenant_id=? AND entity_type='project' AND entity_id=?",tenant,project);
         follow("oa_commission_statement_basis","statement_id","oa_crm_contract_monthly_settlement");
         linked("oa_commission_attribution","id",values("oa_commission_statement_basis","attribution_id"));
         follow("oa_commission_attribution","application_id","oa_recruit_application");
@@ -173,7 +230,7 @@ final class ProjectDeletionPlan {
         var payrolls=new TreeSet<>(values("oa_project_payroll_source","payroll_id"));
         payrolls.addAll(values("oa_project_service_form","payroll_id"));
         for(var batch:select("oa_hr_payroll","batch_type='project'"))
-            if(tree(batch.get("rules_json")).path("projectId").asLong()==project)payrolls.add(s(batch.get("id")));
+            if(projectRef(tree(batch.get("rules_json"))))payrolls.add(s(batch.get("id")));
         var attributable=values("oa_commission_attribution","id");
         for(var batch:select("oa_commission_batch","tenant_id=?",tenant)){
             var scope=new HashSet<String>();
@@ -190,7 +247,7 @@ final class ProjectDeletionPlan {
             Object id=payroll.get("id");
             boolean otherSource=false;
             for(String table:List.of("oa_project_payroll_source","oa_project_service_form"))
-                otherSource |= select(table,"payroll_id=? AND project_id<>?",id,project).size()>0;
+                otherSource |= select(table,"payroll_id=?",id).stream().anyMatch(r->!owns("oa_delivery_project",r.get("project_id")));
             var batches=select("oa_commission_batch","payroll_id=?",id);
             boolean exclusive=batches.stream().allMatch(b->owns("oa_commission_batch",b.get("id")));
             var payrollItems=select("oa_hr_payroll_item","payroll_id=?",id);
@@ -229,11 +286,20 @@ final class ProjectDeletionPlan {
             row.forEach((k,v)->{if(k.endsWith("_request_id")&&v!=null)handovers.add(s(v));});
         for(var row:select("oa_workflow_request","tenant_id=?",tenant)){
             String handler=s(row.get("handler_key"));
-            if(handovers.contains(s(row.get("id"))) || handler.startsWith("delivery.handover.") || handler.equals("delivery.space.handover"))continue;
+            if(handovers.contains(s(row.get("id"))) || handler.startsWith("delivery.handover.") || handler.equals("delivery.space.handover")){
+                if(!rows("oa_project_handover").isEmpty() && (requestIds.contains(s(row.get("id"))) ||
+                        refers(tree(row.get("payload_json")),"handoverId","oa_project_handover")))add("oa_workflow_request",row);
+                continue;
+            }
             var input=tree(row.get("payload_json"));
             var result=tree(row.get("result_json"));
-            boolean projectAction="341802".equals(s(row.get("module_id"))) &&
-                    (input.path("projectId").asLong()==project || input.path("draftProjectId").asLong()==project || result.path("projectId").asLong()==project);
+            boolean projectAction=Set.of("341802","341305").contains(s(row.get("module_id"))) &&
+                    (projectRef(input) || projects.contains(input.path("draftProjectId").asLong()) || projectRef(result));
+            if ("delivery.project.add".equals(handler) && refers(input,"handoverId","oa_project_handover") && !projectAction) {
+                if ("running".equals(row.get("status")))
+                    throw new ApiException(409,"此交接单还有待生效的新建项目申请，请先处理或撤回申请");
+                if (!result.hasNonNull("projectId") && !input.hasNonNull("draftProjectId"))projectAction=true;
+            }
             boolean downstream=switch(s(row.get("module_id"))){
                 case "341400" -> refers(input,"recordId","oa_finance_record")||refers(input,"statementId","oa_crm_contract_monthly_settlement");
                 case "341410" -> refers(input,"batchId","oa_commission_batch")||refers(input,"attributionId","oa_commission_attribution");
@@ -243,7 +309,7 @@ final class ProjectDeletionPlan {
             };
             if(requestIds.contains(s(row.get("id")))||projectAction||downstream) add("oa_workflow_request",row);
         }
-        Predicate<JsonNode> projectData=n->n.path("projectId").asLong()==project || n.path("draftProjectId").asLong()==project;
+        Predicate<JsonNode> projectData=n->projectRef(n) || projects.contains(n.path("draftProjectId").asLong());
         for(var row:select("oa_form_submission","tenant_id=?",tenant))
             if(projectData.test(tree(row.get("data_json"))))add("oa_form_submission",row);
         linked("oa_process_instance","id",values("oa_workflow_request","process_instance_id"));
@@ -264,7 +330,7 @@ final class ProjectDeletionPlan {
             typed("oa_business_notice","source_type","source_id",type,"oa_delivery_project");
         for(var row:select("oa_business_notice","tenant_id=? AND source_type='workflowNode'",tenant)){
             var link=tree(row.get("link_json"));
-            if((("/delivery/projects/"+project+"/space").equals(link.path("path").asText()) && owns("oa_workflow_request",row.get("source_id")))
+            if((projectLink(link) && owns("oa_workflow_request",row.get("source_id")))
                     || refers(link,"instanceId","oa_process_instance") || refers(link,"requestId","oa_workflow_request"))add("oa_business_notice",row);
         }
         for(var entry: Map.of("projectPayrollSource","oa_project_payroll_source","hrPayslip","oa_hr_payroll_item","financeCollection","oa_finance_collection").entrySet())

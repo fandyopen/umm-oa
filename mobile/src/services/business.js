@@ -1,6 +1,7 @@
 import { request, can, submitAction } from './runtime'
 import { catalog } from './catalog'
 import { serviceFormSnapshot, serviceFormApprovalGroups } from '../../../src/views/eos/delivery/serviceFormPresentation.js'
+import { handoverTextFields, handoverInvoiceFields, handoverSchedule } from '../../../src/views/eos/delivery/space/handoverFields.js'
 // These maps and stage predicates are the same pure definitions used by the PC workspace.
 export { applicationSubstate } from '../../../src/views/eos/recruitment/shared'
 import { applicationActions, jobFields, talentFields, statuses } from '../../../src/views/eos/recruitment/shared'
@@ -76,6 +77,7 @@ export const fields = {
   method: '跟进方式',
   content: '跟进内容',
   nextPlan: '下一步计划',
+  message: '提醒内容',
   nextFollowupTime: '下次跟进',
   createTime: '创建时间',
   applyUserName: '发起人',
@@ -123,10 +125,59 @@ export function displayRows(value, custom = []) {
         : String(v)
     }))
 }
+function handoverGroups(form) {
+  const sheet = form._workflowHandover || form.handoverSnapshot ||
+    (form.standaloneHandover ? { data: form.handoverData, title: form.title } : null)
+  if (!sheet && !form.deliveryProjectLaunch) return []
+  const rows = []
+  const add = (key, title, value) => {
+    if (value != null && value !== '' && typeof value !== 'object') rows.push({ key, title, value: String(value) })
+  }
+  const group = { key: 'projectHandover', title: '项目交接单', depth: 1, rows, configured: [] }
+  if (!sheet || sheet.missing || !sheet.data) {
+    add('missing', '交接资料', '未找到本次申请对应的交接单，请联系项目负责人核对。')
+    return [group]
+  }
+  const data = sheet.data
+  add('title', '交接主题', sheet.title)
+  if (sheet.versionNo) add('version', '交接版本', 'V' + sheet.versionNo)
+  add('serviceType', '合作类型', data.serviceTypeLabel)
+  add('location', '人员所在地', data.location)
+  if (Array.isArray(data.positions)) data.positions.forEach((p, i) => {
+    if (p) add('position' + i, '岗位需求', [p.name, p.count ? p.count + ' 人' : '', ...(sheet.summaryOnly ? [] : [p.location, p.remark])].filter(Boolean).join(' · '))
+  })
+  if (sheet.summaryOnly) {
+    group.title = '项目交接单 · 摘要'
+    add('requirements', '项目需求摘要', data.requirements)
+    add('access', '查看范围', '查看完整交接单需有对应的项目交接查看权限。')
+    return [group]
+  }
+  const project = sheet.project || {}
+  add('partyA', '甲方公司', data.partyAName || data.customerName)
+  add('partyB', '乙方主体', data.partyBName)
+  add('period', '合同期限', [data.startDate, data.endDate].filter(Boolean).join(' ～ '))
+  add('manager', '项目负责人', project.managerName || form.projectOperatorName || data.projectOperatorName)
+  add('handler', '执行人', project.handlerName || form.handlerName || data.handlerName)
+  add('collection', '项目收款日期', handoverSchedule(data, 'collection'))
+  add('payroll', '发薪日期', handoverSchedule(data, 'payroll'))
+  const config = data.serviceConfig || {}
+  add('invoiceType', '发票类型', { special: '增值税专用发票', ordinary: '增值税普通发票' }[data.invoiceType || config.invoiceType])
+  add('taxMethod', '计税方式', { general: '一般计税', difference: '差额计税', exempt: '免税／其他' }[data.taxMethod || config.taxMethod])
+  const details = [
+    ['handoverPersonName', '交接人／业务负责人'], ['industry', '甲方行业'], ['initialHeadcountNote', '初始人数说明'],
+    ['commercialInsuranceType', '商保类型'], ['commercialInsuranceCost', '商保费用'], ['housingFund', '公积金补充说明'],
+    ['commercialInsurance', '商保补充说明'], ['invoiceCategory', '发票类目'], ...handoverTextFields, ...handoverInvoiceFields,
+    ['remark', '其他备注'], ['changeSummary', '本次变更说明']
+  ]
+  details.forEach(([key, title]) => add(key, title, data[key]))
+  return [group]
+}
+
 // Flatten snapshots before rendering because native mini-program components cannot recurse into themselves.
 export function approvalGroups(value, schema = []) {
+  const handover = handoverGroups(value || {})
   const serviceForm = serviceFormSnapshot(value)
-  if (serviceForm) return serviceFormApprovalGroups(serviceForm)
+  if (serviceForm) return serviceFormApprovalGroups(serviceForm).concat(handover)
   const nested = {
     snapshot: '提交时资料',
     fields: '申请变更内容',
@@ -159,7 +210,7 @@ export function approvalGroups(value, schema = []) {
     const seen = new Set(rows.map((row) => row.key))
     Object.entries(item).forEach(([field, data]) => {
       if (configured.length) return
-      if (field === 'pendingWorkflows' || seen.has(field) || field.startsWith('_') || /password|token|secret/i.test(field) || nested[field]) return
+      if (['pendingWorkflows', 'handoverSnapshot', 'handoverData'].includes(field) || seen.has(field) || field.startsWith('_') || /password|token|secret/i.test(field) || nested[field]) return
       if ((labels[field] && Array.isArray(data) && data.every((v) => typeof v !== 'object')) || item._workflowApi)
         rows.push({
           key: field,
@@ -175,6 +226,7 @@ export function approvalGroups(value, schema = []) {
       if (name && Array.isArray(item[name]) && item[name].some((v) => v && typeof v === 'object')) children[name] = labels[name]
     })
     Object.entries(children).forEach(([field, label]) => {
+      if (field === 'feeTerms' && handover.length) return
       const data = item[field]
       if (!data || typeof data !== 'object') return
       const values = Array.isArray(data) ? data : [data]
@@ -184,7 +236,7 @@ export function approvalGroups(value, schema = []) {
     })
   }
   visit(value, '', 'root', 0)
-  return groups
+  return groups.concat(handover)
 }
 Object.assign(fields, {
   requiredDays: '应出勤天数',

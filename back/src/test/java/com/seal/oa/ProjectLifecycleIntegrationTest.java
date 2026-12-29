@@ -43,6 +43,67 @@ class ProjectLifecycleIntegrationTest {
     @Autowired com.seal.oa.system.ProjectDeletionService projectDeletion;
     @Autowired com.seal.oa.system.BusinessCleanupService cleanup;
 
+    @Test void handoverTreeIncludesOnlyAdoptedProjectsAcrossVersionsAndCanBeRestored(){
+        long sheet=((Number)handover().get("id")).longValue();
+        long unrelated=((Number)handover().get("id")).longValue();
+        jdbc.update("UPDATE oa_project_handover SET status='approved' WHERE id=?",sheet);
+        long next=db.insert("INSERT INTO oa_project_handover(tenant_id,contract_id,title,version_no,data_json,status,create_by,source_id,source_version_no) VALUES(1,?,'交接第二版',0,'{}','approved',?,?,2)",contract,creator,sheet);
+        long second=db.insert("INSERT INTO oa_delivery_project(customer_id,contract_id,name,code,target_date,status,create_by) VALUES(?,?,'另一个关联项目',?,'2030-12-31','active',1)",customer,contract,UUID.randomUUID().toString());
+        long other=db.insert("INSERT INTO oa_delivery_project(customer_id,contract_id,name,code,target_date,status,create_by) VALUES(?,?,'同合同独立项目',?,'2030-12-31','active',1)",customer,contract,UUID.randomUUID().toString());
+        for(long id:List.of(project,second))jdbc.update("INSERT INTO oa_project_handover_link(project_id,tenant_id,handover_id,handover_source_id,version_no,snapshot_json) VALUES(?,1,?,?,?,'{}')",id,id==project?sheet:next,sheet,id==project?1:2);
+        long request=db.insert("INSERT INTO oa_workflow_request(tenant_id,module_id,action_code,handler_key,config_json,title,payload_json,status,create_by) VALUES(1,341807,'submit','delivery.handover.review','{}','交接审核',?,'approved','test')",db.json(Map.of("handoverId",sheet)));
+        long todo=db.insert("INSERT INTO oa_todo(tenant_id,user_id,title,business_type,business_id,task_id,status) VALUES(1,?,'交接提醒','workflowNotice',?,'notice-test','todo')",manager,request);
+        assertEquals(403,assertThrows(ApiException.class,()->projectDeletion.preview(next,true)).code());
+        login(1);
+        var preview=projectDeletion.preview(next,true);
+        assertEquals(2,preview.get("versions"));
+        assertEquals(2,((List<?>)preview.get("projects")).size());
+        var body=new LinkedHashMap<String,Object>(Map.of("mode","soft","signature",preview.get("signature"),"code","wrong"));
+        assertEquals(400,assertThrows(ApiException.class,()->projectDeletion.execute(next,body,true)).code());
+        body.put("code",preview.get("code"));
+        long bill=createStatement(project,"linked-project");
+        assertEquals(409,assertThrows(ApiException.class,()->projectDeletion.execute(next,body,true)).code());
+        body.put("signature",projectDeletion.preview(next,true).get("signature"));
+        login(creator);
+        assertEquals(403,assertThrows(ApiException.class,()->projectDeletion.execute(next,body,true)).code());
+        login(1);
+        projectDeletion.execute(next,body,true);
+        assertEquals(0,countId("oa_project_handover",sheet));
+        assertEquals(0,countId("oa_delivery_project",second));
+        assertEquals(0,countId("oa_todo",todo));
+        assertEquals(0,countId("oa_crm_contract_monthly_settlement",bill));
+        assertEquals(1,countId("oa_delivery_project",other));
+        String op=jdbc.queryForObject("SELECT id FROM sys_business_cleanup_history WHERE page_key='handover-tree'",String.class);
+        cleanup.restore(op);
+        assertEquals(1,countId("oa_project_handover",sheet));
+        assertEquals(1,countId("oa_todo",todo));
+        assertEquals(1,countId("oa_delivery_project",second));
+        body.put("mode","physical");
+        body.put("signature",projectDeletion.preview(next,true).get("signature"));
+        projectDeletion.execute(next,body,true);
+        assertEquals(0,countId("oa_project_handover",sheet));
+        assertEquals(0,countId("oa_project_handover",next));
+        assertEquals(0,countId("oa_delivery_project",project));
+        assertEquals(0,countId("oa_delivery_project",second));
+        assertEquals(0,countId("oa_workflow_request",request));
+        assertEquals(1,countId("oa_delivery_project",other));
+        assertEquals(1,countId("oa_project_handover",unrelated));
+        assertEquals(1,countId("oa_crm_contract",contract));
+        assertEquals(1,countId("oa_merchant",customer));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE user_id=?",Integer.class,manager));
+    }
+    @Test void standaloneHandoverCanBeHiddenAndRestoredWithoutAnyProjects(){
+        long id=((Number)handover().get("id")).longValue();
+        login(1);
+        var body=new LinkedHashMap<>(projectDeletion.preview(id,true));
+        assertEquals(List.of(),body.get("projects"));
+        body.put("mode","soft");
+        projectDeletion.execute(id,body,true);
+        assertEquals(0,countId("oa_project_handover",id));
+        cleanup.restore(jdbc.queryForObject("SELECT id FROM sys_business_cleanup_history WHERE page_key='handover-tree'",String.class));
+        assertEquals(1,countId("oa_project_handover",id));
+    }
+
     int countId(String table,long id){
         return jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE id=?",Integer.class,id);
     }

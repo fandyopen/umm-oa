@@ -1,5 +1,6 @@
 package com.seal.oa.delivery;
 
+import com.seal.oa.system.DepartmentMemberOptions;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.recruitment.RecruitmentService;
@@ -44,11 +45,22 @@ public class HandoverWorkflowService {
         }else if(num(h.get("workflowRequestId"))!=c.requestId()||!Set.of("approving","handling","backoffice").contains(text(h.get("status"))))throw new ApiException(409,"该交接版本的审批状态已变化");
     }
     public void submitted(WorkflowActionContext c){db.jdbc().update("UPDATE oa_project_handover SET status='approving',workflow_request_id=?,submit_by=?,submit_time=CURRENT_TIMESTAMP,operator_user_id=NULL,manager_approver_id=NULL,handler_user_id=NULL,revision=revision+1 WHERE id=?",c.requestId(),c.payload().get("submitterId"),c.payload().get("handoverId"));}
-    long internal(Object raw,boolean project){long id=num(raw);var user=db.one("SELECT u.user_id,u.dept_id FROM sys_user u WHERE u.user_id=? AND u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND "+MemberIdentity.internalCondition("u"),id,tenant());if(project){var departments=db.rows("SELECT dept_id,parent_id FROM sys_dept WHERE tenant_id=? AND status='0' AND del_flag='0' AND COALESCE(dept_type,'internal')='internal'",tenant());var ids=new HashSet<Long>();ids.add(330L);boolean changed;do{changed=false;for(var d:departments)if(ids.contains(num(d.get("parentId"))))changed|=ids.add(num(d.get("deptId")));}while(changed);if(!ids.contains(num(user.get("deptId"))))throw new ApiException(400,"项目承办人员须选择项目部及其下属部门内部人员");}return id;}
+    long internal(Object raw,boolean project){long id=num(raw);var user=db.one("SELECT u.user_id,u.dept_id FROM sys_user u WHERE u.user_id=? AND u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND "+MemberIdentity.internalCondition("u"),id,tenant());if(project){if(!DepartmentMemberOptions.projectDepartments(db.jdbc(),tenant()).contains(num(user.get("deptId"))))throw new ApiException(400,"项目承办人员须选择项目部及其下属部门内部人员");}return id;}
     public List<Map<String,Object>> people(String instance,String task,boolean project){
         var rows=db.rows("SELECT t.assignee_id FROM oa_process_task t JOIN oa_process_instance i ON i.id=t.instance_id JOIN oa_workflow_request w ON w.id=i.business_id WHERE i.id=? AND t.id=? AND i.tenant_id=? AND i.status='running' AND t.status='todo' AND w.handler_key IN ('delivery.handover.submit','delivery.handover.assign')",instance,task,tenant());
         if(rows.isEmpty()||num(rows.get(0).get("assigneeId"))!=AuthContext.userId()&&!system.hasModuleAction(AuthContext.userId(),341600L,"approve"))throw new ApiException(403,"仅当前审批人可选择人员");
-        return db.rows("SELECT u.user_id AS id,u.nick_name AS name,d.dept_name FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND "+MemberIdentity.internalCondition("u"),tenant()).stream().filter(u->{if(!project)return true;try{internal(u.get("id"),true);return true;}catch(ApiException e){return false;}}).toList();
+        return memberOptions(project);
+    }
+    List<Map<String,Object>> memberOptions(boolean project) {
+        long tenant=tenant();
+        var scope=project ? DepartmentMemberOptions.projectDepartments(db.jdbc(),tenant) : null;
+        var members=db.rows("""
+                SELECT u.user_id AS id,u.nick_name AS name,u.dept_id,d.dept_name
+                FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id
+                WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND
+                """+MemberIdentity.internalCondition("u")+" ORDER BY u.user_id",tenant);
+        if(project)members=members.stream().filter(u->scope.contains(num(u.get("deptId")))).toList();
+        return DepartmentMemberOptions.paths(db.jdbc(),tenant,members,scope);
     }
     public void fields(WorkflowActionContext c,Map<String,Object> fields){
         var h=record(num(c.payload().get("handoverId")),true);

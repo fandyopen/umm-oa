@@ -26,19 +26,22 @@ public class WorkflowActionRequestService {
     private final ModuleActionService moduleActionService;
     private final List<WorkflowActionHandler> handlers;
     private final WorkflowHandlingService handlingService;
+    private final com.seal.oa.delivery.WorkflowProjectHandover handovers;
 
     public WorkflowActionRequestService(
             JdbcTemplate jdbc,
             ObjectMapper objectMapper,
             ModuleActionService moduleActionService,
             List<WorkflowActionHandler> handlers,
-            WorkflowHandlingService handlingService
+            WorkflowHandlingService handlingService,
+            com.seal.oa.delivery.WorkflowProjectHandover handovers
     ) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.moduleActionService = moduleActionService;
         this.handlers = handlers;
         this.handlingService = handlingService;
+        this.handovers = handovers;
     }
 
     @Transactional
@@ -65,6 +68,7 @@ public class WorkflowActionRequestService {
         WorkflowActionHandler handler = handler(handlerKey);
         handler.validate(context);
         Map<String, Object> storedPayload = new LinkedHashMap<>(payload);
+        handovers.freeze(operatorId,handlerKey,storedPayload);
         storedPayload.putIfAbsent("title", title);
         storedPayload.putIfAbsent("actionCode", actionCode);
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -266,6 +270,15 @@ public class WorkflowActionRequestService {
     public Map<String, Object> payload(long requestId) {
         Map<String, Object> request = request(requestId);
         return object(value(request.get("payload_json"), "{}"));
+    }
+    public Map<String,Object> taskPayload(long requestId,long tenant) {
+        var request = request(requestId);
+        if (number(request.get("tenant_id"),0) != tenant) throw new ApiException(403,"无权查看该申请");
+        var payload = object(request.get("payload_json"));
+        var sheet = handovers.forTask(tenant, value(request.get("handler_key"),""), payload);
+        payload.remove("_workflowHandover");
+        if (!sheet.isEmpty()) payload.put("_workflowHandover",sheet);
+        return payload;
     }
     public Object executionResult(long requestId){try{Object raw=request(requestId).get("result_json");return raw==null?null:objectMapper.readValue(String.valueOf(raw),Object.class);}catch(Exception e){throw new ApiException(500,"流程执行结果无法读取");}}
 

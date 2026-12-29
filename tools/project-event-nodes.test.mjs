@@ -15,12 +15,12 @@ const rows = [
   { id: 5, parentId: null, nodeName: '项目结束', eventAt: '2026-12-19 09:00', eventType: '里程碑', status: 'planned' }
 ]
 
-function panel(canManage = true) {
+function panel(canManage = true, records = rows) {
   const requests = []
   const deps = { ...events, EventBranch: {}, workforceRequest: async (...args) => { requests.push(args) } }
   const source = parse('modules/ProjectEventNodes').script.content.replace(/^import .*$/gm, '').replace('export default', 'return')
   const options = new Function(...Object.keys(deps), source)(...Object.values(deps))
-  const vm = new Vue({ ...options, propsData: { rows, projectId: 18, canManage } })
+  const vm = new Vue({ ...options, propsData: { rows: records, projectId: 18, projectName: '测试项目', canManage } })
   vm.$message = { success() {}, warning() {}, error(e) { throw Error(e) } }
   return { vm, requests }
 }
@@ -35,6 +35,54 @@ test('event tab is reachable only with a space grant on either kind of project',
     assert.equal(authorizedProjectSpaceTab('events', { project }), 'overview')
     assert.equal(authorizedProjectSpaceTab('events', { project, canViewEvents: true }), 'events')
   }
+})
+
+test('the project anchors the default diagram even without events, and the list shares the hierarchy', () => {
+  const template = parse('modules/ProjectEventNodes').template.content
+  assert.match(parse('index').template.content, /:project-name="project.name"/)
+  const { render, staticRenderFns } = compiler.compileToFunctions(template)
+  const { vm } = panel(true, [])
+  vm.$options.staticRenderFns = staticRenderFns
+  const nodes = vnode => [vnode, ...(vnode.children || []).flatMap(nodes)]
+  const empty = nodes(render.call(vm))
+  assert.ok(empty.some(node => node.data?.staticClass === 'project-root'))
+  assert.ok(empty.some(node => node.text === '测试项目'))
+  assert.ok(empty.some(node => node.text === '添加首个主节点'))
+  vm.$destroy()
+
+  const { vm: populated } = panel(true, rows.map(row => row.id === 3 ? { ...row, parentId: '1' } : row))
+  assert.equal(populated.diagram, true)
+  assert.deepEqual(populated.tree.map(row => row.id), [1, 5])
+  populated.toggleAll()
+  populated.view = 'list'
+  assert.equal(populated.diagram, false)
+  assert.deepEqual([...populated.collapsed], [1, 3])
+  populated.toggleAll()
+  assert.equal(populated.collapsed.length, 0)
+  populated.inspectedId = 3
+  assert.equal(populated.parentName, '项目启动')
+  populated.open(null, populated.inspected)
+  assert.equal(populated.inspected, null)
+  assert.equal(populated.draft.parentId, '1')
+  populated.$destroy()
+})
+
+test('a filtered-out child still protects its parent, and a read-only viewer can inspect a nested event', () => {
+  const { vm } = panel()
+  vm.status = 'doing'
+  vm.inspectedId = 1
+  assert.equal(vm.parentName, '测试项目')
+  assert.equal(vm.inspected.childCount, 2)
+  vm.confirmDelete(vm.inspected)
+  assert.equal(vm.removing, null)
+  vm.$destroy()
+  const { vm: reader } = panel(false)
+  reader.inspectedId = 4
+  assert.equal(reader.inspected.nodeName, '补材料')
+  assert.equal(reader.parentName, '人员到岗')
+  reader.open(null, reader.inspected)
+  assert.equal(reader.draft, null)
+  reader.$destroy()
 })
 
 test('sorts siblings and keeps ancestor context when filtering a grandchild', () => {

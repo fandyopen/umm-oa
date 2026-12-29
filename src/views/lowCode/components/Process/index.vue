@@ -20,7 +20,7 @@
               <div class="node-icon">{{ nodeIcon(node.type) }}</div>
               <div class="node-content">
                 <strong>{{ node.name }}</strong>
-                <span>{{ nodeTypeName(node.type) }}</span>
+                <span>{{ nodeTypeName(node.type) }}<template v-if="node.type === 'notify' || (node.completionNotice?.enabled && noticeTiming(node.type))"> · {{ noticeTiming(node.type) }}</template></span>
               </div>
             </div>
             <div v-if="index < nodes.length - 1" :key="`${node.id}-line`" class="flow-line">
@@ -73,7 +73,7 @@
           </template>
 
           <template v-if="selectedNode.type === 'notify'">
-            <reminder-recipients v-model="selectedNode.notice" always-enabled :roles="roles" :roles-loading="rolesLoading" :linked-projects="handoverMode" label="CC抄送(业务提醒)" />
+            <reminder-recipients v-model="selectedNode.notice" always-enabled :roles="roles" :roles-loading="rolesLoading" :linked-projects="handoverMode" :label="noticeTiming(selectedNode.type)" />
             <div v-if="rolesError" class="roles-error">角色加载失败，<a @click="loadRoles">点击重试</a></div>
             <p class="property-hint">到达此节点时发送抄送，流程继续流转，无需接收人办理。</p>
           </template>
@@ -91,9 +91,15 @@
             <div class="handling-permission"><a-checkbox v-model="selectedNode.assignExecutor">办理时指定执行人</a-checkbox></div>
             <p class="property-hint">角色成员共享待办，任一人提交后完成本节点。勾选后，办理人须选择具体执行人；整个流程通过后生效。</p>
           </template>
+          <template v-if="['start', 'approval', 'handling', 'end'].includes(selectedNode.type)">
+            <reminder-recipients v-model="selectedNode.completionNotice" :roles="roles" :roles-loading="rolesLoading" :linked-projects="handoverMode" :label="noticeTiming(selectedNode.type) + '（CC）'">
+              <p v-if="selectedNode.type === 'start'" class="property-hint">提交成功后立即通知。保存草稿或提交失败时不发送。请选择发起时已经确定的人员。</p>
+              <p v-else-if="selectedNode.type === 'end'" class="property-hint">整个流程成功结束后通知，自动通过也会发送。退回、拒绝或撤回时不发送。</p>
+              <p v-else class="property-hint">退回时不发送。若要提交成功时立即通知，请在发起节点设置抄送。</p>
+            </reminder-recipients>
+            <div v-if="rolesError && ['start', 'end'].includes(selectedNode.type)" class="roles-error">角色加载失败，<a @click="loadRoles">点击重试</a></div>
+          </template>
           <template v-if="['approval', 'handling'].includes(selectedNode.type)">
-            <reminder-recipients v-model="selectedNode.completionNotice" :roles="roles" :roles-loading="rolesLoading" :linked-projects="handoverMode" label="CC抄送(业务提醒)" />
-            <p v-if="selectedNode.completionNotice.enabled" class="property-hint">{{ selectedNode.type === 'approval' ? '审批通过' : '办理完成' }}后发送抄送，退回时不发送。</p>
             <label>退回到</label
             ><a-select style="width: 100%" v-model="selectedNode.rejectTo" allow-clear placeholder="退回销售修改，重新提交"
               ><a-select-option v-for="node in nodes.filter(n => n.id !== selectedNode.id && ['approval', 'handling'].includes(n.type))" :key="node.id" :value="node.id">{{ node.name }}</a-select-option></a-select
@@ -133,9 +139,10 @@ export default {
     }
   },
   data() {
+    const nodes = this.normalize(this.conf)
     return {
-      selectedId: 'start',
-      nodes: this.normalize(this.conf),
+      selectedId: nodes[0].id,
+      nodes,
       roles: [],
       rolesLoading: false,
       rolesError: false
@@ -218,8 +225,8 @@ export default {
         })
       }
       return [
-        { id: 'start', type: 'start', name: '发起人' },
-        { id: 'end', type: 'end', name: '流程结束' }
+        { id: 'start', type: 'start', name: '发起人', completionNotice: { enabled: false, recipientFields: [], userIds: [], roleIds: [] } },
+        { id: 'end', type: 'end', name: '流程结束', completionNotice: { enabled: false, recipientFields: [], userIds: [], roleIds: [] } }
       ]
     },
     addNode(type) {
@@ -276,6 +283,9 @@ export default {
     },
     nodeTypeName(type) {
       return { start: '发起节点', approval: '审批节点', handling: '办理节点', notify: '提醒节点', condition: '条件分支', end: '结束节点' }[type] || type
+    },
+    noticeTiming(type) {
+      return { start: '发起成功后抄送', approval: '审批通过后抄送', handling: '办理完成后抄送', notify: '到达节点立即通知', end: '流程成功结束后抄送' }[type]
     },
     getData() {
       const nodes = this.nodes.map(node => ({ ...node }))

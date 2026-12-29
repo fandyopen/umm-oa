@@ -17,11 +17,12 @@
       </a-table>
     </template>
     <project-service-form-details v-if="serviceForm" :value="serviceForm" />
-    <a-descriptions v-else-if="displayFields.length && !row.standaloneHandover" title="审批申请内容" bordered :column="1" class="tw-mb-4">
+    <a-descriptions v-else-if="displayFields.length && !row.standaloneHandover" :title="projectSheet ? '项目申请内容' : '审批申请内容'" bordered :column="1" class="tw-mb-4">
       <a-descriptions-item v-for="(field, index) in displayFields" :key="index" :label="field.label">
         <span style="white-space: pre-wrap; overflow-wrap: anywhere">{{ formatApprovalValue(field.value) }}</span>
       </a-descriptions-item>
     </a-descriptions>
+    <project-task-handover v-if="projectSheet" :sheet="projectSheet" :task="todoItem" />
     <a-alert v-if="row.actionCode === 'waiver'" type="info" show-icon class="tw-mb-3" message="此申请获批后才会结案保证期并释放交付提成；退回不会改变候选人状态。" />
     <project-service-followup-form
       v-if="isProjectServiceFollowup"
@@ -59,7 +60,7 @@
         <a v-if="isApplicationFile(file.fileName)" :href="file.fileName" target="_blank" rel="noopener noreferrer"><a-icon type="paper-clip" /> {{ file.name }}</a>
       </div>
     </div>
-    <s-descriptions v-if="!serviceForm && formItems.length && !row.deliveryProject" :title="row.financeRecord ? '财务审批申请' : row.entityType ? '招聘业务审批申请' : row.contractId ? '合同审批申请' : '业务变更申请'" :formItems="formItems" :formData="normalizedRow" />
+    <s-descriptions v-if="!serviceForm && formItems.length && !row.deliveryProject" :title="row.financeRecord ? '财务审批申请' : row.entityType ? '招聘业务审批申请' : projectSheet ? '项目申请内容' : contractApplication ? '合同审批申请' : '业务变更申请'" :formItems="formItems" :formData="normalizedRow" />
     <template v-if="row.financeRecord || row.monthlyStatementReview">
       <a-alert type="info" show-icon :message="row.monthlyStatementReview ? '请核对本次提交的账单明细与附件。全部审批通过后账单生效，才可开票、回款；退回后由财务修改。' : '此处展示提交时冻结的财务单据。审批通过后，开票和退款仍需登记实际办理结果；回款、核销、冲销和成本按单据确认入账。'" class="tw-my-4 tw-mx-0" />
       <div v-for="(file, index) in financeFiles" :key="index">
@@ -71,9 +72,9 @@
       <a-alert type="info" show-icon message="此处展示提交时冻结的招聘资料和变更内容。全部审批节点通过后执行，退回不改变正式数据。" class="tw-my-4 tw-mx-0" />
       <a-table :columns="recruitColumns" :data-source="recruitSnapshot" row-key="key" :pagination="false" size="small" />
     </template>
-    <template v-if="row.contractId && !row.financeRecord && !row.deliveryProject && !row.standaloneHandover && !serviceForm">
+    <template v-if="contractApplication">
       <a-alert type="info" show-icon message="审批内容为本次提交时冻结的合同版本；完成当前节点后，按已发布流程流转。" class="tw-my-4 tw-mx-0" />
-      <a-table :columns="feeColumns" :data-source="row.feeTerms || []" row-key="key" :pagination="false" size="small" />
+      <a-table v-if="hasFeeTerms" :columns="feeColumns" :data-source="row.feeTerms" row-key="key" :pagination="false" size="small" />
       <a-button type="link" icon="file-text" @click="openContract">查看关联合同与流程记录</a-button>
     </template>
   </div>
@@ -144,7 +145,7 @@ const financeTypes = { invoice: '开票申请', receipt: '回款确认', refund:
 
 export default {
   name: 'WorkflowActionTodoDetail',
-  components: { SDescriptions, HrApprovalDetail, ProjectServiceFollowupForm, ProjectServiceFormDetails, HandoverWorkflowFields },
+  components: { SDescriptions, HrApprovalDetail, ProjectServiceFollowupForm, ProjectServiceFormDetails, HandoverWorkflowFields, ProjectTaskHandover: () => import('./ProjectTaskHandover.vue') },
   data() {
     return {
       feeColumns: [
@@ -194,6 +195,17 @@ export default {
     }
   },
   computed: {
+    projectSheet() {
+      if (this.row.standaloneHandover) return null
+      return this.row._workflowHandover || this.row.handoverSnapshot || (this.row.deliveryProjectLaunch ? { missing: true } : null)
+    },
+    contractApplication() {
+      if (!this.row.contractId || this.projectSheet || this.row.standaloneHandover || this.row.deliveryProject || this.row.financeRecord || this.row.monthlyStatementReview || this.serviceForm) return false
+      return this.todoItem.formKey ? this.todoItem.formKey.startsWith('business:341201:') : Array.isArray(this.row.feeTerms)
+    },
+    hasFeeTerms() {
+      return this.contractApplication && Array.isArray(this.row.feeTerms) && this.row.feeTerms.length > 0
+    },
     serviceForm() { return serviceFormSnapshot(this.row) },
     isProjectServiceFollowup() {
       return this.row.projectHandover === true || this.row.deliveryProjectFollowup === true

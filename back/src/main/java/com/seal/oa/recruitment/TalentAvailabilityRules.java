@@ -27,8 +27,8 @@ final class TalentAvailabilityRules {
             """.formatted(BLOCKING_CONDITION);
     private static final Map<String, String> STAGES = Map.of(
             "recommended", "已推荐", "feedback", "客户反馈", "interview", "面试中",
-            "offer", "Offer", "entry", "待入职", "entered", "已入职",
-            "guarantee", "保证期", "completed", "保证期已结案、仍在职");
+            "offer", "Offer", "entry", "待入职", "entered", "在职中",
+            "guarantee", "在职中", "completed", "在职中");
 
     static Map<String, Object> decorate(Map<String, Object> talent) {
         long count = num(talent.get("recruitmentLockCount"));

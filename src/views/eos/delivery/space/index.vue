@@ -32,7 +32,28 @@
           <span>当前执行版本</span><strong>{{ confirmed ? 'V' + confirmed.versionNo : '尚未确认' }}</strong>
         </div>
       </div>
-      <a-modal :visible="launchVisible" title="核对项目资料并提交办理" :confirm-loading="launchSaving" :ok-button-props="{props:{disabled:!info.launch || !info.launch.canSubmit || !info.launch.configured}}" :mask-closable="!launchSaving" :closable="!launchSaving" ok-text="提交项目办理" @cancel="cancelLaunch" @ok="submitLaunch"><a-descriptions bordered size="small" :column="1"><a-descriptions-item label="项目">{{ project.name }}</a-descriptions-item><a-descriptions-item label="客户">{{ project.customerName }}</a-descriptions-item><a-descriptions-item label="合同">{{ project.contractName }}</a-descriptions-item><a-descriptions-item label="项目负责人">{{ project.managerName }}</a-descriptions-item><a-descriptions-item label="项目期限">{{ project.projectStartDate }} ～ {{ project.projectEndDate }}</a-descriptions-item></a-descriptions><a-form-model-item label="办理说明（选填）" class="notice"><a-textarea v-model="launchNote" :rows="3" :max-length="4000" /></a-form-model-item><a-alert v-if="info.launch && !info.launch.configured" type="warning" show-icon message="请先在系统 → 模块管理 → 项目管理 → 项目空间 → 提交项目办理，发布并启用流程。" /><a-alert v-else type="info" show-icon message="提交后按已发布流程审批、办理；查看业务提醒不会自动提交，流程完成不代表项目结案。" /></a-modal>
+      <a-modal
+        :visible="launchVisible" title="核对项目资料并提交办理" width="min(1050px, 96vw)" centered
+        :body-style="{ maxHeight: 'calc(100vh - 160px)', overflowY: 'auto' }" :confirm-loading="launchSaving"
+        :ok-button-props="{props:{disabled:!info.launch || !info.launch.canSubmit || !info.launch.configured}}"
+        :mask-closable="!launchSaving" :closable="!launchSaving" ok-text="提交项目办理" @cancel="cancelLaunch" @ok="submitLaunch">
+        <a-descriptions bordered size="small" :column="2">
+          <a-descriptions-item label="项目">{{ project.name }}</a-descriptions-item>
+          <a-descriptions-item label="客户">{{ project.customerName }}</a-descriptions-item>
+          <a-descriptions-item label="合同">{{ project.contractName }}</a-descriptions-item>
+          <a-descriptions-item label="项目负责人">{{ project.managerName }}</a-descriptions-item>
+          <a-descriptions-item label="项目期限" :span="2">{{ project.projectStartDate }} ～ {{ project.projectEndDate }}</a-descriptions-item>
+        </a-descriptions>
+        <template v-if="info.canViewHandover">
+          <a-card v-if="confirmed && confirmed.data" class="notice" size="small" :title="'项目交接单 · ' + (confirmed.title || '已采用版本') + (confirmed.versionNo ? ' · V' + confirmed.versionNo : '')">
+            <handover-view :data="confirmed.data" :project="project" />
+          </a-card>
+          <a-alert v-else type="warning" class="notice" show-icon message="此项目尚未采用生效的交接单，请核对项目资料后再提交。" />
+        </template>
+        <a-form-model-item label="办理说明（选填）" class="notice"><a-textarea v-model="launchNote" :rows="3" :max-length="4000" /></a-form-model-item>
+        <a-alert v-if="info.launch && !info.launch.configured" type="warning" show-icon message="请先在系统 → 模块管理 → 项目管理 → 项目空间 → 提交项目办理，发布并启用流程。" />
+        <a-alert v-else type="info" show-icon message="提交后按已发布流程审批、办理。查看业务提醒不会自动提交。流程完成后，项目继续履约。" />
+      </a-modal>
       <a-alert class="notice" :type="info.writable === false ? 'warning' : confirmed ? 'success' : 'info'" show-icon :message="nextStep.title"
         ><template slot="description"
           ><p>{{ nextStep.description }}</p>
@@ -57,6 +78,7 @@
             v-if="tab === 'events'"
             :key="project.id"
             :project-id="project.id"
+            :project-name="project.name"
             :rows="info.eventNodes || []"
             :can-manage="info.canManageEvents === true"
             @changed="load"
@@ -85,10 +107,12 @@
             @changed="load" /><project-recruitment-progress v-else-if="tab === 'progress' && info.canViewPipeline" :project="project" /><a-alert v-else-if="!info.canViewPipeline" type="info" show-icon message="招聘明细和办理按钮按招聘流程权限开放，请联系管理员配置。岗位汇总仍可在项目岗位查看。"
         /></a-tab-pane>
         <a-tab-pane v-if="info.canViewPeople || info.canViewPayroll" key="people" tab="人员台账"
-          ><recruitment-roster v-if="tab === 'people' && info.canViewPeople && isRecruitment" :project="project" :can-manage="info.canOnboard" @changed="load" /><project-workforce
+          ><recruitment-roster v-if="tab === 'people' && info.canViewPeople && isRecruitment" :project="project" :can-manage="info.canOnboard" :members="info.canViewMembers ? info.internalMembers || [] : []" :can-view-pipeline="info.canViewPipeline" @pipeline="viewPipeline()" @changed="load" /><project-workforce
             v-if="tab === 'people' && info.canViewPeople && !isRecruitment"
             :project="project"
             :service-positions="(confirmed?.data || latest?.data || {}).positions || []"
+            :members="info.canViewMembers ? info.internalMembers || [] : []"
+            :can-submit-staff="info.canOnboard"
             :project-read-only="!info.writable || !info.canManagePeople"
             space-mode
             @changed="load" /><a-alert v-else-if="!info.canViewPeople && !isRecruitment" message="人员资料按项目员工权限开放，请联系管理员授权。" /><project-monthly-payroll
@@ -138,7 +162,7 @@
           <p>关联生效合同：{{ project.contractName }}（{{ project.contractCode }}），合同原件在合同详情查看。</p></a-tab-pane
         >
         <a-tab-pane v-if="info.canViewMembers" key="members" tab="成员"
-          ><p>已关联本项目的内部人员自动列为项目成员，无需重复添加。同一人兼任多项职责时合并展示；负责人调整后随关联关系更新。外包员工请在“人员台账”维护。</p>
+          ><p>已关联本项目的内部人员自动列为项目成员，无需重复添加。同一人兼任多项职责时合并展示；负责人调整后随关联关系更新。“人员台账”可同时查看内部协作成员与项目服务人员。</p>
           <a-table :data-source="info.internalMembers || []" row-key="userId" :pagination="false" size="small">
             <a-table-column title="成员"
               ><template slot-scope="_, m">{{ m.userName }} <a-tag v-if="m.employmentStatus === 'departed'">已离职</a-tag><a-tag v-else-if="m.accountStatus !== '0'">已停用</a-tag></template></a-table-column
@@ -153,9 +177,7 @@
           <a-collapse v-if="info.canManageMembers" class="notice">
             <a-collapse-panel key="supplement" header="补充其他协作成员（可选）">
               <p>仅用于添加尚未通过负责人、职位或办理事项关联的内部协作人员。清空补充成员不会移除上述业务关联人员。</p>
-              <a-select v-model="memberIds" mode="multiple" show-search option-filter-prop="children" style="width: 100%; margin-bottom: 16px" placeholder="可补充其他内部协作人员">
-                <a-select-option v-for="u in info.internalPeople || []" :key="u.id" :value="u.id">{{ u.name }} · {{ u.deptName }}</a-select-option>
-              </a-select>
+              <department-member-select v-model="memberIds" :members="info.internalPeople" multiple style="margin-bottom: 16px" placeholder="可补充其他内部协作人员" />
               <a-button type="primary" @click="saveMembers">保存补充成员</a-button>
             </a-collapse-panel>
           </a-collapse>

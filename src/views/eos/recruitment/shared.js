@@ -5,7 +5,10 @@ export const recruitmentModules = {
 }
 export const jobStates = { draft: '待启动', recruiting: '招聘中', paused: '暂停', completed: '已完成', closed: '已关闭' }
 export const talentStates = { draft: '草稿', uncontacted: '待联系', contacting: '沟通中', available: '可推荐', not_now: '暂不考虑', dormant: '休眠', archived: '已归档', disabled: '已停用', merged: '已合并' }
-export const stages = { recommended: '已推荐', feedback: '客户反馈', interview: '面试中', offer: 'Offer', entry: '待入职', guarantee: '保证期', completed: '已结案', rejected: '已淘汰', withdrawn: '已撤回', exited: '已离职 / 退出', ended: '已结束' }
+export const stages = { recommended: '已推荐', feedback: '客户反馈', interview: '面试中', offer: 'Offer', entry: '待入职', entered: '在职中', guarantee: '在职中', completed: '在职中', rejected: '已淘汰', withdrawn: '已撤回', exited: '已离职 / 退出', ended: '已结束' }
+export const applicationStageFilters = Object.fromEntries(Object.entries(stages)
+  .filter(([key]) => !['guarantee', 'completed'].includes(key))
+  .map(([key, name]) => [key === 'entered' ? 'employed' : key, name]))
 export const approvalStates = { draft: '未提交', pending: '审批中', approved: '已通过', rejected: '已退回', withdrawn: '已撤回' }
 export const feedbackStates = { pending: '待反馈', interested: '有意向 / 邀约面试', rejected: '不合适', need_info: '需补充资料' }
 export const offerStates = { draft: 'Offer草稿', issued: '已发放', accepted: '已接受', rejected: '已拒绝', withdrawn: '已撤回' }
@@ -23,7 +26,7 @@ export const applicationSubstate = row => {
     return { scheduled: '待面试', cancelled: '已取消' }[row.interviewStatus] || ''
   }
   if (['offer', 'entry'].includes(row.stage)) return offerStates[row.offerStatus] || ''
-  if (['guarantee', 'completed', 'exited'].includes(row.stage)) return guaranteeStates[row.guaranteeStatus] || ''
+  if (['entered', 'guarantee', 'completed', 'exited'].includes(row.stage)) return guaranteeStates[row.guaranteeStatus] || ''
   if (row.stage === 'rejected' && row.offerStatus === 'rejected') return 'Offer已拒绝'
   if (row.stage === 'rejected' && row.interviewResult === 'fail') return '面试未通过'
   if (row.stage === 'ended') return '已确认不再推进'
@@ -109,7 +112,7 @@ export const recruitmentGuidance = (kind, row, today = new Date().toLocaleDateSt
   if (available.has('followupManage')) return step('还有跟进事项待处理', '本次推进已结束，请完成遗留跟进并记录结果。', 'followupManage')
   return step(row.stage === 'completed' ? '本次招聘已结案' : '本次招聘推进已结束', '可查看招聘历史及办理记录。')
 }
-export const statuses = { ...jobStates, ...talentStates, ...stages, ...approvalStates, early_acceptance: '客户提前验收', waiver: '提前验收审批', deleted: '已删除', active: '有效', disabled: '停用', scheduled: '待面试', cancelled: '已取消', issued: '已发放', accepted: '已接受', pass: '通过', fail: '未通过', interested: '有意向', need_info: '待补充', open: '待处理', closed: '已关闭', todo: '待跟进', done: '已完成', refund: '退费', replacement: '替换', exit: '离职' }
+export const statuses = { ...jobStates, ...talentStates, ...stages, ...approvalStates, completed: jobStates.completed, early_acceptance: '客户提前验收', waiver: '提前验收审批', deleted: '已删除', active: '有效', disabled: '停用', scheduled: '待面试', cancelled: '已取消', issued: '已发放', accepted: '已接受', pass: '通过', fail: '未通过', interested: '有意向', need_info: '待补充', open: '待处理', closed: '已关闭', todo: '待跟进', done: '已完成', refund: '退费', replacement: '替换', exit: '离职' }
 export const label = value => statuses[value] || value || '—'
 export const choices = obj => Object.entries(obj).map(([value, label]) => ({ value, label }))
 export const optionRows = rows => (rows || []).map(row => ({ value: row.id, label: row.name }))

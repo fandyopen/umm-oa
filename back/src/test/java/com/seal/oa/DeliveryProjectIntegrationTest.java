@@ -455,6 +455,47 @@ class DeliveryProjectIntegrationTest {
         assertEquals("full_risk_transfer",defaults.path("serviceType").asText());
         assertEquals("客户自定义风险服务",defaults.path("serviceTypeLabel").asText());
     }
+    @Test void handoverUsesSignedClassificationAndPersistsItsOwnEditableType() throws Exception {
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341807)",role);
+        for(String action:List.of("add","edit"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341807,?)",role,action);
+        String signed=json.writeValueAsString(Map.of("serviceType","full_risk_transfer"));
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,?,'active',?,?)",contract,signed,manager,manager);
+        jdbc.update("UPDATE sys_dict_data SET dict_label='当期代发服务' WHERE dict_type='crm_contract_service_type' AND dict_value='payroll_only'");
+        var option=handoverContractOption();
+        assertEquals("full_risk_transfer",option.path("serviceType").asText());
+        assertEquals("full_risk_transfer",option.path("defaults").path("serviceType").asText());
+        var created=projectSpace.saveStandaloneHandover(contract,Map.of("title","交接草稿","data",Map.of()));
+        assertEquals("full_risk_transfer",((Map<?,?>)created.get("data")).get("serviceType"));
+        projectSpace.saveStandaloneHandover(contract,Map.of("title","交接草稿","id",created.get("id"),"revision",created.get("revision"),
+                "data",Map.of("serviceType","payroll_only","serviceTypeLabel","旧名称")));
+        var saved=projectSpace.handoverManagementList().stream().filter(h->h.get("id").equals(created.get("id"))).findFirst().orElseThrow();
+        var data=(Map<?,?>)saved.get("data");
+        assertEquals("payroll_only",data.get("serviceType"));
+        assertEquals("当期代发服务",data.get("serviceTypeLabel"));
+        assertEquals("recruitment",jdbc.queryForObject("SELECT service_type FROM oa_crm_contract WHERE id=?",String.class,contract));
+        assertEquals(signed,jdbc.queryForObject("SELECT snapshot_json FROM oa_crm_contract_version WHERE contract_id=? AND version_no=1",String.class,contract));
+        assertEquals("full_risk_transfer",handoverContractOption().path("defaults").path("serviceType").asText());
+    }
+    @Test void unclassifiedContractCanBeSelectedButHandoverRequiresAnEnabledType() {
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341807)",role);
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341807,'add')",role);
+        jdbc.update("UPDATE oa_crm_contract SET service_type='' WHERE id=?",contract);
+        jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,'{\"serviceType\":\"\"}','active',?,?)",contract,manager,manager);
+        var defaults=handoverContractOption().path("defaults");
+        assertEquals("",defaults.path("serviceType").textValue());
+        assertEquals("",defaults.path("serviceTypeLabel").textValue());
+        for(String type:List.of("","unknown_type")){
+            var error=assertThrows(ApiException.class,()->projectSpace.saveStandaloneHandover(contract,Map.of("title","交接","data",Map.of("serviceType",type))));
+            assertEquals(400,error.code());
+        }
+        var saved=projectSpace.saveStandaloneHandover(contract,Map.of("title","交接","data",Map.of("serviceType","payroll_only")));
+        assertEquals("payroll_only",((Map<?,?>)saved.get("data")).get("serviceType"));
+    }
+    private com.fasterxml.jackson.databind.JsonNode handoverContractOption(){
+        var options=json.valueToTree(projectSpace.handoverManagementOptions()).path("contracts");
+        for(var option:options)if(option.path("id").asLong()==contract)return option;
+        throw new AssertionError("合同未出现在交接单选项中");
+    }
     @Test void salesHandoverCanBeSavedAndRequiresPublishedApprovalBeforeSubmission() throws Exception {
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341807)",role);
         for(String action:List.of("add","edit","submit"))jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341807,?)",role,action);
@@ -679,6 +720,9 @@ class DeliveryProjectIntegrationTest {
         Map<String,Object> blockedClose=body(project);blockedClose.put("status","completed");
         assertTrue(assertThrows(ApiException.class,()->command("status",blockedClose)).getMessage().contains("未完成的服务 JD"));
         login(outsider);
+        // Receiving the task alone does not grant the space operation.
+        assertEquals(403,assertThrows(ApiException.class,()->projects.completeServiceJob(project,serviceJob,Map.of("revision",1))).code());
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES (?,341802,'service_followup')",deliveryRole);
         projects.completeServiceJob(project,serviceJob,Map.of("revision",1));
         assertEquals("done",jdbc.queryForObject("SELECT status FROM oa_todo WHERE task_id=?",String.class,"delivery-service-job-"+serviceJob));
         login(manager);
@@ -1071,6 +1115,29 @@ class DeliveryProjectIntegrationTest {
         assertThrows(ApiException.class,()->command("followup",body(project)));
     }
 
+    @Test void rebuiltManagementDepartmentIncludesItsEmployeesAndNestedTeams() {
+        jdbc.update("UPDATE sys_dept SET del_flag='2' WHERE dept_id=330");
+        jdbc.update("INSERT INTO sys_dept(dept_id,dept_name,parent_id,dept_type) VALUES(99780,'项目管理部·',0,'internal'),(99781,'商务部',99780,'internal'),(99782,'外包',99780,'outsourced')");
+        jdbc.update("UPDATE sys_dept SET parent_id=99781 WHERE dept_id=99770");
+        jdbc.update("UPDATE sys_user SET dept_id=99780 WHERE user_id=?",free);
+        jdbc.update("UPDATE sys_user SET dept_id=99781 WHERE user_id=?",recruiter);
+        jdbc.update("UPDATE sys_user SET dept_id=99782 WHERE user_id=?",outsider);
+        var managers=(List<Map<String,Object>>)projects.options().get("managers");
+        assertEquals(Set.of(free,recruiter,manager),managers.stream().map(m->((Number)m.get("id")).longValue()).collect(java.util.stream.Collectors.toSet()));
+        assertTrue(create()>0);
+    }
+    @Test void projectTypeDefaultsFromApprovedHandoverAndCanBeEditedIndependently(){
+        long handover=unlinkedHandover("approved");
+        jdbc.update("UPDATE oa_project_handover SET data_json=? WHERE id=?",recruitment.json(Map.of("serviceType","payroll_only")),handover);
+        for(String expected:List.of("payroll_only","social_insurance_only")){
+            var payload=creationWithHandover(handover);
+            payload.put("serviceConfig",Map.of("recruitmentRequired",false));
+            if(!expected.equals("payroll_only"))payload.put("serviceType",expected);
+            var id=((Map<?,?>)command("add",payload).get("result")).get("id");
+            assertEquals(expected,jdbc.queryForObject("SELECT service_type FROM oa_delivery_project WHERE id=?",String.class,id));
+        }
+        assertEquals("payroll_only",recruitment.object(jdbc.queryForObject("SELECT data_json FROM oa_project_handover WHERE id=?",String.class,handover)).get("serviceType"));
+    }
     @Test void projectManagersUseStableDepartmentIdsAndRejectOtherDepartmentsAtSave() {
         jdbc.update("UPDATE sys_dept SET dept_name='项目部改名也可选' WHERE dept_id=330");
         jdbc.update("UPDATE sys_user SET dept_id=330 WHERE user_id=?",free);
@@ -1080,7 +1147,7 @@ class DeliveryProjectIntegrationTest {
         assertFalse(managers.stream().anyMatch(u -> ((Number)u.get("id")).longValue()==recruiter));
         long project=create();
         var edit=body(project);edit.putAll(Map.of("name","负责人范围校验","managerUserId",recruiter,"targetDate",LocalDate.now().plusDays(10).toString()));
-        assertTrue(assertThrows(ApiException.class,()->command("edit",edit)).getMessage().contains("项目负责人须选择项目部"));
+        assertTrue(assertThrows(ApiException.class,()->command("edit",edit)).getMessage().contains("项目负责人须选择项目管理部"));
         var add=new LinkedHashMap<String,Object>(Map.of("name","新增范围校验","contractId",contract,"managerUserId",recruiter,"targetDate",LocalDate.now().plusDays(10).toString()));
         assertThrows(ApiException.class,()->command("add",add));
         jdbc.update("UPDATE oa_hr_employee SET employment_status='departed' WHERE user_id=?",free);

@@ -2,20 +2,21 @@
   <a-form-model layout="vertical">
     <a-alert class="notice" type="info" show-icon message="按实际签约与交接约定填写，支持多段文字。客户资料仅预填供核对；保存后随本交接版本保留，不会改写客户档案或自动生成财务账单。" />
     <h3>项目基本信息</h3>
-    <a-row :gutter="20">
+    <a-row type="flex" :gutter="20">
       <a-col :md="12" :xs="24"
         ><a-form-model-item label="甲方公司"><a-input :value="form.partyAName || form.customerName || project.customerName" disabled /></a-form-model-item
       ></a-col>
       <a-col :md="12" :xs="24"
         ><a-form-model-item label="乙方主体"><a-input v-model="form.partyBName" :max-length="500" placeholder="请填写合同乙方签约主体全称，以合同为准" /></a-form-model-item
       ></a-col>
-      <a-col :md="12" :xs="24"
-        ><a-form-model-item label="合作类型" required
-          ><a-select v-model="form.serviceType" show-search option-filter-prop="children" placeholder="请选择合作类型"
-            ><a-select-option v-for="t in serviceTypeOptions" :key="t.value" :value="t.value" :disabled="!!t.disabled">{{ t.label }}</a-select-option></a-select
-          ></a-form-model-item
-        ></a-col
-      >
+      <a-col :md="12" :xs="24">
+        <a-form-model-item label="合作类型" required class="cooperation-type">
+          <a-select :value="form.serviceType" show-search option-filter-prop="children" placeholder="请选择合作类型" @change="selectServiceType">
+            <a-select-option v-for="t in serviceTypeOptions" :key="t.value" :value="t.value" :disabled="!!t.disabled">{{ t.label }}</a-select-option>
+          </a-select>
+          <small v-if="!form.serviceType">合同未设置分类，请按本次合作内容选择。</small>
+        </a-form-model-item>
+      </a-col>
       <a-col :md="12" :xs="24"
         ><a-form-model-item label="合同期限"><a-input :value="(form.startDate || project.projectStartDate || '—') + ' ～ ' + (form.endDate || project.projectEndDate || '—')" disabled /></a-form-model-item
       ></a-col>
@@ -101,7 +102,7 @@
   </a-form-model>
 </template>
 <script>
-import { handoverTextFields, handoverInvoiceFields, handoverDraft, parseInvoiceInfo } from '../handoverFields.js'
+import { handoverTextFields, handoverInvoiceFields, handoverDraft, contractCooperationType, parseInvoiceInfo } from '../handoverFields.js'
 export default {
   name: 'ProjectHandoverEditor',
   props: { value: { type: Object, required: true }, project: { type: Object, required: true }, serviceTypes: { type: Array, default: () => [] }, isChange: Boolean },
@@ -146,13 +147,21 @@ export default {
       const options = this.serviceTypes || []
       const current = this.form.serviceType
       if (!current || options.some(option => option.value === current)) return options
-      return [...options, { value: current, label: this.form.serviceTypeLabel || this.project.serviceTypeLabel || '当前合作类型（未启用或选项未加载）', disabled: true }]
+      const type = contractCooperationType(this.project)
+      const label = this.form.serviceTypeLabel || (current === type.value && type.label)
+      return [...options, { value: current, label: label || '当前合作类型（未启用或选项未加载）', disabled: true }]
     },
     initialCount() {
       return (this.form.positions || []).reduce((sum, p) => sum + Number(p.count || 0), 0)
     }
   },
   methods: {
+    selectServiceType(value) {
+      const option = this.serviceTypes.find(item => item.value === value)
+      if (!option || option.disabled) return
+      this.$set(this.form, 'serviceType', value)
+      this.$set(this.form, 'serviceTypeLabel', option.label)
+    },
     pasteInvoice(event) {
       const pasted = event.clipboardData?.getData('text') || ''
       if (!pasted) return
@@ -190,6 +199,10 @@ export default {
 }
 .notice {
   margin: 16px 0;
+}
+.cooperation-type small {
+  line-height: 24px;
+  margin-top: 2px;
 }
 small {
   display: block;
