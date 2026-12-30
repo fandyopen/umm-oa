@@ -608,6 +608,7 @@ class HrIntegrationTest {
         jdbc.update("DELETE FROM oa_hr_attendance_batch WHERE id=?", wage.get("attendanceId"));
         var detail = payroll.detail(id(wage.get("id")), false);
         assertEquals(true, detail.get("attendanceChanged"));
+        assertEquals(true, payroll.list(Map.of("period", "2026-10"), false).get(0).get("attendanceChanged"));
         assertEquals(1, ((List<?>)detail.get("rows")).size());
     }
 
@@ -963,6 +964,12 @@ class HrIntegrationTest {
         var first = payroll.pay(item, pay);
         assertEquals(first.get("id"), payroll.pay(item, pay).get("id"));
         assertEquals(new BigDecimal("100.00"), payroll.paid(item));
+        var partial = payroll.list(Map.of("period", "2026-10", "batchType", "regular"), true).get(0);
+        assertEquals(1L, id(partial.get("unsettledCount")));
+        assertEquals(1L, id(partial.get("paidItemCount")));
+        assertEquals(new BigDecimal("100.00"), partial.get("paidAmount"));
+        assertEquals(1L, id(partial.get("verifiedCount")));
+        assertEquals(false, partial.get("attendanceChanged"));
         assertThrows(
                 ApiException.class,
                 () -> payroll.reopen(batch, Map.of("revision", b.get("revision"), "reason", "修改")));
@@ -990,6 +997,9 @@ class HrIntegrationTest {
         var result=payroll.payBatch(batch,body);
         assertEquals(1,result.get("count"));
         assertEquals(row.get("netAmount"),payroll.paid(item));
+        var settled = payroll.list(Map.of("period", "2026-10"), false).get(0);
+        assertEquals(0L, id(settled.get("unsettledCount")));
+        assertEquals(1L, id(settled.get("paymentRequiredCount")));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_payment WHERE item_id=? AND reference_no=?",Integer.class,item,reference));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_attachment WHERE payroll_id=? AND file_name='批量付款凭证.pdf'",Integer.class,batch));
     }
@@ -1409,6 +1419,9 @@ class HrIntegrationTest {
                                 "银行退回"));
         payroll.pay(item, pay);
         assertEquals(new BigDecimal("0").signum(), payroll.paid(item).signum());
+        var failed = payroll.list(Map.of("period", "2026-10", "batchType", "regular"), true).get(0);
+        assertEquals(1L, id(failed.get("unsettledCount")));
+        assertEquals(0L, id(failed.get("paidItemCount")));
         pay.putAll(
                 Map.of(
                         "requestToken",
@@ -1456,6 +1469,9 @@ class HrIntegrationTest {
                                                         employeeNo(other),
                                                         "adjustment",
                                                         -100)))));
+        var outstanding = payroll.list(Map.of("batchType", "supplement"), false).get(0);
+        assertEquals(0, ((BigDecimal) outstanding.get("netAmount")).signum());
+        assertEquals(2L, id(outstanding.get("unsettledCount")));
         for (var item : (List<Map<String, Object>>) b.get("rows"))
             payroll.pay(
                     id(item.get("id")),
@@ -1475,6 +1491,9 @@ class HrIntegrationTest {
                             "fileContent",
                             Base64.getEncoder().encodeToString("proof".getBytes())));
         assertEquals(0, payroll.paidForBatch(id(b.get("id"))).signum());
+        var settled = payroll.list(Map.of("batchType", "supplement"), true).get(0);
+        assertEquals(0L, id(settled.get("unsettledCount")));
+        assertEquals(2L, id(settled.get("paidItemCount")));
         assertThrows(
                 ApiException.class,
                 () ->

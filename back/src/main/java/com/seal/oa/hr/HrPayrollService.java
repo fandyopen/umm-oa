@@ -303,26 +303,36 @@ public class HrPayrollService {
     public List<Map<String, Object>> list(Map<String, String> q, boolean finance) {
         readAccess(finance);
         var result = new ArrayList<Map<String, Object>>();
-        for (var b :
-                d.rows(
-                        "SELECT p.*,COALESCE(SUM(i.net_amount),0) AS net_amount,COUNT(i.id) AS"
-                            + " employee_count FROM oa_hr_payroll p LEFT JOIN oa_hr_payroll_item i"
-                            + " ON i.payroll_id=p.id WHERE p.status<>'void' AND (p.status<>'superseded' OR p.merged_into_payroll_id IS NOT NULL) GROUP BY p.id ORDER BY p.create_time DESC,p.id DESC")) {
-            if (!text(q.get("period")).isEmpty() && !q.get("period").equals(b.get("period")))
-                continue;
-            if (!text(q.get("batchType")).isEmpty() && !q.get("batchType").equals(b.get("batchType"))) continue;
+        StringBuilder sql = new StringBuilder("""
+                SELECT p.*, CASE WHEN p.attendance_id IS NOT NULL AND (a.id IS NULL OR a.status<>'confirmed')
+                                 THEN 1 ELSE 0 END AS attendance_changed
+                FROM oa_hr_payroll p LEFT JOIN oa_hr_attendance_batch a ON a.id=p.attendance_id
+                WHERE p.status<>'void' AND (p.status<>'superseded' OR p.merged_into_payroll_id IS NOT NULL)
+                """);
+        var params = new ArrayList<Object>();
+        if (!text(q.get("period")).isEmpty()) {
+            sql.append(" AND p.period=?");
+            params.add(q.get("period"));
+        }
+        if (!text(q.get("batchType")).isEmpty()) {
+            sql.append(" AND p.batch_type=?");
+            params.add(q.get("batchType"));
+        }
+        if (finance) sql.append(" AND p.status IN ('approved','approving')");
+        sql.append(" ORDER BY p.create_time DESC,p.id DESC");
+        for (var b : d.rows(sql.toString(), params.toArray())) {
             if("project".equals(b.get("batchType"))) {
                 var source=d.object(b.get("rulesJson"));
                 for(String field:List.of("projectId","projectName","customerName","serviceFormId")) b.put(field,source.get(field));
             }
-            if (finance && !Set.of("approved","approving").contains(text(b.get("status")))) continue;
             try {
                 access(id(b.get("id")));
             } catch (ApiException ex) {
                 continue;
             }
             b.remove("rulesJson");
-            b.put("paidAmount", paidForBatch(id(b.get("id"))));
+            b.put("attendanceChanged", optionalId(b.get("attendanceChanged")) != 0);
+            b.putAll(progressTotals(id(b.get("id"))));
             if (optionalId(b.get("mergedIntoPayrollId")) > 0)
                 b.put("mergedIntoPayroll", d.rows("SELECT id,period FROM oa_hr_payroll WHERE id=?", b.get("mergedIntoPayrollId")).stream().findFirst().orElse(null));
             var linkedCommission = d.rows("SELECT id,revision FROM oa_commission_batch WHERE payroll_id=? AND status='linked' ORDER BY id", id(b.get("id")));
@@ -334,6 +344,22 @@ public class HrPayrollService {
             result.add(b);
         }
         return result;
+    }
+
+    // Match pay()'s per-employee settlement check, including partial payments and negative recoveries.
+    private Map<String, Object> progressTotals(long batch) {
+        return d.one("""
+                SELECT COUNT(*) AS employee_count, COUNT(CASE WHEN verified=1 THEN 1 END) AS verified_count,
+                       COALESCE(SUM(net_amount),0) AS net_amount, COALESCE(SUM(paid_amount),0) AS paid_amount,
+                       COUNT(CASE WHEN net_amount<>0 THEN 1 END) AS payment_required_count,
+                       COUNT(CASE WHEN net_amount<>paid_amount THEN 1 END) AS unsettled_count,
+                       COUNT(CASE WHEN paid_amount<>0 THEN 1 END) AS paid_item_count
+                FROM (
+                    SELECT i.id, i.verified, i.net_amount, COALESCE(SUM(pay.amount),0) AS paid_amount
+                    FROM oa_hr_payroll_item i LEFT JOIN oa_hr_payment pay ON pay.item_id=i.id AND pay.status='paid'
+                    WHERE i.payroll_id=? GROUP BY i.id, i.verified, i.net_amount
+                ) wages
+                """, batch);
     }
 
     public Map<String, Object> detail(long id, boolean finance) {

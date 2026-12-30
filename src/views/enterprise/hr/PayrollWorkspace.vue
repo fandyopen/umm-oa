@@ -11,28 +11,48 @@
         ><a-button icon="download" @click="downloadBlank">下载{{ financeMode ? '发放回执' : '工资调整' }}模板</a-button></div
       >
     </div>
-    <a-alert v-if="!financeMode" class="internal-payroll-guide" type="info" show-icon message="内部员工提成随内部工资一起发放">
-      <template slot="description"><p>财务完成月度提成审批 → 人事点击“生成内部工资（含提成）”自动带入当月已批准、未入薪的提成 → 核对工资与个税 → 提交工资审批。已有内部工资草稿时，可在工资表中“同步已批准提成”。</p><a-space><a-button v-if="showModuleAction('commission')" type="link" size="small" @click="openCommission">去提成核算</a-button><a-button type="link" size="small" @click="viewRegularPayroll">查看内部工资</a-button></a-space></template>
-    </a-alert>
+    <a-spin :spinning="loading" :delay="200">
+      <payroll-progress :progress="progress" :scope="progressScope">
+        <a-select v-if="progressOptions.length > 1" :value="progressBatch && progressBatch.id" size="small"
+          style="width: 185px" aria-label="查看批次进度" @change="progressId = $event">
+          <a-select-option v-for="row in progressOptions" :key="row.id" :value="row.id">
+            #{{ row.id }} · {{ row.projectName || statusNames[row.batchType] }}
+          </a-select-option>
+        </a-select>
+        <template v-if="!loading">
+          <a-button v-if="progress.action === 'attendance' && showModuleAction('attendance')" size="small" type="primary" @click="openPayrollSource('attendance')">去考勤管理</a-button>
+          <a-button v-if="progress.action === 'generate' && allowed('generate')" size="small" type="primary" @click="openGenerate('generate')">开始核算</a-button>
+          <a-button v-if="progress.action === 'project' && allowed('generate')" size="small" type="primary" @click="$refs.projectSources.open()">接收项目工资</a-button>
+          <a-button v-if="progress.action === 'supplement' && allowed('generate')" size="small" type="primary" @click="openGenerate('supplement')">创建差额批次</a-button>
+          <a-button v-if="progress.action === 'pay' && !financeMode && showModuleAction('finance')" size="small" type="primary" @click="openFinance(progressBatch)">去工资发放</a-button>
+          <a-button v-else-if="progressBatch && progress.action" size="small" type="primary" :loading="openingId === progressBatch.id" @click="open(progress.action === 'merged' ? progressBatch.mergedIntoPayrollId : progressBatch.id)">{{ progress.action === 'pay' && allowed('pay') ? '登记发放' : '查看本批工资' }}</a-button>
+          <template v-if="!financeMode && (!batchType || batchType === 'regular')">
+            <a-button v-if="showModuleAction('commission')" type="link" size="small" @click="openCommission">去提成核算</a-button>
+            <a-button v-if="!batchType" type="link" size="small" @click="viewRegularPayroll">查看内部工资</a-button>
+          </template>
+        </template>
+      </payroll-progress>
+    </a-spin>
     <div class="hr-toolbar">
       <a-select v-model="batchType" allow-clear placeholder="全部工资类型" style="width:195px" @change="load"><a-select-option value="regular">内部工资（含提成）</a-select-option><a-select-option value="project">项目工资</a-select-option><a-select-option value="supplement">差额批次</a-select-option></a-select><a-month-picker v-model="period" format="YYYY-MM" value-format="YYYY-MM" placeholder="工资月份（留空查全部）" @change="load" /><a-button icon="reload" @click="load">刷新</a-button
       ><a-button v-if="allowed('export')" icon="export" @click="exportSummary">导出月度工资汇总</a-button>
     </div>
-    <a-alert v-if="!financeMode && batchType==='regular' && !loading && !batches.length" type="info" show-icon class="internal-payroll-guide" message="当前筛选下尚无内部工资表" description="点击上方“生成内部工资（含提成）”，选择已确认的月度考勤；系统会一并带入本月已批准、尚未入薪的提成。" />
-    <a-table :loading="loading" :data-source="batches" row-key="id" :pagination="{ pageSize: 10 }"
-      ><a-table-column title="批次" data-index="id" /><a-table-column title="工资月份" data-index="period" /><a-table-column title="类型" data-index="batchType"
+    <a-table :loading="loading" :data-source="batches" row-key="id" :pagination="{ pageSize: 10 }" size="middle" :scroll="{ x: 1230 }"
+      ><a-table-column title="批次" data-index="id" :width="70" /><a-table-column title="工资月份" data-index="period" :width="105" /><a-table-column title="类型" data-index="batchType" :width="140"
         ><template slot-scope="v, r">{{ statusNames[v] }}{{ r.mergedIntoPayrollId ? '（并入记录）' : '' }}</template></a-table-column
-      ><a-table-column title="客户 / 项目"><template slot-scope="_,r"><span v-if="r.batchType === 'project'">{{ r.customerName }}<div>{{ r.projectName }}</div></span><span v-else>内部工资</span></template></a-table-column><a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="人数" data-index="employeeCount" /><a-table-column title="应付实发" data-index="netAmount"
+      ><a-table-column title="客户 / 项目"><template slot-scope="_,r"><span v-if="r.batchType === 'project'">{{ r.customerName }}<div>{{ r.projectName }}</div></span><span v-else>内部工资</span></template></a-table-column><a-table-column title="创建时间" data-index="createTime" :width="170"><template slot-scope="value">{{ value ? String(value).replace('T', ' ').slice(0, 19) : '—' }}</template></a-table-column><a-table-column title="人数" data-index="employeeCount" :width="68" /><a-table-column title="应付实发" data-index="netAmount" :width="115"
         ><template slot-scope="v">{{ money(v) }}</template></a-table-column
-      ><a-table-column title="实际已付" data-index="paidAmount"
+      ><a-table-column title="实际已付" data-index="paidAmount" :width="115"
         ><template slot-scope="v">{{ money(v) }}</template></a-table-column
-      ><a-table-column title="审批状态" data-index="status"
+      ><a-table-column title="工资进度" data-index="status" :width="130" fixed="right"
         ><template slot-scope="v, r"
-          ><a-tag>{{ r.mergedIntoPayrollId ? '已并入常规工资 #' + r.mergedIntoPayrollId : statusNames[v] }}</a-tag><pending-workflow :record="r" /></template
+          ><a-tag :color="stageFor(r).tone === 'done' ? 'green' : stageFor(r).tone === 'warning' ? 'orange' : 'cyan'">{{ stageFor(r).title }}</a-tag>
+          <div class="hr-note">{{ statusNames[v] }}<span v-if="r.mergedIntoPayrollId"> · #{{ r.mergedIntoPayrollId }}</span></div>
+          <pending-workflow :record="r" /></template
         ></a-table-column
-      ><a-table-column title="操作"
+      ><a-table-column title="操作" fixed="right" :width="160"
         ><template slot-scope="_, r"
-          ><a-button type="link" :loading="openingId === r.id" @click="open(r.id)">{{ financeMode ? '办理发放' : r.mergedIntoPayrollId ? '查看合并前提成' : '查看工资表' }}</a-button><a-button v-if="!financeMode && r.batchType === 'commission' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && Number(r.linkedCommissionBatchCount) === 1 && showModuleAction('commission', 'payroll')" type="link" :loading="busy" @click="consolidateLegacyCommission(r)">并入常规工资</a-button><a-button v-if="!financeMode && r.batchType === 'regular' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && allowed('generate') && (!Number(r.linkedCommissionBatchCount) || showModuleAction('commission', 'payroll'))" type="link" @click="voidPayrollDraft(r)">作废草稿</a-button><business-record-delete kind="payroll" :record="r" @deleted="payrollDeleted" /></template
+          ><a-button type="link" :loading="openingId === r.id" @click="open(r.id)">{{ financeMode && stageFor(r).action === 'pay' && allowed('pay') ? '办理发放' : r.mergedIntoPayrollId ? '查看合并前提成' : '查看工资表' }}</a-button><a-button v-if="!financeMode && r.batchType === 'commission' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && Number(r.linkedCommissionBatchCount) === 1 && showModuleAction('commission', 'payroll')" type="link" :loading="busy" @click="consolidateLegacyCommission(r)">并入常规工资</a-button><a-button v-if="!financeMode && r.batchType === 'regular' && ['draft', 'rejected'].includes(r.status) && !r.published && Number(r.paidAmount) === 0 && allowed('generate') && (!Number(r.linkedCommissionBatchCount) || showModuleAction('commission', 'payroll'))" type="link" @click="voidPayrollDraft(r)">作废草稿</a-button><business-record-delete kind="payroll" :record="r" @deleted="payrollDeleted" /></template
         ></a-table-column
       ></a-table
     >
@@ -45,6 +65,9 @@
       @close="closePayroll"
     >
       <div v-if="detail" class="payroll-sheet">
+      <payroll-progress :progress="stageFor(detail)" :scope="statusNames[detail.batchType]">
+        <a-button v-if="!financeMode && stageFor(detail).action === 'pay' && showModuleAction('finance')" type="primary" size="small" @click="openFinance(detail)">去工资发放</a-button>
+      </payroll-progress>
       <div class="hr-heading">
         <div>
           <a-alert v-if="financeMode && detail.status==='approving'" type="info" show-icon message="工资审批中，金额已锁定。请在我的待办通过或退回，批准后才允许登记发放。" /><a-button v-if="financeMode && detail.status==='approving'" type="link" @click="openPayrollTasks">前往我的待办</a-button>
@@ -79,7 +102,7 @@
           </div>
         </template>
       </a-alert>
-      <a-alert v-if="detail.batchType === 'project'" type="info" show-icon class="tw-mb-4" :message="'项目工资 · '+detail.rules.customerName+' / '+detail.rules.projectName+'。'+(projectDetailed?'按人核算应发、个人扣款、公司承担和个税，人事核对后提交财务审批。':'历史核定实发口径，个税仅登记，不再次扣减。')+''" /><template v-if="detail.batchType === 'regular'">
+      <a-alert v-if="detail.batchType === 'project'" type="info" show-icon class="tw-mb-4" :message="'项目工资 · '+detail.rules.customerName+' / '+detail.rules.projectName+(projectDetailed?'':'。历史核定实发口径，个税仅登记，不再次扣减。')" /><template v-if="detail.batchType === 'regular'">
         <a-alert v-if="detail.rulesChanged" type="info" show-icon message="公司计薪规则已有新版本，本批次仍使用保存的原规则。需要更新时，请在重新核算中选择本月适用规则；已批准工资按更正或差额批次处理。" class="tw-mb-4" />
         <a-collapse class="tw-mb-4"><a-collapse-panel key="rules" :header="'本批次计薪规则：' + ruleLabel(detail.rules)">
           <a-descriptions bordered :column="2" size="small"><a-descriptions-item v-for="f in ruleFields" :key="f.key" :label="f.label">{{ detail.rules[f.key] }}</a-descriptions-item></a-descriptions>
@@ -276,6 +299,8 @@
 </template>
 <script>
 import ProjectPayrollSources from './ProjectPayrollSources.vue'
+import PayrollProgress from './PayrollProgress.vue'
+import { payrollProgress } from './payrollProgress.js'
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { hr } from '/src/api/enterprise/hr.js'
 import { commission } from '/src/api/eos/crm/commission.js'
@@ -292,7 +317,7 @@ import PayrollBatchPayment from './PayrollBatchPayment.vue'
 import { employeeCostFields } from '../../eos/crm/finance/employeeCosts.js'
 export default {
   name: 'PayrollWorkspace',
-  components: { ProjectPayrollSources, HrExcelImport, HrTemplateDownloads, PayrollRules, PayrollBatchPayment },
+  components: { PayrollProgress, ProjectPayrollSources, HrExcelImport, HrTemplateDownloads, PayrollRules, PayrollBatchPayment },
   props: { financeMode: Boolean },
   mixins: [withModuleContexts({
     payroll: { component: 'enterprise/hr/payroll', label: '工资管理' },
@@ -306,6 +331,10 @@ export default {
     batchType: undefined,
     period: new Date().toLocaleDateString('sv-SE').slice(0, 7),
     batches: [],
+    loadVersion: 0,
+    progressId: null,
+    progressAttendance: null,
+    loadFailed: false,
     detail: null,
     openingId: null,
     generateError: '',
@@ -367,6 +396,27 @@ export default {
     ]
   }),
   computed: {
+    progressOptions() {
+      if (!this.period) return []
+      return this.batches.filter(row => row.period === this.period && !row.mergedIntoPayrollId &&
+        (this.financeMode || row.batchType === (this.batchType || 'regular')))
+    },
+    progressBatch() {
+      return this.progressOptions.find(row => row.id === this.progressId) ||
+        this.progressOptions.find(row => this.stageFor(row).action === 'pay') ||
+        this.progressOptions.find(row => this.stageFor(row).tone !== 'done') || this.progressOptions[0]
+    },
+    progressScope() {
+      const row = this.progressBatch
+      const type = row?.batchType || this.batchType || (!this.financeMode && this.period ? 'regular' : '')
+      const label = type === 'regular' ? '内部工资' : this.statusNames[type]
+      return [this.period, label, row ? '#' + row.id : ''].filter(Boolean).join(' · ')
+    },
+    progress() {
+      if (this.loading) return { ...payrollProgress({ type: this.batchType }), title: '正在读取进度', hint: '' }
+      return payrollProgress({ batch: this.progressBatch, type: this.batchType, attendance: this.progressAttendance,
+        period: this.period, finance: this.financeMode, unavailable: this.loadFailed })
+    },
     amountFields() { if(this.detail?.batchType!=='project')return this.amountFieldOptions;return this.projectDetailed?[{key:'grossAmount',label:this.detail.rules?.companyBearsIncomeTax===true?'约定工资合计':'应发合计'},{key:'employeeSocial',label:'个人社保（含医保）'},{key:'employeeFund',label:'个人公积金'},{key:'tax',label:'个税总额'},{key:'employeeIncomeTax',label:'员工承担个税'},{key:'companyIncomeTax',label:'公司承担个税'},{key:'netAmount',label:'实发'},{key:'paidAmount',label:'实际已付'},{key:'laborCost',label:'用工成本'}]:[{key:'importedNetAmount',label:'原核定实发'},{key:'manualAdjustment',label:'本期调整'},{key:'tax',label:'已扣个税（登记）'},{key:'netAmount',label:'实发'},{key:'paidAmount',label:'实际已付'}] },
     projectDetailed(){return this.detail?.batchType==='project' && Number(this.detail.rules?.employeeCostVersion)===2},
     contextKey() {
@@ -432,12 +482,34 @@ export default {
     }
   },
   mounted() {
-    if (/^\d{4}-\d{2}$/.test(String(this.$route.query.period || ''))) this.period = String(this.$route.query.period)
-    this.load()
-    if (this.$route.query.payrollId) this.open(Number(this.$route.query.payrollId))
-    if (this.$route.query.projectSources === '1') this.$nextTick(() => this.$refs.projectSources?.open())
+    this.applyLocation()
+  },
+  activated() {
+    if (this.loadVersion && !this.loading && !this.detail) this.load()
+  },
+  watch: {
+    '$route.fullPath'() {
+      if (this.$route.path === (this.financeMode ? '/finance/payroll' : '/hr/payroll')) this.applyLocation()
+    }
   },
   methods: {
+    stageFor(batch) {
+      return payrollProgress({ batch })
+    },
+    applyLocation() {
+      const { period, payrollId, projectSources, attendanceId } = this.$route.query
+      if (/^\d{4}-\d{2}$/.test(String(period || ''))) this.period = String(period)
+      if (payrollId || attendanceId) this.batchType = attendanceId ? 'regular' : undefined
+      if (!payrollId) this.detail = null
+      this.load()
+      if (Number(payrollId)) this.open(Number(payrollId))
+      if (projectSources === '1') this.$nextTick(() => this.$refs.projectSources?.open())
+    },
+    async openFinance(row) {
+      if (!(await this.checkModuleAction({ module: 'finance', label: '工资发放' }))) return
+      this.detail = null
+      return this.$router.push({ path: '/finance/payroll', query: { period: row.period, payrollId: String(row.id) } })
+    },
     departmentRoleName,
     money,
     async openTax(row) {
@@ -516,11 +588,42 @@ export default {
     async projectGenerated(id) { await this.load(); await this.open(id) },
     openRegularPayroll(period) { if(period)this.period=period;return this.openGenerate('generate') },
     async load() {
+      const request = ++this.loadVersion
+      const period = this.period
+      const batchType = this.batchType
       this.loading = true
+      this.loadFailed = false
+      this.progressAttendance = null
       try {
-        this.batches = (await hr(this.financeMode ? '/finance/payroll' : '/payroll', 'get', { period: this.period, batchType: this.batchType })).data || []
+        const { data } = await hr(this.financeMode ? '/finance/payroll' : '/payroll', 'get', { period, batchType })
+        if (request !== this.loadVersion) return
+        this.batches = data || []
+        if (this.financeMode || !period || (batchType && batchType !== 'regular') || this.progressBatch) return
+        this.progressAttendance = { status: 'unknown' }
+        await this.ensureModuleContexts(['payroll', 'attendance'])
+        if (request !== this.loadVersion) return
+        const canGenerate = this.canModule('payroll', 'generate')
+        const canSeeAttendance = this.canViewModule('attendance')
+        if (!canGenerate && !canSeeAttendance) return
+        const read = async path => (await hr(path, 'get', { period, kind: 'monthly' }, true)).data || []
+        const confirmed = canGenerate ? await read('/payroll/attendance-options') : []
+        if (request !== this.loadVersion) return
+        const preferred = Number(this.$route.query.attendanceId)
+        if (confirmed.length) {
+          this.progressAttendance = confirmed.find(row => row.id === preferred) || confirmed[0]
+        } else if (canSeeAttendance) {
+          const rows = await read('/attendance')
+          if (request !== this.loadVersion) return
+          this.progressAttendance = rows.find(row => row.status === 'draft') ||
+            (!canGenerate && rows.find(row => row.status === 'confirmed')) ||
+            (rows.some(row => row.status === 'confirmed') ? { status: 'unknown' } : null)
+        } else this.progressAttendance = null
+      } catch (error) {
+        if (request !== this.loadVersion) return
+        this.loadFailed = true
+        if (!this.progressAttendance) this.batches = []
       } finally {
-        this.loading = false
+        if (request === this.loadVersion) this.loading = false
       }
     },
     syncCommissions() {
@@ -537,6 +640,7 @@ export default {
         const response = await hr((this.financeMode ? '/finance' : '') + '/payroll/' + id)
         if (this.openingId !== id) return
         this.detail = response.data
+        this.progressId = this.detail.id
         this.selectedPaymentIds = []
         this.selectedVerifyIds = []
       } finally {
@@ -667,9 +771,10 @@ export default {
     },
     async openPayrollSource(module) {
       if (!(await this.checkModuleAction({ module }))) return
+      const period = this.generateVisible ? this.generateForm.period : this.period
       this.generateVisible = false
       this.detail = null
-      return this.$router.push({ path: '/hr/' + module })
+      return this.$router.push({ path: '/hr/' + module, query: module === 'attendance' && period ? { period } : {} })
     },
     async loadGenerateData() {
       this.clearGenerateError()
@@ -680,7 +785,7 @@ export default {
         return
       }
       const month = this.generateForm.period
-      const selectedAttendance = this.generateForm.attendanceId
+      const selectedAttendance = this.generateForm.attendanceId || this.progressAttendance?.id
       this.generateLoading = true
       this.generateLoadFailed = false
       this.attendanceBatches = []
@@ -899,5 +1004,5 @@ export default {
 .payroll-sheet .hr-toolbar { margin: 12px 0; }
 .payroll-employees { margin-top: 14px; }
 .payroll-validation { margin-top: 12px; }
-.hr-payroll-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px}.internal-payroll-guide{margin-bottom:16px}.internal-payroll-guide p{margin:0 0 4px}@media(max-width:800px){.hr-payroll-actions{justify-content:flex-start}}
+.hr-payroll-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px}@media(max-width:800px){.hr-payroll-actions{justify-content:flex-start}}
 </style>
