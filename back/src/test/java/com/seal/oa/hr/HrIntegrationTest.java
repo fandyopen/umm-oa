@@ -553,6 +553,65 @@ class HrIntegrationTest {
     }
 
     @Test
+    void cleanedUpDraftNoLongerReservesTheMonthAndCannotDisplaceANewerPayroll() {
+        var wage = draft();
+        long old = id(wage.get("id"));
+        String op = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO sys_business_cleanup_history(id,tenant_id,page_key,page_title,operation,operator_id,operator_name,result_json) VALUES(?,1,'payroll-batches','工资批次','auto',1,'test','{}')", op);
+        jdbc.update("INSERT INTO sys_business_deleted_record(table_name,record_id,tenant_id,cleanup_id) VALUES('oa_hr_payroll',?,1,?)", String.valueOf(old), op);
+        assertTrue(payroll.list(Map.of("period", "2026-10"), false).isEmpty());
+        var migration = new com.seal.oa.system.BusinessCleanupMigration(jdbc);
+        migration.repairPayrollMonths();
+        migration.repairPayrollMonths();
+        var input = Map.<String, Object>of("period", "2026-10", "attendanceId", wage.get("attendanceId"));
+        var current = payroll.generate(input);
+        assertNotEquals(old, id(current.get("id")));
+        assertEquals(409, assertThrows(ApiException.class, () -> payroll.generate(input)).code());
+        assertEquals(1, payroll.list(Map.of("period", "2026-10"), false).size());
+        assertEquals(1, ((List<?>)current.get("rows")).size());
+        assertEquals(2, com.seal.oa.system.BusinessCleanupScope.raw(() -> jdbc.queryForObject(
+                "SELECT COUNT(*) FROM oa_hr_payroll WHERE period='2026-10'", Integer.class)).intValue());
+    }
+
+    @Test
+    void payrollInputProblemsAreReportedTogetherWithoutSavingAPartialBatch() {
+        long source = confirmed();
+        String phone = "HR" + System.nanoTime();
+        long other = members.invite(Map.of("userName", phone, "phonenumber", phone, "nickName", "无任职期间", "deptId", dept), "test");
+        employees.ensure(other);
+        jdbc.update("DELETE FROM oa_hr_employment_period WHERE user_id=?", other);
+        jdbc.update("INSERT INTO oa_hr_attendance_row(batch_id,user_id,data_json) VALUES(?,?,?)",
+                source, other, "{\"userId\":" + other + "}");
+        var ex = assertThrows(HrPayrollService.PayrollInputException.class,
+                () -> payroll.generate(Map.of("period", "2026-10", "attendanceId", source)));
+        assertEquals(2, ex.issues.size());
+        assertTrue(ex.issues.stream().anyMatch(issue -> issue.get("reason").contains("薪资标准")));
+        assertTrue(ex.issues.stream().anyMatch(issue -> issue.get("reason").contains("任职期间")));
+        assertEquals(Set.of("employeeNo", "employeeName", "reason"), ex.issues.get(0).keySet());
+        assertEquals(409, controller.payrollInputs(ex).get("code"));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_payroll WHERE regular_key='2026-10'", Integer.class));
+    }
+
+    @Test
+    void importedSalaryRequiresExplicitConfirmationBeforeGeneration() {
+        jdbc.update("UPDATE oa_hr_employee SET imported_base_amount=2000 WHERE user_id=?", user);
+        long source = confirmed();
+        var error = assertThrows(HrPayrollService.PayrollInputException.class,
+                () -> payroll.generate(Map.of("period", "2026-10", "attendanceId", source)));
+        assertTrue(error.issues.get(0).get("reason").contains("导入的薪资尚未生效"));
+    }
+
+    @Test
+    void removedAttendanceDoesNotPreventOpeningPreviousPayroll() {
+        var wage = draft();
+        jdbc.update("DELETE FROM oa_hr_attendance_row WHERE batch_id=?", wage.get("attendanceId"));
+        jdbc.update("DELETE FROM oa_hr_attendance_batch WHERE id=?", wage.get("attendanceId"));
+        var detail = payroll.detail(id(wage.get("id")), false);
+        assertEquals(true, detail.get("attendanceChanged"));
+        assertEquals(1, ((List<?>)detail.get("rows")).size());
+    }
+
+    @Test
     void regularDraftCanBeVoidedForRegenerationAndKeepsAuditHistory() {
         var wage = draft();
         long batch = id(wage.get("id"));

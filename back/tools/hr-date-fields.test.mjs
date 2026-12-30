@@ -105,3 +105,57 @@ test('internal wage generation remains permission-checked before opening or load
   await member('PayrollWorkspace.vue','methods','openGenerate').call(vm,'generate')
   assert.equal(vm.generateVisible,false)
 })
+
+test('payroll details open the selected batch in a separate sheet and clear selections on close', async () => {
+  const file = 'PayrollWorkspace.vue'
+  const template = compiler.parseComponent(read(file)).template.content
+  assert.match(template, /<a-drawer\s+:visible="!!detail"[\s\S]*?data-source="items"[\s\S]*?<\/a-drawer>/)
+  const detail = { id: 31, batchType: 'project', rows: [{ id: 9, snapshot: { nickName: '员工甲' } }] }
+  const vm = { detail: null, openingId: null, selectedPaymentIds: [1], selectedVerifyIds: [2] }
+  const open = member(file, 'methods', 'open', { hr: async path => {
+    assert.equal(path, '/payroll/31')
+    return { data: detail }
+  } })
+  await open.call(vm, 31)
+  assert.equal(member(file, 'computed', 'items').call(vm)[0].employeeName, '员工甲')
+  assert.deepEqual(vm.selectedVerifyIds, [])
+  const close = member(file, 'methods', 'closePayroll')
+  vm.selectedItem = detail.rows[0]
+  close.call(vm)
+  assert.equal(vm.detail, detail)
+  vm.selectedItem = null
+  vm.selectedVerifyIds = [9]
+  close.call(vm)
+  assert.equal(vm.detail, null)
+  assert.deepEqual(vm.selectedVerifyIds, [])
+})
+
+test('generation keeps the sheet and selected inputs on failure, displays each issue and clears them on retry', async () => {
+  const file = 'PayrollWorkspace.vue'
+  const vm = {
+    detail: { id: 12, revision: 3 }, generateMode: 'recalculate', generateVisible: true,
+    ruleFields: [], generateForm: { period: '2026-12', attendanceId: 6, ruleSource: 'original' },
+    clearGenerateError: member(file, 'methods', 'clearGenerateError'),
+    $message: { success() {} }, $nextTick() {}, load() {}
+  }
+  const issues = [{ employeeNo: 'UMM1', employeeName: '员工甲', reason: '缺少任职期间' }]
+  const failed = member(file, 'methods', 'generate', { hr: async (path, method, body, inline) => {
+    assert.equal(path, '/payroll/12/recalculate')
+    assert.equal(method, 'post')
+    assert.equal(body.attendanceId, 6)
+    assert.equal(inline, true)
+    throw Object.assign(new Error('资料不全'), { code: 409, data: { issues } })
+  } })
+  await failed.call(vm)
+  assert.equal(vm.detail.revision, 3)
+  assert.equal(vm.generateVisible, true)
+  assert.equal(vm.busy, false)
+  assert.deepEqual(vm.generateIssues, issues)
+  await member(file, 'methods', 'generate', { hr: async () => { throw new Error('SQL error') } }).call(vm)
+  assert.doesNotMatch(vm.generateError, /SQL/)
+  assert.deepEqual(vm.generateIssues, [])
+  await member(file, 'methods', 'generate', { hr: async () => ({ data: { id: 12, period: '2026-12', revision: 4 } }) }).call(vm)
+  assert.equal(vm.generateError, '')
+  assert.equal(vm.detail.revision, 4)
+  assert.equal(vm.generateVisible, false)
+})

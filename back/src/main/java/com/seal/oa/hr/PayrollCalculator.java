@@ -54,6 +54,8 @@ public final class PayrollCalculator {
         if (nonnegative(attendance.get("missingCount"), "缺卡次数").signum() > 0)
             throw new ApiException(409, "考勤存在未处理缺卡，请在钉钉处理后重新导入");
         // One standard per payroll month: use the latest approved effective date up to month end.
+        if (salaries.isEmpty() && (employee.get("importedBaseAmount") != null || employee.get("importedAllowance") != null))
+            throw new ApiException(409, "导入的薪资尚未生效，请在员工档案中新增定薪，补齐生效日期和计薪方式后提交审批");
         var initial = salary(salaries, month.atEndOfMonth());
         boolean segmented =
                 periods.size() > 1

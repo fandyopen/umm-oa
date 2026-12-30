@@ -27,6 +27,28 @@ class BusinessCleanupIntegrationTest {
     Map<String,Object> selection(String page,long id){var row=rows(page,"all").stream().filter(r->r.get("id").toString().equals(""+id)).findFirst().orElseThrow();return Map.of("records",List.of(Map.of("id",row.get("id"),"version",row.get("version"))));}
     Map<String,Object> execute(String page,Map<String,Object> body,String mode){var p=cleanup.preview(page,body);var request=new LinkedHashMap<>(body);request.put("signature",p.get("signature"));request.put("mode",mode);return cleanup.execute(page,request);}
     long rawCount(String table,long id){return BusinessCleanupScope.raw(()->jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE id=?",Long.class,id));}
+    @Test void payrollSoftDeletionReleasesOnlyTheDraftAndRestorationIsAtomic() {
+        long payroll = db.insert("INSERT INTO oa_hr_payroll(period,batch_type,regular_key,rules_json,create_by) VALUES('2026-12','regular','2026-12','{}',1)");
+        jdbc.update("INSERT INTO oa_hr_payroll_item(payroll_id,user_id,snapshot_json,base_amount,allowance,gross_amount,net_amount) VALUES(?,4,'{}',100,0,100,100)", payroll);
+        String op = execute("payroll-batches",selection("payroll-batches",payroll),"auto").get("id").toString();
+        assertNull(BusinessCleanupScope.raw(() -> jdbc.queryForObject("SELECT regular_key FROM oa_hr_payroll WHERE id=?",String.class,payroll)));
+        long newer = db.insert("INSERT INTO oa_hr_payroll(period,batch_type,regular_key,rules_json,create_by) VALUES('2026-12','regular','2026-12','{}',1)");
+        assertEquals(409, assertThrows(ApiException.class, () -> cleanup.restore(op)).code());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_payroll_item WHERE payroll_id=?",Integer.class,payroll));
+        assertEquals(newer,jdbc.queryForObject("SELECT id FROM oa_hr_payroll WHERE regular_key='2026-12'",Long.class));
+        jdbc.update("UPDATE oa_hr_payroll SET status='void',regular_key=NULL WHERE id=?",newer);
+        cleanup.restore(op);
+        assertEquals(payroll,jdbc.queryForObject("SELECT id FROM oa_hr_payroll WHERE regular_key='2026-12'",Long.class));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_payroll_item WHERE payroll_id=?",Integer.class,payroll));
+    }
+
+    @Test void protectedPayrollKeepsItsMonthEvenAfterCleanup() {
+        long payroll = db.insert("INSERT INTO oa_hr_payroll(period,batch_type,regular_key,rules_json,create_by,published,status) VALUES('2026-12','regular','2026-12','{}',1,1,'approved')");
+        jdbc.update("INSERT INTO oa_hr_payroll_item(payroll_id,user_id,snapshot_json,base_amount,allowance,gross_amount,net_amount) VALUES(?,4,'{}',100,0,100,100)", payroll);
+        execute("payroll-batches",selection("payroll-batches",payroll),"auto");
+        assertEquals("2026-12",BusinessCleanupScope.raw(() -> jdbc.queryForObject("SELECT regular_key FROM oa_hr_payroll WHERE id=?",String.class,payroll)));
+    }
+
     @Test void independentContractAndItsOwnedVersionsArePhysicallyRemovedWithoutAReason(){
         jdbc.update("INSERT INTO oa_crm_contract_version(contract_id,version_no,snapshot_json,status,submit_user_id,approval_user_id) VALUES(?,1,'{}','draft',1,1)",contract);
         var result=execute("contracts",selection("contracts",contract),"auto");assertEquals(2,result.get("physicalDeleted"));assertEquals(0,result.get("softDeleted"));assertEquals(0,rawCount("oa_crm_contract",contract));assertEquals(1,rawCount("oa_merchant",customer));

@@ -307,6 +307,13 @@ public class HrController {
         return ApiResult.ok(payroll.detail(id, false));
     }
 
+    @ExceptionHandler(HrPayrollService.PayrollInputException.class)
+    public Map<String, Object> payrollInputs(HrPayrollService.PayrollInputException error) {
+        var result = ApiResult.error(error.code(), error.getMessage());
+        result.put("data", Map.of("issues", error.issues));
+        return result;
+    }
+
     @PostMapping("/payroll")
     public Map<String, Object> generate(@RequestBody Map<String, Object> b) {
         return ApiResult.ok(payroll.generate(b));

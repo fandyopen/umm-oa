@@ -418,13 +418,8 @@ public class HrPayrollService {
 
     boolean attendanceChanged(Map<String, Object> batch) {
         return optionalId(batch.get("attendanceId")) > 0
-                && !"confirmed"
-                        .equals(
-                                d.one(
-                                                "SELECT status FROM oa_hr_attendance_batch WHERE"
-                                                        + " id=?",
-                                                batch.get("attendanceId"))
-                                        .get("status"));
+                && d.rows("SELECT id FROM oa_hr_attendance_batch WHERE id=? AND status='confirmed'",
+                        batch.get("attendanceId")).isEmpty();
     }
 
     String sourceSignature(long user, String period) {
@@ -486,22 +481,22 @@ public class HrPayrollService {
         if (rows.size() != attendance.memberUserIds(source).size()) throw new ApiException(403, "工资批次包含超出权限的员工");
         rows = rows.stream().filter(r -> !d.system.isOutsourced(id(r.get("userId")))).toList();
         if (rows.isEmpty()) throw new ApiException(400, "当前考勤没有可核算的内部员工；外包员工请从项目服务表单生成工资");
-        if (d.jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM oa_hr_payroll WHERE regular_key=?",
-                        Long.class,
-                        period)
-                > 0) throw new ApiException(409, "本月已有常规工资表，请重算原草稿或创建补发批次");
-        long batch =
-                d.insert(
-                        "INSERT INTO"
-                            + " oa_hr_payroll(period,batch_type,regular_key,attendance_id,rules_json,create_by)"
+        if (d.jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_payroll WHERE regular_key=?", Long.class, period) > 0)
+            throw new ApiException(409, "本月已有常规工资表，请重算原草稿或创建补发批次");
+        if (com.seal.oa.system.BusinessCleanupScope.raw(() -> d.jdbc.queryForObject(
+                "SELECT COUNT(*) FROM oa_hr_payroll WHERE regular_key=?", Long.class, period)) > 0)
+            throw new ApiException(409, "本月已有受保护的历史工资，请联系管理员在业务数据清理记录中核对工资、发放及关联提成，不能重复生成");
+        var calculated = calculateRows(period, rows, rules);
+        long batch;
+        try {
+            batch = d.insert(
+                    "INSERT INTO oa_hr_payroll(period,batch_type,regular_key,attendance_id,rules_json,create_by)"
                             + " VALUES(?,'regular',?,?,?,?)",
-                        period,
-                        period,
-                        source,
-                        d.json(rules),
-                        AuthContext.userId());
-        fill(batch, period, rows, rules);
+                    period, period, source, d.json(rules), AuthContext.userId());
+        } catch (org.springframework.dao.DuplicateKeyException conflict) {
+            throw new ApiException(409, "本月工资表已生成或恢复，请刷新工资列表后查看");
+        }
+        saveRows(batch, calculated);
         consumeCommissions(batch,true);
         d.history("payroll", batch, null, "生成工资草稿", Map.of("attendanceId", source, "rules", rules));
         return detail(batch, false);
@@ -528,11 +523,26 @@ public class HrPayrollService {
         d.history("payroll", payroll, null, "作废工资草稿", Map.of("reason", reason));
     }
 
-    void fill(
-            long batch, String period, List<Map<String, Object>> rows, Map<String, Object> rules) {
+    static final class PayrollInputException extends ApiException {
+        final List<Map<String, String>> issues;
+
+        PayrollInputException(int code, List<Map<String, String>> issues) {
+            super(code, issues.size() + " 名员工的核算资料需要处理，本次未生成或更改工资。"
+                    + issues.get(0).get("employeeName") + "：" + issues.get(0).get("reason"));
+            this.issues = List.copyOf(issues);
+        }
+    }
+
+    private record CalculatedRow(long user, String snapshot, Map<String, Object> amounts,
+                                 BigDecimal gross, BigDecimal net) {}
+
+    private List<CalculatedRow> calculateRows(
+            String period, List<Map<String, Object>> rows, Map<String, Object> rules) {
+        var calculated = new ArrayList<CalculatedRow>();
+        var issues = new ArrayList<Map<String, String>>();
+        int firstCode = 409;
         for (var a : rows) {
             long user = id(a.get("userId"));
-            if (d.system.isOutsourced(user)) continue;
             var e = d.employee(user);
             e.put("employmentPeriods", employmentPeriods(user, period));
             var salaries = d.effectiveSalaries(user);
@@ -549,16 +559,20 @@ public class HrPayrollService {
                             .map(r -> d.object(r.get("dataJson")))
                             .toList();
             Map<String, Object> amounts;
+            BigDecimal gross, net;
             try {
                 amounts = PayrollCalculator.calculate(period, e, a, salaries, daily, rules);
+                gross = number(amounts.get("baseAmount"), "基本工资")
+                        .add(number(amounts.get("allowance"), "补贴"))
+                        .add(number(amounts.get("overtime"), "加班工资"));
+                net = gross.subtract(number(amounts.get("deduction"), "扣款"));
+                if (net.signum() < 0) throw new ApiException(409, "核算实发为负数，请核对计薪规则");
             } catch (ApiException ex) {
-                throw new ApiException(
-                        ex.code(),
-                        text(e.get("employeeNo"))
-                                + " "
-                                + text(e.get("nickName"))
-                                + "："
-                                + ex.getMessage());
+                if (ex.code() != 400 && ex.code() != 409) throw ex;
+                if (issues.isEmpty()) firstCode = ex.code();
+                issues.add(Map.of("employeeNo", text(e.get("employeeNo")),
+                        "employeeName", text(e.get("nickName")), "reason", ex.getMessage()));
+                continue;
             }
             var snapshot = new LinkedHashMap<String, Object>();
             for (String key :
@@ -578,25 +592,22 @@ public class HrPayrollService {
             snapshot.put("segments", amounts.get("segments"));
             snapshot.put("sourceSignature", sourceSignature(user, period));
             snapshot.put("employmentPeriods", e.get("employmentPeriods"));
-            BigDecimal gross =
-                    number(amounts.get("baseAmount"), "基本工资")
-                            .add(number(amounts.get("allowance"), "补贴"))
-                            .add(number(amounts.get("overtime"), "加班工资"));
-            BigDecimal net = gross.subtract(number(amounts.get("deduction"), "扣款"));
-            if (net.signum() < 0) throw new ApiException(409, "核算实发为负数，请核对计薪规则");
+            calculated.add(new CalculatedRow(user, d.json(snapshot), amounts, money(gross), money(net)));
+        }
+        if (!issues.isEmpty()) throw new PayrollInputException(firstCode, issues);
+        return calculated;
+    }
+
+    private void saveRows(long batch, List<CalculatedRow> rows) {
+        for (var row : rows) {
+            var amounts = row.amounts();
             d.insert(
                     "INSERT INTO"
                         + " oa_hr_payroll_item(payroll_id,user_id,snapshot_json,base_amount,allowance,overtime,deduction,gross_amount,net_amount)"
                         + " VALUES(?,?,?,?,?,?,?,?,?)",
-                    batch,
-                    user,
-                    d.json(snapshot),
-                    amounts.get("baseAmount"),
-                    amounts.get("allowance"),
-                    amounts.get("overtime"),
-                    amounts.get("deduction"),
-                    money(gross),
-                    money(net));
+                    batch, row.user(), row.snapshot(),
+                    amounts.get("baseAmount"), amounts.get("allowance"),
+                    amounts.get("overtime"), amounts.get("deduction"), row.gross(), row.net());
         }
     }
 
@@ -634,6 +645,7 @@ public class HrPayrollService {
         rows = rows.stream().filter(r -> !d.system.isOutsourced(id(r.get("userId")))).toList();
         if (rows.isEmpty()) throw new ApiException(400, "当前考勤没有可核算的内部员工；外包员工请从项目服务表单生成工资");
         var rules = ruleService.forRecalculation(text(b.get("period")), body, d.object(b.get("rulesJson")));
+        var calculated = calculateRows(text(b.get("period")), rows, rules);
         var commissionReasons = new HashMap<Long, String>();
         for (var item : previousItems)
             if (optionalMoney(item.get("commissionManualDelta")).signum() != 0)
@@ -654,7 +666,7 @@ public class HrPayrollService {
                         recalcReason));
         d.jdbc.update("UPDATE oa_commission_line SET payroll_item_id=NULL WHERE payroll_item_id IN (SELECT id FROM oa_hr_payroll_item WHERE payroll_id=?)", batch);
         d.jdbc.update("DELETE FROM oa_hr_payroll_item WHERE payroll_id=?", batch);
-        fill(batch, text(b.get("period")), rows, rules);
+        saveRows(batch, calculated);
         relinkCommissionSources(batch, commissionReasons);
         d.jdbc.update(
                 "UPDATE oa_hr_payroll SET"
@@ -863,9 +875,9 @@ public class HrPayrollService {
 
     @Transactional
     public Map<String, Object> saveTax(long payroll, long item, Map<String, Object> body) {
-        if ("project".equals(batch(payroll,false).get("batchType"))) return adjustProject(payroll,item,body,true);
         d.require(PAYROLL, "edit");
         var b = batch(payroll, true);
+        if ("project".equals(b.get("batchType"))) return adjustProject(payroll, item, body, true, b);
         d.revision(b, body);
         d.expect(b, "draft", "rejected");
         access(payroll);
@@ -893,9 +905,9 @@ public class HrPayrollService {
 
     @Transactional
     public Map<String, Object> saveItemAdjustment(long payroll, long item, Map<String, Object> body) {
-        if("project".equals(batch(payroll,false).get("batchType")))return adjustProject(payroll,item,body,false);
         d.require(PAYROLL, "edit");
         var batch = batch(payroll, true);
+        if ("project".equals(batch.get("batchType"))) return adjustProject(payroll, item, body, false, batch);
         d.revision(batch, body);
         d.expect(batch, "draft", "rejected");
         if (!Set.of("regular", "supplement").contains(text(batch.get("batchType"))))
@@ -949,8 +961,8 @@ public class HrPayrollService {
         return detail(payroll, false);
     }
 
-    private Map<String,Object> adjustProject(long payroll,long item,Map<String,Object> body,boolean taxOnly) {
-        d.require(PAYROLL,"edit");var b=batch(payroll,true);d.revision(b,body);d.expect(b,"draft","rejected");access(payroll);
+    private Map<String,Object> adjustProject(long payroll,long item,Map<String,Object> body,boolean taxOnly,Map<String,Object> b) {
+        d.revision(b,body);d.expect(b,"draft","rejected");access(payroll);
         var row=d.one("SELECT * FROM oa_hr_payroll_item WHERE payroll_id=? AND id=? FOR UPDATE",payroll,item);var snapshot=d.object(row.get("snapshotJson"));
         String reason=limited(body.get("reason"),1000);var before=new LinkedHashMap<>(row);BigDecimal net,gross,tax,adjustment,contribution,deduction,base;
         if("2".equals(String.valueOf(snapshot.get("employeeCostVersion")))) {

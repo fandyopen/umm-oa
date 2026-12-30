@@ -31,5 +31,13 @@ public class BusinessCleanupMigration implements ApplicationRunner {
             jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES(?)",marker);
         }
         ((BusinessCleanupDataSource.Visibility)jdbc.getDataSource()).enableCleanupVisibility();
+        repairPayrollMonths();
+    }
+
+    public void repairPayrollMonths() {
+        BusinessCleanupScope.raw(() -> {
+            PayrollMonthKeys.release(jdbc, null);
+            return null;
+        });
     }
 }

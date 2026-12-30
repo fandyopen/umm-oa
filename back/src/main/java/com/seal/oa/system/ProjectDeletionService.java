@@ -129,6 +129,7 @@ public class ProjectDeletionService {
                     changed+=jdbc.update("INSERT INTO sys_business_deleted_record(table_name,record_id,tenant_id,cleanup_id) VALUES(?,?,?,?)",entry.getKey(),id,plan.tenant,operation);
                 }
             }
+            if (!physical) PayrollMonthKeys.release(jdbc, operation);
             result.put("physicalDeleted",physical?changed:0);result.put("softDeleted",physical?0:changed);
             jdbc.update("UPDATE sys_business_cleanup_history SET result_json=? WHERE id=?",encode(result),operation);
             refresh(plan);
@@ -260,6 +261,7 @@ public class ProjectDeletionService {
                 if(alreadyPaid(item.getKey()))throw new ApiException(409,"共享工资已在删除后发放，请先核对该工资项");
                 applyDelta(item.getKey(),new PayrollDelta(item.getValue().path("commission").decimalValue(),item.getValue().path("adjustment").decimalValue()));
             }
+            PayrollMonthKeys.restore(jdbc, operation);
             int count=jdbc.update("DELETE FROM sys_business_deleted_record WHERE cleanup_id=? AND tenant_id=?",operation,user.tenantId());
             refresh(plan);
             return Map.of("restored",count);
