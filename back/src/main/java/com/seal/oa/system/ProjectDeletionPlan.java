@@ -199,6 +199,7 @@ final class ProjectDeletionPlan {
 
     private void commissionsAndPayroll() {
         for(long project:projects)take("oa_commission_plan","tenant_id=? AND entity_type='project' AND entity_id=?",tenant,project);
+        follow("oa_commission_review","statement_id","oa_crm_contract_monthly_settlement");
         follow("oa_commission_statement_basis","statement_id","oa_crm_contract_monthly_settlement");
         linked("oa_commission_attribution","id",values("oa_commission_statement_basis","attribution_id"));
         follow("oa_commission_attribution","application_id","oa_recruit_application");

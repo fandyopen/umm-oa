@@ -217,3 +217,148 @@ test('receipt progress limits edits and preserves missing role guidance per stat
   assert.equal(vm.pending.length,1);assert.equal(vm.pending[0].reason,'待分配商务提成')
   vm.$destroy()
 })
+
+const reviewedBill = (overrides={}) => row({
+  statementId:6, attributionId:-6, side:'development', calculationMode:'bill_net_cash',
+  systemEstimated:4350, systemReceived:0, reviewEstimated:4350, reviewReceived:0,
+  reviewStatus:'pending', reviewId:0, reviewSignature:'v1', availableAmount:null, ...overrides
+})
+
+test('a pending estimate can be reviewed even if unrelated roles and the receipt are missing',async()=>{
+  const calls=[]
+  const vm=component(async(path,method,body)=>{calls.push({path,body});return {data:{count:1}}},{canAdjust:true,canPublish:true})
+  vm.data={lines:[],cutoffDate:'2026-12-30',progress:[reviewedBill()],pending:[{kind:'plan',independentReview:true}]}
+  const person=vm.groups[0]
+  assert.equal(vm.totals.pendingPeople,1)
+  assert.equal(vm.totals.reviewEstimated,4350)
+  assert.equal(vm.totals.reviewReceived,0)
+  assert.equal(vm.employeeSelection.getCheckboxProps(person).props.disabled,false)
+  vm.employeeSelection.onChange([person.key])
+  assert.equal(vm.selectedPending.length,1)
+  vm.openReview(vm.selectedPending)
+  vm.review.items[0].reviewEstimated=4000
+  assert.equal(person.reviews[0].reviewEstimated,4350)
+  await vm.saveReviews(vm.review.items,false)
+  assert.equal(calls[0].path,'/monthly/reviews/draft')
+  assert.equal(calls[0].body.items[0].reviewEstimated,4000)
+  assert.equal(calls[1].path,'/monthly')
+  assert.equal(calls.length,2)
+  vm.$destroy()
+})
+
+test('selected review rows exclude locked entries, and only current unposted balances count for submission',async()=>{
+  const vm=component(()=>assert.fail('read-only review must not post'),{canPublish:true,canSubmit:true})
+  vm.data={lines:[],progress:[reviewedBill({reviewStatus:'changed',reviewEstimated:3000,reviewReceived:1000}),
+    reviewedBill({side:'commercial',reviewStatus:'published',reviewLocked:true,reviewEstimated:0,reviewReceived:200,availableAmount:0})],
+    editSignature:'r2',previewLines:[row({batchId:undefined,userId:12})],pending:[{kind:'plan',independentReview:true}]}
+  assert.equal(vm.submitBlockedReason,'')
+  const employee=vm.groups.find(person=>person.userId===8)
+  assert.equal(employee.reviewReceived,1200)
+  vm.employeeSelection.onChange([employee.key])
+  assert.equal(vm.selectedReviews.length,1)
+  assert.equal(vm.selectedPending[0].side,'development')
+  vm.openReview(vm.selectedPending,true)
+  await vm.saveReviews(vm.review.items,false)
+  assert.equal(vm.saving,false)
+  vm.$destroy()
+})
+
+test('business balances hide unpublished amounts and keep the previous publication during recheck',()=>{
+  const source=compiler.parseComponent(read('src/components/CommissionBalance.vue'))
+  assert.deepEqual(compiler.compile(source.template.content).errors,[])
+  const options=new Function(source.script.content.replace('export default','return'))()
+  const vm=new Vue({...options,propsData:{field:'estimatedCommission',row:{estimatedCommission:0,commissionDetails:[{published:false,pendingReview:true}]}}})
+  assert.equal(vm.balance('estimatedCommission'),'—')
+  assert.equal(vm.reviewNotice,'待财务人员核查')
+  vm.row={estimatedCommission:4000,commissionDetails:[{published:true,pendingReview:true}]}
+  assert.equal(vm.balance('estimatedCommission'),'4,000.00')
+  assert.match(vm.reviewNotice,/待重新核查/)
+  vm.$destroy()
+})
+
+test('general commission management does not grant the independent publication action',async()=>{
+  const {hasModuleAction}=await import('../../src/utils/modulePermission.js')
+  const meta={moduleId:341410,perms:'finance:commission:list'}
+  assert.equal(hasModuleAction(['module:341410:manage','finance:commission:adjust'],meta,'publish'),false)
+  assert.equal(hasModuleAction(['finance:commission:publish'],meta,'publish'),true)
+  assert.equal(hasModuleAction(['*:*:*'],meta,'publish'),true)
+})
+
+test('editing the total for a partially paid bill splits it to cents and preserves the full amount',()=>{
+  const source=compiler.parseComponent(read('src/views/eos/crm/finance/modules/CommissionReviewDialog.vue'))
+  assert.deepEqual(compiler.compile(source.template.content).errors,[])
+  const deps={money:String,departmentRoleName:String,...ledger}
+  const {methods}=new Function(...Object.keys(deps),source.script.content.replace(/^import .*$/gm,'').replace('export default','return'))(...Object.values(deps))
+  const bill={billAmount:20000,netReceivedAmount:5000}
+  methods.splitTotal(bill,4000)
+  assert.equal(bill.reviewEstimated,3000)
+  assert.equal(bill.reviewReceived,1000)
+  methods.splitTotal(bill,4000.02)
+  assert.equal(bill.reviewReceived,1000.01)
+  assert.equal(bill.reviewEstimated,3000.01)
+})
+
+test('published estimates explain the wait and link to the exact bill without counting it as missing data',()=>{
+  const vm=component(()=>assert.fail('waiting for cash must not write'),{canSubmit:true})
+  const published=reviewedBill({reviewStatus:'published',reviewEstimated:300,serviceMonth:'2026-11',billAmount:20000,
+    netReceivedAmount:0,invoicedAmount:20000,availableAmount:0,actionKind:'receipt',reasons:['尚未回款']})
+  vm.data={progress:[published,{...published,userId:9}],previewLines:[],pending:[
+    {kind:'plan',independentReview:true,statementId:6,reason:'待分配：商务、中后台。已明确的人员可先核查发布'},
+    {sourceType:'department',id:-6,reason:'按账单累计净回款比例计算'}
+  ]}
+  assert.equal(vm.workflowStep,3)
+  assert.match(vm.nextStep.title,/预估提成已发布，等待客户回款/)
+  assert.match(vm.nextStep.text,/重新核查并发布/)
+  assert.match(vm.submitBlockedReason,/待回款/)
+  assert.equal(vm.pendingTitle,'待分配：商务、中后台')
+  assert.equal(vm.pending.length,1)
+  assert.equal(vm.waitingBills.length,1)
+  let target
+  vm.$on('prepare',r=>{target=r})
+  vm.viewBills(vm.waitingBills)
+  assert.equal(target.statementId,6)
+  assert.equal(target.projectId,20)
+  assert.equal(target.serviceMonth,'2026-11')
+  assert.equal(target.kind,'receipt')
+  vm.data.progress.push({...published,statementId:7,serviceMonth:'2026-12',invoicedAmount:0})
+  vm.viewBills(vm.waitingBills)
+  assert.equal(vm.billList.length,2)
+  assert.equal(vm.billList[1].kind,'invoice')
+  vm.$destroy()
+})
+
+test('partial receipts require publication, then the whole month submits only new amounts including reversals',()=>{
+  const vm=component(()=>assert.fail('guidance must not write'),{canSubmit:true})
+  const paid=reviewedBill({reviewStatus:'changed',publishedReceived:0,netReceivedAmount:5000,billAmount:20000,
+    reviewReceived:75,reviewEstimated:225,availableAmount:null})
+  vm.data={progress:[paid],previewLines:[],pending:[],editSignature:'cash'}
+  assert.match(vm.nextStep.title,/重新核查并发布/)
+  assert.match(vm.submitBlockedReason,/先核查发布/)
+  vm.data.progress=[{...paid,reviewStatus:'published',availableAmount:75}]
+  vm.data.previewLines=[row({amount:75}),row({userId:10,amount:-5})]
+  vm.query.keyword='不匹配任何员工'
+  assert.equal(vm.groups.length,0)
+  assert.equal(vm.submitBlockedReason,'')
+  assert.match(vm.nextStep.title,/70.00 元.*扣回/)
+  assert.match(vm.nextStep.text,/无需等全部收齐/)
+  assert.equal(vm.workflowStep,4)
+  vm.data={...vm.data,previewLines:[],batch:{status:'approving'}}
+  assert.match(vm.nextStep.title,/审批中/)
+  vm.data.batch.status='approved'
+  assert.equal(vm.workflowStep,5)
+  assert.match(vm.nextStep.text,/人事/)
+  vm.data.batch.status='linked'
+  assert.match(vm.nextStep.title,/已入薪/)
+  vm.$destroy()
+})
+
+test('real prerequisites outrank the ready message and published zero never prompts a receipt',()=>{
+  const vm=component(()=>{}, {canSubmit:true})
+  vm.data={previewLines:[row()],editSignature:'draft',pending:[{kind:'basis',reason:'待核定'}]}
+  assert.equal(vm.nextStep.ready,undefined)
+  assert.equal(vm.nextStep.text,'待核定')
+  vm.data={progress:[reviewedBill({reviewStatus:'published',reviewEstimated:0,netReceivedAmount:0,billAmount:1000})],previewLines:[]}
+  assert.equal(vm.waitingBills.length,0)
+  assert.match(vm.nextStep.title,/暂无新增/)
+  vm.$destroy()
+})

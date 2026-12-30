@@ -94,6 +94,15 @@
         <a-descriptions-item label="项目税费">{{ money(detail.accountingTaxAmount) }}</a-descriptions-item>
         <a-descriptions-item label="提成基数口径">{{ Number(detail.accountingVersion)>=2 ? detail.commissionBasis==='service_fee' ? '服务费／差价' : '毛利（正值）' : '历史手工核定' }}</a-descriptions-item>
       </a-descriptions>
+      <div v-if="$route.query.from==='commission-readiness' && detail.status==='active'" class="notice">
+        <a-alert type="info" show-icon message="按此项目和服务月份核对开票、回款进度" description="客户实际打款后再登记回款。确认到账后，回到月度提成核算刷新，重新核查发布后即可提交差额审批。" />
+        <a-space class="tw-mt-2">
+          <a-button v-if="detail.canReceipt && showModuleAction('finance','add') && showModuleAction('receipt')" type="primary" @click="openReceipt(detail)">登记回款</a-button>
+          <a-button v-else-if="detail.hasReceipt && showModuleAction('receipt')" @click="openReceipt(detail)">查看回款</a-button>
+          <a-button v-if="detail.canInvoice && showModuleAction('finance','add') && showModuleAction('invoice')" @click="openInvoice(detail)">申请开票</a-button>
+          <a-button v-else-if="detail.hasInvoice && showModuleAction('invoice')" @click="openInvoice(detail)">查看开票</a-button>
+        </a-space>
+      </div>
       <a-alert v-if="detail.accountingNeedsReview" class="notice" type="warning" show-icon message="核定资料已变化，请按当前客户账单重新核定毛利与提成基数。" />
       <p class="notice"><a v-for="file in filesOf(detail.statementAttachment)" :key="file.url" :href="file.url" target="_blank" rel="noopener noreferrer" class="attachment">{{ file.name }}</a></p>
       <a-alert v-if="detail.blockedReason" type="info" show-icon :message="detail.blockedReason" />
@@ -183,7 +192,7 @@ export default {
         const response = await accountMonthlyStatement(payload.id, payload)
         this.accounting = null
         await this.load()
-        this.$message.success('毛利与提成基数已核定，账单审批通过后可查看预估提成，回款后按比例结算')
+        this.$message.success('毛利与提成基数已核定，账单审批通过后请到月度提成核算核查并发布')
       } finally {
         this.saving = false
       }

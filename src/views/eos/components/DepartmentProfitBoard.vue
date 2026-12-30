@@ -20,7 +20,7 @@
         <template slot="profit" slot-scope="_,r"><strong :class="{loss:Number(r.grossMargin)<0}">{{ money(r.grossMargin) }}</strong><div class="muted">{{ percent(r.grossMarginRate) }}</div><a-tag v-if="r.pendingCostCount" color="orange">{{ r.pendingCostCount }} 个项目待核对</a-tag></template>
         <template slot="action" slot-scope="_,r"><a @click="openPerson(r)">关联项目</a></template>
       </a-table></div>
-      <p class="muted">毛利沿用财务账单的核算结果，缺少成本依据显示待核对；月结提成按账单服务月份统计，审批通过并核定后显示预估。按截至期末的累计净回款比例转入已回款提成，点击金额可查看明细。实际入薪以财务核算审批为准。跨多个项目的合同级提成只计个人汇总，未明确项目时不重复摊入各项目。</p>
+      <p class="muted">毛利沿用财务账单的核算结果，缺少成本依据显示待核对；月结提成按账单服务月份统计，财务确认发布后显示金额。未发布显示待财务人员核查，重新核查期间保留上次发布金额。点击金额可查看明细。实际入薪以财务核算审批为准。跨多个项目的合同级提成只计个人汇总，未明确项目时不重复摊入各项目。</p>
     </a-spin>
     <a-drawer :visible="!!selected" :title="selected ? selected.userName + '的关联项目' : ''" width="min(1400px,96vw)" destroy-on-close @close="selected=null"><personal-dashboard v-if="selected" :perspective="perspective" :department-user-id="selected.userId" :subject-name="selected.userName" :initial-period="{startMonth:query.startMonth,endMonth:query.endMonth,customerId:query.customerId}" /></a-drawer>
   </div>

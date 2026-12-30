@@ -72,7 +72,7 @@ public final class CommissionMonthlyWorkbench {
                 JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id
                 LEFT JOIN oa_commission_statement_basis x ON x.statement_id=b.id AND x.tenant_id=p.tenant_id
                 LEFT JOIN oa_project_commission_selection pc ON pc.project_id=p.id AND pc.tenant_id=p.tenant_id
-                WHERE b.status='active' AND b.service_month<=? AND x.statement_id IS NULL AND c.deleted=0 AND (pc.enabled IS NULL OR pc.enabled=1)
+                WHERE b.status='active' AND b.service_month<=? AND c.deleted=0 AND (pc.enabled IS NULL OR pc.enabled=1)
                   AND NOT EXISTS(SELECT 1 FROM oa_commission_attribution a WHERE a.tenant_id=p.tenant_id
                       AND a.contract_id=c.id AND a.source_type<>'department' AND a.status='confirmed')
                 ORDER BY b.service_month DESC,b.id DESC
@@ -84,13 +84,15 @@ public final class CommissionMonthlyWorkbench {
             if(selectedPlan.isEmpty()&&row.get("projectCommissionEnabled")==null)selectedPlan=plans.stream().filter(p->"contract".equals(p.get("entityType"))&&number(p.get("entityId"))==number(row.get("contractId"))&&text(p.get("effectiveMonth")).compareTo(text(row.get("serviceMonth")))<=0).findFirst();
             boolean hasPlan=selectedPlan.isPresent()&&!s.list(s.object(selectedPlan.get().get("snapshotJson")).get("participants")).isEmpty();
             var source=statementSources.get(number(row.get("statementId")));
+            if(source!=null&&source.containsKey("customerAccounting"))row.put("independentReview",true);
             if(source!=null&&source.containsKey("suggestedParticipants")){
                 var missing=(List<?>)source.get("missingSides");
                 var names=missing.stream().map(side->DepartmentCommissionService.label(text(side))).toList();
-                row.put("reason",names.isEmpty()?"待确认推荐的提成人员及份额":"待分配："+String.join("、",names)+"。请确认项目人员及份额");
-                row.put("kind","plan");pending.add(row);continue;
+                if(names.isEmpty()&&!s.object(source.get("resultJson")).isEmpty())continue;
+                row.put("reason",names.isEmpty()?"请先核定账单毛利和提成基数":"待分配："+String.join("、",names)+"。已明确的人员可先核查发布");
+                row.put("kind",names.isEmpty()?"basis":"plan");pending.add(row);continue;
             }
-            if(hasPlan&&source!=null&&source.get("resultJson")!=null&&!s.object(source.get("resultJson")).isEmpty())continue;
+            if((hasPlan||source!=null&&number(source.get("attributionId"))>0)&&source!=null&&source.get("resultJson")!=null&&!s.object(source.get("resultJson")).isEmpty())continue;
             row.put("reason",hasPlan?"待在客户账单核定毛利／提成":row.get("projectCommissionEnabled")!=null?"已选基础提成方案，待配置提成人员及份额":"待配置适用提成方案及人员");
             row.put("kind",hasPlan?"basis":"plan");pending.add(row);
         }
@@ -106,7 +108,7 @@ public final class CommissionMonthlyWorkbench {
         result.put("lines",normalize(s,raw));result.put("pending",pending);result.put("calculationError",error);
         result.put("progress",progress);result.put("progressScope",showProgress?"live":"snapshot");
         result.put("needsRecalculation",editable&&live!=null&&!text(batch.get("signature")).equals(live.signature()));
-        result.put("previewSignature",batch==null&&live!=null?live.signature():null);
+        result.put("previewSignature",!editable&&live!=null?live.signature():null);
         result.put("editSignature",live==null?null:live.signature());
         if(live!=null){
             var preview=normalize(s,live.lines());

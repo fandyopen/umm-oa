@@ -387,6 +387,7 @@ public class PersonalDashboardService {
                 if(target==0)target=jobProjects.getOrDefault(id(line.get("jobId")),list.size()==1?list.get(0):0L);
                 if(target!=0&&!projects.containsKey(target))continue;
                 line.put("projectId",target);
+                if((id(line.get("statementId"))>0||"bill_net_cash".equals(snap.get("calculationMode")))&&Set.of("draft","approving").contains(line.get("status")))continue;
                 if(!Set.of("bill_confirmed","bill_net_cash").contains(text(snap.get("calculationMode")))&&!"manual".equals(line.get("side"))){
                     var detail=new LinkedHashMap<String,Object>();detail.put("projectName",projects.getOrDefault(target,Map.of()).getOrDefault("name",contracts.get(id(line.get("contractId"))).get("name")));
                     detail.put("serviceMonth",line.get("period"));detail.put("legacy",true);detail.put("name",snap.get("name"));

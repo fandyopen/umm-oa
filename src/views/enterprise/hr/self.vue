@@ -29,23 +29,23 @@
             ></a-table
           ></a-tab-pane
         ><a-tab-pane v-if="!outsourced" key="commission" tab="我的提成">
-          <a-alert type="info" show-icon message="销售签约后查看预计业绩，实际回款后可结算；交付按入职或验收条件释放。预计、可核算与实际发放分别记录。" class="tw-mb-4" />
+          <a-alert type="info" show-icon message="月结提成由财务核查发布，复核期间显示上次发布金额。原方案按签约、入职或验收条件统计，实际发放请查看下方明细。" class="tw-mb-4" />
           <a-button icon="reload" @click="loadCommissions">刷新提成</a-button>
           <h3 class="tw-mt-4">我的业绩进度</h3>
           <a-alert v-if="commissionError" type="error" :message="commissionError" show-icon />
           <a-table :data-source="commissionProgress" row-key="id" size="small" class="tw-mt-3">
-            <a-table-column title="客户" data-index="customerName" /><a-table-column title="合同" data-index="contractName" />
+            <a-table-column title="客户" data-index="customerName" /><a-table-column title="合同 / 项目月份" data-index="contractName" />
             <a-table-column title="贡献"
               ><template slot-scope="_, r">{{ departmentRoleName(r.side) }}</template></a-table-column
             >
-            <a-table-column title="预计提成"
-              ><template slot-scope="_, r">{{ money(r.expectedAmount) }}</template></a-table-column
+            <a-table-column title="预估（待回款）/ 原方案预计"
+              ><template slot-scope="_, r">{{ r.expectedAmount == null ? '—' : money(r.expectedAmount) }}</template></a-table-column
             >
-            <a-table-column title="累计满足条件"
-              ><template slot-scope="_, r">{{ money(r.earnedAmount) }}</template></a-table-column
+            <a-table-column title="已回款提成 / 原方案可核算"
+              ><template slot-scope="_, r">{{ r.earnedAmount == null ? '—' : money(r.earnedAmount) }}</template></a-table-column
             >
             <a-table-column title="待核算 / 扣回"
-              ><template slot-scope="_, r">{{ money(r.pendingAmount) }}</template></a-table-column
+              ><template slot-scope="_, r">{{ r.pendingAmount == null ? '—' : money(r.pendingAmount) }}</template></a-table-column
             >
             <a-table-column title="进度" data-index="state" /><a-table-column title="说明" data-index="reason" />
           </a-table>

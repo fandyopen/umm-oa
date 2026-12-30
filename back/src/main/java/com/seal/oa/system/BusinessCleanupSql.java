@@ -21,7 +21,7 @@ public final class BusinessCleanupSql {
     public static String key(String table){return switch(table){case "oa_hr_employee"->"user_id";case "oa_hr_salary_effective"->"salary_id";default->"id";};}
     // These tables participate only in project deletion. Keep generic cleanup traversal unchanged.
     private static final Set<String> PROJECT_ONLY = Set.of("oa_project_commission_selection",
-        "oa_commission_plan","oa_commission_statement_basis","oa_commission_adjustment",
+        "oa_commission_plan","oa_commission_review","oa_commission_statement_basis","oa_commission_adjustment",
         "oa_business_notice","oa_business_notice_issue","oa_approval_decision","oa_workflow_cancellation",
         "oa_workflow_action_submission","oa_form_submission","oa_mobile_message_read");
     static boolean visibleTable(String table) { return TABLES.contains(table) || PROJECT_ONLY.contains(table); }

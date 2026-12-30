@@ -13,6 +13,8 @@ public class CommissionController {
     @PostMapping("/department/base-schemes") public Map<String,Object> addBaseScheme(@RequestBody Map<String,Object> body){return ApiResult.ok(baseSchemes.save(null,body));}
     @PutMapping("/department/base-schemes/{id}") public Map<String,Object> editBaseScheme(@PathVariable long id,@RequestBody Map<String,Object> body){return ApiResult.ok(baseSchemes.save(id,body));}
     @GetMapping("/monthly") @com.seal.oa.workflow.PendingWorkflowView({"commission:batch","commission:batches"}) public Map<String,Object> monthly(@RequestParam String period,@RequestParam(required=false) Long batchId){return ApiResult.ok(CommissionMonthlyWorkbench.load(service,period,batchId));}
+    @PostMapping("/monthly/reviews/draft") public Map<String,Object> saveReview(@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveReviews(body,false));}
+    @PostMapping("/monthly/reviews/publish") public Map<String,Object> publishReview(@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveReviews(body,true));}
     @PostMapping("/monthly/employees/draft") public Map<String,Object> saveMonthlyEmployeeDraft(@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveMonthlyEmployeeDraft(body));}
     @PostMapping("/monthly/employees/amounts") public Map<String,Object> saveMonthlyEmployeeAmounts(@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveMonthlyEmployeeAmounts(body));}
     @PostMapping("/monthly/employees/bulk-amounts") public Map<String,Object> saveMonthlyEmployeeAmountsBatch(@RequestBody Map<String,Object> body){return ApiResult.ok(service.saveMonthlyEmployeeAmountsBatch(body));}

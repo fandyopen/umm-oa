@@ -17,7 +17,7 @@
         </div>
         <a-form-model-item label="提成规则（数据字典 CommissionRules）" required><a-select v-model="planForm.ruleCode" @change="ruleChanged" show-search option-filter-prop="children" placeholder="请选择规则"><a-select-option v-for="r in options.rules || []" :key="r.code" :value="r.code">{{ r.name }} · {{ r.code }} · 版本{{ r.revision }}</a-select-option></a-select></a-form-model-item>
         <a-form-model-item v-if="!simplePlan" label="历史回款结算方式"><a-radio-group v-model="planForm.cashPolicy"><a-radio value="proportional">分次回款按比例结算</a-radio><a-radio value="full">本账单收齐后结算</a-radio></a-radio-group></a-form-model-item>
-        <p class="hint">销售、PM、商务、中后台按客户账单核定的同一份提成基数乘各自比例。账单审批通过且财务核定后可查看预估提成，按累计净回款比例结算。</p>
+        <p class="hint">销售、PM、商务、中后台按客户账单核定的同一份提成基数乘各自比例。账单核定后由财务核查并发布提成，按累计净回款比例结算。</p>
         <h4 class="notice">提成人员：同一角色内份额合计100%</h4>
         <p class="hint">销售和项目负责人按已关联的内部员工推荐，已有分配优先。请核对推荐人并补齐商务、中后台等参与人员。一个角色只有一名员工时填100%；不参与分配的人员请移除该行。</p>
         <div v-for="(p,i) in planForm.participants" :key="i" class="participant"><a-select v-model="p.side" style="width:145px"><a-select-option v-for="r in roles" :key="r[0]" :value="r[0]">{{ r[1] }}</a-select-option></a-select><a-select v-model="p.userId" style="width:260px" show-search option-filter-prop="children" placeholder="选择内部员工"><a-select-option v-for="u in options.people || []" :key="u.id" :value="u.id">{{ u.name }} · {{ u.deptName }}</a-select-option></a-select><a-input-number v-model="p.share" :min="0" :max="100" :precision="4" /><span>%</span><a @click="planForm.participants.splice(i,1)">移除</a></div>

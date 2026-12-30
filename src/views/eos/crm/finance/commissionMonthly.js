@@ -110,6 +110,72 @@ export function commissionTotals(lines, progress = []) {
 const sourceKey = row => String(row.attributionId || 'bill:' + row.statementId) + ':' + row.side
 const activeDraft = batch => batch && ['draft', 'rejected'].includes(batch.status)
 
+export const reviewLabel = status => ({pending:'待核查', draft:'核查草稿', changed:'待重新核查', published:'已发布', blocked:'暂不可核查'}[status] || '原方案')
+export const reviewColor = status => ({pending:'orange',draft:'blue',changed:'orange',published:'green',blocked:'red'}[status])
+
+// One invoice or receipt belongs to a statement, even if several employees share it.
+export function outstandingBills(rows) {
+  const bills = new Map()
+  for (const row of rows) {
+    if (row.reviewStatus !== 'published' || !row.statementId || cents(row.reviewEstimated) <= 0 ||
+        cents(row.netReceivedAmount) >= cents(row.billAmount)) continue
+    const invoiceNeeded = row.invoicedAmount != null && cents(row.invoicedAmount) <= cents(row.netReceivedAmount)
+    bills.set(String(row.statementId), {...row, kind:invoiceNeeded ? 'invoice' : 'receipt'})
+  }
+  return [...bills.values()]
+}
+
+// Approval always covers the whole month, regardless of the visible filters or checkboxes.
+export function commissionNextStep(data, preview, canSubmit) {
+  const reviews = (data.progress || []).filter(r=>r.reviewStatus)
+  const toReview = reviews.filter(r=>!r.reviewLocked && r.reviewStatus!=='published')
+  const bills = outstandingBills(reviews)
+  const batch = data.batch?.status
+  if (batch === 'approving') return {step:4, title:'提成审批中', text:'请等待审批结果。通过后，人事可将本批提成计入工资。'}
+  if (preview.length) {
+    const negative = preview.some(r=>Number(r.amount)<0)
+    const total = amount(preview.reduce((sum,r)=>sum+cents(r.amount),0))
+    const value = total.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})
+    return {step:4, ready:true, title:'本月可提交审批 '+value+' 元'+(negative?'（含扣回）':''),
+      text:(canSubmit?'核对本月全部可结算明细后，点击「提交提成审批」。':'请由有提交权限的财务人员提交提成审批。')+
+        (toReview.length?'待核查的账单提成暂不计入本批。':'')+(bills.length?'未回款部分留到后续结算，无需等全部收齐。':'审批通过后由人事计入工资。')}
+  }
+  if (toReview.length) {
+    const changed = toReview.some(r=>r.reviewStatus==='changed' || r.publishedReceived!=null)
+    const paid = toReview.some(r=>Number(r.netReceivedAmount)>0 || Number(r.reservedAmount)>0)
+    return {step:2, title:changed?'提成有变化，请重新核查并发布':'请先核查并发布提成',
+      text:(toReview.some(r=>r.publishedReceived!=null)?'重新发布前保留上次发布金额。':'')+'请财务在员工行点击「核查提成」，核对后选择「确认并发布」。'+
+        (paid?'发布后，有新增或扣回差额即可提交审批。':'发布后员工可查看预估，确认回款后再核查并提交审批。')}
+  }
+  if (batch==='approved' || batch==='linked') {
+    return {step:5,title:batch==='approved'?'提成审批已通过，待人事入薪':'本批提成已入薪',
+      text:(batch==='approved'?'请人事生成或同步本月工资。':'无需重复提交。')+
+        (bills.length?'剩余预估提成待后续回款，确认到账后再核查发布新增差额。':'本月暂无新增可结算差额。')}
+  }
+  if (bills.length) {
+    const partial = bills.some(r=>Number(r.netReceivedAmount)>0)
+    const invoice = bills.some(r=>r.kind==='invoice')
+    return {step:3,title:partial?'已回款部分暂无新增差额，等待后续回款':'预估提成已发布，等待客户回款',
+      text:(invoice?'请先核对开票进度。':'')+'客户打款后，在对应账单登记并确认回款。返回本页刷新，重新核查并发布，即可提交已回款部分的审批，无需等全部收齐。'}
+  }
+  if (reviews.length && reviews.every(r=>r.reviewStatus==='published')) {
+    return {step:4,title:'本月暂无新增可结算差额',text:'发布金额已核算或应计金额为零，无需重复提交。'}
+  }
+  return null
+}
+
+function reviewSummary(group) {
+  const reviews = group.progress.filter(row => row.reviewStatus)
+  const pending = reviews.filter(row => row.reviewStatus !== 'published')
+  const total = key => reviews.length ? amount(reviews.reduce((sum, row) => sum + cents(row[key]), 0)) : null
+  return {
+    reviews, outstandingBills: outstandingBills(reviews), pendingCount: pending.length,
+    reviewStatus: ['changed','draft','pending','blocked','published'].find(status => reviews.some(row => row.reviewStatus === status)),
+    reviewEstimated: total('reviewEstimated'), reviewReceived: total('reviewReceived'),
+    systemEstimated: total('systemEstimated'), systemReceived: total('systemReceived')
+  }
+}
+
 // Saved monthly contributions plus unaccounted deltas; a draft's automatic amount is replaced, never added twice.
 export function monthlyEmployeeRows(lines, progress = [], batch) {
   return commissionGroups(lines, 'employees', progress).map(group => {
@@ -118,7 +184,7 @@ export function monthlyEmployeeRows(lines, progress = [], batch) {
     const adjustment = saved.reduce((sum, line) => sum + cents(line.adjustmentAmount), 0)
     let unknown = 0, changed = false
     for (const source of new Map(group.progress.map(row => [sourceKey(row), row])).values()) {
-      if (source.availableAmount == null) { unknown++; continue }
+      if (source.availableAmount == null) { if (!source.reviewStatus) unknown++; continue }
       const draft = activeDraft(batch) ? saved.filter(line => Number(line.batchId) === Number(batch.id) && sourceKey(line) === sourceKey(source)).reduce((sum, line) => sum + cents(line.automaticAmount), 0) : 0
       const delta = cents(source.availableAmount) - draft
       rule += delta
@@ -129,7 +195,7 @@ export function monthlyEmployeeRows(lines, progress = [], batch) {
     const statuses = group.statuses.filter(status => !['available', 'preview', 'awaiting'].includes(status))
     if (unknown) statuses.push('awaiting')
     if (!statuses.length || changed && !activeDraft(batch)) statuses.push('preview')
-    return { ...group, statuses: [...new Set(statuses)], ruleAmount: unknownOnly ? null : amount(rule), financialAdjustment: amount(adjustment),
+    return { ...group, ...reviewSummary(group), statuses: [...new Set(statuses)], ruleAmount: unknownOnly ? null : amount(rule), financialAdjustment: amount(adjustment),
       finalAmount: unknownOnly ? null : amount(rule + adjustment), unknownCount: unknown, changed,
       projectNames: [...new Set([...group.lines, ...group.progress].map(row => row.projectName).filter(Boolean))] }
   })

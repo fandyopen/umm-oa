@@ -726,3 +726,17 @@ test('fixed service fees preserve acceptance pricing and add payroll exactly onc
   assert.equal(previous.fixedFeeAmount, 125)
   assert.equal(previous.amount, 0)
 })
+
+test('confirmed receipts return to the current project commission worksheet subject to access',async()=>{
+  const {vm}=component(base+'modules/FinanceRecords.vue',{recordType:'receipt'})
+  const routes=[]
+  vm.$router={push:route=>routes.push(route)}
+  const bill={contractId:18,projectId:28,statementId:6,serviceMonth:'2026-10'}
+  vm.checkModuleAction=async()=>false
+  await vm.reviewCommission(bill)
+  assert.equal(routes.length,0)
+  vm.checkModuleAction=async()=>true
+  await vm.reviewCommission(bill)
+  assert.deepEqual(routes,[{path:'/finance/commission',query:{tab:'monthly',period:'2026-11',contractId:'18',projectId:'28'}}])
+  vm.$destroy()
+})

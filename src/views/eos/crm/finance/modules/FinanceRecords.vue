@@ -1,6 +1,6 @@
 <template>
   <div>
-    <a-alert v-if="['invoice', 'receipt'].includes(recordType)" type="info" show-icon class="tw-mb-4" :message="recordType === 'invoice' ? '下一步：选择已确认的项目月份账单申请开票，审批通过后登记实际开票结果。' : '下一步：选择已实际开票的项目月份账单登记回款，可分次收款；到账确认后核定毛利与提成。'" description="月结流程：登记客户账单 → 确认账单 → 申请开票 → 登记实际开票 → 登记回款。一个项目每个月独立关联具体账单，金额不会跨月份混用。" />
+    <a-alert v-if="['invoice', 'receipt'].includes(recordType)" type="info" show-icon class="tw-mb-4" :message="recordType === 'invoice' ? '下一步：选择已确认的项目月份账单申请开票，审批通过后登记实际开票结果。' : '可按项目和账单月份分次登记回款。确认到账后，已核定提成基数的账单可进入「核查提成」重新发布并提交差额审批。'" description="月结流程：登记客户账单 → 确认账单 → 申请开票 → 登记实际开票 → 登记回款。一个项目每个月独立关联具体账单，金额不会跨月份混用。" />
     <a-alert v-if="query.contractId && query.termKey" type="info" show-icon closable message="当前仅显示所选账单的记录，关闭提示可查看全部。" @close="$router.replace({ path: $route.path, query: {} })" class="tw-mb-4" />
     <div class="toolbar">
       <a-input-search v-model="query.keyword" allow-clear placeholder="搜索客户、合同、票号或摘要" class="tw-w-[250px]" @search="search" />
@@ -91,6 +91,7 @@
           <a-button key="history" type="link" size="small" @click="showDetail(r)">历史</a-button>
           <a-button v-if="recordType === 'invoice' && r.status === 'confirmed' && canEnterReceipt(r) && showModuleAction('receipt', 'add')" type="link" size="small" @click="goReceipt(r)">登记回款</a-button>
           <a-button v-if="recordType === 'receipt' && r.statementId && r.status === 'confirmed' && showModuleAction('statements')" type="link" size="small" @click="goAccounting(r)">核定毛利与提成</a-button>
+          <a-button v-if="recordType === 'receipt' && r.projectId && r.statementId && r.status === 'confirmed' && showModuleAction('commission')" type="link" size="small" @click="reviewCommission(r)">核查提成</a-button>
           <a-button key="commission" v-if="recordType === 'receipt' && r.contractId && r.status === 'confirmed' && showModuleAction('commission')" type="link" size="small" @click="openCommission(r)">提成分摊</a-button>
           <div v-if="r.submissionBlockedReason" class="submission-guidance">
             <small class="submission-warning" :title="r.submissionBlockedReason">{{ r.submissionBlockedReason.split('；')[0] }}</small>
@@ -346,6 +347,11 @@ export default {
     }
   },
   methods: {
+    async reviewCommission(row) {
+      if (!await this.checkModuleAction({ module:'commission', label:'核查提成' })) return
+      // The service month may precede the receipt. Open the current worksheet, which includes prior bills.
+      await this.$router.push({path:'/finance/commission',query:{tab:'monthly',projectId:String(row.projectId),contractId:String(row.contractId),period:today().slice(0,7)}})
+    },
     async openCommission(row) {
       if (await this.checkModuleAction({ module: 'commission', label: '回款提成分摊' }))
         this.$router.push({ path: '/finance/commission', query: { customerId: String(row.customerId), receiptId: String(row.originalReceiptId || row.receiptId || row.id) } })

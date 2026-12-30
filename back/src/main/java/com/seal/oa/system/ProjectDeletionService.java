@@ -201,7 +201,7 @@ public class ProjectDeletionService {
         "oa_project_form_employee","oa_project_service_form","oa_project_payroll_source","oa_project_recruit_entry",
         "oa_project_space_file","oa_delivery_project_event","oa_delivery_project_member","oa_delivery_project_job","oa_project_handover_link",
         "oa_project_employee","oa_project_event_node","oa_project_monthly_fulfillment","oa_project_cost_estimate","oa_project_commission_selection",
-        "oa_commission_adjustment","oa_commission_line","oa_commission_statement_basis","oa_commission_allocation","oa_commission_batch",
+        "oa_commission_adjustment","oa_commission_line","oa_commission_review","oa_commission_statement_basis","oa_commission_allocation","oa_commission_batch",
         "oa_commission_attribution","oa_commission_plan","oa_hr_payment","oa_hr_attachment","oa_hr_payroll_item","oa_hr_payroll",
         "oa_finance_collection","oa_finance_record","oa_crm_contract_receipt","oa_finance_receivable","oa_crm_contract_monthly_settlement",
         "oa_recruit_interview","oa_recruit_exception","oa_recruit_replacement","oa_recruit_guarantee_handling","oa_recruit_attachment",

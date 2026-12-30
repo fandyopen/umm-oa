@@ -31,6 +31,7 @@ export function hasModuleAction(permissions, meta, action) {
     || Number(meta.moduleId) === 341002 && action === 'profile_import'
     || Number(meta.moduleId) === 341400 && ['void', 'statement_void'].includes(action)
     || Number(meta.moduleId) === 341409 && action === 'void_project'
+    || Number(meta.moduleId) === 341410 && action === 'publish'
   return granted.includes('*:*:*')
     || granted.includes(permission)
     || granted.includes(`module:${meta.moduleId}:${action}`)

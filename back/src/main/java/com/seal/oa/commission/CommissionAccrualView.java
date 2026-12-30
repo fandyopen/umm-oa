@@ -15,6 +15,7 @@ final class CommissionAccrualView {
         var plans=s.rows("SELECT * FROM oa_commission_plan WHERE tenant_id=? ORDER BY effective_month DESC,id DESC",s.tenant());
         var sources=new ArrayList<>(CustomerStatementCommission.sources(s,cutoff).stream().filter(r->"active".equals(r.get("statementStatus"))).toList());
         var receipts=new DepartmentCommissionService.Receipts(s,sources,cutoff);
+        var reviews=new CommissionReview(s,cutoff,true);
         var projectsWithBill=new HashSet<Long>();
         sources.stream().filter(r->month.equals(r.get("serviceMonth"))).forEach(r->projectsWithBill.add(number(r.get("projectId"))));
         for(var p:s.rows("""
@@ -34,6 +35,9 @@ final class CommissionAccrualView {
         }
         var reserved=new HashMap<String,BigDecimal>();
         for(var r:s.rows("SELECT l.attribution_id,l.user_id,l.side,SUM(l.amount) AS amount FROM oa_commission_line l JOIN oa_commission_batch b ON b.id=l.batch_id WHERE b.tenant_id=? AND b.id<>? AND b.status IN ('draft','approving','approved','linked') GROUP BY l.attribution_id,l.user_id,l.side",s.tenant(),excluded))reserved.put(key(r.get("attributionId"),r.get("userId"),r.get("side")),money(r.get("amount")));
+        var periodKeys=new HashSet<String>();
+        for(var line:s.rows("SELECT DISTINCT l.attribution_id,l.user_id,l.side FROM oa_commission_line l JOIN oa_commission_batch b ON b.id=l.batch_id WHERE b.tenant_id=? AND b.period=? AND b.status IN ('approving','approved','linked')",s.tenant(),month))
+            periodKeys.add(key(line.get("attributionId"),line.get("userId"),line.get("side")));
         var calculated=new HashMap<String,Map<String,Object>>();
         if(live!=null)for(var source:live.overview())for(var person:s.list(source.get("participants")))calculated.put(key(source.get("id"),person.get("userId"),person.get("side")),person);
         var result=new ArrayList<Map<String,Object>>();
@@ -60,7 +64,7 @@ final class CommissionAccrualView {
             boolean known=!basis.isEmpty()&&(billBased||invoice.signum()>0&&invoice.compareTo(money(basis.get("invoiceAmount")))==0);
             if(!text(input.get("accountingDate")).isBlank()&&day(input.get("accountingDate")).isAfter(cutoff)){known=false;reasons.add("提成核定日期晚于本次截止日");}
             boolean unconfirmedPeople=source.containsKey("suggestedParticipants");
-            if(unconfirmedPeople){reasons.add("待确认项目提成人员及份额");action="plan";}
+            if(unconfirmedPeople&&!billBased){reasons.add("待确认项目提成人员及份额");action="plan";}
             if(known&&!Boolean.TRUE.equals(basis.get("qualified")))reasons.add("未满足利润门槛，暂缓释放");
             boolean released=!text(input.get("riskReleaseDate")).isBlank()&&!day(input.get("riskReleaseDate")).isAfter(cutoff);
             var payment=new CustomerStatementCommission.Cash(money(source.get("billAmount")),cash);
@@ -87,18 +91,29 @@ final class CommissionAccrualView {
                     if(known&&basic){accrued=dues.get(index);if(cashValid){available=eligible.get(index).subtract(reserved.getOrDefault(ledgerKey,money(0)));waiting=accrued.subtract(eligible.get(index)).max(BigDecimal.ZERO);}if(held.signum()>0)messages.add("含风险暂扣，待确认释放日期");}
                     else if(!basic){var actual=calculated.get(ledgerKey);if(actual!=null){available=money(actual.get("eligible")).subtract(money(actual.get("reserved")));}messages.add("季度／团队等奖励按汇总条件计算，详见核算依据");}
                     if(billBased){
+                        if(!basic||decimal(row.get("rate")).signum()<=0)continue;
                         row.put("billAmount",payment.bill());row.put("receiptPercent",money(payment.ratio().movePointRight(2)));
                         row.put("receivedCommission",known&&cashValid?eligible.get(index):null);
-                        if(unconfirmedPeople)available=null;
-                        else if(available!=null&&calculated.containsKey(ledgerKey)){
-                            var actual=calculated.get(ledgerKey);
-                            available=money(actual.get("eligible")).subtract(money(actual.get("reserved")));
+                        if(known&&cashValid){
+                            var state=reviews.state(source,person,dues.get(index),payment);
+                            state.finance(row,payment);row.put("suggested",Boolean.TRUE.equals(person.get("suggested")));
+                            waiting=money(row.get("reviewEstimated"));row.put("receivedCommission",row.get("reviewReceived"));
+                            if(!state.current()){
+                                messages.add(0,state.visible().isEmpty()?"待财务人员核查":"金额有变动，待财务重新核查");
+                                available=null;
+                            }else{
+                                available=state.paid().subtract(money(row.get("reservedAmount")));
+                                if(calculated.containsKey(ledgerKey)){
+                                    var actual=calculated.get(ledgerKey);
+                                    available=money(actual.get("eligible")).subtract(money(actual.get("reserved")));
+                                }
+                            }
                         }
                         if(waiting!=null&&waiting.signum()>0&&cash.signum()>0)messages.add("部分回款，剩余提成待后续到账");
                     }
                     row.put("accruedAmount",accrued);row.put("availableAmount",available);row.put("waitingAmount",waiting);
                     row.put("reasons",messages);row.put("actionKind",action);row.put("invoicedAmount",invoice);row.put("netReceivedAmount",cash);row.put("cashPolicy",billBased?"按账单累计净回款比例结算":full?"收齐后结算":"按回款比例结算");row.put("calculationMode",billBased?"bill_net_cash":"legacy");
-                    if(!month.equals(text(source.get("serviceMonth")))&&accrued!=null&&waiting!=null&&available!=null&&waiting.signum()==0&&available.signum()==0)continue;
+                    if(!periodKeys.contains(ledgerKey)&&!month.equals(text(source.get("serviceMonth")))&&accrued!=null&&waiting!=null&&available!=null&&waiting.signum()==0&&available.signum()==0)continue;
                     result.add(row);
                 }
             }

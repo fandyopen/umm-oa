@@ -88,7 +88,7 @@
               <a-table-column title="预估提成（未回款）" data-index="estimatedCommission" :width="185" :sorter="(a,b) => a.estimatedCommission - b.estimatedCommission"><template slot-scope="_, row"><commission-balance :row="row" field="estimatedCommission" /></template></a-table-column>
               <a-table-column title="已回款提成" data-index="receivedCommission" :width="160" :sorter="(a,b) => a.receivedCommission - b.receivedCommission"><template slot-scope="_, row"><commission-balance :row="row" field="receivedCommission" /></template></a-table-column>
             </a-table>
-            <p class="muted">签约金额按归属人员分配比例分摊。点击金额查看份额和回款进度，最终入薪以财务核算审批为准。</p>
+            <p class="muted">签约金额按归属人员分配比例分摊。月结提成按财务已发布金额排名。点击金额查看核查状态与回款进度，最终入薪以审批为准。</p>
           </a-tab-pane>
           <a-tab-pane key="risks" tab="停滞与超期监控">
             <div class="ranking-filters">

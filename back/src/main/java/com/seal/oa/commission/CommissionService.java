@@ -604,7 +604,7 @@ public class CommissionService {
         }
         var calculated=calculate(end,0).overview();
         for(var attribution:calculated) for(var person:list(attribution.get("participants"))) {
-            if(!side.equals(person.get("side"))) continue;
+            if(!side.equals(person.get("side"))||"bill_net_cash".equals(person.get("calculationMode"))) continue;
             var row=stats.get(number(person.get("userId"))); if(row==null) continue;
             if("development".equals(side)&&!"bill_net_cash".equals(person.get("calculationMode"))&&money(person.get("eligible")).signum()!=0){
                 var detail=new LinkedHashMap<String,Object>();
@@ -689,6 +689,14 @@ public class CommissionService {
             }
         }
     }
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public Map<String,Object> saveReviews(Map<String,Object> body,boolean publish){
+        require("access");require(publish?"publish":"adjust");mutex();
+        String period=text(body.get("period"));
+        LocalDate cutoff=monthlyCutoff(period);
+        if(!cutoff.toString().equals(text(body.get("cutoffDate"))))throw new ApiException(409,"核查截止日已变化，请刷新后再核对");
+        return CommissionReview.save(this,period,cutoff,body,publish);
+    }
     @Transactional public Map<String,Object> saveMonthlyEmployeeAmounts(Map<String,Object> body){
         var command=new LinkedHashMap<>(body);var employee=new LinkedHashMap<String,Object>();employee.put("userId",body.get("userId"));employee.put("sourceAmounts",body.get("sourceAmounts"));command.put("employees",List.of(employee));
         return saveMonthlyEmployeeAmountsBatch(command);
@@ -738,7 +746,7 @@ public class CommissionService {
             if(input.get("amount")==null||text(input.get("amount")).isBlank()||decimal(input.get("amount")).scale()>2||decimal(input.get("amount")).abs().compareTo(new BigDecimal("999999999999.99"))>0)throw new ApiException(400,"请填写有效的最终提成金额，最多两位小数");
             var billRows=progress.stream().filter(r->number(r.get("userId"))==user&&"bill_net_cash".equals(r.get("calculationMode"))).toList();
             var matching=billRows.stream().filter(r->number(r.get("attributionId"))==source).toList();
-            if(source==0&&money(input.get("amount")).signum()>0&&billRows.stream().anyMatch(this::uncollected))
+            if(source==0&&money(input.get("amount")).signum()>0&&billRows.stream().anyMatch(r->uncollected(r)||r.get("availableAmount")==null))
                 throw new ApiException(400,"请按已回款项目核对，不能将未回款提成计入其他提成");
             if(matching.stream().anyMatch(this::uncollected)){
                 var released=matching.stream().map(r->money(r.get("availableAmount"))).reduce(BigDecimal.ZERO,BigDecimal::add);
@@ -758,10 +766,20 @@ public class CommissionService {
     }
 
     // Includes adjustments carried over from an older draft, even when the underlying receipt was reversed.
-    private void validateCashAdjustments(Calculation calc){
+    private void validateCashAdjustments(Calculation calc,long batchId,LocalDate cutoff){
+        List<Map<String,Object>> progress=null;
         for(var line:calc.lines()){
-            if(!"manual".equals(line.get("side"))||money(line.get("amount")).signum()<=0)continue;
+            if(!"manual".equals(line.get("side")))continue;
             long source=number(line.get("attributionId")),user=number(line.get("userId"));
+            // Old manual drafts must not turn a pending or withdrawn review into payable commission.
+            if(source==0||"bill_net_cash".equals(object(line.get("snapshot")).get("calculationMode"))){
+                if(progress==null)progress=CommissionAccrualView.load(this,YearMonth.from(cutoff).toString(),cutoff,batchId,calc);
+                var related=progress.stream().filter(r->user==number(r.get("userId"))&&"bill_net_cash".equals(r.get("calculationMode"))
+                        &&(source==0||source==number(r.get("attributionId")))).toList();
+                if(source!=0&&related.isEmpty()||related.stream().anyMatch(r->!"published".equals(r.get("reviewStatus"))))
+                    throw new ApiException(409,"账单提成尚未核查发布，请先发布最新金额并重新核算");
+            }
+            if(money(line.get("amount")).signum()<=0)continue;
             for(var view:calc.overview())if(source==0||source==number(view.get("id"))){
                 for(var person:list(view.get("participants")))if(user==number(person.get("userId"))&&"bill_net_cash".equals(person.get("calculationMode"))
                         &&money(person.get("netCash")).compareTo(money(person.get("billAmount")))<0)
@@ -796,12 +814,12 @@ public class CommissionService {
         if(!cutoff.toString().equals(text(body.get("cutoffDate"))))throw new ApiException(409,"核算日期已更新，请刷新后核对提成金额");
         if(id>0){batchAccess(id);var saved=batch(id);expect(saved,"draft","rejected");version(saved,body);if(!period.equals(text(saved.get("period"))))throw new ApiException(400,"核算月份与草稿不一致");}
         var view=CommissionMonthlyWorkbench.load(this,period,id>0?id:null);
-        if(id==0&&view.get("batch")!=null)throw new ApiException(409,"本月核算状态已变化，请刷新后再提交");
+        if(id==0&&view.get("batch")!=null&&!Set.of("approved","linked").contains(text(object(view.get("batch")).get("status"))))throw new ApiException(409,"本月核算状态已变化，请刷新后再提交");
         if(!text(view.get("calculationError")).isBlank())throw new ApiException(409,text(view.get("calculationError")));
         if(text(body.get("editSignature")).isBlank()||!text(body.get("editSignature")).equals(text(view.get("editSignature"))))throw new ApiException(409,"其他人员已修改提成相关资料，请重新计算并核对后提交");
-        var pending=list(view.get("pending")).stream().filter(r->Set.of("plan","basis","statement").contains(text(r.get("kind")))).toList();
+        var pending=list(view.get("pending")).stream().filter(r->!Boolean.TRUE.equals(r.get("independentReview"))&&Set.of("plan","basis","statement").contains(text(r.get("kind")))).toList();
         if(!pending.isEmpty())throw new ApiException(400,text(pending.get(0).get("projectName"))+"："+text(pending.get(0).get("reason")));
-        for(var row:list(view.get("progress")))if(!(row.get("statementId")!=null&&number(row.get("statementId"))==0)&&row.get("availableAmount")==null)throw new ApiException(400,text(row.get("projectName"))+"：请先完成财务核定和提成人员确认");
+        for(var row:list(view.get("progress")))if(!"bill_net_cash".equals(row.get("calculationMode"))&&!(row.get("statementId")!=null&&number(row.get("statementId"))==0)&&row.get("availableAmount")==null)throw new ApiException(400,text(row.get("projectName"))+"：请先完成财务核定和提成人员确认");
         if(list(view.get("previewLines")).isEmpty())throw new ApiException(400,"本月没有可提交的提成明细");
         var command=new LinkedHashMap<String,Object>(Map.of("period",period,"cutoffDate",cutoff.toString(),"allowEmpty",true));if(id>0)command.put("revision",body.get("revision"));
         return generateDraft(id,command);
@@ -813,7 +831,7 @@ public class CommissionService {
         String preview=text(body.get("previewSignature"));
         if(preview.isBlank()||!preview.equals(calculate(cutoff,0).signature()))throw new ApiException(409,"月度草稿资料已变化，请刷新后重新核对员工提成");
         if(money(body.get("amount")).signum()>0&&calculate(cutoff,0).lines().stream().noneMatch(l->number(l.get("userId"))==number(body.get("userId")))
-                &&CommissionAccrualView.load(this,period,cutoff,0,null).stream().anyMatch(r->number(r.get("userId"))==number(body.get("userId"))&&"bill_net_cash".equals(r.get("calculationMode"))&&uncollected(r)))
+                &&CommissionAccrualView.load(this,period,cutoff,0,null).stream().anyMatch(r->number(r.get("userId"))==number(body.get("userId"))&&"bill_net_cash".equals(r.get("calculationMode"))&&(uncollected(r)||r.get("availableAmount")==null)))
             throw new ApiException(400,"尚未回款，不能生成该员工的账单提成");
         var draft=generate(0,Map.of("period",period,"cutoffDate",cutoff.toString(),"allowEmpty",true));
         var adjustment=new LinkedHashMap<>(body);adjustment.put("revision",draft.get("revision"));
@@ -840,8 +858,8 @@ public class CommissionService {
         var snap=new LinkedHashMap<String,Object>();snap.put("name",person.get("name"));snap.put("deptName",text(person.get("deptName")));snap.put("rule",Map.of("name","财务逐人核对调整"));snap.put("reason",reason);snap.put("targetAmount",desired);snap.put("automaticAmount",automatic);snap.put("customerName","");snap.put("jobTitle","本期提成修正");snap.put("talentName","");snap.put("eligible",desired);snap.put("reserved",0);snap.put("share",100);
         BigDecimal delta=desired.subtract(automatic);
         if(delta.signum()>0&&!body.containsKey("allocations")&&CommissionAccrualView.load(this,text(batch.get("period")),day(batch.get("cutoffDate")),batchId,null)
-                .stream().anyMatch(r->number(r.get("userId"))==user&&"bill_net_cash".equals(r.get("calculationMode"))&&uncollected(r)))
-            throw new ApiException(400,"账单尚未收齐，请按已回款来源核对员工提成");
+                .stream().anyMatch(r->number(r.get("userId"))==user&&"bill_net_cash".equals(r.get("calculationMode"))&&(uncollected(r)||r.get("availableAmount")==null)))
+            throw new ApiException(400,"请先核查发布最新提成，并按已回款来源核对金额");
         if(body.containsKey("allocations")) {
             var allocations=new ArrayList<Map<String,Object>>();var seen=new HashSet<Long>();BigDecimal assigned=BigDecimal.ZERO;
             for(var input:list(body.get("allocations"))) {
@@ -854,8 +872,8 @@ public class CommissionService {
                 var sourceSnapshot=target==0?new LinkedHashMap<String,Object>(snap):object(source.get(0).get("snapshotJson"));
                 if(amount.signum()>0&&("bill_net_cash".equals(sourceSnapshot.get("calculationMode"))&&money(sourceSnapshot.get("netCash")).compareTo(money(sourceSnapshot.get("billAmount")))<0
                         ||target==0&&CommissionAccrualView.load(this,text(batch.get("period")),day(batch.get("cutoffDate")),batchId,null)
-                        .stream().anyMatch(r->number(r.get("userId"))==user&&"bill_net_cash".equals(r.get("calculationMode"))&&uncollected(r))))
-                    throw new ApiException(400,"账单尚未收齐，不能调增未回款提成");
+                        .stream().anyMatch(r->number(r.get("userId"))==user&&"bill_net_cash".equals(r.get("calculationMode"))&&(uncollected(r)||r.get("availableAmount")==null))))
+                    throw new ApiException(400,"账单尚未收齐或提成待核查，不能调增");
                 sourceSnapshot.put("name",person.get("name"));sourceSnapshot.put("deptName",text(person.get("deptName")));
                 allocations.add(Map.of("attributionId",target,"deltaAmount",amount,"snapshot",sourceSnapshot));
             }
@@ -952,7 +970,7 @@ public class CommissionService {
     }
     void fresh(long id) {
         var b=batch(id); var calc=calculate(day(b.get("cutoffDate")),id,frozenScope(b));
-        validateCashAdjustments(calc);
+        validateCashAdjustments(calc,id,day(b.get("cutoffDate")));
         if(!text(b.get("signature")).equals(calc.signature())) throw new ApiException(409,"归属、回款、退款、保证期或已占用提成已变化，请重新核算");
         if(!hash(rows("SELECT attribution_id,user_id,side,amount FROM oa_commission_line WHERE batch_id=? ORDER BY attribution_id,side,user_id",id))
                 .equals(hash(calc.lines().stream().map(l->Map.of("attributionId",l.get("attributionId"),"userId",l.get("userId"),"side",l.get("side"),"amount",l.get("amount")))
@@ -1116,7 +1134,19 @@ public class CommissionService {
                 if(eligible.subtract(reserved).signum()<0)row.put("reason","退款或分摊调整，待核算扣回");
             }
         }
+        var projects=new HashSet<Long>();
+        for(var p:rows("SELECT id FROM oa_delivery_project WHERE tenant_id=? AND deleted=0",tenant()))projects.add(number(p.get("id")));
+        for(var item:portfolioCommissions(today(),"",projects,Set.of(actor()),false,false)){
+            var detail=object(item.get("detail"));var row=new LinkedHashMap<String,Object>();
+            row.put("id","review:"+detail.get("statementId")+":"+item.get("side"));
+            row.put("contractName",detail.get("projectName")+" · "+detail.get("serviceMonth"));row.put("side",item.get("side"));
+            row.put("billReview",true);row.put("state",Boolean.TRUE.equals(detail.get("pendingReview"))?"待财务人员核查":"已确认发布");
+            row.put("expectedAmount",detail.get("estimatedCommission"));row.put("earnedAmount",detail.get("receivedCommission"));
+            row.put("reason",!Boolean.TRUE.equals(detail.get("published"))?"财务确认发布后可查看":Boolean.TRUE.equals(detail.get("pendingReview"))?"当前展示上次发布金额":"实际入薪以审批结果为准");
+            result.add(row);
+        }
         for(var view:calculated)if("department".equals(view.get("sourceType")))for(var p:list(view.get("participants"))){
+            if("bill_net_cash".equals(p.get("calculationMode")))continue;
             BigDecimal eligible=money(p.get("eligible")),previous=money(p.get("reserved"));var row=new LinkedHashMap<String,Object>();row.put("id",view.get("id")+":"+p.get("side"));row.put("contractName",view.get("contractName"));row.put("customerName",view.get("customerName"));row.put("side",p.get("side"));row.put("expectedAmount",p.get("totalCommission"));row.put("earnedAmount",eligible);row.put("pendingAmount",eligible.subtract(previous));row.put("heldAmount",p.get("held"));row.put("state",eligible.subtract(previous).signum()!=0?"待核算":previous.signum()!=0?"已核算":"待满足条件");row.put("reason",p.get("holdReason"));result.add(row);
         }
         return result;
@@ -1132,7 +1162,9 @@ public class CommissionService {
                 WHERE b.tenant_id=? AND l.user_id=? AND b.status IN ('approved','linked') ORDER BY l.id DESC
                 """,tenant(),actor());
         for(var r:result) {
-            var s=object(r.remove("snapshotJson")); s.remove("rule");s.remove("reserved");s.remove("calculation");r.put("snapshot",s);
+            var s=object(r.remove("snapshotJson"));
+            if("bill_net_cash".equals(s.get("calculationMode")))s.keySet().retainAll(Set.of("customerName","contractName","projectName","serviceMonth","jobTitle","talentName","side"));
+            s.remove("rule");s.remove("reserved");s.remove("calculation");r.put("snapshot",s);
             r.put("paymentStatus",number(r.get("payrollItemId"))==0?"待纳入工资":"approved".equals(r.get("payrollStatus")) && decimal(r.get("netAmount")).compareTo(decimal(r.get("payrollPaid")))==0?"已结清":"工资待结清");
         }
         return result;

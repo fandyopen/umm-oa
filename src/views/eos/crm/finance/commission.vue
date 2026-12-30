@@ -1,12 +1,11 @@
 <template>
   <div class="commission-workspace">
     <div class="commission-heading">
-      <div><h2>提成核算</h2><p>按月自动计算员工提成，财务核对调整并提交审批，人事生成工资时引用已批准数据。</p></div>
+      <div><h2>提成核算</h2><p>财务发布后员工可查看提成。确认回款后，重新核查发布并提交差额审批，审批通过后由人事入薪。</p></div>
       <a-space><a-button v-if="commissionDocsTarget" icon="book" @click="$router.push(commissionDocsTarget)">核算规则与流程</a-button><a-button icon="reload" :loading="loading" @click="load">刷新</a-button></a-space>
     </div>
-    <a-alert type="info" show-icon class="tw-mb-4" message="项目选用方案并确认人员，客户账单审批并核定后可查看预估提成。确认回款后，财务按月核算新增差额并提交审批。历史金额保留，不重复计提。" />
     <a-tabs v-model="tab">
-      <a-tab-pane key="monthly" tab="月度提成核算"><monthly-commission ref="monthly" :can-generate="allowed('generate')" :can-adjust="allowed('adjust')" :can-submit="allowed('submit')" :people="options.people || []" @submit="submitMonthly" @prepare="prepareMonthly" @changed="load" /></a-tab-pane>
+      <a-tab-pane key="monthly" tab="月度提成核算"><monthly-commission ref="monthly" :can-generate="allowed('generate')" :can-adjust="allowed('adjust')" :can-publish="allowed('publish')" :can-submit="allowed('submit')" :people="options.people || []" @submit="submitMonthly" @prepare="prepareMonthly" @changed="load" /></a-tab-pane>
 
 
       <a-tab-pane key="rules" tab="提成规则"><base-commission-schemes v-if="tab==='rules'" :can-manage="allowed('rule')" @changed="load" /></a-tab-pane>
@@ -222,7 +221,7 @@ export default {
     }
   },
   methods: {
-    settlementLabel(plan){return plan.plan.rule.config.engine==='department_flat_v2'?'账单审批生效并完成正式核定':plan.plan.options.cashPolicy==='full'?'本账单收齐后结算':'分次回款按比例结算'},
+    settlementLabel(plan){return plan.plan.rule.config.engine==='department_flat_v2'?'财务核查发布后按净回款结算':plan.plan.options.cashPolicy==='full'?'本账单收齐后结算':'分次回款按比例结算'},
     money,
     allowed(action) { return this.showModuleAction('commission', action) },
     kindName(v) { return v === 'first' ? '新客首单' : '老客续单' },

@@ -109,6 +109,7 @@ public class ModuleActionService {
             Map.entry(341410L, List.of(
                     new ActionDefinition("rule", "维护提成规则"), new ActionDefinition("attribute", "确认业绩归属"),
                     new ActionDefinition("allocate", "分摊实际回款"), new ActionDefinition("generate", "生成或重算提成"),
+                    new ActionDefinition("adjust", "修改员工提成"), new ActionDefinition("publish", "确认发布提成"),
                     new ActionDefinition("submit", "提交提成核算", "commission.batch.submit"),
                     new ActionDefinition("approve", "提成审批权限"), new ActionDefinition("payroll", "纳入工资"),
                     new ActionDefinition("void", "作废未批准核算"), EXPORT)),
@@ -199,6 +200,10 @@ public class ModuleActionService {
                 """);
         backfillRoleActions();
         backfillLegacyCustomerExportPermission();
+        if (!migrationApplied("commission_review_publish_v1")) {
+            insertAction(341410L,new ActionDefinition("publish","确认发布提成"),"finance:commission:publish");
+            jdbc.update("INSERT INTO sys_permission_migration(migration_key) VALUES ('commission_review_publish_v1')");
+        }
         if (!migrationApplied("org_member_actions_v1")) {
             for (long module : List.of(340782L, 341001L)) {
                 insertAction(module, new ActionDefinition("login_manage", "开关成员账号登录"), "module:" + module + ":login_manage");
@@ -825,6 +830,7 @@ public class ModuleActionService {
             long moduleId = longValue(roleModule.get("moduleId"));
             List<Map<String, Object>> actions = actions(moduleId);
             for (Map<String, Object> action : actions) {
+                if(moduleId==341410L && "publish".equals(action.get("actionCode")))continue;
                 // MySQL migrations can seed these actions before the first legacy grant backfill.
                 if ((moduleId == 340782L || moduleId == 341001L)
                         && EXPLICIT_MEMBER_ACTIONS.contains(action.get("actionCode"))) {

@@ -2,7 +2,7 @@
   <a-modal :visible="!!statement" title="财务核定毛利与提成" :width="760" :confirm-loading="busy" :mask-closable="!busy" :closable="!busy" :body-style="{ maxHeight: '72vh', overflowY: 'auto' }" ok-text="确认核定" @cancel="close" @ok="submit">
     <template v-if="statement">
       <a-alert class="notice" type="info" show-icon message="在此统一核定本账单的毛利和可提成基数。项目已选择基础提成方案并确认提成人员后，月度提成核算会直接使用本次核定结果。" />
-      <a-alert class="notice" show-icon type="info" message="按本期客户账单金额核定毛利与提成基数。账单审批通过且财务确认后可预估提成，实际结算以累计净回款为准。" />
+      <a-alert class="notice" show-icon type="info" message="按本期客户账单金额核定毛利与提成基数。账单审批通过并核定后可预估提成，财务发布后员工可见，结算以累计净回款为准。" />
       <a-alert v-if="statement.accountingNeedsReview" class="notice" type="warning" show-icon message="核定资料已变化，请按当前客户账单重新核定毛利和提成基数。" />
       <a-descriptions bordered size="small" :column="2" class="notice">
         <a-descriptions-item label="项目">{{ statement.projectName || '历史合同级账单' }}</a-descriptions-item>

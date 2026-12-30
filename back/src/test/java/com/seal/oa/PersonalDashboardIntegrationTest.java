@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class PersonalDashboardIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired PersonalDashboardService service;
+    @Autowired com.seal.oa.commission.CommissionService commissions;
     @Autowired PersonalDashboardMigration migration;
     @Autowired com.seal.oa.oa.RecruitmentDashboardMigration recruitmentMigration;
     @Autowired ObjectMapper json;
@@ -62,6 +63,19 @@ class PersonalDashboardIntegrationTest {
         bill(p2,"next-month","2026-11",20000,5500,"active",true);
         jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET commissionable_amount=gross_margin,settlement_details_json=? WHERE project_id=?",json.writeValueAsString(Map.of("manualEntry",true,"accountingConfirmed",true,"accountingTaxAmount",0)),p2);
         receipt("next-month",5000,"2026-12-01");
+        var unpublished=summary(service.dashboard(true,Map.of()));
+        for(var detail:list(unpublished,"commissionDetails")){
+            assertEquals(true,detail.get("pendingReview"));
+            for(String field:List.of("commissionBase","rate","share","estimatedCommission","receivedCommission"))assertFalse(detail.containsKey(field));
+        }
+        login(1);
+        for(String period:List.of("2026-11","2026-12")){
+            var work=com.seal.oa.commission.CommissionMonthlyWorkbench.load(commissions,period,null);
+            var items=list(work,"progress").stream().filter(r->"development".equals(r.get("side")) && r.containsKey("reviewStatus")).toList();
+            assertFalse(items.isEmpty());
+            commissions.saveReviews(Map.of("period",period,"cutoffDate",work.get("cutoffDate"),"items",items),true);
+        }
+        login(sales);
         var november=summary(service.dashboard(true,Map.of("startMonth","2026-11","endMonth","2026-11")));
         amount(november,"estimatedCommission","4350");amount(november,"receivedCommission","0");
         var summary=summary(service.dashboard(true,Map.of()));
