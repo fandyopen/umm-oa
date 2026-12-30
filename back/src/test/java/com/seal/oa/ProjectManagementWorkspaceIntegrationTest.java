@@ -63,6 +63,14 @@ class ProjectManagementWorkspaceIntegrationTest {
     int total(Map<String,Object> result){return ((Number)result.get("total")).intValue();}
     Map<String,Object> business(Map<String,Object> result){return db.object(result.get("businessSummary"));}
     @Autowired PersonalWorkspaceService personal;
+    @Test void projectLinksOnlyIncludeTheTabsGrantedToTheReader(){
+        jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341804)",actor);
+        for(String action:List.of("view_space","view_monthly"))
+            jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,?)",actor,action);
+        var expected=List.of("overview","monthly");
+        assertEquals(expected,rows(workspace.view(Map.of())).get(0).get("spaceTabs"));
+        assertEquals(expected,rows(personal.view("delivery",Map.of())).get(0).get("spaceTabs"));
+    }
     @Test void personalAndDepartmentListsShareTheSameOperationalFactsWithoutSharingGrants() throws Exception {
         jdbc.update("INSERT INTO sys_role_module(role_id,module_id) VALUES(?,341804)",actor);
         jdbc.update("UPDATE oa_delivery_project SET launch_status='approved',target_date='2020-01-01' WHERE id=?",active);
@@ -76,7 +84,7 @@ class ProjectManagementWorkspaceIntegrationTest {
         var overview=rows(workspace.view(Map.of())).get(0);
         for(String key:List.of("id","lifecycleStatus","recruitmentStage","executionProgress","monthlyProgress","managerName",
                 "salesName","ownerName","targetDate","overdue","projectStartDate","projectEndDate","serviceTypeLabel","contractStatus",
-                "handoverStatus","confirmedHandoverVersion","canAccept"))assertEquals(overview.get(key),mine.get(key),key);
+                "handoverStatus","confirmedHandoverVersion","canAccept","spaceTabs"))assertEquals(overview.get(key),mine.get(key),key);
         assertEquals(true,mine.get("overdue"));
         assertEquals("approving",db.object(mine.get("monthlyProgress")).get("status"));
         assertEquals("completed",mine.get("latestFulfillmentStatus"));

@@ -136,3 +136,29 @@ test('a failed settings load cannot save defaults over the real settings', async
   await vm.load(); await vm.save()
   assert.equal(calls, 0); assert.equal(vm.loading, false); assert.equal(vm.loaded, false)
 })
+
+test('business departments retain parent-only selections, flag obsolete IDs and submit just the edited scope', async () => {
+  const businessDepartments = {
+    options: [{ id: 12, parentId: 1, name: '拓展部' }, { id: 13, parentId: 12, name: 'A组' }, { id: 14, parentId: 1, name: '线索业务部' }],
+    selected: { customer: [12, 14], delivery: [99], recruitment: [] }
+  }
+  const calls = []
+  const component = options({
+    getSystemSettings: async () => ({ data: { revision: 8, businessDepartments } }),
+    saveSystemSettings: async body => { calls.push(body); return { data: { revision: 9, businessDepartments } } },
+    setSiteName() {}, setDocumentTitle() {}
+  })
+  const vm = { ...component.data(), ...component.methods, canManage: true, $set: Vue.set, $store: { commit() {} }, $message: { success() {} } }
+  await vm.load()
+  const tree = component.computed.departmentTree.call(vm)
+  assert.equal(tree[0].children[0].title, 'A组')
+  assert.deepEqual(vm.departmentSelection('customer').map(o => o.value), ['12', '14'])
+  assert.equal(vm.departmentSelection('delivery')[0].invalid, true)
+  vm.changeDepartments('customer', [{ value: '14' }, { value: '13' }])
+  await vm.save()
+  assert.equal(calls[0].revision, 8)
+  assert.deepEqual(calls[0].values.businessDepartments, { customer: [14, 13] })
+  vm.changeDepartments('customer', undefined)
+  await vm.save()
+  assert.deepEqual(calls[1].values.businessDepartments, { customer: [] })
+})

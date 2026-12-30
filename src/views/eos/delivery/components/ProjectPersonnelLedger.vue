@@ -9,7 +9,7 @@
         <a-radio-button value="service">项目服务人员</a-radio-button>
         <a-radio-button value="internal">内部协作成员</a-radio-button>
       </a-radio-group>
-      <a-input-search v-model="keyword" allow-clear placeholder="姓名 / 手机号 / 编号 / 岗位" style="width:230px" />
+      <a-input-search v-model="keyword" allow-clear placeholder="姓名 / 手机号 / 编号 / 岗位 / 城市 / 人员类型" style="width:320px;max-width:100%" />
       <a-select v-model="status" style="min-width:122px" aria-label="人员状态">
         <a-select-option value="all">全部状态</a-select-option>
         <a-select-option v-for="name in Object.keys(colors)" :key="name" :value="name">{{ name }}</a-select-option>
@@ -17,15 +17,19 @@
       <slot name="tools" :visible="exportRows" />
     </div>
     <p class="ledger-note">在职人数只统计项目服务人员。保证期中计入在职，内部协作成员不计入外包工资和客户结算。</p>
-    <a-table :data-source="visible" :loading="loading" row-key="key" :pagination="{ pageSize: 10, showTotal: n => '共 ' + n + ' 条' }" size="small" :scroll="{x:1060}">
+    <a-table :data-source="visible" :loading="loading" row-key="key" :pagination="{ pageSize: 10, showTotal: n => '共 ' + n + ' 条' }" size="small" :scroll="{x:showStaffInfo ? 1200 : 1060}">
       <a-table-column key="name" title="人员" :width="154">
         <template slot-scope="_, r">
           <strong>{{ r.name }}</strong><small v-if="r.phone">{{ r.phone }}</small>
           <small v-if="r.raw.employeeNo">{{ r.raw.employeeNo }}</small>
+          <small v-if="r.raw.maskedIdCard">身份证 {{ r.raw.maskedIdCard }}</small>
         </template>
       </a-table-column>
       <a-table-column key="job" title="岗位 / 分工" :width="145">
         <template slot-scope="_, r">{{ r.job || '—' }}<small>{{ r.raw.deptName }}</small></template>
+      </a-table-column>
+      <a-table-column v-if="showStaffInfo" key="staffInfo" title="城市 / 人员类型" :width="140">
+        <template slot-scope="_, r">{{ r.raw.cityName || '—' }}<small>{{ r.raw.personnelTypeName }}</small></template>
       </a-table-column>
       <a-table-column key="source" title="人员来源" :width="138">
         <template slot-scope="_, r">
@@ -79,6 +83,9 @@ export default {
     colors: { 在职中: 'green', 待审批: 'orange', 待入职: 'blue', 已退回: 'red', 已撤回: undefined, 已离职: undefined }
   }),
   computed: {
+    showStaffInfo() {
+      return this.group !== 'internal' && [...this.service, ...this.applications].some(r => r.raw.cityName || r.raw.personnelTypeName)
+    },
     service() {
       return this.rows.map(raw => ({
         key: 'service-' + raw.id, group: 'service', raw,
@@ -122,7 +129,7 @@ export default {
       const q = this.keyword.trim().toLowerCase()
       return [...this.applications, ...this.service, ...this.internal].filter(r =>
         (this.group === 'all' || this.group === r.group) && (this.status === 'all' || this.status === r.state) &&
-        [r.name, r.phone, r.raw.employeeNo, r.job, r.raw.deptName].some(value => String(value || '').toLowerCase().includes(q))
+        [r.name, r.phone, r.raw.employeeNo, r.job, r.raw.deptName, r.raw.cityName, r.raw.personnelTypeName].some(value => String(value || '').toLowerCase().includes(q))
       )
     }
   }

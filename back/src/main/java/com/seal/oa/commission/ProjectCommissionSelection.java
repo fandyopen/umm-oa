@@ -72,12 +72,10 @@ public class ProjectCommissionSelection {
             var rule=object(choice.get("rule"));var snapshot=previous.isEmpty()?new LinkedHashMap<String,Object>():object(previous.get("snapshotJson"));
             String month=previous.isEmpty()?text(project.get("projectStartDate")):text(previous.get("effectiveMonth"));
             month=month.length()>=7?month.substring(0,7):YearMonth.from(today()).toString();
-            List<Map<String,Object>> people=snapshot.get("participants") instanceof List<?> raw?raw.stream().map(this::object).toList():List.of();var config=object(rule.get("config"));
-            for(var side:Map.of("development","salesRate","pm","pmRate","commercial","commercialRate","backoffice","backofficeRate").entrySet())
-                if(decimal(config.get(side.getValue())).signum()>0&&people.stream().noneMatch(p->side.getKey().equals(p.get("side")))){people=List.of();break;}
+            List<Map<String,Object>> people=snapshot.get("participants") instanceof List<?> raw?raw.stream().map(this::object).toList():List.of();
             people=people.stream().filter(p->Set.of("development","pm","commercial","backoffice").contains(text(p.get("side")))).toList();
             snapshot.put("rule",rule);snapshot.put("participants",people);
-            snapshot.put("options",Map.of("cooperationStart",month,"pmCoefficient",100,"supervisorEnabled",false,"cashPolicy","bill_confirmed"));
+            snapshot.put("options",Map.of("cooperationStart",month,"pmCoefficient",100,"supervisorEnabled",false,"cashPolicy","proportional"));
             var own=JdbcMaps.camelCase(jdbc.queryForList("SELECT id FROM oa_commission_plan WHERE tenant_id=? AND entity_type='project' AND entity_id=? AND effective_month=?",tenant,id,month));
             if(own.isEmpty())jdbc.update("INSERT INTO oa_commission_plan(tenant_id,entity_type,entity_id,effective_month,rule_code,snapshot_json,create_by) VALUES(?,'project',?,?,?,?,?)",tenant,id,month,rule.get("code"),dictionary.json(snapshot),actor);
             else jdbc.update("UPDATE oa_commission_plan SET rule_code=?,snapshot_json=?,revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=?",rule.get("code"),dictionary.json(snapshot),own.get(0).get("id"));
@@ -91,7 +89,7 @@ public class ProjectCommissionSelection {
         jdbc.update("INSERT INTO oa_project_commission_selection(project_id,tenant_id,enabled,scheme_code,rule_json) VALUES(?,?,?,?,?)",project,tenant,enabled?1:0,enabled?rule.get("code"):null,dictionary.json(rule));
         if(enabled&&createPlan){
             String month=text(startDate).length()>=7?text(startDate).substring(0,7):YearMonth.from(today()).toString();
-            var snapshot=Map.of("rule",rule,"options",Map.of("cooperationStart",month,"pmCoefficient",100,"supervisorEnabled",false,"cashPolicy","bill_confirmed"),"participants",List.of());
+            var snapshot=Map.of("rule",rule,"options",Map.of("cooperationStart",month,"pmCoefficient",100,"supervisorEnabled",false,"cashPolicy","proportional"),"participants",List.of());
             jdbc.update("INSERT INTO oa_commission_plan(tenant_id,entity_type,entity_id,effective_month,rule_code,snapshot_json,create_by) VALUES(?,'project',?,?,?,?,?)",tenant,project,month,rule.get("code"),dictionary.json(snapshot),actor);
         }
     }

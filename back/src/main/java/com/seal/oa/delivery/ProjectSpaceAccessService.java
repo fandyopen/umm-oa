@@ -6,6 +6,9 @@ import com.seal.oa.system.ProjectSpacePermissions;
 import com.seal.oa.system.SystemService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -28,7 +31,7 @@ public class ProjectSpaceAccessService {
         if(system.hasModuleAction(user,341802,"view_department")&&participation.projectDepartmentAccess(num(p.get("id")),num(p.get("tenantId")),user))return true;
         if(!system.hasModuleAction(user,341802,"view_projects"))return false;
         Object dept=p.get("managerDeptId");
-        if(dept==null)dept=jdbc.queryForList("SELECT dept_id FROM sys_user WHERE user_id=?",Long.class,p.get("managerUserId")).stream().findFirst().orElse(0L);
+        if(dept==null)dept=jdbc.queryForList("SELECT dept_id FROM sys_user WHERE user_id=?",Long.class,p.get("managerUserId")).stream().filter(java.util.Objects::nonNull).findFirst().orElse(0L);
         return scopes.canAccess(user,dept,p.get("managerUserId"));
     }
 
@@ -63,7 +66,41 @@ public class ProjectSpaceAccessService {
     /** A view grant gives related people read access only, never project duties or mutations. */
     public boolean canView(Map<String,Object> p,long user,String view) {
         try { requireRead(p,user); } catch(ApiException ex) { if(ex.code()==403)return false; throw ex; }
-        if(system.isUnrestricted(user)||system.hasModuleAction(user,341802,view))return true;
+        return system.isUnrestricted(user)||system.hasModuleAction(user,341802,view)||inheritedView(p,user,view);
+    }
+
+    /** Resolve navigation for the current page only. Opening a tab still checks the full project ACL. */
+    public void addListNavigation(List<Map<String,Object>> rows,long user,long tenant) {
+        if(rows.isEmpty())return;
+        boolean admin=system.isUnrestricted(user);
+        var views=new java.util.HashSet<String>();
+        if(!admin)for(String view:ProjectSpacePermissions.VIEWS.keySet())
+            if(system.hasModuleAction(user,341802,view))views.add(view);
+        boolean launch=system.hasModuleAction(user,341802,"launch_submit");
+        for(var row:rows){
+            var tabs=new ArrayList<String>();
+            row.put("spaceTabs",tabs);
+            var p=new LinkedHashMap<>(row);
+            p.put("tenantId",tenant);
+            if(!admin){
+                try { requireRead(p,user); } catch(ApiException ex){ if(ex.code()==403)continue; throw ex; }
+                if(views.isEmpty() && !inheritedView(p,user,"view_space"))continue;
+            }
+            java.util.function.Predicate<String> allowed=view->admin||views.contains(view)||inheritedView(p,user,view);
+            tabs.add("overview");
+            if(allowed.test("view_handover"))tabs.add("handover");
+            if(allowed.test("view_workforce"))tabs.add("people");
+            if(p.get("monthlyProgress")!=null && allowed.test("view_monthly"))tabs.add("monthly");
+            if(Boolean.TRUE.equals(p.get("recruitmentRequired"))){
+                if(allowed.test("view_jobs"))tabs.add("jobs");
+                if(allowed.test("view_pipeline"))tabs.add("progress");
+            }
+            if(launch && num(p.get("managerUserId"))==user && Set.of("pending","rejected","withdrawn").contains(String.valueOf(p.get("launchStatus"))))
+                row.put("canPrepareLaunch",true);
+        }
+    }
+
+    private boolean inheritedView(Map<String,Object> p,long user,String view) {
         // Existing operators retain the minimum reading needed for their granted project duty.
         return switch(view) {
             case "view_space" -> ProjectSpacePermissions.VIEWS.keySet().stream().anyMatch(code->system.hasModuleAction(user,341802,code))

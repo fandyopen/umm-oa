@@ -19,6 +19,7 @@ public class PersonalWorkspaceService {
     @org.springframework.beans.factory.annotation.Autowired private CustomerAccessService customerAccess;
     @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.workflow.WorkflowHandlingService handling;
     @org.springframework.beans.factory.annotation.Autowired private ProjectHandoverLinks handovers;
+    @org.springframework.beans.factory.annotation.Autowired private ProjectSpaceAccessService spaceAccess;
     private final JdbcTemplate jdbc;
     private final SystemService system;
     private final ProjectParticipationService participation;
@@ -168,7 +169,9 @@ public class PersonalWorkspaceService {
         for(var row:list)row.remove("userRoles");
         result.put("perspective",area.code);result.put("recruitmentRequired",query.getOrDefault("recruitmentRequired",""));
         var pageRows=list.subList(from,Math.min(from+size,list.size()));
-        handovers.addListProgress(tenant(),pageRows);
+        long tenant=tenant();
+        handovers.addListProgress(tenant,pageRows);
+        spaceAccess.addListNavigation(pageRows,AuthContext.userId(),tenant);
         result.put("summary",cards);result.put("total",list.size());result.put("rows",pageRows);result.put("listStatus",state);
         result.put("canViewBusiness",money);result.put("canViewCommission",money);result.put("canViewProfit",money&&Boolean.TRUE.equals(result.get("canViewProfit")));
         if(!money){result.put("unassigned",List.of());result.put("pendingCosts",List.of());}

@@ -37,7 +37,7 @@
             <small v-else>已通过审批且尚无交接单的合同</small>
           </a-card>
         </div>
-        <div v-if="canViewBusiness||canViewCommission" class="management-metrics"><div v-for="metric in managementMetrics" :key="metric.key" class="management-metric"><span>{{ metric.label }}</span><strong :class="{danger:Number(businessSummary[metric.key])<0}">{{ managementMoney(businessSummary[metric.key]) }}</strong></div></div>
+        <div v-if="canViewBusiness||canViewCommission" class="management-metrics"><div v-for="metric in managementMetrics" :key="metric.key" class="management-metric"><span>{{ metric.label }}</span><strong v-if="['estimatedCommission','receivedCommission'].includes(metric.key)"><commission-balance :row="businessSummary" :field="metric.key" /></strong><strong v-else :class="{danger:Number(businessSummary[metric.key])<0}">{{ managementMoney(businessSummary[metric.key]) }}</strong></div></div>
         <p class="filter-note">项目总数与人员统计包含历史，下方项目列表默认履约中。状态、招聘进度与逾期只筛选项目列表；月份只影响金额，不隐藏无账单项目。</p>
         <a-alert v-if="canViewBusiness&&businessSummary.businessProjectCount<businessSummary.projectCount" class="space-bottom" type="info" show-icon :message="`经营金额覆盖 ${businessSummary.businessProjectCount} 个已授权项目，其余项目仅展示业务资料。`" />
         <a-alert v-if="canViewProfit&&businessSummary.pendingCostCount" class="space-bottom" type="warning" show-icon :message="`${businessSummary.pendingCostCount} 个项目成本待核对，毛利汇总仅包含已核对部分。`" />
@@ -73,11 +73,14 @@
         </div>
         <p v-if="isWorkspace&&managementTab==='projects'" class="filter-note">当前列表共 {{ total }} 个项目，按创建时间最新排序。项目整体状态与月度履约分别展示。</p>
         <project-department-people v-if="isWorkspace&&managementTab==='people'&&canViewDepartment" :people="managementPeople" :can-view-business="canViewBusiness" :can-view-profit="canViewProfit" :can-view-commission="canViewCommission" @select="selectManagementMember" />
-        <div v-else class="management-project-table" :class="{'with-finance':isWorkspace&&(canViewBusiness||canViewCommission)}"><a-table :columns="projectColumns" :data-source="rows" :loading="loading" :pagination="pagination" :scroll="isWorkspace ? undefined : { x: projectTableWidth }" row-key="id" class="project-overview-table" @change="pageChanged">
+        <div v-else class="management-project-table" :class="{'with-finance':isWorkspace&&(canViewBusiness||canViewCommission)}"><a-table :columns="projectColumns" :data-source="rows" :loading="loading" :pagination="pagination" :scroll="isWorkspace ? undefined : { x: projectTableWidth }" row-key="id" class="project-overview-table project-action-table" @change="pageChanged">
           <template slot="associatedJobs" slot-scope="_, row"><div v-if="isNonRecruitment(row)" class="service-content"><div><span class="service-content-label">包含服务内容：</span>{{ serviceContents(row) }}</div><div><span class="service-content-label">服务费规则：</span>{{ row.serviceFeeRuleLabel || '未选择项目规则' }}</div><div><span class="service-content-label">管理费计量单位：</span>{{ row.managementFeeUnitLabel || '—' }}</div></div><div v-else-if="(row.jobs || []).length" class="associated-jobs"><span v-for="job in row.jobs" :key="job.id">{{ job.title }}</span></div><span v-else-if="row.jobCount > 0" class="muted">已关联职位（无查看权限）</span><span v-else class="unlinked-job">未关联职位</span></template>
           <template slot="actions" slot-scope="_, row">
-            <div v-if="showGuidance(row)" class="overview-next-step"><div class="overview-next-step-title"><a-icon type="right-circle" /> 下一步：{{ nextStep(row).title }}</div><a-button v-if="nextStep(row).available" size="small" type="primary" :icon="nextStep(row).icon" @click="runNextStep(row)">{{ nextStep(row).button }}</a-button><small>{{ nextStep(row).hint }}</small></div>
-            <div class="row-actions"><a @click="openDetail(row.id)">详情</a><a v-if="mode === 'my' && row.canAccept && canAct('accept', row)" @click="runAction('accept', row)">确认接单</a><a v-if="mode === 'my' && !isNonRecruitment(row)" @click="openDetail(row.id, 'jobs')">查看招聘进度</a><a v-if="row.status === 'draft' && row.canEditDraft" @click="editDraft(row)">编辑并提交</a><a v-else-if="canAct('edit', row)" @click="openForm('edit', row)">修改</a><a v-if="row.canDelete && isWorkspace && !canDeleteProjectTree" class="danger" @click="removeProject(row)">删除</a><a v-if="isWorkspace && !isNonRecruitment(row) && canAct('jobs', row) && (!showGuidance(row) || nextStep(row).action !== 'associateJob')" @click="openForm('jobs', row)">关联招聘职位</a><a-dropdown v-if="tableMoreActions(row).length"><a>更多<a-icon type="down" /></a><a-menu slot="overlay" @click="({ key }) => runAction(key, row)"><a-menu-item v-for="action in tableMoreActions(row)" :key="action.key">{{ action.label }}</a-menu-item></a-menu></a-dropdown></div>
+            <project-row-actions
+              :row="row" :operations="tableOperations(row)"
+              @open="(tab, intent) => openDetail(row.id, tab, intent)"
+              @action="key => runAction(key, row)" @changed="load"
+            />
           </template>
         </a-table></div>
       </template>
@@ -136,7 +139,7 @@
                 </div>
               </a-form-model-item>
               <a-form-model-item label="项目名称" required><a-input v-model="form.name" :max-length="200" /></a-form-model-item>
-              <a-form-model-item label="项目负责人" required><department-member-select v-model="form.managerUserId" :members="options.managers" :disabled="formMode === 'edit' && !!formRow.managerUserId" placeholder="选择项目管理部及下属部门员工" empty-text="未找到符合条件的在职员工" /></a-form-model-item>
+              <a-form-model-item label="项目负责人" required><department-member-select v-model="form.managerUserId" :members="options.managers" :disabled="formMode === 'edit' && !!formRow.managerUserId" placeholder="选择项目管理业务部门的在职成员" empty-text="未找到符合条件的在职员工" /></a-form-model-item>
               <a-form-model-item label="项目服务类型" required><a-select v-model="form.serviceType" placeholder="从交接单带入或手动选择" show-search option-filter-prop="children"><a-select-option v-for="t in options.serviceTypes || []" :key="t.value" :value="t.value">{{ t.label }}</a-select-option></a-select></a-form-model-item>
               <a-form-model-item label="提成方案">
                 <a-select v-model="form.commissionSchemeCode" allow-clear show-search option-filter-prop="children" placeholder="选填，不选择则本项目不设提成">
@@ -180,16 +183,16 @@ import ProjectDepartmentPeople from './ProjectDepartmentPeople.vue'
 import ProjectServiceSettings from './ProjectServiceSettings.vue'
 import RecruitmentForm from '../../recruitment/components/RecruitmentForm.vue'
 import { jobFields, field } from '../../recruitment/shared.js'
-import { previousServiceMonth } from '../../crm/finance/statement.js'
+import ProjectRowActions from './ProjectRowActions.vue'
 import { recruitmentRequest } from '/src/api/eos/recruitment/index.js'
 import ProjectDeletionDialog from './ProjectDeletionDialog.vue'
 import ProjectListCell from './ProjectListCell.vue'
-import { isNonRecruitment, projectListColumns, recruitmentNextStep } from '../projectList.js'
+import { isNonRecruitment, projectListColumns } from '../projectList.js'
 import { confirmProjectRecordDeletion } from '/src/utils/projectRecordDeletion.js'
 import { deliveryModules, projectStatuses, recruitmentStages, handoverStatusLabels, projectLifecycleStatus, statusInfo, formatTime, finished, eventLabels, jobAssignmentInfo } from '../shared.js'
 
 export default {
-  name: 'DeliveryWorkspace', components: { ProjectDeletionDialog, DeliveryPeople, RecruitmentForm, ProjectWorkforce, ProjectServiceSettings, ProjectDepartmentPeople }, mixins: [withModuleContexts(deliveryModules)],
+  name: 'DeliveryWorkspace', components: { ProjectRowActions, ProjectDeletionDialog, DeliveryPeople, RecruitmentForm, ProjectWorkforce, ProjectServiceSettings, ProjectDepartmentPeople }, mixins: [withModuleContexts(deliveryModules)],
   props: { mode: { type: String, default: 'projects' } },
   data: () => ({ deletingProject:null,canDeleteProjectTree:false,managementTab:'projects',managementMembers:[],managementCustomers:[],managementPeople:[],businessSummary:{},canViewDepartment:false,canViewBusiness:false,canViewProfit:false,canViewCommission:false,jobEditor: null, jobSaving: false, statuses: projectStatuses, recruitmentStages, handoverStatusLabels, eventLabels, rows: [], summary: {}, serviceTypes: [], pendingContracts: [], pendingVisible:false, query: { keyword: '', status: 'active', recruitmentStage: undefined, recruitmentRequired: undefined, serviceType: undefined, managerUnassigned: undefined }, mine: false, overdue: false, page: 1, pageSize: 10, total: 0, loading: false, options: {}, detail: {}, detailVisible: false, detailLoading: false, detailTab: 'overview', workforceInitialTab: 'employees', formMode: '', form: {}, formRow: {}, saving: false, availableJobs: [], availableHandovers: [], handoversLoading: false, handoverLoadError: false, handoversRequestId: 0, peopleOptions: [], assignPerson: null, selectedProjectId: undefined, assignableProjects: [], requestVersion: 0 }),
   computed: {
@@ -236,7 +239,7 @@ export default {
       return [...departments.values()]
     },
     selectedManagementMember(){return this.managementMembers.find(m=>String(m.userId)===String(this.query.userId))?.userName||'指定人员'},
-    managementMetrics(){return [...(this.canViewBusiness?[{key:'settlementAmount',label:'客户结算总额'},{key:'netReceivedAmount',label:'净回款总额'},{key:'outstandingAmount',label:'待回款总额'}]:[]),...(this.canViewProfit?[{key:'costAmount',label:'已核对成本'},{key:'grossMargin',label:'已核对项目毛利'}]:[]),...(this.canViewCommission?[{key:'accountedCommission',label:'人员已核算提成'},{key:'pendingApprovalCommission',label:'待审批提成'}]:[])]},
+    managementMetrics(){return [...(this.canViewBusiness?[{key:'settlementAmount',label:'客户结算总额'},{key:'netReceivedAmount',label:'净回款总额'},{key:'outstandingAmount',label:'待回款总额'}]:[]),...(this.canViewProfit?[{key:'costAmount',label:'已核对成本'},{key:'grossMargin',label:'已核对项目毛利'}]:[]),...(this.canViewCommission?[{key:'estimatedCommission',label:'预估提成（未回款）'},{key:'receivedCommission',label:'已回款提成'}]:[])]},
     overviewMetrics() {
       return [
         { key: 'total', label: '关联项目总数（含历史）', query: { status: 'all' } },
@@ -273,12 +276,6 @@ export default {
     isRiskService(row) { return row?.serviceJdRequired == null ? row?.serviceFormRequired===true || row?.recruitmentRequired===false : row.serviceJdRequired === true || row.serviceJdRequired === 1 },
     isNonRecruitment,
     projectState(row) { return statusInfo(projectLifecycleStatus(row)) },
-    showGuidance(row) {
-      const status = row.executionProgress?.status
-      return this.isWorkspace && row.status !== 'draft' && !finished(row) && row.status !== 'paused' && row.workflowStatus !== 'running' &&
-        !row.pendingWorkflows?.length && !['pending', 'handling', 'approving', 'cancelled'].includes(status) &&
-        (!row.managerUserId || this.isNonRecruitment(row) || row.status === 'unassigned' || ['pending_submit', 'rejected', 'withdrawn'].includes(status))
-    },
     async createHandover() {
       if (await this.checkModuleAction({ module: 'handovers', action: 'add', label: '创建交接单' })) {
         if (this.summary.pendingHandoverSignature && this.summary.pendingHandoverSignature === this.summary.pendingHandover) {
@@ -307,73 +304,22 @@ export default {
     canAct(action, row) { if (this.mode === 'my' && action !== 'accept') return false; return row.status !== 'draft' && !finished(row) && row.workflowStatus !== 'running' && this.showModuleAction(this.projectModule) && this.showModuleAction(this.projectModule, action) },
     moreActions(row) { if (row.status === 'draft' || finished(row) || row.workflowStatus === 'running') return []; const actions = this.mode === 'my' ? [...(row.canAccept ? [{ key: 'accept', label: '确认接单' }] : [])] : [...(this.isNonRecruitment(row) ? [] : [{ key: 'assign', label: row.ownerUserId ? '调整分配 / 移交' : '分配交付人员' }]), ...(row.canAccept ? [{ key: 'accept', label: '确认接单' }] : []), { key: 'status', label: '暂停 / 恢复 / 结案' }]; return actions.filter(action => this.canAct(action.key, row)) },
     detailActions(row) { return this.moreActions(row).filter(action => action.key !== 'jobs') },
-    nextStep(row) {
-      if (!row.managerUserId) return { title: '完善历史项目信息', button: '修改项目', hint: '历史项目尚未指定负责人，请在修改项目中补齐。', icon: 'edit', action: 'edit', available: this.canAct('edit', row) }
-      if (['pending_submit', 'rejected', 'withdrawn'].includes(row.executionProgress?.status)) return { title: '提交项目办理', button: '进入项目空间', hint: '由项目负责人核对资料后发起。', icon: 'form', action: 'launch', available: true }
-      if (this.isNonRecruitment(row)) return { title: ['submitted','approving'].includes(row.handoverStatus)?'办理项目交接':Number(row.confirmedHandoverVersion)>0?'维护项目人员与履约':'完善首次交接', button: '进入项目空间', hint: '交接确认后锁定；人员归属项目外包人员，工资与客户结算独立办理。', icon: 'form', action: 'serviceForms', available: true }
-      if (Number(row.jobCount || 0) === 0) {
-        const canCreate = this.canAct('jobs', row) && this.showModuleAction('jobs', 'add')
-        const canAssociate = this.canAct('jobs', row)
-        return {
-          title: recruitmentNextStep(row),
-          button: canCreate ? '新增职位' : canAssociate ? '关联职位' : '职位权限不足',
-          hint: '先建立或关联 JD，再确认职位需求。',
-          icon: canCreate ? 'plus' : 'link',
-          action: canCreate ? 'createJob' : 'associateJob',
-          available: canCreate || canAssociate
-        }
-      }
-      if (!row.readyForAssignment) {
-        return {
-          title: recruitmentNextStep(row),
-          button: this.showModuleAction('jobs', 'demand') ? '查看并确认' : '等待需求确认',
-          hint: '职位需求确认后，才能分配交付人员。',
-          icon: 'check-circle',
-          action: 'confirmDemand',
-          available: this.showModuleAction('jobs', 'demand')
-        }
-      }
-      return {
-        title: recruitmentNextStep(row),
-        button: this.canAct('assign', row) ? '查看负荷并分配' : '等待分配权限',
-        hint: '职位需求已确认，可查看人员负荷后分配。',
-        icon: 'team',
-        action: 'assign',
-        available: this.canAct('assign', row)
-      }
-    },
-    async runNextStep(row) {
-      const step = this.nextStep(row)
-      if (!step.available) return
-      if (step.action === 'launch') return this.$router.push({ path: '/delivery/projects/' + row.id + '/space', query: { tab: 'overview', from: 'delivery' } })
-      if (step.action === 'serviceForms') return this.openWorkforce(row, 'forms')
-      if (step.action === 'monthlyStatement') { if (!(await this.checkModuleAction({ module: 'statements', label: '登记项目账单' }))) return; await this.$router.push({ path: '/finance/statements', query: { create: '1', contractId: String(row.contractId), projectId: String(row.id), serviceMonth: previousServiceMonth() } }) } else if (step.action === 'serviceJobs') { await this.openDetail(row.id, 'jobs') } else if (step.action === 'createJob') {
-        await this.openProjectJob(row)
-      } else if (step.action === 'associateJob') {
-        await this.openForm('jobs', row)
-      } else if (step.action === 'edit') {
-        await this.openForm('edit', row)
-      } else if (step.action === 'confirmDemand') {
-        await this.openDetail(row.id, 'jobs')
-      } else if (step.action === 'assign') {
-        await this.openForm('assign', row)
-      }
-    },
     canAssignJob(job) { return !this.isRiskService(this.detail) && this.canAct('assign_job', this.detail) && Number(this.detail.ownerUserId) > 0 && ['pending', 'active', 'guarantee'].includes(this.detail.status) && !['closed', 'completed', 'deleted'].includes(job.status) },
-    tableMoreActions(row) {
-      const actions=this.moreActions(row).filter(action=>this.mode==='my'?action.key!=='accept':row.status!=='unassigned'||action.key!=='assign')
-      if(this.mode==='my')return actions
-      if(this.isWorkspace && this.canDeleteProjectTree)actions.push({key:'deleteProjectTree',label:'删除项目'})
-      if(row.status==='active'&&!this.isNonRecruitment(row)&&this.canAct('status',row))actions.push({key:'guarantee',label:'招聘转入保证期跟踪'})
-      if(this.showModuleAction('projects')) {
-        if(this.isNonRecruitment(row))actions.unshift({key:'serviceForms',label:'项目交接'})
-        actions.push({key:'employees',label:'项目员工'})
+    tableOperations(row) {
+      const actions = []
+      if (row.status === 'draft' && row.canEditDraft) actions.push({ key: 'draft', label: '编辑并提交' })
+      else if (this.canAct('edit', row)) actions.push({ key: 'edit', label: '修改项目' })
+      if (!this.isNonRecruitment(row) && this.canAct('jobs', row)) {
+        if (this.showModuleAction('jobs', 'add') && (!row.spaceTabs || row.spaceTabs.includes('jobs')))
+          actions.push({ key: 'createJob', label: '新增 JD' })
+        actions.push({ key: 'associateJob', label: '关联招聘职位' })
       }
-      if(!this.isNonRecruitment(row)&&this.canAct('jobs',row)) {
-        if(this.showModuleAction('jobs','add'))actions.unshift({key:'createJob',label:'新增 JD'})
-      }
-      const primary=this.showGuidance(row)&&this.nextStep(row).available?this.nextStep(row).action:''
-      return actions.filter(action=>action.key!==primary)
+      actions.push(...this.moreActions(row).filter(a => a.key !== 'assign' || row.status !== 'unassigned' || row.readyForAssignment))
+      if (row.status === 'active' && !this.isNonRecruitment(row) && this.canAct('status', row))
+        actions.push({ key: 'guarantee', label: '招聘转入保证期跟踪' })
+      if (this.isWorkspace && this.canDeleteProjectTree) actions.push({ key: 'deleteProjectTree', label: '删除项目', danger: true })
+      else if (this.isWorkspace && row.canDelete) actions.push({ key: 'delete', label: '删除', danger: true })
+      return actions
     },
     guidance(row) { if (row.workflowStatus === 'running') return '当前项目操作正在审批，请等待审批完成。'; if (this.mode === 'my') { if (row.canAccept) return 'PM 已准备好 JD，确认接单后从职位与招聘进度推进候选人。'; return '展开查看 JD，并从招聘流程办理；岗位新增、需求变更请联系项目部 PM。' } if (this.isNonRecruitment(row)) return !row.managerUserId ? '下一步：指定项目负责人，按合同约定提供服务。' : '下一步：进入项目空间完成交接 → 录入项目外包人员 → 提交月度工资供人事核对。财务独立登记客户账单、开票及回款。'; if (!row.managerUserId) return '下一步：先指定项目负责人，再准备招聘职位。'; return { unassigned: row.readyForAssignment ? 'JD 已确认，下一步：查看人员负荷并分配交付人员。' : '下一步：PM 先新建或关联 JD，完成需求确认，再分配交付人员。', pending: '下一步：交付主负责人在这里确认接单，待办也可直接进入本项目。', active: '下一步：交付人员按已确认 JD 在招聘流程推进候选人；新增岗位由 PM 准备。', paused: '项目已暂停；恢复时保留原交付期限，如需调整请修改项目。', guarantee: '下一步：跟踪候选人保证期，处理补招和异常后办理验收结案。', completed: '项目已结案，历史记录保留；后续财务回款仍在财务模块跟踪。', cancelled: '项目已取消，关联职位和操作历史保留。' }[row.status] || '' },
     handoverUsage(h) { const total = Number(h.projectCount || 0); return total ? `已关联${total}个进行中项目` : '暂无进行中项目' },
@@ -456,18 +402,32 @@ export default {
     reset() { this.query = { keyword: '', contractId: undefined, status: 'active', recruitmentStage: undefined, managerUnassigned: undefined, recruitmentRequired: undefined, serviceType: undefined }; this.mine = false; this.overdue = false; this.refresh() },
     pageChanged(page) { this.page = page.current; this.pageSize = page.pageSize; this.load() },
     async goProjects(query = {}) { if (!(await this.checkModuleAction({ module: 'projects', label: '查看项目总览' }))) return; await this.$router.push({ path: '/delivery/projects', query }).catch(() => {}) },
-    async openWorkforce(row, tab) { if(this.isNonRecruitment(row))return this.$router.push({path:'/delivery/projects/'+row.id+'/space',query:{tab:tab==='forms'?'handover':'people'}});this.workforceInitialTab = tab; await this.openDetail(row.id, 'workforce') },
-    async openDetail(id, tab) { if (!(await this.checkModuleAction({ module: this.projectModule, label: '查看项目详情' }))) return; this.detailLoading = true; try { const detail = (await deliveryRequest(this.projectPath + '/' + id)).data; if(detail.id){await this.$router.push({path:'/delivery/projects/'+id+'/space',query:{tab:tab==='workforce'?'people':tab||'overview',...(this.isWorkspace?{from:'delivery-management',returnState:JSON.stringify({...this.query,mine:this.mine?'1':undefined,overdue:this.overdue?'1':undefined,view:this.managementTab,pageNum:this.page,pageSize:this.pageSize})}:{})}});return detail} this.detail = detail; if (tab) this.detailTab = tab; this.detailVisible = true; return detail } catch (error) { this.error(error) } finally { this.detailLoading = false } },
+    async openDetail(id, tab, intent) { if (!(await this.checkModuleAction({ module: this.projectModule, label: '查看项目详情' }))) return; this.detailLoading = true; try { const detail = (await deliveryRequest(this.projectPath + '/' + id)).data; if(detail.id){await this.$router.push({path:'/delivery/projects/'+id+'/space',query:{tab:tab==='workforce'?'people':tab||'overview',...(intent?{intent}:{}),...(this.isWorkspace?{from:'delivery-management',returnState:JSON.stringify({...this.query,mine:this.mine?'1':undefined,overdue:this.overdue?'1':undefined,view:this.managementTab,pageNum:this.page,pageSize:this.pageSize})}:{})}});return detail} this.detail = detail; if (tab) this.detailTab = tab; this.detailVisible = true; return detail } catch (error) { this.error(error) } finally { this.detailLoading = false } },
     async openForm(mode, row = {}) { if (mode === 'assign' && row.status === 'unassigned' && row.readyForAssignment === false) { this.$message.warning(row.assignmentBlockedReason || '请先准备并确认 JD'); this.detailTab = 'jobs'; await this.openDetail(row.id, 'jobs'); return } if (!(await this.checkModuleAction({ module: this.projectModule, action: mode === 'jobAssign' ? 'assign_job' : mode, label: '办理项目操作' }))) return; try { if(mode==='edit') row=(await deliveryRequest(this.projectPath+'/'+row.id)).data || row; this.formRow = row; this.handoversRequestId++; this.availableHandovers = []; this.handoversLoading = false; this.handoverLoadError = false; this.form = { projectId: row.id, revision: row.revision }; if (mode === 'add' || mode === 'edit') { this.options = (await deliveryRequest('/options')).data; if (mode === 'edit' && !(this.options.contracts || []).some(c => c.id === row.contractId)) this.options.contracts.push({ id: row.contractId, name: row.contractName, code: row.contractCode, customerName: row.customerName }); this.form = { ...this.form, name: row.name || '', contractId: row.contractId, managerUserId: row.managerUserId || undefined, targetDate: row.targetDate || '', requirements: row.requirements || '',serviceType:row.serviceType || undefined,serviceConfig:{...(row.serviceConfig || {})},serviceFeeRule:row.serviceFeeRule || '',commissionSchemeCode:row.commissionSchemeCode || undefined }; if(mode==='add'&&row.status==='draft'){this.form={...this.form,...row.draftPayload,draftProjectId:row.id,revision:row.revision};await this.loadAvailableHandovers()}else if(mode==='add'&&row.contractId) await this.selectProjectContract(row.contractId) } if (mode === 'assign') { this.form = { ...this.form, ownerUserId: row.ownerUserId || undefined, collaborators: (row.members || []).filter(m => m.memberRole === 'collaborator').map(m => m.userId), reason: '' }; const response = await deliveryRequest('/people', { pageSize: 200 }); this.peopleOptions = response.rows || [] } if (mode === 'jobs') { this.availableJobs = (await deliveryRequest(this.projectPath + '/' + row.id + '/available-jobs')).data || []; this.form.operation = 'link' } if (mode === 'status') this.$set(this.form, 'status', undefined); this.formMode = mode; return true } catch (error) { this.error(error) } },
     async prepareJobFromAssociation() { const row = this.formRow; if (!row?.id) return; this.formMode = ''; try { this.detail = (await deliveryRequest(this.projectPath + '/' + row.id)).data; await this.createJob() } catch (error) { this.error(error) } },
     closeForm() { if (!this.saving) { this.handoversRequestId++; this.handoversLoading = false; this.formMode = '' } },
     rememberPeople(people) { const map = new Map(this.peopleOptions.map(person => [person.id, person])); people.forEach(person => map.set(person.id, person)); this.peopleOptions = [...map.values()] },
-    async runAction(action, row) { if(action==='deleteProjectTree'){this.deletingProject=row.id;return} if(action==='guarantee')return this.$antdconfirm({title:'招聘转入保证期跟踪？',content:'仅调整招聘进度，项目仍保持履约中。',onOk:()=>this.submit('status',{projectId:row.id,revision:row.revision,status:'guarantee'})});if(action==='serviceForms')return this.openWorkforce(row,'forms');if(action==='employees')return this.openWorkforce(row,'employees');if(action==='createJob')return this.openProjectJob(row);if(action==='associateJob')return this.openForm('jobs',row);if (action === 'accept') return this.$antdconfirm({ title: '确认接单？', content: `项目：${row.name}，交付期限：${row.targetDate}。接单后请按已确认 JD 在招聘流程推进候选人。`, onOk: () => this.submit('accept', { projectId: row.id, revision: row.revision }) }); await this.openForm(action, row) },
+    async runAction(action, row) {
+      if (action === 'draft') return this.editDraft(row)
+      if (action === 'delete') return this.removeProject(row)
+      if (action === 'deleteProjectTree') { this.deletingProject = row.id; return }
+      if (action === 'guarantee') return this.$antdconfirm({
+        title: '招聘转入保证期跟踪？', content: '仅调整招聘进度，项目仍保持履约中。',
+        onOk: () => this.submit('status', { projectId: row.id, revision: row.revision, status: 'guarantee' })
+      })
+      if (action === 'createJob') return this.openDetail(row.id, 'jobs', 'createJob')
+      if (action === 'associateJob') return this.openForm('jobs', row)
+      if (action === 'accept') return this.$antdconfirm({
+        title: '确认接单？', content: `项目：${row.name}，交付期限：${row.targetDate}。接单后请按已确认 JD 在招聘流程推进候选人。`,
+        onOk: () => this.submit('accept', { projectId: row.id, revision: row.revision })
+      })
+      await this.openForm(action, row)
+    },
     async submit(action, body) { const response = await this.submitConfiguredAction(action, { ...body, title: body.title || `${this.formTitle || action}：${this.formRow.name || body.name || this.detail.name || '项目'}` }, '提交项目操作', this.projectModule); if (!response) return false; this.$message.success(response.data.status === 'pendingApproval' ? '已提交审批，通过后生效' : '操作已生效'); await this.load(); const id = response.data.result?.id || body.projectId;if(action==='add'&&response.data.status==='completed'&&id){await this.$router.push({path:'/delivery/projects/'+id+'/space',query:{tab:'handover'}});return true} if (this.detailVisible && id) await this.openDetail(id); return true },
     async editDraft(row) { const detail=(await deliveryRequest('/projects/'+row.id)).data;await this.openForm('add',detail) },
     async saveProjectDraft() { if(this.saving)return;if(!this.form.name?.trim()||!this.form.contractId)return this.$message.warning('请先选择合同并填写项目名称');this.saving=true;try{await handoverRequest('/projects/drafts','post',this.form);this.formMode='';this.query.status='draft';this.query.recruitmentStage=undefined;await this.load();this.$message.success('项目草稿已保存，尚未生效')}catch(error){this.error(error)}finally{this.saving=false} },
     async removeProject(row) { try { await confirmProjectRecordDeletion(this,'/projects/'+row.id,()=>this.load()) } catch(error) { this.error(error) } },
-    async save() { if (this.saving) return; if (this.formMode === 'add' && this.handoversLoading) return this.$message.warning('交接单正在加载，请稍候'); if (['add', 'edit'].includes(this.formMode) && !this.form.managerUserId) return this.$message.warning('请选择项目负责人'); if (['add', 'edit'].includes(this.formMode) && this.form.managerUserId && !(this.options.managers || []).some(u => u.id === this.form.managerUserId)) return this.$message.warning('请重新选择项目管理部及其下属部门的在职负责人'); if (['add', 'edit'].includes(this.formMode) && (!this.form.name?.trim() || !this.form.contractId || !this.form.targetDate)) return this.$message.warning('请填写项目名称、生效合同和交付期限'); if(['add','edit'].includes(this.formMode)&&!this.form.serviceType)return this.$message.warning('请选择项目服务类型'); if (['assign', 'jobAssign'].includes(this.formMode) && !this.form.ownerUserId) return this.$message.warning(this.formMode === 'jobAssign' ? '请选择职位执行负责人' : '请选择交付主负责人'); if (this.formMode === 'jobs' && !this.form.jobId) return this.$message.warning('请选择关联职位'); this.saving = true; try { if (await this.submit(this.formMode === 'jobAssign' ? 'assign_job' : this.formMode, ['add','edit'].includes(this.formMode) ? {...this.form,commissionSchemeCode:this.form.commissionSchemeCode || null} : this.form)) this.formMode = '' } catch (error) { this.error(error) } finally { this.saving = false } },
+    async save() { if (this.saving) return; if (this.formMode === 'add' && this.handoversLoading) return this.$message.warning('交接单正在加载，请稍候'); if (['add', 'edit'].includes(this.formMode) && !this.form.managerUserId) return this.$message.warning('请选择项目负责人'); if (['add', 'edit'].includes(this.formMode) && this.form.managerUserId && !(this.options.managers || []).some(u => u.id === this.form.managerUserId)) return this.$message.warning('请重新选择项目管理业务部门的在职负责人'); if (['add', 'edit'].includes(this.formMode) && (!this.form.name?.trim() || !this.form.contractId || !this.form.targetDate)) return this.$message.warning('请填写项目名称、生效合同和交付期限'); if(['add','edit'].includes(this.formMode)&&!this.form.serviceType)return this.$message.warning('请选择项目服务类型'); if (['assign', 'jobAssign'].includes(this.formMode) && !this.form.ownerUserId) return this.$message.warning(this.formMode === 'jobAssign' ? '请选择职位执行负责人' : '请选择交付主负责人'); if (this.formMode === 'jobs' && !this.form.jobId) return this.$message.warning('请选择关联职位'); this.saving = true; try { if (await this.submit(this.formMode === 'jobAssign' ? 'assign_job' : this.formMode, ['add','edit'].includes(this.formMode) ? {...this.form,commissionSchemeCode:this.form.commissionSchemeCode || null} : this.form)) this.formMode = '' } catch (error) { this.error(error) } finally { this.saving = false } },
     async openJobAssign(job) {
       if (!this.canAssignJob(job)) return this.$message.warning('请先分配项目交付人员；暂停或结束的项目及已结束职位不能调整分工')
       if (!(await this.openForm('jobAssign', this.detail))) return
@@ -480,7 +440,6 @@ export default {
     unlinkJob(job) { this.$antdconfirm({ title: '解除职位关联？', content: '仅允许解除尚无招聘记录的职位，职位本身会保留。', onOk: () => this.submit('unlink_job', { projectId: this.detail.id, revision: this.detail.revision, operation: 'unlink', jobId: job.id, reason: '解除尚无招聘记录的职位关联' }) }) },
     async chooseProject(person) { if (!(await this.checkModuleAction({ module: 'projects', action: 'assign', label: '分配项目' }))) return; try { const response = await deliveryRequest('/assignable-projects'); this.assignableProjects = response.data || []; this.assignPerson = person; this.selectedProjectId = undefined } catch (error) { this.error(error) } },
     async assignSelectedProject() { if (!this.selectedProjectId) return this.$message.warning('请选择项目'); const person = this.assignPerson; this.assignPerson = null; await this.goProjects({ projectId: String(this.selectedProjectId), assign: '1', userId: String(person.id) }) },
-    async openProjectJob(row) { await this.$router.push({path:'/delivery/projects/'+row.id+'/space',query:{tab:'jobs'}}) },
     async createJob(existing) {
       if (this.mode === 'my') return
       const service = this.isRiskService(this.detail)
@@ -577,11 +536,6 @@ small { display: block; }
 .filters .ant-select, .filters .department-member-select { width: 180px; }
 .filter-note { color: #8590a2; font-size: 12px; margin: -6px 0 16px; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.overview-next-step { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 170px; }
-.overview-next-step + .row-actions { margin-top: 8px; }
-.overview-next-step-title { color: #34485e; font-weight: 600; }
-.overview-next-step-title .anticon { color: #11a99c; margin-right: 4px; }
-.overview-next-step small { color: #78879a; line-height: 1.4; }
 .overview-secondary-actions { display: flex; gap: 12px; }
 .association-create { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -4px 0 16px; padding: 10px 12px; border: 1px solid #e8edf3; border-radius: 6px; color: #8590a2; }
 .association-create .ant-btn { padding-left: 0; padding-right: 0; }
@@ -605,5 +559,5 @@ small { display: block; }
 .delivery-workspace ::v-deep .project-overview-table .ant-table-thead > tr > th { white-space: nowrap; word-break: keep-all; }
 .delivery-workspace ::v-deep .project-overview-table .ant-table-tbody > tr > td { vertical-align: middle; overflow-wrap: anywhere; }
 @media(max-width: 900px) { .page-heading { flex-wrap: wrap; } }
-.management-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:12px 0 16px}.management-metric{padding:15px;border:1px solid var(--umm-border-color,#e5e6eb);border-radius:8px;min-width:0}.management-metric span{display:block;font-size:12px;color:var(--umm-text-secondary,#86909c)}.management-metric strong{display:block;font-size:23px;margin-top:10px;overflow-wrap:anywhere}.management-project-table{max-width:100%;overflow-x:auto}.management-project-table /deep/ table{width:100%;min-width:1120px}.management-project-table.with-finance /deep/ table{min-width:1420px}.management-project-table /deep/ th,.management-project-table /deep/ td{white-space:normal;overflow-wrap:anywhere}.filters input[type=month]{width:150px}@media(max-width:700px){.management-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.management-metric strong{font-size:19px}}
+.management-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:12px 0 16px}.management-metric{padding:15px;border:1px solid var(--umm-border-color,#e5e6eb);border-radius:8px;min-width:0}.management-metric span{display:block;font-size:12px;color:var(--umm-text-secondary,#86909c)}.management-metric strong{display:block;font-size:23px;margin-top:10px;overflow-wrap:anywhere}.management-project-table{max-width:100%;overflow-x:auto}.management-project-table /deep/ table{width:100%;min-width:1320px}.management-project-table.with-finance /deep/ table{min-width:1840px}.management-project-table /deep/ th,.management-project-table /deep/ td{white-space:normal;overflow-wrap:anywhere}.filters input[type=month]{width:150px}@media(max-width:700px){.management-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.management-metric strong{font-size:19px}}
 </style>

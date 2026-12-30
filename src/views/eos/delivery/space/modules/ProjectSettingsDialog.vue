@@ -19,7 +19,7 @@
           <p v-if="selectedCommissionScheme?.netProfitType"><small>项目净利润＝{{ selectedCommissionScheme.netProfitFormula }}</small></p>
         </a-form-model-item>
         <a-form-model-item label="项目负责人"
-          ><department-member-select v-model="form.managerUserId" :members="managers" allow-clear placeholder="选择项目部及其下属部门人员" /></a-form-model-item
+          ><department-member-select v-model="form.managerUserId" :members="managers" allow-clear placeholder="选择项目管理业务部门的在职成员" /></a-form-model-item
         >
         <a-row :gutter="16"
           ><a-col :span="12"
@@ -101,7 +101,7 @@ export default {
     async save() {
       if (this.busy || this.loading) return
       if (!this.form.name?.trim() || !this.form.serviceType || !this.form.targetDate) return this.$message.warning('请填写项目名称、项目服务类型和履约期限')
-      if (this.form.managerUserId && !(this.options.managers || []).some(u => u.id === this.form.managerUserId)) return this.$message.warning('请重新选择项目部及其下属部门的在职负责人，或清空负责人')
+      if (this.form.managerUserId && !(this.options.managers || []).some(u => u.id === this.form.managerUserId)) return this.$message.warning('请重新选择项目管理业务部门的在职负责人，或清空负责人')
       this.busy = true
       try {
         const response = await this.submitConfiguredAction('edit', { ...this.form, commissionSchemeCode: this.form.commissionSchemeCode || null, title: '修改项目：' + this.form.name }, '修改项目设置', 'projects')

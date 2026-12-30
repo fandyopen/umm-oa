@@ -47,7 +47,7 @@
           <a-tag>{{ statusNames[employee.employmentStatus] }}</a-tag><pending-workflow :record="employee" />
         </div>
         <a-tabs v-model="tab"
-          ><a-tab-pane key="projectAssignments" tab="项目关联"><a-table :data-source="employee.projectAssignments || []" row-key="id" :pagination="false"><a-table-column title="客户" data-index="customerName" /><a-table-column title="项目" data-index="projectName" /><a-table-column title="服务岗位" data-index="positionName" /><a-table-column title="开始日期" data-index="startDate" /><a-table-column title="结束日期" data-index="endDate" /></a-table></a-tab-pane><a-tab-pane key="profile" tab="基本与任职资料"
+          ><a-tab-pane key="projectAssignments" tab="项目关联"><a-table :data-source="employee.projectAssignments || []" row-key="id" :pagination="false"><a-table-column title="客户" data-index="customerName" /><a-table-column title="项目" data-index="projectName" /><a-table-column title="服务岗位" data-index="positionName" /><a-table-column title="城市名称" data-index="cityName" /><a-table-column title="人员类型名称" data-index="personnelTypeName" /><a-table-column title="开始日期" data-index="startDate" /><a-table-column title="结束日期" data-index="endDate" /></a-table></a-tab-pane><a-tab-pane key="profile" tab="基本与任职资料"
             ><a-alert type="info" show-icon message="历史成员的入职日期需补录，不使用账号创建日期代替。账号启停与任职状态分别管理。" class="tw-mb-4" /><a-form-model layout="vertical" :model="employee"
               ><div class="hr-form-grid">
                 <a-form-model-item v-for="field in profileFields" :key="field.key" :label="field.label"

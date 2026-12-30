@@ -20,7 +20,7 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((ok,no)=>{resol
 test('department drilldowns use authorized department APIs and preserve the selected period',async()=>{
   const calls=[]
   const board=vm({user:61,period:{startMonth:'2026-10',endMonth:'2026-11'},list:()=>{throw new Error('personal endpoint must not be called')},department:async(...args)=>{calls.push(args);return {data:{rows:[],summary:{},canViewCommission:false}}},departmentProject:async(...args)=>{calls.push(args);return {data:{id:41,charges:[]}}}})
-  await board.refresh();assert.equal(calls[0][1],61);assert.equal(calls[0][2].startMonth,'2026-10');assert(!board.cards.some(c=>c.key==='accountedCommission'))
+  await board.refresh();assert.equal(calls[0][1],61);assert.equal(calls[0][2].startMonth,'2026-10');assert(!board.cards.some(c=>c.key==='estimatedCommission'))
   await board.openDetail({id:41});assert.equal(calls[1][1],61);assert.equal(calls[1][2],41);assert.equal(board.detail.id,41)
   for(const file of ['src/views/eos/components/DepartmentProfitBoard.vue','src/views/eos/delivery/departmentDashboard/index.vue'])assert.deepEqual(compiler.compile(compiler.parseComponent(read(file)).template.content).errors,[],file)
   board.$destroy()

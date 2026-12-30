@@ -14,6 +14,7 @@ final class CommissionAccrualView {
                                          CommissionService.Calculation live) {
         var plans=s.rows("SELECT * FROM oa_commission_plan WHERE tenant_id=? ORDER BY effective_month DESC,id DESC",s.tenant());
         var sources=new ArrayList<>(CustomerStatementCommission.sources(s,cutoff).stream().filter(r->"active".equals(r.get("statementStatus"))).toList());
+        var receipts=new DepartmentCommissionService.Receipts(s,sources,cutoff);
         var projectsWithBill=new HashSet<Long>();
         sources.stream().filter(r->month.equals(r.get("serviceMonth"))).forEach(r->projectsWithBill.add(number(r.get("projectId"))));
         for(var p:s.rows("""
@@ -51,18 +52,19 @@ final class CommissionAccrualView {
                 if(!billBased&&invoice.signum()<=0){reasons.add("待登记实际开票");action="invoice";}
                 if(basis.isEmpty()){reasons.add("待在客户账单核定毛利／提成");if(action.isEmpty())action="basis";}
                 else if(!billBased&&invoice.compareTo(money(basis.get("invoiceAmount")))!=0){reasons.add("开票金额变化，待重新核定");if(action.isEmpty())action="basis";}
-                try{cash=DepartmentCommissionService.netCash(s,source,cutoff);}catch(ApiException e){if(!billBased){cashValid=false;reasons.add(e.getMessage());if(action.isEmpty())action="receipt";}}
+                try{cash=receipts.net(source);}catch(ApiException e){cashValid=false;reasons.add(e.getMessage());if(action.isEmpty())action="receipt";}
             }
-            boolean full="full".equals(s.object(plan.get("options")).get("cashPolicy"));
-            if(!billBased&&statement>0&&cash.signum()<=0){reasons.add(full?"待收齐本账单回款（尚未回款）":"尚未回款，回款后按比例释放");if(action.isEmpty())action="receipt";}
+            boolean full=!billBased&&"full".equals(s.object(plan.get("options")).get("cashPolicy"));
+            if(statement>0&&cash.signum()<=0){reasons.add(full?"待收齐本账单回款（尚未回款）":"尚未回款，回款后按比例释放");if(action.isEmpty())action="receipt";}
             else if(!billBased&&statement>0&&full&&cash.compareTo(money(source.get("billAmount")))<0){reasons.add("回款未收齐，当前方案要求收齐后结算");if(action.isEmpty())action="receipt";}
             boolean known=!basis.isEmpty()&&(billBased||invoice.signum()>0&&invoice.compareTo(money(basis.get("invoiceAmount")))==0);
             if(!text(input.get("accountingDate")).isBlank()&&day(input.get("accountingDate")).isAfter(cutoff)){known=false;reasons.add("提成核定日期晚于本次截止日");}
-            boolean unconfirmedPeople=s.list(plan.get("participants")).isEmpty()&&source.containsKey("suggestedParticipants");
-            if(unconfirmedPeople){known=false;reasons.add("待确认项目提成人员及份额");action="plan";}
+            boolean unconfirmedPeople=source.containsKey("suggestedParticipants");
+            if(unconfirmedPeople){reasons.add("待确认项目提成人员及份额");action="plan";}
             if(known&&!Boolean.TRUE.equals(basis.get("qualified")))reasons.add("未满足利润门槛，暂缓释放");
             boolean released=!text(input.get("riskReleaseDate")).isBlank()&&!day(input.get("riskReleaseDate")).isAfter(cutoff);
-            BigDecimal ratio=billBased?BigDecimal.ONE:invoice.signum()>0?cash.max(BigDecimal.ZERO).min(invoice).divide(invoice,8,java.math.RoundingMode.HALF_UP):BigDecimal.ZERO;
+            var payment=new CustomerStatementCommission.Cash(money(source.get("billAmount")),cash);
+            BigDecimal ratio=billBased?payment.ratio():invoice.signum()>0?cash.max(BigDecimal.ZERO).min(invoice).divide(invoice,8,java.math.RoundingMode.HALF_UP):BigDecimal.ZERO;
             if(!billBased&&full&&cash.compareTo(money(source.get("billAmount")))<0||!Boolean.TRUE.equals(basis.get("qualified")))ratio=BigDecimal.ZERO;
             var participants=unconfirmedPeople?s.list(source.get("suggestedParticipants")):s.list(plan.get("participants"));
             for(String side:new LinkedHashSet<>(participants.stream().map(p->text(p.get("side"))).toList())) {
@@ -71,7 +73,7 @@ final class CommissionAccrualView {
                 var due=money(s.object(basis.getOrDefault("due",Map.of())).get(side));
                 var earned=money(due.multiply(ratio));
                 var held=Set.of("development","pm").contains(side)&&!released?pct(earned,basis.get("riskRate")):money(0);
-                var dues=s.split(due,team);var eligible=s.split(earned.subtract(held),team);
+                var dues=s.split(due,team);var eligible=billBased?dues.stream().map(payment::received).toList():s.split(earned.subtract(held),team);
                 for(int index=0;index<team.size();index++) {
                     var person=team.get(index);var row=new LinkedHashMap<String,Object>();
                     for(String field:List.of("statementId","projectId","projectName","contractId","contractName","customerId","customerName","serviceMonth"))row.put(field,source.get(field));
@@ -84,8 +86,18 @@ final class CommissionAccrualView {
                     String ledgerKey=key(source.get("attributionId"),person.get("userId"),side);
                     if(known&&basic){accrued=dues.get(index);if(cashValid){available=eligible.get(index).subtract(reserved.getOrDefault(ledgerKey,money(0)));waiting=accrued.subtract(eligible.get(index)).max(BigDecimal.ZERO);}if(held.signum()>0)messages.add("含风险暂扣，待确认释放日期");}
                     else if(!basic){var actual=calculated.get(ledgerKey);if(actual!=null){available=money(actual.get("eligible")).subtract(money(actual.get("reserved")));}messages.add("季度／团队等奖励按汇总条件计算，详见核算依据");}
+                    if(billBased){
+                        row.put("billAmount",payment.bill());row.put("receiptPercent",money(payment.ratio().movePointRight(2)));
+                        row.put("receivedCommission",known&&cashValid?eligible.get(index):null);
+                        if(unconfirmedPeople)available=null;
+                        else if(available!=null&&calculated.containsKey(ledgerKey)){
+                            var actual=calculated.get(ledgerKey);
+                            available=money(actual.get("eligible")).subtract(money(actual.get("reserved")));
+                        }
+                        if(waiting!=null&&waiting.signum()>0&&cash.signum()>0)messages.add("部分回款，剩余提成待后续到账");
+                    }
                     row.put("accruedAmount",accrued);row.put("availableAmount",available);row.put("waitingAmount",waiting);
-                    row.put("reasons",messages);row.put("actionKind",action);row.put("invoicedAmount",invoice);row.put("netReceivedAmount",cash);row.put("cashPolicy",billBased?"按账单正式核定基数计提，回款仅参考":full?"收齐后结算":"按回款比例结算");row.put("calculationMode",billBased?"bill_confirmed":"legacy");
+                    row.put("reasons",messages);row.put("actionKind",action);row.put("invoicedAmount",invoice);row.put("netReceivedAmount",cash);row.put("cashPolicy",billBased?"按账单累计净回款比例结算":full?"收齐后结算":"按回款比例结算");row.put("calculationMode",billBased?"bill_net_cash":"legacy");
                     if(!month.equals(text(source.get("serviceMonth")))&&accrued!=null&&waiting!=null&&available!=null&&waiting.signum()==0&&available.signum()==0)continue;
                     result.add(row);
                 }

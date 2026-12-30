@@ -16,6 +16,10 @@ public class ProjectLifecycleMigration implements ApplicationRunner {
             for(String table:List.of("oa_delivery_project","oa_project_handover"))
                 column(schema,table,"deleted","INT NOT NULL DEFAULT 0");
             column(schema,"oa_delivery_project","draft_payload_json","LONGTEXT NULL");
+            column(schema,"oa_delivery_project","workforce_dept_id","BIGINT NULL UNIQUE");
+            column(schema,"oa_project_employee","city_name","VARCHAR(64) NULL");
+            column(schema,"oa_project_employee","id_card","VARCHAR(32) NULL");
+            column(schema,"oa_project_employee","personnel_type_name","VARCHAR(100) NULL");
         }
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS oa_project_monthly_fulfillment (

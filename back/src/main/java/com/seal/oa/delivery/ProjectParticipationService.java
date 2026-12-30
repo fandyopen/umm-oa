@@ -48,10 +48,7 @@ public class ProjectParticipationService {
 
     public List<Map<String,Object>> projectDepartmentMembers(){
         long actor=com.seal.oa.auth.AuthContext.userId(),tenant=system.requireCurrentUser().tenantId();
-        var all=jdbc.queryForList("SELECT dept_id,parent_id FROM sys_dept WHERE tenant_id=? AND status='0' AND del_flag='0' AND COALESCE(dept_type,'internal')='internal'",tenant);
-        var ids=new HashSet<Long>();if(all.stream().anyMatch(d->id(d.get("dept_id"))==330))ids.add(330L);
-        boolean added;do{added=false;for(var d:all)if(ids.contains(id(d.get("parent_id"))))added|=ids.add(id(d.get("dept_id")));}while(added);
-        return com.seal.oa.common.JdbcMaps.camelCase(jdbc.queryForList("SELECT u.user_id,u.nick_name AS user_name,u.dept_id,d.dept_name FROM sys_user u JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND "+MemberIdentity.internalCondition("u")+" ORDER BY u.user_id",tenant)).stream().filter(u->ids.contains(id(u.get("deptId")))&&scopes.canAccess(actor,u.get("deptId"),u.get("userId"))).toList();
+        return new BusinessDepartments(jdbc,tenant).members(BusinessDepartments.Area.DELIVERY,actor,scopes.resolve(actor));
     }
     public boolean projectDepartmentAccess(long project,long tenant,long actor){
         if(!system.hasModuleAction(actor,341802,"view_department"))return false;
@@ -62,15 +59,18 @@ public class ProjectParticipationService {
     public boolean departmentAccess(long project,long tenant,long actor){
         var relations=relations(List.of(project),tenant,null).getOrDefault(project,Map.of());if(relations.isEmpty())return false;
         var scope=scopes.resolve(actor);
-        var departments=jdbc.queryForList("SELECT dept_id,parent_id FROM sys_dept WHERE tenant_id=? AND status='0' AND del_flag='0' AND COALESCE(dept_type,'internal')='internal'",tenant);
-        for(long[] spec:new long[][]{{341112,326},{341805,330},{341304,335}}){
-            if(spec[0]==341805 ? !system.hasModuleAction(actor,341802,"view_department") : !system.hasModuleAccess(actor,spec[0]))continue;
-            var permitted=new HashSet<Long>();if(departments.stream().anyMatch(d->id(d.get("dept_id"))==spec[1]))permitted.add(spec[1]);
-            boolean changed;do{changed=false;for(var d:departments)if(permitted.contains(id(d.get("parent_id"))))changed|=permitted.add(id(d.get("dept_id")));}while(changed);
-            for(var u:jdbc.queryForList("SELECT user_id,dept_id FROM sys_user WHERE NOT EXISTS(SELECT 1 FROM oa_hr_employee e WHERE e.user_id=sys_user.user_id AND e.employment_status='departed') AND tenant_id=? AND status='0' AND del_flag='0' AND "+MemberIdentity.internalCondition("sys_user"),tenant)){
-                long user=id(u.get("user_id")),dept=id(u.get("dept_id"));if(!permitted.contains(dept)||scope.selfOnly()&&user!=actor||!scope.all()&&!scope.selfOnly()&&!scope.deptIds().contains(dept))continue;
-                var roles=relations.getOrDefault(user,Set.of());
-                if(spec[0]==341112?roles.contains("sales"):roles.stream().anyMatch(r->!Set.of("sales","creator").contains(r)))return true;
+        var business=new BusinessDepartments(jdbc,tenant);
+        for(var area:BusinessDepartments.Area.values()){
+            boolean allowed=switch(area){
+                case CUSTOMER -> system.hasModuleAccess(actor,341112);
+                case DELIVERY -> system.hasModuleAction(actor,341802,"view_department");
+                case RECRUITMENT -> system.hasModuleAccess(actor,341304);
+            };
+            if(!allowed)continue;
+            for(var member:business.members(area,actor,scope)){
+                var roles=relations.getOrDefault(id(member.get("userId")),Set.of());
+                if(area==BusinessDepartments.Area.CUSTOMER ? roles.contains("sales")
+                        : roles.stream().anyMatch(r->!Set.of("sales","creator").contains(r)))return true;
             }
         }return false;
     }

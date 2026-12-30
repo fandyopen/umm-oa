@@ -3,6 +3,7 @@ package com.seal.oa.delivery;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.hr.ProjectWorkforceService;
+import com.seal.oa.hr.ProjectWorkforceDepartmentService;
 import com.seal.oa.recruitment.RecruitmentService;
 import com.seal.oa.system.MemberIdentity;
 import com.seal.oa.workflow.*;
@@ -19,7 +20,8 @@ public class ProjectRecruitmentService {
     private final DeliveryProjectService projects;
     private final ProjectServiceConfiguration settings;
     private final ObjectProvider<ProjectWorkforceService> workforce;
-    public ProjectRecruitmentService(RecruitmentService db,DeliveryProjectService projects,ProjectServiceConfiguration settings,ObjectProvider<ProjectWorkforceService> workforce){this.db=db;this.projects=projects;this.settings=settings;this.workforce=workforce;}
+    private final ProjectWorkforceDepartmentService departments;
+    public ProjectRecruitmentService(RecruitmentService db,DeliveryProjectService projects,ProjectServiceConfiguration settings,ObjectProvider<ProjectWorkforceService> workforce,ProjectWorkforceDepartmentService departments){this.db=db;this.projects=projects;this.settings=settings;this.workforce=workforce;this.departments=departments;}
     private long tenant(){return db.system().requireCurrentUser().tenantId();}
     private Map<String,Object> project(long id){return projects.spaceProject(id);}
     public List<Map<String,Object>> progress(long project){
@@ -96,7 +98,7 @@ public class ProjectRecruitmentService {
         var p=workflowProject(c);var b=c.payload();long project=num(p.get("id"));db.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",project);
         if(!Boolean.TRUE.equals(db.object(p.get("serviceConfig")).get("recruitmentRequired"))||!"company".equals(employer(p)))throw new ApiException(409,"仅为本公司聘用的招聘项目办理外包增员");
         if(num(p.get("managerUserId"))==0||Set.of("draft","paused","completed","cancelled").contains(text(p.get("status"))))throw new ApiException(409,"请先指定项目负责人，并确认项目可履约");
-        db.one("SELECT dept_id FROM sys_dept WHERE dept_id=? AND tenant_id=? AND dept_type='outsourced' AND status='0' AND del_flag='0'",num(b.get("deptId")),tenant());
+        b.put("deptId",departments.requireParent(b.get("deptId")));
         b.remove("initialPassword");
         long entry=num(b.get("entryId"));var person=new LinkedHashMap<String,Object>();
         if(entry>0){
@@ -112,10 +114,10 @@ public class ProjectRecruitmentService {
         }
         if(date(person.get("startDate"),"入职／派驻日期").isAfter(LocalDate.now()))throw new ApiException(400,"尚未实际到岗，请到岗后确认增员");
         var profile=db.object(b.get("profile"));for(String field:List.of("contractStart","contractEnd","accountName","bankName","bankAccount"))person.put(field,limited(profile.get(field),200,field));
-        if(entry>0&&text(person.get("contractStart")).isBlank())throw new ApiException(400,"请核实与本公司的劳动关系，填写劳动合同开始日期");
         if(!text(person.get("phone")).matches("1\\d{10}"))throw new ApiException(400,"请先在候选人档案补齐有效的11位手机号");
-        if(!text(person.get("contractStart")).isBlank())date(person.get("contractStart"),"劳动合同开始日期");
-        if(!text(person.get("contractEnd")).isBlank()&&(text(person.get("contractStart")).isBlank()||date(person.get("contractEnd"),"劳动合同结束日期").isBefore(date(person.get("contractStart"),"劳动合同开始日期"))))throw new ApiException(400,"劳动合同起止日期无效");
+        var begin=text(person.get("contractStart")).isBlank()?null:date(person.get("contractStart"),"劳动合同开始日期");
+        var end=text(person.get("contractEnd")).isBlank()?null:date(person.get("contractEnd"),"劳动合同结束日期");
+        if(begin!=null&&end!=null&&end.isBefore(begin))throw new ApiException(400,"劳动合同截止日不能早于开始日");
         b.put("_person",person);b.put("_workflowDisplay",List.of(Map.of("label","项目","value",p.get("name")),Map.of("label","人员","value",person.get("name")+" / "+person.get("phone")),Map.of("label","增员来源","value",entry>0?"招聘流程已确认入职":"已有外包员工派驻"),Map.of("label","劳动关系","value","本公司聘用")));
     }
     public void submitted(WorkflowActionContext c){if(num(c.payload().get("entryId"))>0)db.jdbc().update("UPDATE oa_project_recruit_entry SET onboarding_request_id=? WHERE id=? AND project_id=?",c.requestId(),c.payload().get("entryId"),c.payload().get("projectId"));}

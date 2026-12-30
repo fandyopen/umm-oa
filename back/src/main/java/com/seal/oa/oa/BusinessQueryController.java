@@ -6,6 +6,8 @@ import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.common.ApiResult;
 import com.seal.oa.system.DataScopeService;
+import com.seal.oa.system.BusinessDepartments;
+import com.seal.oa.system.SystemService;
 import com.seal.oa.web.RequiresModuleAction;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Isolation;
@@ -33,12 +35,11 @@ import java.util.Map;
 public class BusinessQueryController {
 
     private static final String MODULE = "/project/business/list";
-    // Department names are editable; opportunity ownership uses the stable department ID.
-    private static final long CUSTOMER_SALES_DEPARTMENT_ID = 326L;
     private static final List<String> ACTIVE_STAGES = List.of("初步接洽", "需求确认", "方案报价", "商务谈判");
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
 
+    private final SystemService system;
     private final ParityRecordService parityRecords;
     private final DataScopeService dataScopeService;
     private final JdbcTemplate jdbc;
@@ -46,12 +47,14 @@ public class BusinessQueryController {
     private final BusinessFollowupReminderService followupReminders;
 
     public BusinessQueryController(
+            SystemService system,
             ParityRecordService parityRecords,
             DataScopeService dataScopeService,
             JdbcTemplate jdbc,
             ObjectMapper objectMapper,
             BusinessFollowupReminderService followupReminders
     ) {
+        this.system = system;
         this.parityRecords = parityRecords;
         this.dataScopeService = dataScopeService;
         this.jdbc = jdbc;
@@ -89,31 +92,13 @@ public class BusinessQueryController {
     @GetMapping("/owner/options")
     @RequiresModuleAction(moduleId = 340590L, action = "access")
     public Map<String, Object> ownerOptions(@RequestParam Map<String, String> query) {
-        StringBuilder where = new StringBuilder("WHERE u.del_flag = '0' AND u.status = '0' AND u.dept_id = ? AND " + com.seal.oa.system.MemberIdentity.internalCondition("u"));
-        List<Object> args = new ArrayList<>();
-        args.add(CUSTOMER_SALES_DEPARTMENT_ID);
-        if (query.get("keyword") != null && !query.get("keyword").isBlank()) {
-            where.append(" AND (u.nick_name LIKE ? OR u.user_name LIKE ?)");
-            args.add("%" + query.get("keyword").trim() + "%");
-            args.add("%" + query.get("keyword").trim() + "%");
-        }
-        where.append(dataScopeService.userFilter(AuthContext.userId(), args));
-        List<Map<String, Object>> owners = jdbc.queryForList("""
-                SELECT u.user_id, u.user_name, u.nick_name, u.dept_id, d.dept_name
-                FROM sys_user u JOIN sys_dept d ON d.dept_id = u.dept_id
-                %s ORDER BY u.nick_name, u.user_id
-                """.formatted(where), args.toArray()).stream()
-                .map(row -> {
-                    Map<String, Object> owner = new LinkedHashMap<>();
-                    owner.put("userId", row.get("user_id"));
-                    owner.put("userName", row.get("user_name"));
-                    owner.put("nickName", row.get("nick_name"));
-                    owner.put("deptId", row.get("dept_id"));
-                    owner.put("deptName", row.get("dept_name"));
-                    return owner;
-                })
-                .toList();
-        return ApiResult.ok(owners);
+        return ApiResult.ok(salesOwners(query.get("keyword")));
+    }
+
+    private List<Map<String,Object>> salesOwners(String keyword) {
+        long actor = AuthContext.userId();
+        return new BusinessDepartments(jdbc, system.requireCurrentUser().tenantId())
+                .owners(actor, dataScopeService.resolve(actor), keyword);
     }
 
     @GetMapping("/{id}")
@@ -365,25 +350,13 @@ public class BusinessQueryController {
 
     private void assignSalesOwner(Map<String, Object> payload) {
         long requestedOwnerId = number(payload.get("ownerUserId"), 0L);
-        if (requestedOwnerId <= 0L) {
-            List<Long> owners = jdbc.queryForList("""
-                    SELECT user_id FROM sys_user u
-                    WHERE dept_id = ? AND del_flag = '0' AND status = '0' AND %s
-                    ORDER BY user_id
-                    """.formatted(com.seal.oa.system.MemberIdentity.internalCondition("u")), Long.class, CUSTOMER_SALES_DEPARTMENT_ID);
-            if (owners.isEmpty()) throw new ApiException(400, "客户销售部没有可用成员，无法设置商机负责人");
-            requestedOwnerId = owners.get(0);
-        }
-        List<Map<String, Object>> owners = jdbc.queryForList("""
-                SELECT u.user_id, u.nick_name, u.dept_id, d.dept_name
-                FROM sys_user u JOIN sys_dept d ON d.dept_id = u.dept_id
-                WHERE u.user_id = ? AND u.dept_id = ? AND u.del_flag = '0' AND u.status = '0' AND %s
-                """.formatted(com.seal.oa.system.MemberIdentity.internalCondition("u")), requestedOwnerId, CUSTOMER_SALES_DEPARTMENT_ID);
-        if (owners.isEmpty()) throw new ApiException(400, "商机负责人必须属于客户销售部");
-        Map<String, Object> owner = owners.get(0);
-        payload.put("ownerUserId", owner.get("user_id"));
-        payload.put("ownerUserName", owner.get("nick_name"));
-        payload.put("deptId", owner.get("dept_id"));
+        var owners = salesOwners(null);
+        long selected = requestedOwnerId > 0 ? requestedOwnerId : AuthContext.userId();
+        var owner = owners.stream().filter(row -> number(row.get("userId"), 0L) == selected).findFirst()
+                .orElseThrow(() -> new ApiException(400, "请选择有权查看的客户与合同管理业务部门在职成员作为商机负责人"));
+        payload.put("ownerUserId", owner.get("userId"));
+        payload.put("ownerUserName", owner.get("nickName"));
+        payload.put("deptId", owner.get("deptId"));
     }
 
     private void insertRecord(Map<String, Object> payload) {
@@ -393,7 +366,7 @@ public class BusinessQueryController {
                         tenant_id, module, business_key, payload_json, status, create_by, create_time
                     ) VALUES (?, ?, ?, ?, 'approved', ?, CURRENT_TIMESTAMP)
                     """,
-                    1L,
+                    system.requireCurrentUser().tenantId(),
                     MODULE,
                     MODULE + ":" + payload.get("id"),
                     objectMapper.writeValueAsString(payload),

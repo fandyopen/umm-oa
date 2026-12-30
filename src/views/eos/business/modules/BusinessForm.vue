@@ -50,10 +50,9 @@
           </a-form-model-item>
         </a-col>
         <a-col :xs="24" :md="12">
-          <a-form-model-item label="商机负责人">
-            <a-select v-model="form.ownerUserId" show-search :filter-option="false" placeholder="请选择负责人" @search="searchOwners" @change="handleOwnerChange">
-              <a-select-option v-for="owner in owners" :key="owner.userId" :value="owner.userId"> {{ owner.nickName }} · {{ owner.deptName || '未分配部门' }} </a-select-option>
-            </a-select>
+          <a-form-model-item label="商机负责人" required>
+            <department-member-select v-model="form.ownerUserId" :members="owners" placeholder="请选择负责人"
+              empty-text="暂无可选成员，请检查业务部门配置及数据权限" @change="handleOwnerChange" />
           </a-form-model-item>
         </a-col>
         <a-col :xs="24" :md="12">
@@ -165,19 +164,16 @@ export default {
     searchCustomers(keyword) {
       this.loadCustomers(keyword)
     },
-    loadOwners(keyword = '') {
-      listBusinessOwners({ keyword }).then(res => {
+    loadOwners() {
+      listBusinessOwners({}).then(res => {
         this.owners = res.data || []
-        if (!this.form.ownerUserId && this.owners.length) {
-          const current = this.$store.getters.userInfo
-          const matched = this.owners.find(owner => owner.userId === current?.userId)
-          this.form.ownerUserId = matched?.userId || this.owners[0].userId
-          this.form.ownerUserName = matched?.nickName || this.owners[0].nickName
+        if (this.isUpdate || this.form.ownerUserId) return
+        const current = this.owners.find(owner => String(owner.userId) === String(this.$store.getters.userInfo?.userId))
+        if (current) {
+          this.form.ownerUserId = current.userId
+          this.form.ownerUserName = current.nickName
         }
       })
-    },
-    searchOwners(keyword) {
-      this.loadOwners(keyword)
     },
     handleCustomerChange(customerId) {
       const customer = this.customers.find(item => item.id === customerId)
@@ -214,6 +210,7 @@ export default {
     handleSubmit() {
       this.$refs.form.validate(valid => {
         if (!valid) return
+        if (!this.form.ownerUserId) return this.$message.warning('请选择商机负责人')
         this.saving = true
         this.submitConfiguredAction(this.isUpdate ? 'edit' : 'add', {
           ...this.form,

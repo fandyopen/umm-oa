@@ -21,6 +21,10 @@ public final class DepartmentMemberOptions {
             long dept=id(d.get("dept_id"));
             if(scope==null || scope.contains(dept))departments.put(dept,d);
         }
+        return paths(people,departments,scope);
+    }
+
+    static List<Map<String,Object>> paths(List<Map<String,Object>> people,Map<Long,Map<String,Object>> departments,Set<Long> scope) {
         var paths=new HashMap<Long,List<Map<String,Object>>>();
         for(var person:people) {
             long dept=id(person.get("deptId"));
@@ -28,7 +32,7 @@ public final class DepartmentMemberOptions {
                 var parts=new ArrayList<Map<String,Object>>();
                 var seen=new HashSet<Long>();
                 long cursor=key;
-                while(departments.containsKey(cursor) && seen.add(cursor)) {
+                while(departments.containsKey(cursor) && (scope==null || scope.contains(cursor)) && seen.add(cursor)) {
                     var d=departments.get(cursor);
                     parts.add(Map.of("id",cursor,"name",Objects.toString(d.get("dept_name"),""),"order",id(d.get("order_num"))));
                     cursor=id(d.get("parent_id"));
@@ -42,19 +46,6 @@ public final class DepartmentMemberOptions {
     }
 
     public static Set<Long> projectDepartments(JdbcTemplate jdbc,long tenant) {
-        var rows=jdbc.queryForList("""
-                SELECT dept_id,parent_id,dept_name FROM sys_dept WHERE tenant_id=? AND status='0'
-                  AND del_flag='0' AND COALESCE(dept_type,'internal')='internal'
-                """,tenant);
-        var result=new HashSet<Long>();
-        for(var d:rows)if("项目管理部".equals(Objects.toString(d.get("dept_name"),"").replaceFirst("[·\\s　]+$","")))
-            result.add(id(d.get("dept_id")));
-        if(result.isEmpty() && rows.stream().anyMatch(d->id(d.get("dept_id"))==330L))result.add(330L);
-        boolean changed;
-        do {
-            changed=false;
-            for(var d:rows)if(result.contains(id(d.get("parent_id"))))changed |= result.add(id(d.get("dept_id")));
-        } while(changed);
-        return result;
+        return new BusinessDepartments(jdbc,tenant).ids(BusinessDepartments.Area.DELIVERY);
     }
 }

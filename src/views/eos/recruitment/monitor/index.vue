@@ -4,7 +4,7 @@
       <div class="heading"><div><h2>招聘部门看板</h2><p>查看人员跟进、节点成果及停滞情况，点击数字可查看统计明细。</p></div><a-button icon="reload" :loading="loading" @click="refresh">刷新</a-button></div>
       <div class="filters">
         <a-select v-model="query.deptId" allow-clear placeholder="全部部门" @change="changeDepartment"><a-select-option v-for="item in options.departments || []" :key="item.id" :value="item.id">{{ item.name || '未分部门' }}</a-select-option></a-select>
-        <a-select v-model="query.userId" allow-clear show-search option-filter-prop="children" placeholder="全部人员" @change="refresh"><a-select-option v-for="item in userOptions" :key="item.id" :value="item.id">{{ item.name }}</a-select-option></a-select>
+        <department-member-select v-model="query.userId" :members="options.users || []" :root-id="query.deptId" allow-clear placeholder="全部人员" aria-label="全部人员" @change="refresh" />
         <a-select v-model="query.customerId" allow-clear show-search option-filter-prop="children" placeholder="全部客户" @change="changeCustomer"><a-select-option v-for="item in options.customers || []" :key="item.id" :value="item.id">{{ item.name }}</a-select-option></a-select>
         <a-select v-model="query.jobId" allow-clear show-search option-filter-prop="children" placeholder="全部职位" @change="refresh"><a-select-option v-for="item in jobOptions" :key="item.id" :value="item.id">{{ item.name }}</a-select-option></a-select>
       </div>
@@ -16,7 +16,7 @@
       <a-alert v-if="error" type="error" show-icon :message="error" class="notice" />
       <a-spin :spinning="loading">
         <div class="cards"><button v-for="key in cards" :key="key" type="button" @click="openDetails(key)"><span>{{ metrics[key] }}</span><strong :class="{ danger: key === 'overdue' && summary[key] > 0 }">{{ summary[key] || 0 }}</strong><small>查看明细 <a-icon type="right" /></small></button></div>
-        <div class="scope-note">当前状态及风险不受成果日期限制；停滞按连续 {{ threshold }} 天（{{ threshold * 24 }} 小时）未有效跟进计算。数据更新于 {{ asOf || '—' }}。</div>
+        <div class="scope-note"><span v-if="options.departmentName">统计{{ options.departmentName }}及其下属部门，当前筛选共 {{ people.length }} 位在职人员。</span><span v-else-if="!loading && !error">请联系管理员在系统设置中检查招聘管理的业务部门配置。</span>当前状态及风险不受成果日期限制。停滞按连续 {{ threshold }} 天（{{ threshold * 24 }} 小时）未有效跟进计算。数据更新于 {{ asOf || '—' }}。</div>
         <a-tabs v-model="tab">
           <a-tab-pane key="profit" tab="人员项目收益"><department-profit-board v-if="tab === 'profit'" perspective="recruitment" /></a-tab-pane>
           <a-tab-pane key="people" tab="人员跟进情况">
@@ -100,7 +100,6 @@ export default {
         return { ...person, ...stats, entered: Number(stats.entered || 0), acceptances: Number(stats.acceptances || 0), eligibleCommission: Number(stats.eligibleCommission || 0), heldCommission: Number(stats.heldCommission || 0), accountedCommission: Number(stats.accountedCommission || 0), paidCommission: Number(stats.paidCommission || 0) }
       }).sort((a, b) => b.eligibleCommission - a.eligibleCommission || b.entered - a.entered).map((row, index) => ({ ...row, rank: index + 1 }))
     },
-    userOptions() { return (this.options.users || []).filter(u => !this.query.deptId || u.deptId === this.query.deptId) },
     jobOptions() { return (this.options.jobs || []).filter(j => !this.query.customerId || j.customerId === this.query.customerId) },
     ranking() { return rankedPeople(this.people, this.rankingMetric) },
     peopleColumns() {
@@ -182,7 +181,7 @@ export default {
 <style lang="less" scoped>
 .heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; h2 { font-size: 24px; margin-bottom: 5px; } p { color: #778491; } }
 .filters, .period, .ranking-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 15px 0; }
-.filters .ant-select { width: 195px; }
+.filters .ant-select, .filters .department-member-select { width: 195px; }
 .period .ant-input { width: 155px; }
 .cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin: 22px 0 12px; }
 .cards button { text-align: left; border: 1px solid #e7edf0; background: #f8fafb; border-radius: 8px; padding: 17px 18px; cursor: pointer; display: grid; gap: 8px; transition: border-color .2s; }
@@ -196,5 +195,5 @@ export default {
 .rank { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; background: #f0f3f5; }
 .medal { color: #9d6b1d; background: #fff3d8; font-weight: 600; }
 @media (max-width: 1150px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 600px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .filters .ant-select { width: 100%; } }
+@media (max-width: 600px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .filters .ant-select, .filters .department-member-select { width: 100%; } }
 </style>

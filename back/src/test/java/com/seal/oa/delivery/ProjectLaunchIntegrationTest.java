@@ -85,7 +85,13 @@ class ProjectLaunchIntegrationTest {
     }
     @Test void submissionRoutesToConfiguredApproverAndCompletesWithoutEndingTheProject()throws Exception{
         long id=create();flow(false);login(manager);var task=submit(id);assertEquals("pendingApproval",task.get("status"));assertEquals("running",status(id));assertEquals(1,reminders(id,"done"));assertEquals("approving",handling.projectProgress(id,1).get("status"));
-        assertThrows(ApiException.class,()->submit(id));login(reviewer);assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_process_task WHERE id=? AND assignee_id=? AND status='todo'",Integer.class,task.get("taskId"),reviewer));decide(task,true);
+        String taskId=String.valueOf(task.get("taskId"));
+        assertThrows(ApiException.class,()->executions.projectTask(id,taskId));
+        assertThrows(ApiException.class,()->submit(id));login(reviewer);
+        assertThrows(ApiException.class,()->executions.projectTask(id+1,taskId));
+        assertEquals(true,((Map<?,?>)executions.projectTask(id,taskId).get("data")).get("canApprove"));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_process_task WHERE id=? AND assignee_id=? AND status='todo'",Integer.class,task.get("taskId"),reviewer));decide(task,true);
+        assertThrows(ApiException.class,()->executions.projectTask(id,taskId));
         assertEquals("approved",status(id));assertEquals("done",handling.projectProgress(id,1).get("status"));assertEquals("active",jdbc.queryForObject("SELECT status FROM oa_delivery_project WHERE id=?",String.class,id));
         login(manager);assertEquals(false,((Map<?,?>)space.view(id).get("launch")).get("canSubmit"));
     }
@@ -96,11 +102,15 @@ class ProjectLaunchIntegrationTest {
     }
     @Test void genericHandlingSelectsExecutorAndTheExecutionReceiptControlsTheCompletionLabel()throws Exception{
         long id=create();flow(true);login(manager);var task=submit(id);login(reviewer);decide(task,true);
-        String taskId=jdbc.queryForObject("SELECT id FROM oa_process_task WHERE instance_id=? AND status='todo'",String.class,task.get("instanceId"));var detail=engine.pendingTask(taskId,reviewer);assertEquals(true,detail.get("canHandle"));assertEquals("handling",handling.projectProgress(id,1).get("status"));
+        String taskId=jdbc.queryForObject("SELECT id FROM oa_process_task WHERE instance_id=? AND status='todo'",String.class,task.get("instanceId"));var detail=executions.projectTask(id,taskId);assertEquals(true,((Map<?,?>)detail.get("data")).get("canHandle"));assertEquals("handling",handling.projectProgress(id,1).get("status"));
         engine.complete(Map.of("taskId",taskId,"instanceId",task.get("instanceId"),"variables",Map.of("pass",true,"handlingData",Map.of("note","办理完成"),"approvalFields",Map.of("handlerUserId",executor))),reviewer);
         assertEquals(executor,jdbc.queryForObject("SELECT handler_user_id FROM oa_delivery_project WHERE id=?",Long.class,id));assertEquals("pending",handling.projectProgress(id,1).get("status"));
         long todo=jdbc.queryForObject("SELECT id FROM oa_todo WHERE business_type='workflowExecution' AND user_id=? AND task_id=?",Long.class,executor,"workflow-execution:"+task.get("instanceId"));
-        login(executor);executions.complete(todo);assertEquals("done",handling.projectProgress(id,1).get("status"));assertEquals("active",jdbc.queryForObject("SELECT status FROM oa_delivery_project WHERE id=?",String.class,id));
+        assertFalse(handling.projectProgress(id,1).containsKey("executionTodoId"));
+        login(executor);
+        assertEquals(todo,((Number)handling.projectProgress(id,1).get("executionTodoId")).longValue());
+        executions.complete(todo);assertFalse(handling.projectProgress(id,1).containsKey("executionTodoId"));
+        assertEquals("done",handling.projectProgress(id,1).get("status"));assertEquals("active",jdbc.queryForObject("SELECT status FROM oa_delivery_project WHERE id=?",String.class,id));
     }
     @Test void inactiveOrCrossTenantProjectsCannotStartTheWorkflow()throws Exception{
         long id=create();flow(false);login(manager);

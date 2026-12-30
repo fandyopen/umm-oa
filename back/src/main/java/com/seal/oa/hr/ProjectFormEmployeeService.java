@@ -18,15 +18,9 @@ public class ProjectFormEmployeeService {
     private final HrData d;
     private final HrMemberService members;
     private final ProjectEmployeeRoleService roles;
-    public ProjectFormEmployeeService(HrData d,HrMemberService members,ProjectEmployeeRoleService roles) {this.d=d;this.members=members;this.roles=roles;}
+    private final ProjectWorkforceDepartmentService departments;
+    public ProjectFormEmployeeService(HrData d,HrMemberService members,ProjectEmployeeRoleService roles,ProjectWorkforceDepartmentService departments) {this.d=d;this.members=members;this.roles=roles;this.departments=departments;}
     private long tenant() {return d.system.requireCurrentUser().tenantId();}
-    public Map<String,Object> defaultDepartment() {
-        var config=d.rows("SELECT config_value FROM sys_config WHERE config_key=?","project.workforce.defaultDeptId."+tenant());
-        if(config.isEmpty()) return Map.of();
-        long id;try{id=Long.parseLong(text(config.get(0).get("configValue")));}catch(Exception e){return Map.of();}
-        var rows=d.rows("SELECT dept_id AS id,dept_name AS name FROM sys_dept WHERE dept_id=? AND tenant_id=? AND dept_type='outsourced' AND status='0' AND del_flag='0'",id,tenant());
-        return rows.isEmpty()?Map.of():rows.get(0);
-    }
     public List<Map<String,Object>> wages(Map<String,Object> details) {
         if(!EmployeeCostCalculator.detailed(details)&&!Boolean.TRUE.equals(d.object(details.get("serviceConfig")).get("payrollService"))) return List.of();
         Object value=details.get("payrollRows");
@@ -52,11 +46,12 @@ public class ProjectFormEmployeeService {
     public Map<String,Object> preview(long project,String month,List<Map<String,Object>> rows,Map<String,Object> config) {
         if(rows.size()>500) throw new ApiException(400,"每次最多填写500名员工");
         period(month);var result=new ArrayList<Map<String,Object>>();var seen=new HashSet<String>();
+        var parent=departments.parent();
         for(var row:rows) {
             try {
                 String phone=required(row.get("phone"),"手机号",32);
                 if(!seen.add(phone)) throw new ApiException(400,"员工工资明细手机号重复，请合并为一行："+phone);
-                result.add(match(project,month,row,false,Boolean.TRUE.equals(config.get("payrollService"))));
+                result.add(match(project,month,row,false,Boolean.TRUE.equals(config.get("payrollService")),!parent.isEmpty()));
             } catch(ApiException e) {
                 var conflict=new LinkedHashMap<String,Object>(Map.of("phone",text(row.get("phone")),"status","conflict","message",e.getMessage(),"missing",List.of(),"profile",Map.of(),"ready",false));
                 var existing=d.rows("SELECT u.user_id FROM sys_user u JOIN sys_dept dept ON dept.dept_id=u.dept_id WHERE u.phonenumber=? AND u.tenant_id=? AND dept.dept_type='outsourced' AND u.del_flag='0'",text(row.get("phone")),tenant());
@@ -64,13 +59,13 @@ public class ProjectFormEmployeeService {
                 result.add(conflict);
             }
         }
-        return Map.of("rows",result,"ready",result.stream().allMatch(r->Boolean.TRUE.equals(r.get("ready"))),"defaultDepartment",defaultDepartment());
+        return Map.of("rows",result,"ready",result.stream().allMatch(r->Boolean.TRUE.equals(r.get("ready"))),"defaultDepartment",parent);
     }
     public void validate(long project,String month,List<Map<String,Object>> rows,Map<String,Object> config) {
         var check=preview(project,month,rows,config);
         for(var row:(List<Map<String,Object>>)check.get("rows")) if(!Boolean.TRUE.equals(row.get("ready"))) throw new ApiException(409,text(row.get("phone"))+"："+row.get("message"));
     }
-    private Map<String,Object> match(long project,String month,Map<String,Object> input,boolean lock,boolean payroll) {
+    private Map<String,Object> match(long project,String month,Map<String,Object> input,boolean lock,boolean payroll,boolean hasParent) {
         String phone=required(input.get("phone"),"手机号",32),name=required(input.get("name"),"员工真实姓名",100);
         if(!phone.matches("1\\d{10}")) throw new ApiException(400,"手机号须为11位");
         var first=YearMonth.parse(month).atDay(1);var last=YearMonth.parse(month).atEndOfMonth();
@@ -116,7 +111,7 @@ public class ProjectFormEmployeeService {
         if(!text(effective.get("startDate")).isEmpty()&&date(effective.get("startDate")).isAfter(last)) throw new ApiException(400,"项目开始日期不能晚于服务月份");
         LocalDate cs=nullableDate(effective.get("contractStart")),ce=nullableDate(effective.get("contractEnd"));
         if(cs!=null&&ce!=null&&ce.isBefore(cs)) throw new ApiException(400,"劳动合同截止日不能早于开始日");
-        if(uid==0&&defaultDepartment().isEmpty()) missing.add("默认外包部门（请管理员在参数设置配置 project.workforce.defaultDeptId."+tenant()+"）");
+        if(assignment.isEmpty()&&!hasParent) missing.add("默认外包部门（请管理员在参数设置配置 project.workforce.defaultDeptId."+tenant()+"）");
         String status=uid==0?"new":assignment.isEmpty()?"associate":"linked";
         var result=new LinkedHashMap<String,Object>();result.put("phone",phone);result.put("status",status);result.put("ready",missing.isEmpty());result.put("missing",missing);result.put("profile",profile);
         result.put("message",missing.isEmpty()?Map.of("new","资料完整，生效后自动建档并关联","associate","已匹配外包员工，生效后关联本项目","linked","已关联本项目，复用现有资料").get(status):"请补齐："+String.join("、",missing));
@@ -127,13 +122,16 @@ public class ProjectFormEmployeeService {
         // Serialize same-tenant onboarding; the unique username and active_key remain final guards.
         d.one("SELECT tenant_id FROM sys_tenant WHERE tenant_id=? FOR UPDATE",tenant());
         validate(project,month,rows,config);int created=0,associated=0;
+        long dept=0;
         for(var row:rows) {
-            var match=match(project,month,row,true,Boolean.TRUE.equals(config.get("payrollService")));var user=d.object(match.get("user"));var p=d.object(match.get("effective"));
+            var match=match(project,month,row,true,Boolean.TRUE.equals(config.get("payrollService")),true);var user=d.object(match.get("user"));var p=d.object(match.get("effective"));
             if(!Boolean.TRUE.equals(match.get("ready"))) throw new ApiException(409,text(row.get("phone"))+"："+match.get("message"));
             long uid=optionalId(user.get("userId"));String name=text(row.get("name")),phone=text(row.get("phone"));
+            boolean newAssignment=d.object(match.get("assignment")).isEmpty();
+            if(newAssignment&&dept==0)dept=departments.ensure(project,departments.requireParent(null));
             if(uid==0) {
                 // No common default or plaintext password is stored in forms, snapshots or logs.
-                uid=members.invite(Map.of("tenantId_",tenant(),"deptId",defaultDepartment().get("id"),"nickName",name,"phonenumber",phone,"password",UUID.randomUUID().toString()+UUID.randomUUID()),"service-form:"+creator);
+                uid=members.invite(Map.of("tenantId_",tenant(),"deptId",dept,"nickName",name,"phonenumber",phone,"password",UUID.randomUUID().toString()+UUID.randomUUID()),"service-form:"+creator);
                 d.jdbc.update("UPDATE oa_hr_employee SET entry_date=?,revision=revision+1 WHERE user_id=?",date(p.get("startDate")),uid);
                 d.insert("INSERT INTO oa_hr_employment_period(user_id,entry_date) VALUES(?,?)",uid,date(p.get("startDate")));created++;
             } else roles.grantIfUnassigned(uid);
@@ -141,7 +139,7 @@ public class ProjectFormEmployeeService {
                 String column=Map.of("accountName","account_name","bankName","bank_name","bankAccount","bank_account","contractStart","contract_start","contractEnd","contract_end").get(field);
                 d.jdbc.update("UPDATE oa_hr_employee SET "+column+"=?,revision=revision+1 WHERE user_id=?",field.startsWith("contract")?date(p.get(field)):p.get(field),uid);
             }
-            if(d.object(match.get("assignment")).isEmpty()) {
+            if(newAssignment) {
                 d.insert("INSERT INTO oa_project_employee(project_id,user_id,position_name,start_date,active_key,create_by) VALUES(?,?,?,?,?,?)",project,uid,p.get("positionName"),date(p.get("startDate")),project+":"+uid,creator);associated++;
                 d.history("projectEmployee",project,uid,"服务表单自动关联员工",Map.of("positionName",p.get("positionName"),"startDate",p.get("startDate"),"submitterId",creator));
             }

@@ -245,19 +245,14 @@ public class MerchantController {
     @GetMapping("/project/merchant/owner/options")
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "access")
     public Map<String, Object> ownerOptions(@RequestParam Map<String, String> query) {
-        StringBuilder where = new StringBuilder("WHERE u.del_flag = '0' AND u.status = '0' AND " + com.seal.oa.system.MemberIdentity.internalCondition("u"));
-        List<Object> args = new ArrayList<>();
-        if (text(query.get("keyword"))) {
-            where.append(" AND (u.nick_name LIKE ? OR u.user_name LIKE ?)");
-            args.add("%" + query.get("keyword") + "%");
-            args.add("%" + query.get("keyword") + "%");
+        String purpose = query.getOrDefault("purpose", "owner");
+        if (java.util.Set.of("collaborator", "previousOwner").contains(purpose)) {
+            long actor = AuthContext.userId();
+            if (!systemService.hasModuleAction(actor, CUSTOMER_MODULE_ID, "edit"))
+                throw new ApiException(403, "无权分配客户");
+            return ApiResult.ok(customerAccess.assignmentOptions(actor, "previousOwner".equals(purpose)));
         }
-        List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
-                SELECT u.user_id, u.user_name, u.nick_name, u.dept_id, d.dept_name
-                FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id = u.dept_id
-                %s ORDER BY d.order_num, u.nick_name
-                """.formatted(where), args.toArray()));
-        return ApiResult.ok(customerAccess.filterRows(AuthContext.userId(), rows, "userId"));
+        return ApiResult.ok(customerAccess.ownerOptions(AuthContext.userId(), query.get("keyword")));
     }
 
     @GetMapping("/project/merchant/{id:\\d+}")
@@ -302,7 +297,7 @@ public class MerchantController {
                     received_amount, remark, attachment, create_by
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                1L,
+                systemService.requireCurrentUser().tenantId(),
                 serial,
                 value(body.get("name"), "未命名客户"),
                 value(body.get("type"), "客户"),

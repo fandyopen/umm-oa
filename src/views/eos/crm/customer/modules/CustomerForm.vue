@@ -63,10 +63,9 @@
           </a-form-model-item>
         </a-col>
         <a-col :xs="24" :md="12">
-          <a-form-model-item label="客户负责人">
-            <a-select v-model="form.ownerUserId" show-search :filter-option="false" placeholder="请选择负责人" @search="searchOwners">
-              <a-select-option v-for="owner in owners" :key="owner.userId" :value="owner.userId"> {{ owner.nickName }} · {{ owner.deptName || '未分配部门' }} </a-select-option>
-            </a-select>
+          <a-form-model-item label="客户负责人" required>
+            <department-member-select v-model="form.ownerUserId" :members="owners" placeholder="请选择负责人"
+              empty-text="暂无可选成员，请检查业务部门配置及数据权限" />
           </a-form-model-item>
         </a-col>
         <a-col :span="24">
@@ -289,17 +288,15 @@ export default {
         this.$message.error(error.message || '客户分类选项加载失败，请刷新后重试')
       }
     },
-    loadOwners(keyword = '') {
-      listCustomerOwners({ keyword }).then(res => {
+    loadOwners() {
+      listCustomerOwners({}).then(res => {
         this.owners = res.data || []
-        if (!this.form.ownerUserId && this.owners.length) {
-          const currentUserId = this.$store.getters.userInfo?.userId
-          this.form.ownerUserId = this.owners.find(owner => String(owner.userId) === String(currentUserId))?.userId || this.owners[0].userId
+        if (this.isUpdate || this.form.ownerUserId) return
+        const current = this.owners.find(owner => String(owner.userId) === String(this.$store.getters.userInfo?.userId))
+        if (current) {
+          this.form.ownerUserId = current.userId
         }
       })
-    },
-    searchOwners(keyword) {
-      this.loadOwners(keyword)
     },
     loadCustomer(id) {
       this.loading = true
@@ -358,6 +355,7 @@ export default {
       if (this.loading || this.loadFailed || this.dictionaryLoadFailed || this.saving) return
       this.$refs.form.validate(valid => {
         if (!valid) return
+        if (!this.form.ownerUserId) return this.$message.warning('请选择客户负责人')
         if (this.form.sealMerchantUsers.some(contact => !contact.name)) {
           this.$message.warning('联系人姓名不能为空')
           return

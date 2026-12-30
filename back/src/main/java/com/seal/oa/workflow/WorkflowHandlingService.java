@@ -1,5 +1,6 @@
 package com.seal.oa.workflow;
 
+import com.seal.oa.auth.AuthContext;
 import com.seal.oa.system.DepartmentMemberOptions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seal.oa.common.ApiException;
@@ -32,8 +33,14 @@ public class WorkflowHandlingService {
     }
 
     private Map<String,Object> executionProgress(Map<String,Object> todo,String label) {
-        return Map.of("status","pending","label",label,"taskName","执行办理",
-                "assigneeName",Objects.toString(todo.get("nick_name"),""));
+        var result=new LinkedHashMap<String,Object>();
+        result.put("status","pending");
+        result.put("label",label);
+        result.put("taskName","执行办理");
+        result.put("assigneeName",Objects.toString(todo.get("nick_name"),""));
+        if (AuthContext.get()!=null && number(todo.get("user_id"))==AuthContext.userId())
+            result.put("executionTodoId",todo.get("id"));
+        return result;
     }
 
     public Map<String,Object> projectProgress(long project,long tenant) {
@@ -51,7 +58,7 @@ public class WorkflowHandlingService {
             if("withdrawn".equals(state))return Map.of("status","withdrawn","label","项目办理已撤回");
             if("approved".equals(state)){
                 var executions=jdbc.queryForList("""
-                        SELECT td.status,u.nick_name FROM oa_todo td LEFT JOIN sys_user u ON u.user_id=td.user_id AND u.tenant_id=td.tenant_id
+                        SELECT td.id,td.user_id,td.status,u.nick_name FROM oa_todo td LEFT JOIN sys_user u ON u.user_id=td.user_id AND u.tenant_id=td.tenant_id
                         WHERE td.tenant_id=? AND td.business_type='workflowExecution' AND td.task_id=? ORDER BY td.id DESC LIMIT 1
                         """,tenant,"workflow-execution:"+launch.get("process_instance_id"));
                 if (!executions.isEmpty()) {
@@ -70,7 +77,7 @@ public class WorkflowHandlingService {
         if(!assignments.isEmpty()) {
             String instance=String.valueOf(object(assignments.get(0).get("payload_json")).getOrDefault("instanceId",""));
             var tasks=jdbc.queryForList("""
-                    SELECT td.status,u.nick_name FROM oa_todo td JOIN oa_delivery_project p ON p.id=? AND p.tenant_id=td.tenant_id
+                    SELECT td.id,td.user_id,td.status,u.nick_name FROM oa_todo td JOIN oa_delivery_project p ON p.id=? AND p.tenant_id=td.tenant_id
                     LEFT JOIN sys_user u ON u.user_id=td.user_id AND u.tenant_id=td.tenant_id
                     WHERE td.tenant_id=? AND td.user_id=p.handler_user_id AND td.business_type='workflowExecution'
                       AND td.task_id=? ORDER BY td.id DESC LIMIT 1

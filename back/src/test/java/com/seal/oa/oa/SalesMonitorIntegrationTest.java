@@ -59,7 +59,12 @@ class SalesMonitorIntegrationTest {
         JsonNode data = overview(Map.of());
         assertEquals(2, data.path("summary").path("customers").asInt());
         assertEquals(2, data.path("options").path("users").size());
-        assertEquals(1, data.path("options").path("departments").size());
+        var departments = data.path("options").path("departments");
+        assertEquals(2, departments.size());
+        assertEquals(326L, departments.get(0).path("id").asLong());
+        assertEquals(dept, departments.get(1).path("id").asLong());
+        assertEquals(2, detail("customers", Map.of("deptId", "326")).path("total").asInt());
+        assertEquals(2, overview(Map.of("deptId","326")).path("people").size());
         assertFalse(data.path("options").path("customers").toString().contains("客户" + other + "\""));
         assertEquals(0, overview(Map.of("userId", "" + outsider)).path("summary").path("customers").asInt());
         assertEquals(0, detail("customers", Map.of("customerId", "" + other)).path("total").asInt());

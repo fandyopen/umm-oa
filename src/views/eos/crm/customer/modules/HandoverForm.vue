@@ -7,18 +7,10 @@
       class="handover-alert"
     />
     <a-form-model-item label="原负责人" required>
-      <a-select v-model="fromUserId" show-search :filter-option="false" placeholder="请选择原负责人" @search="searchOwners">
-        <a-select-option v-for="owner in owners" :key="owner.userId" :value="owner.userId">
-          {{ owner.nickName }} · {{ owner.deptName || '未分配部门' }}
-        </a-select-option>
-      </a-select>
+      <department-member-select v-model="fromUserId" :members="previousOwners" placeholder="请选择原负责人" />
     </a-form-model-item>
     <a-form-model-item label="新负责人" required>
-      <a-select v-model="toUserId" show-search :filter-option="false" placeholder="请选择新负责人" @search="searchOwners">
-        <a-select-option v-for="owner in owners" :key="owner.userId" :value="owner.userId">
-          {{ owner.nickName }} · {{ owner.deptName || '未分配部门' }}
-        </a-select-option>
-      </a-select>
+      <department-member-select v-model="toUserId" :members="owners" :disabled-id="fromUserId" placeholder="请选择新负责人" empty-text="暂无可选成员，请检查业务部门配置及数据权限" />
     </a-form-model-item>
     <div class="handover-actions">
       <a-button @click="$emit('close')">取消</a-button>
@@ -34,24 +26,17 @@ export default {
   name: 'CustomerHandover',
   data() {
     return {
-      owners: [],
+      owners: [], previousOwners: [],
       fromUserId: null,
       toUserId: null,
       saving: false
     }
   },
   mounted() {
-    this.loadOwners()
+    listCustomerOwners({}).then(res => { this.owners = res.data || [] })
+    listCustomerOwners({ purpose: 'previousOwner' }).then(res => { this.previousOwners = res.data || [] })
   },
   methods: {
-    loadOwners(keyword = '') {
-      listCustomerOwners({ keyword }).then(res => {
-        this.owners = res.data || []
-      })
-    },
-    searchOwners(keyword) {
-      this.loadOwners(keyword)
-    },
     submit() {
       if (!this.fromUserId || !this.toUserId || this.fromUserId === this.toUserId) {
         this.$message.warning('请选择不同的原负责人和新负责人')

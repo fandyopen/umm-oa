@@ -50,7 +50,7 @@ public final class CommissionMonthlyWorkbench {
                 live=calculated;
                 raw.addAll(calculated.lines());
                 for(var view:calculated.overview())for(var person:s.list(view.get("participants"))) {
-                    if(decimal(person.get("held")).signum()>0 || (!"bill_confirmed".equals(person.get("calculationMode"))&&decimal(person.get("eligible")).signum()==0&&decimal(person.get("reserved")).signum()==0)) {
+                    if(decimal(person.get("held")).signum()>0 || (decimal(person.get("eligible")).signum()==0&&decimal(person.get("reserved")).signum()==0)) {
                         var item=new LinkedHashMap<String,Object>(view);item.remove("participants");
                         item.put("name",text(person.get("name")));item.put("userId",person.get("userId"));
                         item.put("reason",text(person.get("holdReason")).isBlank()?"当前未满足结算条件":person.get("holdReason"));
@@ -84,6 +84,12 @@ public final class CommissionMonthlyWorkbench {
             if(selectedPlan.isEmpty()&&row.get("projectCommissionEnabled")==null)selectedPlan=plans.stream().filter(p->"contract".equals(p.get("entityType"))&&number(p.get("entityId"))==number(row.get("contractId"))&&text(p.get("effectiveMonth")).compareTo(text(row.get("serviceMonth")))<=0).findFirst();
             boolean hasPlan=selectedPlan.isPresent()&&!s.list(s.object(selectedPlan.get().get("snapshotJson")).get("participants")).isEmpty();
             var source=statementSources.get(number(row.get("statementId")));
+            if(source!=null&&source.containsKey("suggestedParticipants")){
+                var missing=(List<?>)source.get("missingSides");
+                var names=missing.stream().map(side->DepartmentCommissionService.label(text(side))).toList();
+                row.put("reason",names.isEmpty()?"待确认推荐的提成人员及份额":"待分配："+String.join("、",names)+"。请确认项目人员及份额");
+                row.put("kind","plan");pending.add(row);continue;
+            }
             if(hasPlan&&source!=null&&source.get("resultJson")!=null&&!s.object(source.get("resultJson")).isEmpty())continue;
             row.put("reason",hasPlan?"待在客户账单核定毛利／提成":row.get("projectCommissionEnabled")!=null?"已选基础提成方案，待配置提成人员及份额":"待配置适用提成方案及人员");
             row.put("kind",hasPlan?"basis":"plan");pending.add(row);

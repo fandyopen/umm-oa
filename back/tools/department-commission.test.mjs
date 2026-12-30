@@ -44,6 +44,14 @@ test('plan history is copied for editing and submit includes the selected revisi
   vm.planForm.participants[0].share=100
   await vm.savePlan();assert.equal(calls[0].path,'/department/plans/project/2');assert.equal(calls[0].body.revision,3);assert.equal(calls[0].body.effectiveMonth,'2026-11');vm.$destroy()
 })
+test('project plan keeps existing assignments and only suggests missing owners',()=>{
+  const vm=component(base+'DepartmentCommission.vue',{canManage:true},{})
+  vm.options={rules:[{code:'transfer_monthly',config:{salesRate:30,pmRate:15,commercialRate:5,backofficeRate:1}}],people:[{id:3},{id:8},{id:9}]}
+  vm.planData={entity:{ownerUserId:3,managerUserId:'8'},plans:[{id:5,effectiveMonth:'2026-12',revision:2,plan:{rule:{code:'transfer_monthly'},options:{},participants:[{side:'development',userId:9,share:100}]}}]}
+  vm.selectVersion(5)
+  assert.deepEqual(vm.planForm.participants.map(p=>[p.side,p.userId,p.share]),[['development',9,100],['commercial',undefined,100],['pm',8,100],['backoffice',undefined,100]])
+  vm.$destroy()
+})
 test('accounting navigation locates the customer bill and never writes a second financial basis',async()=>{
   const vm=component(base+'DepartmentCommission.vue',{}, {commission:()=>assert.fail('navigation must not write a commission basis')})
   const routes=[];vm.projectId=24;vm.$router={push:route=>routes.push(route)}

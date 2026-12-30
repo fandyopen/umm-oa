@@ -3,6 +3,8 @@ package com.seal.oa.recruitment;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.system.DataScopeService;
+import com.seal.oa.system.BusinessDepartments;
+import com.seal.oa.system.BusinessDepartments.Area;
 import com.seal.oa.system.SystemService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,14 +67,10 @@ public class RecruitmentMonitorService {
         DataScopeService.Scope scope = scopes.resolve(AuthContext.userId());
         // Scope belongs to the person whose work is being monitored, never the customer's or job owner's department.
         Map<Long,Map<String,Object>> users = new LinkedHashMap<>();
-        for (Map<String,Object> user : s.rows("""
-                SELECT u.user_id,u.nick_name AS user_name,u.dept_id,d.dept_name,u.status,u.del_flag,
-                    CASE WHEN EXISTS (SELECT 1 FROM sys_user_role ur JOIN sys_role_module rm ON rm.role_id=ur.role_id
-                         WHERE ur.user_id=u.user_id AND rm.module_id IN (341301,341302,341303)) THEN 1 ELSE 0 END AS recruitment_member
-                FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.tenant_id=1
-                """)) {
-            if (visible(scope, num(user.get("deptId")), num(user.get("userId")))) users.put(num(user.get("userId")), user);
-        }
+        long tenant = system.requireCurrentUser().tenantId();
+        var business = new BusinessDepartments(s.jdbc(), tenant);
+        for (var user : business.members(Area.RECRUITMENT, AuthContext.userId(), scope))
+            users.put(num(user.get("userId")), user);
         List<Map<String,Object>> apps = s.rows("""
                 SELECT a.id,a.job_id,a.talent_id,a.consultant_id AS user_id,a.stage,a.submitted_date,a.feedback_due_date,
                     a.feedback_status,a.offer_date,a.expected_entry_date,a.actual_entry_date,a.guarantee_end,a.guarantee_status,
@@ -81,26 +79,27 @@ public class RecruitmentMonitorService {
                     (SELECT MIN(i.update_time) FROM oa_recruit_interview i WHERE i.application_id=a.id AND i.status='completed' AND i.result='pending') AS pending_result_time
                 FROM oa_recruit_application a JOIN oa_recruit_job j ON j.id=a.job_id
                 JOIN oa_recruit_talent t ON t.id=a.talent_id JOIN oa_merchant m ON m.id=j.customer_id
-                WHERE a.tenant_id=1
-                """).stream().filter(r -> users.containsKey(num(r.get("userId")))).toList();
+                WHERE a.tenant_id=?
+                """, tenant).stream().filter(r -> users.containsKey(num(r.get("userId")))).toList();
         List<Map<String,Object>> talents = s.rows("""
                 SELECT id AS talent_id,name AS talent_name,owner_user_id AS user_id,status,create_time
-                FROM oa_recruit_talent WHERE tenant_id=1 AND status NOT IN ('deleted','merged')
-                """).stream().filter(r -> users.containsKey(num(r.get("userId")))).toList();
+                FROM oa_recruit_talent WHERE tenant_id=? AND status NOT IN ('deleted','merged')
+                """, tenant).stream().filter(r -> users.containsKey(num(r.get("userId")))).toList();
         List<Map<String,Object>> tasks = s.rows("""
                 SELECT x.id,x.talent_id,x.owner_user_id AS user_id,x.title AS task_title,x.due_date,x.create_time,t.name AS talent_name
                 FROM oa_recruit_task x JOIN oa_recruit_talent t ON t.id=x.talent_id
-                WHERE t.tenant_id=1 AND x.status='todo'
-                """).stream().filter(r -> users.containsKey(num(r.get("userId")))).toList();
+                WHERE t.tenant_id=? AND x.status='todo'
+                """, tenant).stream().filter(r -> users.containsKey(num(r.get("userId")))).toList();
         List<Map<String,Object>> exceptions = s.rows("""
                 SELECT x.id,a.id AS application_id,a.talent_id,a.job_id,j.customer_id,x.owner_user_id AS user_id,
                     x.content AS task_title,x.create_time,t.name AS talent_name,j.title AS job_title,m.name AS customer_name
                 FROM oa_recruit_exception x JOIN oa_recruit_application a ON a.id=x.application_id
                 JOIN oa_recruit_job j ON j.id=a.job_id JOIN oa_recruit_talent t ON t.id=a.talent_id
-                JOIN oa_merchant m ON m.id=j.customer_id WHERE a.tenant_id=1 AND x.status='open'
-                """).stream().filter(r -> users.containsKey(num(r.get("userId")))).toList();
+                JOIN oa_merchant m ON m.id=j.customer_id WHERE a.tenant_id=? AND x.status='open'
+                """, tenant).stream().filter(r -> users.containsKey(num(r.get("userId")))).toList();
 
         Map<String,Object> options = options(users, apps, exceptions);
+        options.put("departmentName", business.names(Area.RECRUITMENT));
         Predicate<Map<String,Object>> matches = r -> matches(query, r, users);
         List<Map<String,Object>> filteredApps = apps.stream().filter(matches).toList();
         Set<Long> appIds = filteredApps.stream().map(r -> num(r.get("id"))).collect(Collectors.toSet());
@@ -184,21 +183,19 @@ public class RecruitmentMonitorService {
         return new Snapshot(people, details, options, period, now);
     }
 
-    private boolean visible(DataScopeService.Scope scope, long department, long user) {
-        return scope.all() || user == AuthContext.userId() || !scope.selfOnly() && scope.deptIds().contains(department);
-    }
-
     private boolean matches(Map<String,String> query, Map<String,Object> row, Map<Long,Map<String,Object>> users) {
         Map<String,Object> user = users.get(num(row.get("userId")));
-        return user != null && filter(user, query, "deptId") && filter(row, query, "userId") && filter(row, query, "customerId") && filter(row, query, "jobId");
+        return user != null && BusinessDepartments.matches(user, query.get("deptId")) && filter(row, query, "userId") && filter(row, query, "customerId") && filter(row, query, "jobId");
     }
 
     private Map<String,Object> options(Map<Long,Map<String,Object>> users, List<Map<String,Object>> apps, List<Map<String,Object>> exceptions) {
         List<Map<String,Object>> related = new ArrayList<>(apps); related.addAll(exceptions);
-        Map<Long,Map<String,Object>> departments = new LinkedHashMap<>(), customers = new LinkedHashMap<>(), jobs = new LinkedHashMap<>();
-        users.values().forEach(u -> departments.put(num(u.get("deptId")), option(num(u.get("deptId")), text(u.get("deptName")))));
+        Map<Long,Map<String,Object>> customers = new LinkedHashMap<>(), jobs = new LinkedHashMap<>();
         related.forEach(r -> { customers.put(num(r.get("customerId")), option(num(r.get("customerId")), text(r.get("customerName")))); jobs.put(num(r.get("jobId")), Map.of("id", num(r.get("jobId")), "name", text(r.get("jobTitle")), "customerId", num(r.get("customerId")))); });
-        return Map.of("departments", departments.values(), "users", users.values().stream().map(u -> Map.of("id", num(u.get("userId")), "name", text(u.get("userName")), "deptId", num(u.get("deptId")))).toList(), "customers", customers.values(), "jobs", jobs.values());
+        var result = new LinkedHashMap<>(BusinessDepartments.options(users.values()));
+        result.put("customers", customers.values());
+        result.put("jobs", jobs.values());
+        return result;
     }
 
     private Map<String,Object> option(long id, String name) { return Map.of("id", id, "name", name); }
@@ -286,8 +283,8 @@ public class RecruitmentMonitorService {
         List<Map<String,Object>> result = new ArrayList<>();
         for (Map<String,Object> user : users.values()) {
             long id = num(user.get("userId"));
-            if (!filter(user, query, "deptId") || !filter(user, query, "userId")) continue;
-            boolean zeroMember = num(user.get("recruitmentMember")) == 1 && "0".equals(user.get("status")) && "0".equals(user.get("delFlag")) && text(query.get("customerId")).isBlank() && text(query.get("jobId")).isBlank();
+            if (!BusinessDepartments.matches(user, query.get("deptId")) || !filter(user, query, "userId")) continue;
+            boolean zeroMember = text(query.get("customerId")).isBlank() && text(query.get("jobId")).isBlank();
             if (!relevant.contains(id) && !zeroMember) continue;
             Map<String,Object> row = new LinkedHashMap<>();
             for (String key : List.of("userId", "userName", "deptId", "deptName")) row.put(key, user.get(key));

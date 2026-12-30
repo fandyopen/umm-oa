@@ -23,17 +23,12 @@
           ><a-form-model-item label="实际派驻日期" required><a-date-picker v-model="form.startDate" value-format="YYYY-MM-DD" /></a-form-model-item
         ></template>
         <p v-else>{{ form.name }} · {{ form.phone }}，实际入职日期 {{ form.startDate }}。人员身份与入职结果取自招聘流程。</p>
-        <a-form-model-item label="归属外包部门" required
-          ><a-select v-model="form.deptId" show-search option-filter-prop="children"
-            ><a-select-option v-for="d in departments" :key="d.id" :value="d.id">{{ d.name }}</a-select-option></a-select
-          ></a-form-model-item
-        >
-        <a-form-model-item :label="form.entryId ? '与本公司劳动合同开始日期' : '劳动合同开始日期（已有档案保持原值）'" :required="!!form.entryId"
-          ><a-date-picker v-model="form.profile.contractStart" value-format="YYYY-MM-DD"
-        /></a-form-model-item>
-        <a-form-model-item label="劳动合同结束日期（选填）"><a-date-picker v-model="form.profile.contractEnd" value-format="YYYY-MM-DD" /></a-form-model-item>
+        <p v-if="form.deptId">增员生效后自动创建或复用项目子部门 <strong>{{ departmentPath }}</strong>。新员工归入该部门，已有员工保留原部门。</p>
+        <a-alert v-else type="warning" message="请联系管理员启用“外包项目”部门或配置默认外包部门。" />
         <template v-if="form.entryId"
-          ><a-form-model-item label="收款户名（选填）"><a-input v-model="form.profile.accountName" /></a-form-model-item><a-form-model-item label="开户银行（选填）"><a-input v-model="form.profile.bankName" /></a-form-model-item
+          ><a-form-model-item label="劳动合同开始日期（选填）"><a-date-picker v-model="form.profile.contractStart" value-format="YYYY-MM-DD" /></a-form-model-item>
+          <a-form-model-item label="劳动合同结束日期（选填）"><a-date-picker v-model="form.profile.contractEnd" value-format="YYYY-MM-DD" /></a-form-model-item>
+          <a-form-model-item label="收款户名（选填）"><a-input v-model="form.profile.accountName" /></a-form-model-item><a-form-model-item label="开户银行（选填）"><a-input v-model="form.profile.bankName" /></a-form-model-item
           ><a-form-model-item label="发薪账号（选填）"><a-input v-model="form.profile.bankAccount" /></a-form-model-item>
           <p>新账号自动生成员工编号并仅授予本人自助权限。首次登录密码由管理员在组织架构设置；完整员工资料由人事继续核对。</p></template
         >
@@ -50,7 +45,7 @@ export default {
   components: { ProjectPersonnelLedger },
   props: { members: { type: Array, default: () => [] }, canViewPipeline: Boolean, project: { type: Object, required: true }, canManage: Boolean },
   mixins: [withModuleContexts({ projects: { component: 'eos/delivery/projects/index' } })],
-  data: () => ({ rows: [], employer: 'client', loading: false, busy: false, form: null,ending:null,endDate:'', departments: [], defaultDepartment: null, keyword: '', employees: [] }),
+  data: () => ({ rows: [], employer: 'client', loading: false, busy: false, form: null,ending:null,endDate:'', departmentPath: '', defaultDepartment: null, keyword: '', employees: [] }),
   mounted() {
     this.load()
   },
@@ -72,12 +67,12 @@ export default {
     },
     async options() {
       const r = (await this.api('/workforce/options')).data || {}
-      this.departments = r.departments || []
+      this.departmentPath = [r.defaultDepartment?.name, r.projectDepartmentName || this.project.name].join(' / ')
       this.defaultDepartment = r.defaultDepartment?.id
     },
     async onboard(row) {
       await this.options()
-      this.form = { entryId: row.id, name: row.staffName, phone: row.mobile, startDate: row.entryDate, deptId: this.defaultDepartment, profile: { contractStart: row.entryDate, accountName: row.staffName } }
+      this.form = { entryId: row.id, name: row.staffName, phone: row.mobile, startDate: row.entryDate, deptId: this.defaultDepartment, profile: { contractStart: '', contractEnd: '', accountName: row.staffName } }
     },
     async openAssignment() {
       await this.options()
@@ -93,8 +88,9 @@ export default {
     async endAssignment(){if(!this.endDate||this.busy)return;this.busy=true;try{await this.api('/workforce/'+this.ending.projectEmployeeId+'/end','post',{revision:this.ending.employeeRevision,endDate:this.endDate});this.ending=null;await this.load();this.$emit('changed')}finally{this.busy=false}},
     async submit() {
       if (this.busy) return
-      if (!this.form.deptId || (this.form.entryId && !this.form.profile.contractStart) || (!this.form.entryId && (!this.form.existingUserId || !this.form.positionName || !this.form.startDate)))
-        return this.$message.warning('请补齐人员、归属部门和日期')
+      if (!this.form.deptId) return this.$message.warning('请联系管理员启用“外包项目”部门或配置默认外包部门')
+      if (!this.form.entryId && (!this.form.existingUserId || !this.form.positionName || !this.form.startDate))
+        return this.$message.warning('请选择派驻人员，填写派驻岗位和实际派驻日期')
       this.busy = true
       try {
         const r = await this.submitConfiguredAction('recruit_staff', { ...this.form, projectId: this.project.id, title: '确认项目增员：' + this.project.name }, '确认项目增员', 'projects')

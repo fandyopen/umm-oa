@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import test from 'node:test'
 import Vue from 'vue'
 import compiler from 'vue-template-compiler'
+import { projectRowActions } from '../../src/views/eos/delivery/projectRowActions.js'
 import { isNonRecruitment, projectListColumns, projectStep, recruitmentNextStep } from '../../src/views/eos/delivery/projectList.js'
 import { departmentMemberTree } from '../../src/utils/departmentMembers.js'
 import { jobAssignmentInfo, projectLifecycleStatus, projectStatuses, statusInfo, recruitmentStages, recruitmentStageInfo, handoverStatusLabels, handoverStatuses } from '../../src/views/eos/delivery/shared.js'
@@ -107,14 +108,19 @@ test('project list and project creation show the service dates of the selected s
   assert.deepEqual(vm.projectFormPeriod,{start:'2026-01-01',end:'2026-12-31'});vm.form.contractId=8;assert.equal(vm.projectFormPeriod.start,'2027-01-01');assert(vm.projectColumns.some(c=>c.key==='projectPeriod'));vm.$destroy()
 })
 test('project overview adapts to the container and only overflows at readable minimum width',()=>{
- const {vm}=component(workspace);assert(vm.projectColumns.every(column=>!column.width&&!column.fixed));assert.match(workspace.template.content,/isWorkspace \? undefined : \{ x: projectTableWidth \}/);assert.match(workspace.styles[0].content,/min-width:1120px/);vm.$destroy()
+ const {vm}=component(workspace)
+ assert(vm.projectColumns.slice(0,-1).every(column=>!column.width&&!column.fixed))
+ assert.equal(vm.projectColumns.at(-1).className,'project-actions-cell')
+ assert.match(workspace.template.content,/project-action-table/)
+ assert.match(workspace.styles[0].content,/min-width:1320px/)
+ vm.$destroy()
 })
 
 test('project status prioritizes a named task and the execution receipt over routine monthly work', () => {
   const {vm} = component(workspace)
   const row = { status: 'active', managerUserId: 15, recruitmentRequired: false, monthlyProgress: { status: 'missing', month: '2026-12' } }
   row.executionProgress = {status:'pending_submit'}
-  assert.equal(vm.nextStep(row).action,'launch')
+  assert.equal(projectStep(row).target,'launch')
   row.workflowStatus = 'running'
   row.pendingWorkflows = [{nodeType:'approval',taskName:'销售资料审核'}]
   assert.equal(projectStep(row).node,'销售资料审核')
@@ -128,7 +134,7 @@ test('project status prioritizes a named task and the execution receipt over rou
   assert.equal(projectStep(row).node,'执行办理')
   assert.match(projectStep(row).person,/测试执行人/)
   assert.match(projectStep(row).action,/我的待办/)
-  assert.equal(vm.showGuidance(row),false)
+  assert.equal(projectRowActions(row).primary.label,'查看进度')
   row.executionProgress = {status:'done'}
   assert.match(projectStep(row).action,/登记本月/)
   vm.$destroy()
@@ -136,7 +142,7 @@ test('project status prioritizes a named task and the execution receipt over rou
 
 function component(parsed, overrides = {}) {
   const dependencies = {
-    ProjectListCell: {}, isNonRecruitment, projectListColumns, recruitmentNextStep, withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), handoverRequest: async () => ({ data: [] }), ProjectDeletionDialog: {}, ProjectDepartmentPeople: {}, ProjectServiceSettings: {}, DeliveryPeople: {}, RecruitmentForm: {}, ProjectWorkforce: {},
+    ProjectRowActions: {}, ProjectListCell: {}, isNonRecruitment, projectListColumns, recruitmentNextStep, withModuleContexts: () => ({}), deliveryRequest: async () => ({ rows: [], total: 0 }), handoverRequest: async () => ({ data: [] }), ProjectDeletionDialog: {}, ProjectDepartmentPeople: {}, ProjectServiceSettings: {}, DeliveryPeople: {}, RecruitmentForm: {}, ProjectWorkforce: {},
     jobAssignmentInfo, field: (key, label, type, extra) => ({ key, label, type, ...extra }), saveServiceJob: async () => ({ data: {} }), completeServiceJob: async () => ({}), jobFields: () => [], recruitmentRequest: async () => ({ data: {} }),
     deliveryModules: {}, projectStatuses, projectLifecycleStatus, statusInfo, recruitmentStages, recruitmentStageInfo, handoverStatusLabels, handoverStatuses, confirmProjectRecordDeletion:async()=>{}, formatTime: String,
     finished: row => ['completed', 'cancelled'].includes(row.status), eventLabels: {}, ...overrides
@@ -606,12 +612,14 @@ test('my projects shows recruitment tasks only and keeps project lifecycle actio
   vm.$destroy()
 })
 
-test('project ledger exposes job linking beside edit and moves JD preparation into the linking dialog', async () => {
+test('project ledger retains job linking and editing in the guided action menu', async () => {
   const row = { id: 8, revision: 3, name: '签约交付项目', status: 'unassigned' }
   const { vm } = component(workspace, { deliveryRequest: async path => ({ data: path === '/projects/8' ? { ...row, customerId: 4, contractId: 12 } : [] }) })
   const template = workspace.template.content
-  assert(vm.tableMoreActions({...row,managerUserId:7,status:'active',recruitmentRequired:true}).some(action=>action.key==='createJob'))
-  assert.match(template, /openForm\('edit', row\).*修改.*openForm\('jobs', row\).*关联招聘职位/)
+  assert(vm.tableOperations({...row,managerUserId:7,status:'active',recruitmentRequired:true}).some(action=>action.key==='createJob'))
+  const menu=projectRowActions({...row, managerUserId:7}, {operations:vm.tableOperations(row)})
+  assert.equal(menu.primary.key,'createJob')
+  for (const key of ['edit','associateJob']) assert(menu.more.some(action=>action.key===key))
   assert.doesNotMatch(template, />准备 JD<\/a>/)
   assert.match(template, /association-empty/)
   assert.match(template, /@click="prepareJobFromAssociation"[^>]*>新建 JD 并关联/)
@@ -681,8 +689,8 @@ test('automatic project loads in overview and remains editable through configure
   assert.equal(submitted[3], 'projects')
   assert.equal(vm.formMode, '')
   assert(vm.moreActions({ status: 'unassigned' }).some(action => action.key === 'assign'))
-  assert(!vm.tableMoreActions({ status: 'unassigned' }).some(action => action.key === 'assign'))
-  assert(vm.tableMoreActions({ status: 'active' }).some(action => action.key === 'assign'))
+  assert(!vm.tableOperations({ status: 'unassigned' }).some(action => action.key === 'assign'))
+  assert(vm.tableOperations({ status: 'active' }).some(action => action.key === 'assign'))
   vm.$destroy()
 })
 
@@ -870,17 +878,15 @@ test('project assignment is the prerequisite for per-job overrides, with a singl
   vm.$destroy()
 })
 
-test('non-recruitment projects guide to the independent handover space without JD or delivery allocation', async () => {
+test('non-recruitment projects guide to service employees and retain handover access without JD or allocation', async () => {
   const { vm } = component(workspace)
   const row = { id: 8, status: 'active', managerUserId: 7, recruitmentRequired: false, serviceType: 'a_custom_type', jobCount: 0 }
-  assert.equal(vm.nextStep(row).action, 'serviceForms')
-  assert.match(vm.nextStep(row).hint, /工资与客户结算独立/)
-  let opened
-  vm.openWorkforce = async (...args) => { opened = args }
-  await vm.runNextStep(row)
-  assert.deepEqual(opened, [row, 'forms'])
+  row.spaceTabs = ['overview','handover','people']
+  const menu = projectRowActions(row, {operations: vm.tableOperations(row)})
+  assert.equal(menu.primary.tab, 'people')
+  assert(menu.more.some(a => a.tab === 'handover'))
   assert(!vm.moreActions(row).some(a => a.key === 'assign'))
-  assert.equal(vm.nextStep({ ...row, managerUserId: undefined }).action, 'edit')
+  assert.equal(projectRowActions({ ...row, managerUserId: undefined }, {operations: vm.tableOperations(row)}).primary.key, 'edit')
   vm.$destroy()
 })
 
@@ -931,7 +937,7 @@ test('department person drilldown selects all related projects and preserves com
 test('merged project overview hides business profit and staff commission independently',()=>{
  const {vm}=component(workspace);assert(!vm.projectColumns.some(c=>c.key==='settlement'));assert(!vm.projectColumns.some(c=>c.key==='profit'))
  vm.canViewBusiness=true;assert(vm.projectColumns.some(c=>c.key==='settlement'));assert(!vm.projectColumns.some(c=>c.key==='profit'));vm.canViewProfit=true;assert(vm.projectColumns.some(c=>c.key==='profit'))
- assert(!vm.managementMetrics.some(c=>c.key==='accountedCommission'));vm.canViewCommission=true;assert(vm.managementMetrics.some(c=>c.key==='accountedCommission'));vm.$destroy()
+ assert(!vm.managementMetrics.some(c=>c.key==='estimatedCommission'));vm.canViewCommission=true;assert(vm.managementMetrics.some(c=>c.key==='estimatedCommission'));vm.$destroy()
 })
 
 test('failed workspace requests clear previously visible staff and financial results',async()=>{
@@ -939,7 +945,7 @@ test('failed workspace requests clear previously visible staff and financial res
 })
 
 test('staff statistics compile and expose only explicitly authorized amount columns',()=>{
- const parsed=read('ProjectDepartmentPeople');assert.deepEqual(compiler.compile(parsed.template.content).errors,[]);const options=new Function(parsed.script.content.replace('export default','return'))();const vm=new Vue({...options,propsData:{people:[]}});assert.equal(vm.columns.length,3);vm.canViewCommission=true;assert(vm.columns.some(c=>c.dataIndex==='accountedCommission'));assert(!vm.columns.some(c=>c.dataIndex==='settlementAmount'));vm.$destroy()
+ const parsed=read('ProjectDepartmentPeople');assert.deepEqual(compiler.compile(parsed.template.content).errors,[]);const options=new Function(parsed.script.content.replace('export default','return'))();const vm=new Vue({...options,propsData:{people:[]}});assert.equal(vm.columns.length,3);vm.canViewCommission=true;assert(vm.columns.some(c=>c.dataIndex==='estimatedCommission'));assert(!vm.columns.some(c=>c.dataIndex==='settlementAmount'));vm.$destroy()
 })
 
 test('project deletion requires a fresh preview and matching project code for permanent deletion', async () => {

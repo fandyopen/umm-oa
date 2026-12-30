@@ -1,18 +1,10 @@
 <template>
   <a-form-model :label-col="{ span: 6 }" :wrapper-col="{ span: 18 }">
     <a-form-model-item label="客户负责人" required>
-      <a-select v-model="ownerUserId" show-search :filter-option="false" placeholder="请选择负责人" @search="searchOwners">
-        <a-select-option v-for="owner in owners" :key="owner.userId" :value="owner.userId">
-          {{ owner.nickName }} · {{ owner.deptName || '未分配部门' }}
-        </a-select-option>
-      </a-select>
+      <department-member-select v-model="ownerUserId" :members="owners" placeholder="请选择负责人" empty-text="暂无可选成员，请检查业务部门配置及数据权限" />
     </a-form-model-item>
     <a-form-model-item label="协作人员">
-      <a-select v-model="collaboratorIds" mode="multiple" show-search :filter-option="false" placeholder="选择协作人员" @search="searchOwners">
-        <a-select-option v-for="owner in owners" :key="owner.userId" :value="owner.userId">
-          {{ owner.nickName }}
-        </a-select-option>
-      </a-select>
+      <department-member-select v-model="collaboratorIds" :members="collaborators" multiple placeholder="选择协作人员" />
     </a-form-model-item>
     <div class="assign-actions">
       <a-button @click="$emit('close')">取消</a-button>
@@ -31,27 +23,20 @@ export default {
   },
   data() {
     return {
-      owners: [],
+      owners: [], collaborators: [],
       ownerUserId: this.customer.ownerUserId || null,
       collaboratorIds: [],
       saving: false
     }
   },
   mounted() {
-    this.loadOwners()
+    listCustomerOwners({}).then(res => { this.owners = res.data || [] })
+    listCustomerOwners({ purpose: 'collaborator' }).then(res => { this.collaborators = res.data || [] })
     this.$emit('set-actions', [
       { label: '取消', action: () => this.$emit('close') }
     ])
   },
   methods: {
-    loadOwners(keyword = '') {
-      listCustomerOwners({ keyword }).then(res => {
-        this.owners = res.data || []
-      })
-    },
-    searchOwners(keyword) {
-      this.loadOwners(keyword)
-    },
     submit() {
       if (!this.ownerUserId) {
         this.$message.warning('请选择客户负责人')

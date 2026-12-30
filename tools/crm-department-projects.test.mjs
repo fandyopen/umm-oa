@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { departmentMemberTree } from '../src/utils/departmentMembers.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -12,7 +13,7 @@ const parsed=compiler.parseComponent(read('src/views/eos/components/DepartmentPr
 function list(fetcher=async()=>({data:{}}),filters={}){
   const dependencies={getCrmDepartmentProjects:fetcher,projectStatuses,statusInfo,projectLifecycleStatus,formatTime,displayContractStatus,projectSpaceLocation}
   const options=new Function(...Object.keys(dependencies),parsed.script.content.replace(/^import .*$/gm,'').replace('export default','return'))(...Object.values(dependencies))
-  const vm=new Vue({...options,created:undefined,propsData:{options:{users:[{id:31,name:'销售1',deptId:326},{id:32,name:'销售2',deptId:327}]}}})
+  const vm=new Vue({...options,created:undefined,propsData:{options:{users:[{id:31,name:'销售1',deptId:326},{id:32,name:'销售2',deptId:328,deptPath:[{id:327,name:'线索业务部'},{id:328,name:'业务部'}]}]}}})
   Object.assign(vm.query,filters)
   return vm
 }
@@ -38,7 +39,10 @@ test('project search and pagination preserve their scope and reset clears only t
 test('changing the project department clears its previous person and resets project pagination',async()=>{
   const requests=[],vm=list(async q=>{requests.push(q);return {data:{}}},{deptId:326,startMonth:'2026-11'})
   vm.query.pageNum=8;vm.query.userId=31;vm.query.deptId=327;vm.query.startMonth='2026-12';await vm.changeDepartment()
-  assert.equal(vm.query.pageNum,1);assert.equal(requests.at(-1).startMonth,'2026-12');assert.equal(requests.at(-1).userId,undefined);assert.deepEqual(vm.filteredMembers.map(u=>u.id),[32]);vm.$destroy()
+  assert.equal(vm.query.pageNum,1);assert.equal(requests.at(-1).startMonth,'2026-12');assert.equal(requests.at(-1).userId,undefined)
+  assert.match(parsed.template.content, /:members="options.users \|\| \[\]" :root-id="query.deptId"/)
+  const tree=departmentMemberTree(vm.options.users,{rootId:vm.query.deptId})
+  assert.equal(tree.length,1);assert.equal(tree[0].children[0].children[0].value,32);vm.$destroy()
 })
 
 test('the department project count can locate the same scope in the independent project card',async()=>{

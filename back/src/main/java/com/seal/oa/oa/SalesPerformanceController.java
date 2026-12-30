@@ -7,7 +7,8 @@ import com.seal.oa.common.ApiException;
 import com.seal.oa.common.ApiResult;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.system.DataScopeService;
-import com.seal.oa.system.MemberIdentity;
+import com.seal.oa.system.BusinessDepartments;
+import com.seal.oa.system.BusinessDepartments.Area;
 import com.seal.oa.system.SystemService;
 import com.seal.oa.web.RequiresModuleAction;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -31,7 +32,6 @@ import java.util.*;
 @RequestMapping("/project/crm/sales-performance")
 public class SalesPerformanceController {
     private static final long MODULE_ID = 341112L;
-    private static final long SALES_DEPARTMENT_ID = 326L;
     private static final TypeReference<Map<String,Object>> JSON_MAP = new TypeReference<>() {};
     private final JdbcTemplate jdbc;
     private final DataScopeService scopes;
@@ -78,31 +78,22 @@ public class SalesPerformanceController {
         long actor=AuthContext.userId(); long tenant=system.requireCurrentUser().tenantId();
         Map<String,Object> rules=rules(tenant);
         LocalDateTime now=LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
-        List<Map<String,Object>> members=jdbc.queryForList("""
-                SELECT u.user_id,u.nick_name,u.dept_id,d.dept_name FROM sys_user u
-                JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id
-                WHERE u.tenant_id=? AND u.dept_id=? AND u.del_flag='0' AND u.status='0' AND %s
-                  AND NOT EXISTS (SELECT 1 FROM sys_dept_principal dp WHERE dp.dept_id=u.dept_id AND dp.user_id=u.user_id)
-                ORDER BY u.user_id
-                """.formatted(MemberIdentity.internalCondition("u")),tenant,SALES_DEPARTMENT_ID).stream()
-                .filter(u->scopes.canAccess(actor,u.get("dept_id"),u.get("user_id"))).toList();
-        if(members.isEmpty()) throw new ApiException(403,"No sales members in current data scope");
-        String manager=jdbc.queryForList("""
-                SELECT u.nick_name FROM sys_dept_principal dp
-                JOIN sys_user u ON u.user_id=dp.user_id AND u.tenant_id=? AND u.del_flag='0' AND u.status='0'
-                JOIN sys_dept d ON d.dept_id=dp.dept_id AND d.tenant_id=u.tenant_id
-                WHERE dp.dept_id=? AND %s
-                """.formatted(MemberIdentity.internalCondition("u")),tenant,SALES_DEPARTMENT_ID).stream()
-                .map(row->Objects.toString(row.get("nick_name"),"")).findFirst().orElse("");
+        var departments=new BusinessDepartments(jdbc,tenant);
+        var members=departments.members(Area.CUSTOMER,actor,scopes.resolve(actor));
+        var principals=new HashSet<>(jdbc.queryForList("SELECT dp.user_id FROM sys_dept_principal dp JOIN sys_user u ON u.user_id=dp.user_id AND u.dept_id=dp.dept_id WHERE u.tenant_id=?",Long.class,tenant));
+        String manager=members.stream().filter(m->principals.contains(number(m.get("userId"))))
+                .map(m->Objects.toString(m.get("userName"),"")).collect(java.util.stream.Collectors.joining("、"));
         Map<Long,Map<String,Object>> people=new LinkedHashMap<>();
         for(var m:members){
-            long id=number(m.get("user_id")); Map<String,Object> p=new LinkedHashMap<>();
-            p.put("userId",id);p.put("name",m.get("nick_name"));p.put("department",m.get("dept_name"));
+            // The legacy report has a separate manager field. The current monitor includes all staff.
+            if(principals.contains(number(m.get("userId"))))continue;
+            long id=number(m.get("userId")); Map<String,Object> p=new LinkedHashMap<>();
+            p.put("userId",id);p.put("name",m.get("userName"));p.put("department",m.get("deptName"));
             p.put("customerCount",0);p.put("newCustomers",0);p.put("followups",0);p.put("overdueCustomers",0);
             p.put("activeOpportunities",0);p.put("stagnantOpportunities",0);p.put("pipelineAmount",BigDecimal.ZERO);
             p.put("signedContracts",0);p.put("signedAmount",BigDecimal.ZERO);p.put("receivedAmount",BigDecimal.ZERO);people.put(id,p);
         }
-        String marks=String.join(",",Collections.nCopies(people.size(),"?")); List<Object> owners=new ArrayList<>(people.keySet());
+        String marks=people.isEmpty()?"NULL":String.join(",",Collections.nCopies(people.size(),"?")); List<Object> owners=new ArrayList<>(people.keySet());
         List<Object> customerArgs=new ArrayList<>(List.of(Date.valueOf(start),Date.valueOf(end.plusDays(1))));customerArgs.addAll(owners);customerArgs.add(tenant);
         jdbc.queryForList("""
                 SELECT m.owner_user_id,COUNT(*) total,SUM(CASE WHEN m.create_time>=? AND m.create_time<? THEN 1 ELSE 0 END) new_total
@@ -181,7 +172,7 @@ public class SalesPerformanceController {
         Map<String,Object> summary=new LinkedHashMap<>();summary.put("salesCount",staff.size());summary.put("customers",sum(staff,"customerCount"));summary.put("newCustomers",sum(staff,"newCustomers"));summary.put("followups",sum(staff,"followups"));
         summary.put("overdueCustomers",sum(staff,"overdueCustomers"));summary.put("activeOpportunities",sum(staff,"activeOpportunities"));summary.put("stagnantOpportunities",sum(staff,"stagnantOpportunities"));
         summary.put("signedAmount",staff.stream().map(p->decimal(p.get("signedAmount"))).reduce(BigDecimal.ZERO,BigDecimal::add));summary.put("receivedAmount",staff.stream().map(p->decimal(p.get("receivedAmount"))).reduce(BigDecimal.ZERO,BigDecimal::add));
-        return ApiResult.ok(Map.of("period",Map.of("from",start,"to",end),"department",members.get(0).get("dept_name"),"manager",manager,"summary",summary,"staff",staff,"attention",attention,
+        return ApiResult.ok(Map.of("period",Map.of("from",start,"to",end),"department",departments.names(Area.CUSTOMER),"manager",manager,"summary",summary,"staff",staff,"attention",attention,
                 "rules",rules,"canManageRules",system.hasModuleAction(actor,MODULE_ID,"rule_manage"),
                 "scope",scopes.scopeName(actor)));
     }

@@ -17,6 +17,23 @@ public class WorkflowHandlingController {
     private final JdbcTemplate jdbc;
     public WorkflowHandlingController(LowCodeWorkflowService engine,WorkflowHandlingService service,SystemService system,JdbcTemplate jdbc) {this.engine=engine;this.service=service;this.system=system;this.jdbc=jdbc;}
 
+    /** Re-open the exact project task the viewer saw. A changed node must never open its successor. */
+    @GetMapping("/projects/{projectId}/pending-task")
+    public Map<String,Object> projectTask(@PathVariable long projectId,@RequestParam String taskId) {
+        var user=system.requireCurrentUser();
+        var match=jdbc.queryForObject("""
+                SELECT COUNT(*) FROM oa_delivery_project p
+                JOIN oa_workflow_request w ON w.tenant_id=p.tenant_id AND w.id IN (p.workflow_request_id,p.launch_request_id)
+                JOIN oa_process_instance i ON i.tenant_id=w.tenant_id AND i.id=w.process_instance_id
+                    AND i.business_type='workflowAction' AND i.business_id=w.id
+                JOIN oa_process_task t ON t.instance_id=i.id
+                WHERE p.id=? AND p.tenant_id=? AND p.deleted=0 AND w.status='running' AND i.status='running'
+                    AND t.id=? AND t.status='todo'
+                """,Integer.class,projectId,user.tenantId(),taskId);
+        if(!Integer.valueOf(1).equals(match))throw new ApiException(409,"项目待办已变化，请刷新后重试");
+        return ApiResult.ok(engine.pendingTask(taskId,user.userId()));
+    }
+
     @GetMapping("/handling/executors")
     public Map<String,Object> executors(@RequestParam String taskId) {
         var user=system.requireCurrentUser();var task=engine.pendingTask(taskId,user.userId());

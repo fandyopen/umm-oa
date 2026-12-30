@@ -6,6 +6,7 @@ import com.seal.oa.oa.ContractServiceFeeRule;
 import com.seal.oa.oa.ContractServiceType;
 import com.seal.oa.recruitment.RecruitmentService;
 import com.seal.oa.system.DepartmentMemberOptions;
+import com.seal.oa.system.BusinessDepartments;
 import com.seal.oa.system.DataScopeService;
 import com.seal.oa.system.MemberIdentity;
 import com.seal.oa.system.SystemService;
@@ -28,8 +29,12 @@ public class DeliveryProjectService {
     @org.springframework.beans.factory.annotation.Autowired private ProjectParticipationService participation;
     @org.springframework.beans.factory.annotation.Autowired private ProjectSpaceAccessService spaceAccess;
     public static final long OVERVIEW = 341801, LEDGER = 341802, PEOPLE = 341803, MY_PROJECTS = 341305;
-    public static final long DELIVERY_DEPARTMENT_ID = 335L;
-    public static final long PROJECT_DEPARTMENT_ID = 330L;
+    private static final String RECRUITMENT_ACCESS = """
+            EXISTS (SELECT 1 FROM sys_user_role ur JOIN sys_role r ON r.role_id=ur.role_id AND r.tenant_id=u.tenant_id
+            JOIN sys_role_module rm ON rm.role_id=r.role_id JOIN sys_module m ON m.module_id=rm.module_id
+            WHERE ur.user_id=u.user_id AND r.status='0' AND r.del_flag='0'
+              AND rm.module_id IN (341305,341303) AND m.status='0')
+            """;
     private static final Set<String> FINISHED = Set.of("completed", "cancelled");
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<ProjectRecruitmentService> recruitmentRoster;
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<ProjectSpaceService> projectSpace;
@@ -52,16 +57,10 @@ public class DeliveryProjectService {
     private long actorTenant(long actor) { return num(s.one("SELECT tenant_id FROM sys_user WHERE user_id=? AND status='0' AND del_flag='0'", actor).get("tenantId")); }
     private Map<String,Object> member(long id, long tenant, boolean delivery) {
         Map<String,Object> user = s.one("SELECT u.user_id,u.nick_name,u.dept_id FROM sys_user u LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.user_id=? AND u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND " + MemberIdentity.internalCondition("u"), id, tenant);
-        if (delivery && !eligible(id)) throw new ApiException(400, "交付负责人须属于交付部并拥有启用的我的项目或招聘流程权限");
+        if (delivery && (!new BusinessDepartments(s.jdbc(),tenant).ids(BusinessDepartments.Area.RECRUITMENT).contains(num(user.get("deptId")))
+                || s.jdbc().queryForObject("SELECT COUNT(*) FROM sys_user u WHERE u.user_id=? AND u.tenant_id=? AND "+RECRUITMENT_ACCESS,Long.class,id,tenant)==0))
+            throw new ApiException(400, "交付负责人须在招聘管理配置的业务部门内，并拥有启用的我的项目或招聘流程权限");
         return user;
-    }
-    private boolean eligible(long user) {
-        return s.jdbc().queryForObject("""
-                SELECT COUNT(*) FROM sys_user u JOIN sys_user_role ur ON ur.user_id=u.user_id JOIN sys_role r ON r.role_id=ur.role_id
-                JOIN sys_role_module rm ON rm.role_id=r.role_id JOIN sys_module m ON m.module_id=rm.module_id
-                WHERE u.user_id=? AND u.dept_id=? AND u.status='0' AND u.del_flag='0'
-                  AND r.status='0' AND r.del_flag='0' AND rm.module_id IN (341305,341303) AND m.status='0'
-                """, Long.class, user, DELIVERY_DEPARTMENT_ID) > 0;
     }
     private List<Map<String,Object>> projectManagers(long tenant) {
         Set<Long> departments=DepartmentMemberOptions.projectDepartments(s.jdbc(),tenant);
@@ -70,7 +69,7 @@ public class DeliveryProjectService {
     }
     private void requireProjectManager(long user,long tenant) {
         if(projectManagers(tenant).stream().noneMatch(u -> num(u.get("id"))==user))
-            throw new ApiException(400,"项目负责人须选择项目管理部及其下属部门的内部在职人员，请重新选择");
+            throw new ApiException(400,"项目负责人须选择项目管理部门范围内的在职人员，请重新选择");
     }
     @org.springframework.beans.factory.annotation.Autowired private ProjectHandoverLinks handoverLinks;
     boolean canReadHandoverProject(long id){
@@ -594,8 +593,19 @@ public class DeliveryProjectService {
         long tenant = tenant(), viewer = AuthContext.userId();
         boolean staffing = system.hasModuleAction(viewer, LEDGER, "assign") || system.hasModuleAction(viewer,MY_PROJECTS,"assign_job");
         DataScopeService.Scope scope = scopes.resolve(viewer);
-        List<Map<String,Object>> people = s.rows("SELECT u.user_id AS id,u.create_time,u.nick_name AS name,u.phonenumber AS phone,COALESCE(e.employee_no,CONCAT('EMP',u.user_id)) AS employee_no,u.dept_id,d.dept_name FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.tenant_id=? AND u.dept_id=? AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND " + MemberIdentity.internalCondition("u") + " ORDER BY u.create_time DESC,u.user_id DESC", tenant, DELIVERY_DEPARTMENT_ID)
-                .stream().filter(u -> eligible(num(u.get("id")))).filter(u -> staffing || scope.all() || num(u.get("id")) == viewer || !scope.selfOnly() && scope.deptIds().contains(num(u.get("deptId")))).toList();
+        var departments = new BusinessDepartments(s.jdbc(),tenant).ids(BusinessDepartments.Area.RECRUITMENT);
+        if (departments.isEmpty()) return List.of();
+        List<Map<String,Object>> people = s.rows("""
+                SELECT u.user_id AS id,u.create_time,u.nick_name AS name,u.phonenumber AS phone,
+                       COALESCE(e.employee_no,CONCAT('EMP',u.user_id)) AS employee_no,u.dept_id,d.dept_name
+                FROM sys_user u JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id
+                LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id
+                WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0'
+                  AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND %s AND %s
+                ORDER BY u.create_time DESC,u.user_id DESC
+                """.formatted(MemberIdentity.internalCondition("u"),RECRUITMENT_ACCESS), tenant)
+                .stream().filter(u -> departments.contains(num(u.get("deptId"))))
+                .filter(u -> staffing || scope.all() || num(u.get("id")) == viewer || !scope.selfOnly() && scope.deptIds().contains(num(u.get("deptId")))).toList();
         var eligibleProjectIds=businessProjects.ids(tenant);
         List<Map<String,Object>> projects = s.rows("SELECT p.*,u.dept_id AS manager_dept_id FROM oa_delivery_project p LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.tenant_id=? AND p.deleted=0 AND p.status NOT IN ('draft','completed','cancelled') ORDER BY p.create_time DESC,p.id DESC", tenant).stream().filter(p->eligibleProjectIds.contains(num(p.get("id")))).toList();
         List<Map<String,Object>> allMembers = s.rows("SELECT pm.* FROM oa_delivery_project_member pm JOIN oa_delivery_project p ON p.id=pm.project_id WHERE p.tenant_id=?", tenant);
@@ -643,7 +653,7 @@ public class DeliveryProjectService {
             if ("1".equals(q.get("idle")) && !Boolean.TRUE.equals(person.get("idle"))) continue;
             out.add(person);
         }
-        return DepartmentMemberOptions.paths(s.jdbc(),tenant,out,Set.of(DELIVERY_DEPARTMENT_ID));
+        return DepartmentMemberOptions.paths(s.jdbc(),tenant,out,departments);
     }
 
     private void validateClosure(Map<String,Object> p,long currentRequest){

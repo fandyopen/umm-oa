@@ -10,6 +10,7 @@
             ><a-tag color="blue">{{ project.serviceTypeLabel || '待选择项目服务类型' }}</a-tag>
           </h1><pending-workflow :record="project" />
           <p>{{ project.customerName }} · {{ project.code }}　销售负责人：{{ project.salesName || '未指定' }}　项目负责人：{{ project.managerName || '未指定' }}</p>
+          <p v-if="project.executionProgress?.status === 'pending'">待执行人：{{ project.executionProgress.assigneeName || project.handlerName || '待核对' }}</p>
           <p v-if="project.commissionConfigured">提成方案：{{ project.commissionSchemeName }}</p>
         </div>
         <a-space
@@ -93,7 +94,7 @@
           <a-empty v-else description="尚未关联交接资料" />
         </a-tab-pane>
         <a-tab-pane v-if="isRecruitment && info.canViewJobs" key="jobs" tab="项目岗位"
-          ><project-jobs v-if="tab === 'jobs'" :project="project" :can-manage="info.canManageRecruitment" :can-view-pipeline="info.canViewPipeline" :personal="info.personalView" :read-only="!info.writable" @changed="load" @pipeline="viewPipeline"
+          ><project-jobs v-if="tab === 'jobs'" ref="jobsPanel" :project="project" :can-manage="info.canManageRecruitment" :can-view-pipeline="info.canViewPipeline" :personal="info.personalView" :read-only="!info.writable" @changed="load" @pipeline="viewPipeline"
         /></a-tab-pane>
         <a-tab-pane v-if="isRecruitment && info.canViewPipeline" key="progress" tab="招聘进度"
           ><recruitment-workspace
@@ -351,11 +352,22 @@ export default {
         this.tab = authorizedProjectSpaceTab(this.tab, this.info)
         this.memberIds = (this.project.members || []).filter(m => m.memberRole === 'collaborator').map(m => m.userId)
         if (!this.selectedId || !this.handovers.some(h => h.id === this.selectedId)) this.selectedId = this.latest?.id || null
+        if (this.$route.query.intent) await this.openListIntent(version)
       } catch (e) {
         if (!e.notified) this.$message.error(e.message)
       } finally {
         if (version === this.requestVersion) this.loading = false
       }
+    },
+    async openListIntent(version) {
+      const query = { ...this.$route.query }
+      const intent = query.intent
+      delete query.intent
+      await this.$router.replace({ path: this.$route.path, query, hash: this.$route.hash })
+      await this.$nextTick()
+      if (version !== this.requestVersion || String(this.project.id) !== String(this.$route.params.id)) return
+      if (intent === 'launch' && this.tab === 'overview') return this.openLaunch()
+      if (intent === 'createJob' && this.tab === 'jobs' && this.info.canManageRecruitment) return this.$refs.jobsPanel?.editJob()
     },
     openHandover(id) {
       if (id) this.selectedId = id

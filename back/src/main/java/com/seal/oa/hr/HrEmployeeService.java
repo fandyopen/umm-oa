@@ -266,7 +266,14 @@ public class HrEmployeeService {
         row.put("salaryImportPending", sensitive && (row.get("importedBaseAmount") != null || row.get("importedAllowance") != null));
         if (!sensitive) EmployeeProfileFields.mask(row);
         row.put("salaryVisible", sensitive);
-        row.put("projectAssignments", d.rows("SELECT a.*,p.name AS project_name,m.name AS customer_name FROM oa_project_employee a JOIN oa_delivery_project p ON p.id=a.project_id JOIN oa_merchant m ON m.id=p.customer_id WHERE a.user_id=? AND p.tenant_id=? ORDER BY a.create_time DESC,a.id DESC",user,d.system.requireCurrentUser().tenantId()).stream()
+        row.put("projectAssignments", d.rows("""
+                SELECT a.id,a.project_id,a.user_id,a.position_name,a.city_name,a.personnel_type_name,
+                       a.start_date,a.end_date,a.active_key,a.revision,a.create_by,a.create_time,
+                       p.name AS project_name,m.name AS customer_name
+                FROM oa_project_employee a JOIN oa_delivery_project p ON p.id=a.project_id
+                JOIN oa_merchant m ON m.id=p.customer_id
+                WHERE a.user_id=? AND p.tenant_id=? ORDER BY a.create_time DESC,a.id DESC
+                """,user,d.system.requireCurrentUser().tenantId()).stream()
                 .filter(a -> d.scope.resolve(AuthContext.userId()).all() || optionalId(d.one("SELECT manager_user_id FROM oa_delivery_project WHERE id=?",a.get("projectId")).get("managerUserId"))==AuthContext.userId() || user==AuthContext.userId()).toList());
         row.put(
                 "salaries",

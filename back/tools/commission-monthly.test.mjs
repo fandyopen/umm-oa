@@ -205,3 +205,15 @@ test('all unsent row states display as draft while submitted records remain lock
   for(const status of ['approving','approved','linked','void']){vm.data={batch:{id:2,status}};vm.openAdjustment({userId:8});assert.equal(vm.adjustment,null)}
   vm.data={batch:{id:2,status:'rejected',revision:1},lines:[]};vm.openAdjustment({userId:8});assert(vm.adjustment);vm.$destroy()
 })
+
+test('receipt progress limits edits and preserves missing role guidance per statement',()=>{
+  const bill=row({statementId:6,side:'development',calculationMode:'bill_net_cash',billAmount:20000,netReceivedAmount:0,availableAmount:0,actionKind:'plan',reasons:['待确认人员']})
+  const unpaid=ledger.employeeFinalAmounts([],[bill],8)[0]
+  assert.equal(unpaid.cashLocked,true)
+  const partial=ledger.employeeFinalAmounts([],[{...bill,netReceivedAmount:5000,availableAmount:1087.5}],8)[0]
+  assert.equal(partial.cashLimited,true);assert.equal(partial.cashLocked,false);assert.equal(partial.ruleAmount,1087.5)
+  const vm=component(async()=>({}))
+  vm.data={lines:[],progress:[bill],pending:[{statementId:6,kind:'plan',reason:'待分配商务提成'}]}
+  assert.equal(vm.pending.length,1);assert.equal(vm.pending[0].reason,'待分配商务提成')
+  vm.$destroy()
+})

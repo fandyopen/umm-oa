@@ -70,8 +70,8 @@
       <small v-if="row.netProfitCommissionAmount != null">扣应发提成 {{ money(row.netProfitCommissionAmount) }}</small>
     </template>
     <template v-else-if="field === 'commission'">
-      <div>{{ money(row.accountedCommission) }}</div>
-      <small>待审批 {{ money(row.pendingApprovalCommission) }}</small>
+      <div>预估（未回款） <commission-balance :row="row" field="estimatedCommission" /></div>
+      <small>已回款 <commission-balance :row="row" field="receivedCommission" /></small>
     </template>
     <template v-else-if="field === 'createTime'">{{ formatTime(row.createTime) }}</template>
   </div>

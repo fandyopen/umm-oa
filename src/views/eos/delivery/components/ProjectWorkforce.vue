@@ -29,12 +29,22 @@
       </a-tab-pane>
     </a-tabs>
     <a-modal :body-style="{ maxHeight: '65vh', overflowY: 'auto' }" :style="{ top: '24px' }" :visible="peopleVisible" title="录入 / 导入项目员工" :ok-text="options.staffApproval ? '提交增员审批' : '确认增员'" width="min(1100px, 96vw)" :confirm-loading="busy" :mask-closable="!busy" @cancel="peopleVisible=false" @ok="savePeople">
-      <a-alert type="info" show-icon message="手机号唯一匹配账号，员工编号自动生成。已有外包员工只新增项目关联，不覆盖其档案；内部员工不会被自动转入。新账号仅授予本人自助工资条权限。" class="notice" />
-      <a-alert v-if="options.staffApproval" type="warning" show-icon class="notice" message="本批员工将一起提交审批。通过后才建档并关联项目，入职日期未到的人员显示为待入职。新账号使用系统初始密码。" />
-      <div class="toolbar"><a-select v-model="peopleForm.deptId" placeholder="选择已有外包部门" style="min-width:220px"><a-select-option v-for="d in options.departments || []" :key="d.id" :value="d.id">{{ d.name }}</a-select-option></a-select><a-input-password v-if="!options.staffApproval" v-model="peopleForm.initialPassword" autocomplete="new-password" placeholder="新增账号初始密码（至少8位）" style="width:280px" /></div>
-      <p v-if="!(options.departments || []).length" class="warning">请先在组织架构建立一个类型为“外包部门”的部门，再录入项目员工。</p>
-      <div class="toolbar"><a-button @click="peopleTemplate">下载员工模板</a-button><a-upload :before-upload="importPeople" :show-upload-list="false" accept=".xlsx,.xls"><a-button icon="upload">导入员工</a-button></a-upload><a-button icon="plus" @click="peopleForm.rows.push(newPerson())">添加员工</a-button></div>
-      <a-table :data-source="peopleForm.rows" :pagination="false" :columns="peopleColumns" row-key="key" :scroll="{ x: 1720, y: 340 }" size="small"><template v-for="f in personFields" :slot="f[0]" slot-scope="_, r"><a-date-picker v-if="['startDate','contractStart','contractEnd'].includes(f[0])" :key="f[0]" v-model="r[f[0]]" value-format="YYYY-MM-DD" style="width:100%" /><a-input v-else :key="f[0]" v-model="r[f[0]]" /></template><template slot="actions" slot-scope="_,r"><a @click="peopleForm.rows=peopleForm.rows.filter(p=>p.key!==r.key)">移除</a></template></a-table>
+      <a-alert type="info" show-icon message="按手机号匹配账号。新员工自动生成编号并归入项目子部门，已有外包员工只关联项目，保留原部门和档案。内部员工不会自动转入。" class="notice" />
+      <a-alert v-if="options.staffApproval" type="warning" show-icon class="notice" message="本批员工一起提交审批，通过后才建档并关联项目。新账号使用系统初始密码。" />
+      <div class="toolbar">
+        <span v-if="parentDepartment.id" class="staff-department"><a-icon type="apartment" /> 新员工归属　{{ parentDepartment.name }} / <strong>{{ options.projectDepartmentName || project.name }}</strong>（增员生效后自动创建或复用）</span>
+        <span v-else class="warning">请联系管理员启用“外包项目”部门或配置默认外包部门。</span>
+        <a-input-password v-if="!options.staffApproval" v-model="peopleForm.initialPassword" autocomplete="new-password" placeholder="新增账号初始密码（至少8位）" style="width:280px" />
+      </div>
+      <div class="toolbar"><a-button @click="peopleTemplate">下载员工模板</a-button><a-upload :before-upload="beforeImportPeople" :show-upload-list="false" accept=".xlsx,.xls"><a-button icon="upload">导入员工</a-button></a-upload><a-button icon="plus" @click="peopleForm.rows.push(newPerson())">添加员工</a-button></div>
+      <p>姓名、手机号和服务岗位必填。身份证号请用文本格式，劳动合同日期选填。入职日期按{{ options.staffApproval ? '审批通过' : '确认增员' }}当天记录。</p>
+      <a-table :data-source="peopleForm.rows" :pagination="false" :columns="peopleColumns" row-key="key" :scroll="{ x: peopleWidth, y: 340 }" size="small">
+        <template v-for="f in personFields" :slot="f[0]" slot-scope="_, r">
+          <a-date-picker v-if="staffDateFields.includes(f[0])" :key="f[0]" v-model="r[f[0]]" value-format="YYYY-MM-DD" placeholder="选填" style="width:100%" />
+          <a-input v-else :key="f[0]" v-model="r[f[0]]" :max-length="staffLimits[f[0]]" :placeholder="f[0] === 'personnelTypeName' ? '如门店全职' : ''" />
+        </template>
+        <template slot="actions" slot-scope="_,r"><a @click="peopleForm.rows=peopleForm.rows.filter(p=>p.key!==r.key)">移除</a></template>
+      </a-table>
       <p class="muted">劳动合同、工作地、紧急联系人、发薪账户等完整资料可继续在“人事管理 → 员工档案”维护。项目结束不等于劳动关系终止。</p>
     </a-modal>
     <a-modal :body-style="{ maxHeight: '65vh', overflowY: 'auto' }" :style="{ top: '24px' }" :visible="!!editing" :title="readOnly ? '查看服务表单' : '维护服务表单'" width="min(1180px,96vw)" :confirm-loading="busy" :mask-closable="!busy" @cancel="editing=null" @ok="saveForm">
@@ -49,7 +59,7 @@
           <template v-if="peopleEnabled">
             <a-form-model-item v-if="config.payrollService===true" label="是否由本公司承担员工个税"><a-radio-group :value="editing.details.companyBearsIncomeTax===true" @change="event=>$set(editing.details,'companyBearsIncomeTax',event.target.value)"><a-radio :value="false">否（员工承担）</a-radio><a-radio :value="true">是（本公司承担）</a-radio></a-radio-group><p class="muted">{{ editing.details.companyBearsIncomeTax===true ? '本期全部人员的个税由公司承担，不扣员工工资，计入公司成本；客户结算金额和约定服务费不自动增加。税额仍由财务核定录入。' : '本期个税从员工应发工资中扣除，已包含在工资中，不重复计费。' }}</p></a-form-model-item>
             <h4>{{ config.payrollService ? '员工工资及已选服务录入' : '服务人员及购买资料录入' }}</h4><p class="muted">仅显示合同生效版本勾选的服务内容；填写的资料供后续人事、财务和提成模块引用。</p>
-            <p>默认外包部门：{{ options.defaultDepartment?.name || '未配置，请联系管理员在参数设置配置默认外包部门ID' }}</p>
+            <p>新员工归属　{{ parentDepartment.name ? parentDepartment.name + ' / ' + (options.projectDepartmentName || project.name) : '未配置，请联系管理员配置默认外包部门' }}</p>
             <div class="toolbar"><a-button v-if="!detailed" @click="copyWages">从人员费用明细带入</a-button><a-button @click="wageTemplate">下载工资明细模板</a-button><a-upload :before-upload="importWages" :show-upload-list="false" accept=".xlsx,.xls"><a-button>导入工资明细</a-button></a-upload><a-button @click="editing.details.payrollRows.push(newWage())">添加员工工资</a-button></div>
             <project-employee-wages :rows="editing.details.payrollRows" :check="employeeCheck" :detailed="detailed" :billing-lines="editing.details.lines" :company-bears-income-tax="editing.details.companyBearsIncomeTax===true" :service-config="config" @remove="removeWage" @change="employeeCheck={}" />
           </template>
@@ -68,7 +78,7 @@
   </div>
 </template>
 <script>
-import * as XLSX from 'xlsx'
+import * as XLSX from 'xlsx/xlsx.mjs'
 import { saveAs } from 'file-saver'
 import DocumentVoidDialog from '/src/components/DocumentVoidDialog/index.vue'
 import { withdrawDocument } from '/src/api/documentLifecycle.js'
@@ -85,14 +95,51 @@ import { serviceFormGuidance } from '../serviceFormGuidance.js'
 import { serviceFormView } from '../serviceFormPresentation.js'
 import { serviceFeeRuleDefinition } from '../../crm/contract/serviceFeeRules.js'
 const key = () => Date.now() + '-' + Math.random().toString(36).slice(2)
-const personFields = [['name','姓名'],['phone','手机号'],['positionName','服务岗位'],['startDate','项目开始日期'],['contractStart','劳动合同开始日期'],['contractEnd','劳动合同截止日期'],['accountName','户名'],['bankName','银行名称'],['bankAccount','银行账号']]
+const personFields = [
+  ['name','姓名'],['phone','手机号'],['positionName','服务岗位'],
+  ['cityName','城市名称'],['idCard','身份证号'],['personnelTypeName','人员类型名称'],
+  ['contractStart','劳动合同开始日期'],['contractEnd','劳动合同截止日期'],
+  ['accountName','户名'],['bankName','银行名称'],['bankAccount','银行账号']
+]
+const staffAliases = {name:['员工姓名'],phone:['手机号码'],positionName:['岗位名称','计费岗位／服务地点'],cityName:['城市'],idCard:['身份证号码'],personnelTypeName:['人员类型']}
 const wageFields = employeeWageFields
+const staffDateFields = ['contractStart','contractEnd']
+function staffCell(row, raw, key, label, date1904) {
+  const header = [label, ...(staffAliases[key] || [])].find(name => String(row[name] ?? '').trim())
+  if (!header) return ''
+  const value = raw[header]
+  const line = row.__rowNum__ + 1
+  if (staffDateFields.includes(key)) return staffDate(value, date1904, line, label)
+  if (key === 'idCard') {
+    const text = String(value).trim()
+    if ((typeof value === 'number' && text.length > 15) || /^[\d.]+e[+-]?\d+$/i.test(text)) {
+      throw new Error('第' + line + '行身份证号可能已丢失精度，请将单元格设为文本后重新粘贴原始号码')
+    }
+    return text
+  }
+  return String(row[header]).trim()
+}
+function staffDate(value, date1904, rowNumber, label) {
+  if (!String(value ?? '').trim()) return ''
+  const serial = typeof value === 'number' && XLSX.SSF.parse_date_code(value, { date1904 })
+  const parts = serial ? [serial.y, serial.m, serial.d] : String(value).trim().match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/)?.slice(1)
+  if (parts) {
+    const iso = parts.map(part => String(part).padStart(2, '0')).join('-')
+    const date = new Date(iso + 'T00:00:00Z')
+    if (Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso) return iso
+  }
+  throw new Error('第' + rowNumber + '行的' + label + '无效，请填写有效日期或留空')
+}
 export default {
   name: 'ProjectWorkforce', props: { canSubmitStaff: Boolean, members: { type: Array, default: () => [] }, project: { type: Object, required: true }, initialTab: { type: String, default: 'employees' },projectReadOnly:{type:Boolean,default:false},servicePositions:{type:Array,default:()=>[]},spaceMode:{type:Boolean,default:false} },
   components: { ProjectPersonnelLedger, ProjectServiceFormDetails, ProjectEmployeeWages, DocumentVoidDialog },
   mixins: [withModuleContexts({ projects: { component: 'eos/delivery/projects/index' }, payroll: { component: 'enterprise/hr/payroll' }, finance: { component: 'eos/crm/finance/index' } })],
   data: () => ({ tab:'employees', guideFormId:null, locatedFormId:null, loading:false,busy:false,people:[],forms:[],options:{},contract:{},peopleVisible:false,peopleForm:{rows:[]},editing:null,voiding:null,supplement:null,employeeCheck:{},checking:false,ending:null,endDate:'',personFields,wageFields,textFields:['name','remark','idNo','phone','bankAccount','bankName'],states:{draft:'草稿',approving:'审批中',rejected:'已退回',active:'已生效 / 待办理',completed:'已办理',void:'已作废'},notes:[['socialInsurance','社保购买说明'],['housingFund','公积金购买说明'],['commercialInsurance','商保购买说明'],['remark','备注']] }),
   computed: {
+    parentDepartment() {
+      return this.options.defaultDepartment?.id ? this.options.defaultDepartment : this.options.departments?.length === 1 ? this.options.departments[0] : {}
+    },
+    staffDateFields() { return staffDateFields },
     canAddPeople() {
       if (!this.options.canManage || !this.mutable || [1, true].includes(this.project.recruitmentRequired)) return false
       return !this.options.staffApproval || (this.spaceMode ? this.canSubmitStaff : this.showModuleAction('projects', 'recruit_staff'))
@@ -108,8 +155,12 @@ export default {
     guidedStep(){return this.guidedForm?this.nextStep(this.guidedForm):null},
     mutable() { return !this.projectReadOnly && !!this.project.managerUserId && !['completed','cancelled','paused'].includes(this.project.status) },
     currentUser() { return Number(this.$store.getters.userInfo?.userId) }, isAdmin() { return this.$store.getters.roles?.includes('admin') },
-    personColumns() { return [...this.personFields.map(([k,title])=>({key:k,title,width:180,scopedSlots:{customRender:k}})),{key:'actions',title:'操作',width:100,scopedSlots:{customRender:'actions'}}] },
-    peopleColumns() { return this.personColumns },
+    staffLimits() { return {name:100,phone:11,positionName:200,cityName:64,idCard:32,personnelTypeName:100,accountName:100,bankName:200,bankAccount:100} },
+    peopleColumns() {
+      const widths={name:124,phone:148,positionName:140,cityName:126,idCard:222,personnelTypeName:160,bankAccount:230}
+      return [...this.personFields.map(([k,title])=>({key:k,title,width:widths[k] || 180,scopedSlots:{customRender:k}})),{key:'actions',title:'操作',width:80,scopedSlots:{customRender:'actions'}}]
+    },
+    peopleWidth() {return this.peopleColumns.reduce((sum,c)=>sum+c.width,0)},
     template() { return this.editing?.settlementTemplate || this.contract.settlementTemplate || 'payroll_service_fee_percentage' },
     config() { const c=this.editing?.details?.serviceConfig || this.contract.serviceConfig||{};return {...c,pricingMode:c.pricingMode||this.editing?.details?.pricingMode||'separate',serviceFeeRule:this.editing?.details?.serviceFeeRule||this.contract.serviceFeeRule} },
     detailed(){return detailedEmployeeCosts(this.editing?.details)},
@@ -139,20 +190,62 @@ export default {
     money(v) {return Number(v||0).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})},
     api(path,method='get',data) {return workforceRequest(this.project.id,path,method,data)},
     async load() {this.loading=true;try {const values=await Promise.all([this.api('/workforce'),this.api('/workforce/options'),this.spaceMode?Promise.resolve({data:{rows:[],contract:{}}}):this.api('/service-forms')]);this.people=values[0].data||[];this.options=values[1].data||{};this.forms=values[2].data?.rows||[];this.contract=values[2].data?.contract||{};const formId=Number(this.$route?.query.formId);if(formId && this.locatedFormId!==formId){this.locatedFormId=formId;const target=this.forms.find(row=>Number(row.id)===formId);if(target)this.openForm(target)}} catch(e){this.$message.error(e.message||'加载失败')}finally{this.loading=false}},
-    newPerson() {return {key:key(),name:'',phone:'',positionName:this.servicePositions.length===1?this.servicePositions[0].name:'',startDate:new Date().toLocaleDateString('sv-SE'),contractStart:'',contractEnd:'',accountName:'',bankName:'',bankAccount:''}},
+    newPerson() {return {key:key(),...Object.fromEntries(personFields.map(([field])=>[field,''])),positionName:this.servicePositions.length===1?this.servicePositions[0].name:''}},
     newLine() {return {...newSettlementLine(),lineId:key(),otherFees:0,remark:''}},newWage() {return {key:key(),...Object.fromEntries(wageFields.map(([f])=>[f,f==='payrollAmount'?0:''])),...Object.fromEntries(employeeCostFields.map(([f])=>[f,0])),billingLineId:'',allocationConfirmed:false}},
     retryBatch(batch) {
-      this.peopleForm = { deptId: batch.deptId, source: batch.source, initialPassword: '', rows: batch.rows.map(row => ({ ...this.newPerson(), ...row })) }
+      this.peopleForm = { deptId: this.parentDepartment.id, source: batch.source, initialPassword: '', rows: batch.rows.map(row => {
+        const person = this.newPerson()
+        for (const [field] of personFields) if (row[field] != null) person[field] = row[field]
+        return person
+      }) }
       this.peopleVisible = true
     },
-    openPeople() {this.peopleForm={source:'manual',deptId:this.options.defaultDepartment?.id || (this.options.departments?.length===1?this.options.departments[0].id:undefined),initialPassword:'',rows:[this.newPerson()]};this.peopleVisible=true},
-    excel(fields,rows,name) {const book=XLSX.utils.book_new();const sheet=XLSX.utils.aoa_to_sheet([fields.map(f=>f[1]),...rows.map(r=>fields.map(f=>r[f[0]]??''))]);sheet['!cols']=fields.map(()=>({wch:23}));XLSX.utils.book_append_sheet(book,sheet,'数据');saveAs(new Blob([XLSX.write(book,{bookType:'xlsx',type:'array'})]),name+'.xlsx')},
+    openPeople() {this.peopleForm={source:'manual',deptId:this.parentDepartment.id,initialPassword:'',rows:[this.newPerson()]};this.peopleVisible=true},
+    excel(fields,rows,name) {
+      const book=XLSX.utils.book_new()
+      const sheet=XLSX.utils.aoa_to_sheet([fields.map(f=>f[1]),...rows.map(r=>fields.map(f=>r[f[0]]??''))])
+      sheet['!cols']=fields.map(([field])=>({wch:['idCard','bankAccount'].includes(field)?26:23}))
+      if (fields === personFields && !rows.length) {
+        fields.forEach(([field],c)=>{
+          if (!['phone','idCard','bankAccount'].includes(field)) return
+          for (let r=1;r<=500;r++) sheet[XLSX.utils.encode_cell({r,c})]={t:'s',v:'',z:'@'}
+        })
+        sheet['!ref']=XLSX.utils.encode_range({s:{r:0,c:0},e:{r:500,c:fields.length-1}})
+      }
+      XLSX.utils.book_append_sheet(book,sheet,'数据')
+      saveAs(new Blob([XLSX.write(book,{bookType:'xlsx',type:'array'})]),name+'.xlsx')
+    },
     peopleTemplate() {this.excel(personFields,[],'项目员工导入模板')},async exportPeople(rows) {if(!this.options.canExport)return;const {data}=await this.api('/workforce/export');const ids=new Set(rows.map(p=>p.id));this.excel([['employeeNo','员工编号'],...personFields],(data||[]).filter(p=>ids.has(p.id)).map(p=>({...p,name:p.nickName,phone:p.phonenumber})),this.project.name+'项目员工')},
-    async parse(file,fields) {const book=XLSX.read(await file.arrayBuffer(),{type:'array'});const rows=XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{defval:'',raw:false});if(!rows.length||rows.length>500)throw new Error('请导入1至500行数据');const aliases={name:'姓名',payrollAmount:'实发工资',accountName:'户名',positionName:'计费岗位／服务地点'};return rows.map(r=>({key:key(),...Object.fromEntries(fields.map(([k,label])=>[k,r[label]??r[aliases[k]]??'']))}))},
-    async importPeople(file) {try {this.peopleForm.rows=await this.parse(file,personFields);this.peopleForm.source='import'}catch(e){if(!e.notified)this.$message.error(e.message||String(e))}return false},
+    async parse(file,fields) {
+      const book=XLSX.read(await file.arrayBuffer(),{type:'array'})
+      const sheet=book.Sheets[book.SheetNames[0]]
+      const rows=XLSX.utils.sheet_to_json(sheet,{defval:'',raw:false})
+      if (fields === personFields) {
+        const raw=XLSX.utils.sheet_to_json(sheet,{defval:'',raw:true})
+        const people=rows.map((r,i)=>Object.fromEntries(personFields.map(([k,label])=>
+          [k,staffCell(r,raw[i],k,label,book.Workbook?.WBProps?.date1904)]
+        ))).filter(row=>Object.values(row).some(Boolean))
+        if(!people.length||people.length>500)throw new Error('请导入1至500行项目员工数据')
+        return people.map(person=>({key:key(),...person}))
+      }
+      if(!rows.length||rows.length>500)throw new Error('请导入1至500行数据')
+      const aliases={name:'姓名',payrollAmount:'实发工资',accountName:'户名',positionName:'计费岗位／服务地点'}
+      return rows.map(r=>({key:key(),...Object.fromEntries(fields.map(([k,label])=>[k,r[label]??r[aliases[k]]??'']))}))
+    },
+    // Ant Design Vue 1.x starts a separate upload when a Promise resolves to false.
+    beforeImportPeople(file) { this.importPeople(file); return false },
+    async importPeople(file) {
+      const form = this.peopleForm
+      try {
+        form.rows=await this.parse(file,personFields)
+        form.source='import'
+      } catch(e) {
+        if(!e.notified)this.$message.error(e.message||String(e))
+      }
+    },
     async savePeople() {
       if (this.busy) return
-      if (!this.peopleForm.deptId) return this.$message.warning('请选择外包部门')
+      if (!this.peopleForm.deptId) return this.$message.warning('请联系管理员启用“外包项目”部门或配置默认外包部门')
       if (!this.peopleForm.rows.length) return this.$message.warning('请至少添加一名项目员工')
       this.busy = true
       try {

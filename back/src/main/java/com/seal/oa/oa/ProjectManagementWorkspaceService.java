@@ -1,6 +1,5 @@
 package com.seal.oa.oa;
 
-import com.seal.oa.system.DepartmentMemberOptions;
 import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.delivery.*;
@@ -14,6 +13,7 @@ import static com.seal.oa.recruitment.RecruitmentService.*;
 /** A single authorized project collection drives operations, staff statistics and financial totals. */
 @Service @Transactional(readOnly=true)
 public class ProjectManagementWorkspaceService {
+    @org.springframework.beans.factory.annotation.Autowired private ProjectSpaceAccessService spaceAccess;
     private final DeliveryProjectService projects;
     private final ProjectParticipationService participation;
     private final PersonalDashboardService financials;
@@ -21,7 +21,7 @@ public class ProjectManagementWorkspaceService {
     private final RecruitmentService db;
     private static final List<String> BUSINESS=List.of("settlementAmount","serviceFeeAmount","netReceivedAmount","refundedAmount","outstandingAmount","writeoffAmount","overdueAmount","signedAmount");
     private static final List<String> PROFIT=List.of("costAmount","grossMargin","grossMarginRate","costPending","costStatus","pendingCostCount","projectNetProfit","netProfitCommissionAmount","netProfitGrossMargin","netProfitPendingCount","netProfitStatus","netProfitFormula");
-    private static final List<String> COMMISSION=List.of("accountedCommission","pendingApprovalCommission","payrollCommission");
+    private static final List<String> COMMISSION=List.of("accountedCommission","pendingApprovalCommission","payrollCommission","estimatedCommission","receivedCommission","commissionDetails");
     public ProjectManagementWorkspaceService(DeliveryProjectService projects,ProjectParticipationService participation,PersonalDashboardService financials,SystemService system,RecruitmentService db){this.projects=projects;this.participation=participation;this.financials=financials;this.system=system;this.db=db;}
     private boolean inDepartment(Map<String,Object> member,long dept){
         return num(member.get("deptId"))==dept || member.get("deptPath") instanceof List<?> path &&
@@ -36,7 +36,7 @@ public class ProjectManagementWorkspaceService {
         if(!system.hasModuleAccess(actor,341802)||!action("view_projects")&&!action("view_department"))throw new ApiException(403,"没有项目列表或人员统计查看权限");
         for(String key:List.of("deptId","userId","customerId"))if(!text(query.get(key)).isBlank()&&!text(query.get(key)).matches("[1-9][0-9]*"))throw new ApiException(400,"筛选条件无效");
         String status=query.getOrDefault("status","active");if(!Set.of("all","draft","active","paused","completed","cancelled","manager_unassigned","unassigned","pending","guarantee").contains(status))throw new ApiException(400,"项目状态筛选无效");
-        var members=DepartmentMemberOptions.paths(db.jdbc(),tenant,participation.projectDepartmentMembers(),DepartmentMemberOptions.projectDepartments(db.jdbc(),tenant));
+        var members=participation.projectDepartmentMembers();
         var subjects=members.stream().filter(m->(text(query.get("deptId")).isBlank()||inDepartment(m,num(query.get("deptId"))))&&(text(query.get("userId")).isBlank()||num(query.get("userId"))==num(m.get("userId")))).toList();
         var baseQuery=new LinkedHashMap<>(query);for(String key:List.of("status","overdue","managerUnassigned","recruitmentStage","userId","mine","startMonth","endMonth"))baseQuery.remove(key);baseQuery.put("status","all");
         var all=projects.projects(baseQuery);var relations=participation.relations(all.stream().map(p->num(p.get("id"))).toList(),tenant,null);
@@ -61,6 +61,9 @@ public class ProjectManagementWorkspaceService {
             if(projects.listMatches(p,tableQuery))rows.add(p);
         }
         var result=new LinkedHashMap<String,Object>(db.page(rows,query));
+        @SuppressWarnings("unchecked")
+        var pageRows=(List<Map<String,Object>>)result.get("rows");
+        spaceAccess.addListNavigation(pageRows,actor,tenant);
         var projectSummary=projects.summarize(new ArrayList<>(selected.values()));
         projectSummary.putAll(projects.pendingHandoverSummary());
         result.put("summary",projectSummary);

@@ -7,7 +7,8 @@ import com.seal.oa.common.ApiException;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.system.SystemService;
 import com.seal.oa.system.DataScopeService;
-import com.seal.oa.system.MemberIdentity;
+import com.seal.oa.system.BusinessDepartments;
+import com.seal.oa.system.BusinessDepartments.Area;
 import com.seal.oa.delivery.ProjectServiceConfiguration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -24,6 +25,8 @@ import java.util.*;
 public class PersonalDashboardService {
     @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.commission.ProjectNetProfitView netProfit;
     @org.springframework.beans.factory.annotation.Autowired private com.seal.oa.delivery.ProjectSpaceAccessService spaceAccess;
+    @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
+    private com.seal.oa.commission.CommissionService commissionsService;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final SystemService system;
@@ -34,9 +37,10 @@ public class PersonalDashboardService {
     private static final Map<String,String> ROLES = Map.of("sales","销售负责人","manager","项目负责人","owner","交付负责人","collaborator","协作人员","jobOwner","职位负责人","handler","办事负责人","consultant","招聘顾问");
     private long departmentModule(Perspective view){return view==Perspective.DELIVERY?341802:view.departmentModule;}
     private enum Perspective {
-        CUSTOMER(341207,341112,326), DELIVERY(341804,341805,330), RECRUITMENT(341306,341304,335);
-        final long personalModule,departmentModule,departmentId;
-        Perspective(long personal,long department,long root){personalModule=personal;departmentModule=department;departmentId=root;}
+        CUSTOMER(341207,341112), DELIVERY(341804,341805), RECRUITMENT(341306,341304);
+        final long personalModule,departmentModule;
+        Perspective(long personal,long department){personalModule=personal;departmentModule=department;}
+        Area area(){return Area.valueOf(name());}
         boolean customer(){return this==CUSTOMER;}
         static Perspective of(boolean customer){return customer?CUSTOMER:DELIVERY;}
         static Perspective parse(String value){return switch(value){case "customer"->CUSTOMER;case "delivery"->DELIVERY;case "recruitment"->RECRUITMENT;default->throw new ApiException(400,"未知看板类型");};}
@@ -112,9 +116,17 @@ public class PersonalDashboardService {
     private static void relate(Map<Long,Map<Long,Set<String>>> roles,long project,long user,String role,Set<Long> subjects){
         if(subjects.contains(user)&&roles.containsKey(project))roles.get(project).computeIfAbsent(user,k->new LinkedHashSet<>()).add(role);
     }
-    private void commissionDefaults(Map<String,Object> row){for(String field:List.of("accountedCommission","pendingApprovalCommission","payrollCommission"))row.putIfAbsent(field,ZERO);}
+    private void commissionDefaults(Map<String,Object> row){for(String field:List.of("accountedCommission","pendingApprovalCommission","payrollCommission","estimatedCommission","receivedCommission"))row.putIfAbsent(field,ZERO);}
+    @SuppressWarnings("unchecked")
     private void addCommission(Map<String,Object> row,Map<String,Object> line){
         commissionDefaults(row);String state=text(line.get("status"));
+        if(line.get("detail") instanceof Map<?,?> value){
+            var detail=(Map<String,Object>)value;
+            add(row,"estimatedCommission",money(detail.get("estimatedCommission")));
+            add(row,"receivedCommission",money(detail.get("receivedCommission")));
+            ((List<Map<String,Object>>)row.computeIfAbsent("commissionDetails",k->new ArrayList<>())).add(detail);
+            if(!line.containsKey("status"))return;
+        }
         add(row,Set.of("approved","linked").contains(state)?"accountedCommission":"pendingApprovalCommission",money(line.get("amount")));
         if("linked".equals(state))add(row,"payrollCommission",money(line.get("amount")));
     }
@@ -132,22 +144,27 @@ public class PersonalDashboardService {
         // Project totals are deduplicated across people; personal commissions remain individual amounts.
         var summary=object(aggregate.get("summary"));if(!commission)removeCommission(summary);
         result.put("summary",summary);result.put("people",people);result.put("canViewProfit",data.profit);result.put("canViewCommission",commission);result.put("asOf",data.period.cutoff.toString());
+        result.put("departmentName",selection.departmentName);
+        result.put("departments",BusinessDepartments.options(selection.allMembers).get("departments"));
         result.put("customers",aggregate.get("customers"));result.put("members",selection.allMembers);result.put("scope",scopes.scopeName(AuthContext.userId()));return result;
     }
-    private record DepartmentSelection(Data data,List<Map<String,Object>> members,List<Map<String,Object>> allMembers,Map<String,String> query,boolean commission) {}
+    private record DepartmentSelection(Data data,List<Map<String,Object>> members,List<Map<String,Object>> allMembers,Map<String,String> query,boolean commission,String departmentName) {}
     private DepartmentSelection departmentSelection(Perspective view,Map<String,String> query){
         long actor=AuthContext.userId(),module=departmentModule(view);
         if(!system.hasModuleAccess(actor,module)||(view==Perspective.DELIVERY&&!system.hasModuleAction(actor,module,"view_department")))throw new ApiException(403,"没有部门看板访问权限");
         if(view==Perspective.DELIVERY&&!system.hasModuleAction(actor,module,"view_business"))throw new ApiException(403,"没有部门经营金额查看权限");
         boolean profit=system.hasModuleAction(actor,module,"view_profit");
         boolean commission=system.hasModuleAction(actor,module,"view_commission")||(view!=Perspective.DELIVERY&&system.hasModuleAccess(actor,341410L));
-        var allMembers=departmentMembers(view);var members=allMembers.stream().filter(u->(text(query.get("deptId")).isBlank()||text(query.get("deptId")).equals(text(u.get("deptId"))))&&(text(query.get("userId")).isBlank()||text(query.get("userId")).equals(text(u.get("userId"))))).toList();
+        var business=new BusinessDepartments(jdbc,system.requireCurrentUser().tenantId());
+        var allMembers=business.members(view.area(),actor,scopes.resolve(actor));
+        var members=allMembers.stream().filter(u->BusinessDepartments.matches(u,query.get("deptId"))
+                && (text(query.get("userId")).isBlank() || text(query.get("userId")).equals(text(u.get("userId"))))).toList();
         var subjects=new LinkedHashSet<Long>();members.forEach(u->subjects.add(id(u.get("userId"))));
         var q=new LinkedHashMap<>(query);
         for(String field:List.of("deptId","userId","customerId"))if(!text(q.get(field)).isBlank()&&!text(q.get(field)).matches("[1-9][0-9]*"))throw new ApiException(400,"筛选条件无效");
         if(!text(q.get("startDate")).isBlank())q.put("startMonth",month(q.get("startDate")));
         if(!text(q.get("endDate")).isBlank())q.put("endMonth",month(q.get("endDate")));
-        return new DepartmentSelection(load(view,q,subjects,profit,commission),members,allMembers,q,commission);
+        return new DepartmentSelection(load(view,q,subjects,profit,commission),members,allMembers,q,commission,business.names(view.area()));
     }
     /** CRM department project rows share the personnel report's scope and financial facts. */
     public Map<String,Object> customerDepartmentProjects(Map<String,String> query){
@@ -216,17 +233,15 @@ public class PersonalDashboardService {
         return load(view,query,Set.of(user),system.hasModuleAction(actor,module,"view_profit"),commission);
     }
     @SuppressWarnings("unchecked") private Map<String,Object> objectReference(Object value){return (Map<String,Object>)value;}
-    private void removeCommission(Map<String,Object> row){for(String key:List.of("accountedCommission","pendingApprovalCommission","payrollCommission"))row.remove(key);}
+    private void removeCommission(Map<String,Object> row){for(String key:List.of("accountedCommission","pendingApprovalCommission","payrollCommission","estimatedCommission","receivedCommission"))row.remove(key);row.remove("commissionDetails");}
     private List<Map<String,Object>> departmentMembers(Perspective view){
-        long tenant=system.requireCurrentUser().tenantId(),actor=AuthContext.userId();var departments=rows("SELECT dept_id,parent_id FROM sys_dept WHERE tenant_id=? AND status='0' AND del_flag='0' AND COALESCE(dept_type,'internal')='internal'",tenant);
-        long root=view.departmentId;Set<Long> ids=new HashSet<>();if(departments.stream().anyMatch(d->id(d.get("deptId"))==root))ids.add(root);
-        boolean added;do{added=false;for(var d:departments)if(ids.contains(id(d.get("parentId"))))added|=ids.add(id(d.get("deptId")));}while(added);
-        return rows("SELECT u.user_id,u.nick_name AS user_name,u.dept_id,d.dept_name FROM sys_user u JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id LEFT JOIN oa_hr_employee e ON e.user_id=u.user_id WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND (e.employment_status IS NULL OR e.employment_status<>'departed') AND "+MemberIdentity.internalCondition("u")+" ORDER BY u.user_id",tenant).stream().filter(u->ids.contains(id(u.get("deptId")))&&scopes.canAccess(actor,u.get("deptId"),u.get("userId"))).toList();
+        long actor=AuthContext.userId();
+        return new BusinessDepartments(jdbc,system.requireCurrentUser().tenantId()).members(view.area(),actor,scopes.resolve(actor));
     }
     private Data memberData(Data data,boolean customerView,long user){return memberData(data,customerView,user,false);}
     @SuppressWarnings("unchecked") private Data memberData(Data data,boolean customerView,long user,boolean allRoles){
         var projects=new LinkedHashMap<Long,Map<String,Object>>();
-        for(var p:data.projects.values()){var relations=(Map<Long,Set<String>>)p.get("userRoles");var set=relations.getOrDefault(user,Set.of());if(!(allRoles?!set.isEmpty():customerView?set.contains("sales"):set.stream().anyMatch(r->!r.equals("sales"))))continue;var copy=new LinkedHashMap<>(p);copy.put("roleCodes",set);copy.put("roles",set.stream().map(ROLES::get).toList());for(String field:List.of("accountedCommission","pendingApprovalCommission","payrollCommission"))copy.put(field,ZERO);projects.put(id(p.get("id")),copy);}
+        for(var p:data.projects.values()){var relations=(Map<Long,Set<String>>)p.get("userRoles");var set=relations.getOrDefault(user,Set.of());if(!(allRoles?!set.isEmpty():customerView?set.contains("sales"):set.stream().anyMatch(r->!r.equals("sales"))))continue;var copy=new LinkedHashMap<>(p);copy.put("roleCodes",set);copy.put("roles",set.stream().map(ROLES::get).toList());removeCommission(copy);commissionDefaults(copy);projects.put(id(p.get("id")),copy);}
         var customers=new LinkedHashMap<Long,Map<String,Object>>();data.customers.forEach((id,c)->{if(customerView?id(c.get("ownerUserId"))==user:projects.values().stream().anyMatch(p->id(p.get("customerId"))==id))customers.put(id,c);});
         var contracts=new LinkedHashMap<Long,Map<String,Object>>();data.contracts.forEach((id,c)->{if(customerView?customers.containsKey(id(c.get("customerId"))):projects.values().stream().anyMatch(p->id(p.get("contractId"))==id))contracts.put(id,c);});
         var commissions=data.commissions.stream().filter(l->id(l.get("userId"))==user).toList();for(var line:commissions)if(data.period.selected(text(line.get("period")))&&projects.containsKey(id(line.get("projectId"))))addCommission(projects.get(id(line.get("projectId"))),line);
@@ -243,7 +258,7 @@ public class PersonalDashboardService {
     Map<String,Object> personalPortfolio(String perspective,Map<Long,Map<String,Object>> projects,Map<String,String> query,boolean detail,long project){
         var view=Perspective.parse(perspective);long actor=AuthContext.userId();
         if(!system.hasModuleAccess(actor,view.personalModule)||!system.hasModuleAction(actor,view.personalModule,"view_business"))throw new ApiException(403,"没有经营金额查看权限");
-        var data=load(view,query,Set.of(actor),system.hasModuleAction(actor,view.personalModule,"view_profit"),true,projects);
+        var data=load(view,query,Set.of(actor),system.hasModuleAction(actor,view.personalModule,"view_profit"),true,projects,true);
         return detail?detail(data,project):dashboard(data,view.customer(),query,false);
     }
     Map<String,Object> managementPortfolio(Map<Long,Map<String,Object>> projects,Map<String,String> query,List<Map<String,Object>> members){
@@ -251,13 +266,13 @@ public class PersonalDashboardService {
         boolean business=system.hasModuleAction(actor,341802,"view_business"),commission=system.hasModuleAction(actor,341802,"view_commission");
         if(!business&&!commission)throw new ApiException(403,"没有经营金额或提成查看权限");
         var subjects=new LinkedHashSet<Long>();members.forEach(m->subjects.add(id(m.get("userId"))));
-        var data=load(Perspective.DELIVERY,query,subjects,business&&system.hasModuleAction(actor,341802,"view_profit"),commission,projects);
+        var data=load(Perspective.DELIVERY,query,subjects,business&&system.hasModuleAction(actor,341802,"view_profit"),commission,projects,business);
         var result=dashboard(data,false,query,false);var people=new ArrayList<Map<String,Object>>();
         for(var member:members){var row=new LinkedHashMap<>(member);row.putAll(object(dashboard(memberData(data,false,id(member.get("userId")),true),false,query,false).get("summary")));people.add(row);}
         result.put("people",people);return result;
     }
-    private Data load(Perspective view,Map<String,String> query,Set<Long> subjects,boolean profit,boolean commissionVisible) {return load(view,query,subjects,profit,commissionVisible,null);}
-    private Data load(Perspective view,Map<String,String> query,Set<Long> subjects,boolean profit,boolean commissionVisible,Map<Long,Map<String,Object>> portfolio) {
+    private Data load(Perspective view,Map<String,String> query,Set<Long> subjects,boolean profit,boolean commissionVisible) {return load(view,query,subjects,profit,commissionVisible,null,true);}
+    private Data load(Perspective view,Map<String,String> query,Set<Long> subjects,boolean profit,boolean commissionVisible,Map<Long,Map<String,Object>> portfolio,boolean business) {
         boolean customerView=view.customer();long tenant=system.requireCurrentUser().tenantId(); var period=new Period(query);
         var customers=index(rows("SELECT id,name,owner_user_id FROM oa_merchant WHERE tenant_id=?",tenant));
         var contracts=index(rows("""
@@ -352,8 +367,39 @@ public class PersonalDashboardService {
             if(external>0 || money(p.get("profitBaseAmount")).signum()==0) {p.put("grossMargin",null);p.put("costAmount",null);p.put("grossMarginRate",null);p.put("profitBaseAmount",ZERO);}
         }
         if(profit)netProfit.decorate(projects,charges,period::selected,tenant);
-        var commissions=commissionVisible?rows("SELECT l.user_id,l.amount,l.side,b.period,b.status,a.contract_id,a.job_id FROM oa_commission_line l JOIN oa_commission_batch b ON b.id=l.batch_id JOIN oa_commission_attribution a ON a.id=l.attribution_id AND a.tenant_id=b.tenant_id WHERE b.tenant_id=? AND b.status IN ('draft','approving','approved','linked')",tenant).stream().filter(l->subjects.contains(id(l.get("userId")))&&contracts.containsKey(id(l.get("contractId")))&&(view!=Perspective.RECRUITMENT||"delivery".equals(text(l.get("side"))))).toList():List.<Map<String,Object>>of();
-        for(var line:commissions){var list=contractProjects.getOrDefault(id(line.get("contractId")),List.of());long target=jobProjects.getOrDefault(id(line.get("jobId")),list.size()==1?list.get(0):0L);line.put("projectId",target);if(period.selected(text(line.get("period")))&&projects.containsKey(target))addCommission(projects.get(target),line);}
+        var commissions=new ArrayList<Map<String,Object>>();
+        if(commissionVisible&&!subjects.isEmpty()){
+            if(view!=Perspective.RECRUITMENT)commissions.addAll(commissionsService.portfolioCommissions(period.cutoff,period.start,projects.keySet(),subjects,profit,business));
+            // Retain batch counters for compatibility. The live bill projection already includes its own ledger.
+            for(var line:rows("""
+                    SELECT l.user_id,l.amount,l.side,l.snapshot_json,b.period,b.status,a.contract_id,a.job_id,
+                           x.statement_id,ms.project_id AS bill_project_id
+                    FROM oa_commission_line l JOIN oa_commission_batch b ON b.id=l.batch_id
+                    JOIN oa_commission_attribution a ON a.id=l.attribution_id AND a.tenant_id=b.tenant_id
+                    LEFT JOIN oa_commission_statement_basis x ON x.attribution_id=a.id AND x.tenant_id=b.tenant_id
+                    LEFT JOIN oa_crm_contract_monthly_settlement ms ON ms.id=x.statement_id AND ms.contract_id=a.contract_id
+                    WHERE b.tenant_id=? AND b.status IN ('draft','approving','approved','linked')
+                    """,tenant)){
+                if(!subjects.contains(id(line.get("userId")))||!contracts.containsKey(id(line.get("contractId")))||
+                        view==Perspective.RECRUITMENT&&!"delivery".equals(line.get("side"))||!period.selected(text(line.get("period"))))continue;
+                var snap=object(line.remove("snapshotJson"));var list=contractProjects.getOrDefault(id(line.get("contractId")),List.of());
+                long target=id(line.get("billProjectId"));if(target==0)target=id(snap.get("projectId"));
+                if(target==0)target=jobProjects.getOrDefault(id(line.get("jobId")),list.size()==1?list.get(0):0L);
+                if(target!=0&&!projects.containsKey(target))continue;
+                line.put("projectId",target);
+                if(!Set.of("bill_confirmed","bill_net_cash").contains(text(snap.get("calculationMode")))&&!"manual".equals(line.get("side"))){
+                    var detail=new LinkedHashMap<String,Object>();detail.put("projectName",projects.getOrDefault(target,Map.of()).getOrDefault("name",contracts.get(id(line.get("contractId"))).get("name")));
+                    detail.put("serviceMonth",line.get("period"));detail.put("legacy",true);detail.put("name",snap.get("name"));
+                    detail.put("receivedCommission",line.get("amount"));detail.put("estimatedCommission",ZERO);
+                    line.put("detail",detail);
+                }
+                commissions.add(line);
+            }
+            for(var line:commissions){
+                var project=projects.get(id(line.get("projectId")));
+                if(project!=null)addCommission(project,line);
+            }
+        }
         return new Data(customers,contracts,projects,charges,costRecords,commissions,period,profit);
     }
 

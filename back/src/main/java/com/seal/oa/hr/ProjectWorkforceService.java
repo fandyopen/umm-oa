@@ -29,14 +29,18 @@ public class ProjectWorkforceService {
     private final HrMemberService members;
     private final com.seal.oa.system.ProjectEmployeeRoleService projectRoles;
     private final ProjectFormEmployeeService formEmployees;
+    private final ProjectWorkforceDepartmentService departments;
+    private final HrWorkLocations locations;
     private final ProjectPayrollCostService projectCosts;
     private final com.seal.oa.oa.DocumentLifecycleService lifecycle;
     private final com.seal.oa.delivery.ProjectServiceConfiguration projectConfiguration;
-    public ProjectWorkforceService(HrData d, DeliveryProjectService projects, HrMemberService members,com.seal.oa.system.ProjectEmployeeRoleService projectRoles,ProjectFormEmployeeService formEmployees,ProjectPayrollCostService projectCosts,com.seal.oa.oa.DocumentLifecycleService lifecycle,com.seal.oa.delivery.ProjectServiceConfiguration projectConfiguration) {
+    public ProjectWorkforceService(HrData d, DeliveryProjectService projects, HrMemberService members,com.seal.oa.system.ProjectEmployeeRoleService projectRoles,ProjectFormEmployeeService formEmployees,ProjectPayrollCostService projectCosts,com.seal.oa.oa.DocumentLifecycleService lifecycle,com.seal.oa.delivery.ProjectServiceConfiguration projectConfiguration,ProjectWorkforceDepartmentService departments,HrWorkLocations locations) {
         this.d=d; this.projects=projects; this.members=members;this.projectRoles=projectRoles;this.formEmployees=formEmployees;
         this.projectCosts=projectCosts;
         this.projectConfiguration=projectConfiguration;
         this.lifecycle=lifecycle;
+        this.departments=departments;
+        this.locations=locations;
     }
     private long tenant() { return d.system.requireCurrentUser().tenantId(); }
     private Map<String,Object> project(long id, boolean write) {
@@ -60,25 +64,35 @@ public class ProjectWorkforceService {
         var readable=project(project,false);
         boolean manage=projects.canSpaceOperate(readable,"workforce");
         var options=new LinkedHashMap<String,Object>();
-        options.put("departments",d.rows("SELECT dept_id AS id,dept_name AS name FROM sys_dept WHERE tenant_id=? AND dept_type='outsourced' AND del_flag='0' AND status='0' ORDER BY order_num,dept_id",tenant()));
+        var parent=departments.parent();
+        options.put("departments",parent.isEmpty()?List.of():List.of(parent));
         options.put("canManage",manage);
         options.put("canExport",d.allowed(341802,"workforce_export"));
         options.put("canGeneratePayroll",d.allowed(PAYROLL,"generate"));
-        options.put("defaultDepartment",formEmployees.defaultDepartment());
+        options.put("defaultDepartment",parent);
+        options.put("projectDepartmentName",departments.displayName(project,text(readable.get("name"))));
         if(!Boolean.TRUE.equals(readable.get("recruitmentRequired"))){
             if(manage)options.put("staffApproval",operationNotices.beforeStaffAddition().containsKey("staffApproval"));
             if(projects.canSpaceView(readable,"view_workforce")||manage)options.put("staffBatches",staffBatches(project,manage));
         }
         return options;
     }
-    private static final List<String> STAFF_FIELDS=List.of("name","phone","positionName","startDate","contractStart","contractEnd","accountName","bankName","bankAccount");
+    // startDate is still accepted for historical requests and confirmed recruitment entries.
+    private static final List<String> STAFF_FIELDS=List.of("name","phone","positionName","cityName","idCard","personnelTypeName","startDate","contractStart","contractEnd","accountName","bankName","bankAccount");
+    private String staffCard(Map<String,Object> row){
+        String card=text(row.get("idCard"));
+        if(row.get("idCard") instanceof Number || card.matches("(?i)[0-9.]+e[+-]?[0-9]+"))
+            throw new ApiException(400,row.get("name")+"的身份证号请使用文本格式填写，避免精度丢失");
+        if(card.length()>32)throw new ApiException(400,row.get("name")+"的身份证号不能超过32个字符");
+        return card;
+    }
     private List<Map<String,Object>> staffRows(Object raw){
         var rows=d.records(raw);
         if(rows.size()>500)throw new ApiException(400,"每次最多导入500名项目员工");
         var clean=new ArrayList<Map<String,Object>>();
         for(var row:rows){
             var person=new LinkedHashMap<String,Object>();
-            for(var key:STAFF_FIELDS)person.put(key,limited(row.get(key),200));
+            for(var key:STAFF_FIELDS)person.put(key,"idCard".equals(key)?staffCard(row):limited(row.get(key),200));
             clean.add(person);
         }
         return clean;
@@ -104,7 +118,8 @@ public class ProjectWorkforceService {
                 boolean latest=newer.add(text(person.get("phone")));
                 if(retry && latest)rows.add(person);
                 if(pending)rows.add(Map.of("name",text(person.get("name")),"phone",text(person.get("phone")),
-                        "positionName",text(person.get("positionName")),"startDate",text(person.get("startDate"))));
+                        "positionName",text(person.get("positionName")),"startDate",text(person.get("startDate")),
+                        "cityName",text(person.get("cityName")),"personnelTypeName",text(person.get("personnelTypeName"))));
             }
             if(rows.isEmpty())continue;
             request.put("source",payload.get("source"));request.put("deptId",payload.get("deptId"));
@@ -119,6 +134,9 @@ public class ProjectWorkforceService {
                 throw new ApiException(409,person.get("name")+"已有待审批增员申请，请勿重复提交");
     }
     public List<Map<String,Object>> roster(long project) {
+        return roster(project,false);
+    }
+    private List<Map<String,Object>> roster(long project,boolean export) {
         project(project,false);
         var roster=d.rows("""
                 SELECT a.*,u.nick_name,u.phonenumber,u.email,e.employee_no,e.employment_status,e.contract_start,e.contract_end,
@@ -132,6 +150,10 @@ public class ProjectWorkforceService {
             if(details.get("assignmentId")!=null)sources.put(id(details.get("assignmentId")),text(details.get("source")));
         }
         for(var employee:roster){
+            if(!export) {
+                String card=text(employee.remove("idCard"));
+                if(!card.isEmpty())employee.put("maskedIdCard",card.length()>4?"****"+card.substring(card.length()-4):"****");
+            }
             LocalDate start=nullableDate(employee.get("startDate"));
             boolean scheduled=start!=null && start.isAfter(com.seal.oa.recruitment.RecruitmentService.today());
             employee.put("personnelStatus",employee.get("endDate")!=null?"已离职":scheduled?"待入职":"在职中");
@@ -139,7 +161,7 @@ public class ProjectWorkforceService {
         }
         return roster;
     }
-    public List<Map<String,Object>> exportRoster(long project){d.require(341802,"workforce_export");return roster(project);}
+    public List<Map<String,Object>> exportRoster(long project){d.require(341802,"workforce_export");return roster(project,true);}
     @Transactional
     public Map<String,Object> associate(long project,Map<String,Object> body) {
         var p=project(project,true);
@@ -149,7 +171,7 @@ public class ProjectWorkforceService {
         input.put("source","import".equals(body.get("source"))?"import":"manual");
         if(notice.containsKey("staffApproval")){
             var rows=staffRows(input.get("rows"));
-            var payload=Map.<String,Object>of("projectId",project,"deptId",id(input.get("deptId")),"rows",rows,
+            var payload=Map.<String,Object>of("projectId",project,"deptId",text(input.get("deptId")),"rows",rows,
                     "source",input.get("source"),"staffBatch","projectStaff","title","项目增员："+p.get("name")+"（"+rows.size()+"人）");
             return workflows.getObject().execute(Map.of("moduleId",341802,"actionCode","recruit_staff","payload",payload));
         }
@@ -159,7 +181,7 @@ public class ProjectWorkforceService {
         if(c.requestId()!=0)return;
         var b=c.payload();
         if(!b.containsKey("_workflowDefinition"))throw new ApiException(409,"项目增员流程配置已变化，请刷新后提交");
-        long project=id(b.get("projectId")),dept=id(b.get("deptId"));
+        long project=id(b.get("projectId")),dept=departments.requireParent(b.get("deptId"));
         var p=project(project,true);
         var rows=staffRows(b.get("rows"));
         String source="import".equals(b.get("source"))?"import":"manual";
@@ -171,7 +193,14 @@ public class ProjectWorkforceService {
         var fields=new ArrayList<Map<String,Object>>();
         fields.add(Map.of("label","项目","value",p.get("name")));
         fields.add(Map.of("label","增员方式","value",("import".equals(source)?"批量导入":"手动录入")+" · "+rows.size()+"人"));
-        for(var row:rows)fields.add(Map.of("label",row.get("name"),"value",row.get("positionName")+" · "+row.get("startDate")+" · 手机尾号 "+text(row.get("phone")).substring(7)));
+        for(var row:rows){
+            var parts=new ArrayList<String>();
+            for(String key:List.of("positionName","cityName","personnelTypeName"))
+                if(!text(row.get(key)).isEmpty())parts.add(text(row.get(key)));
+            parts.add(text(row.get("startDate")).isEmpty()?"审批通过当天入职":text(row.get("startDate")));
+            parts.add("手机尾号 "+text(row.get("phone")).substring(7));
+            fields.add(Map.of("label",row.get("name"),"value",String.join(" · ",parts)));
+        }
         b.put("_workflowDisplay",fields);
     }
     @Transactional public Object approveStaffBatch(WorkflowActionContext c){
@@ -192,29 +221,35 @@ public class ProjectWorkforceService {
         d.one("SELECT id FROM oa_delivery_project WHERE id=? FOR UPDATE",project);
         var rows=d.records(body.get("rows"));
         if(rows.size()>500) throw new ApiException(400,"每次最多导入500名项目员工");
-        long dept=id(body.get("deptId"));
-        d.one("SELECT dept_id FROM sys_dept WHERE dept_id=? AND tenant_id=? AND dept_type='outsourced' AND status='0' AND del_flag='0'",dept,tenant());
+        long parent=validateOnly?id(body.get("deptId")):departments.requireParent(body.get("deptId"));
         if(!verifiedRecruitment)checkPending(project,rows,request);
         var seen=new HashSet<String>();int created=0,associated=0,unchanged=0;
         // Validate the whole file before creating any account, including when called inside a larger transaction.
         for(var row:rows) {
             String phone=required(row.get("phone"),"手机号",32);
-            required(row.get("name"),"姓名",100);required(row.get("positionName"),"服务岗位",200);date(row.get("startDate"));
+            required(row.get("name"),"姓名",100);required(row.get("positionName"),"服务岗位",200);nullableDate(row.get("startDate"));
+            limited(row.get("cityName"),64);limited(row.get("personnelTypeName"),100);
+            staffCard(row);
             LocalDate begin=nullableDate(row.get("contractStart")),end=nullableDate(row.get("contractEnd"));
             limited(row.get("accountName"),100);limited(row.get("bankAccount"),100);limited(row.get("bankName"),200);
             if(begin!=null&&end!=null&&end.isBefore(begin))throw new ApiException(400,"劳动合同截止日不能早于开始日");
             if(!phone.matches("1\\d{10}")||!seen.add(phone)) throw new ApiException(400,"手机号须为11位且不能重复："+phone);
         }
+        long dept=0;
+        LocalDate effectiveDay=com.seal.oa.recruitment.RecruitmentService.today();
         for(var row:rows) {
             String phone=required(row.get("phone"),"手机号",32),name=required(row.get("name"),"姓名",100),position=required(row.get("positionName"),"服务岗位",200);
-            LocalDate start=date(row.get("startDate"));
-            var users=d.rows("SELECT u.*,dept.dept_type FROM sys_user u LEFT JOIN sys_dept dept ON dept.dept_id=u.dept_id WHERE (u.phonenumber=? OR u.user_name=?) FOR UPDATE",phone,phone);
+            String city=text(row.get("cityName")),card=text(row.get("idCard")),type=text(row.get("personnelTypeName"));
+            LocalDate suppliedStart=nullableDate(row.get("startDate"));
+            LocalDate start=suppliedStart==null?effectiveDay:suppliedStart;
+            var users=d.rows("SELECT u.*,dept.dept_type,h.id_card AS profile_card FROM sys_user u LEFT JOIN sys_dept dept ON dept.dept_id=u.dept_id AND dept.tenant_id=u.tenant_id LEFT JOIN oa_hr_employee h ON h.user_id=u.user_id WHERE (u.phonenumber=? OR u.user_name=?) FOR UPDATE",phone,phone);
             long user;
             boolean fresh=users.isEmpty();
             if(fresh) {
                 if(validateOnly)continue;
                 String password=limited(body.get("initialPassword"),128);
                 if(!password.isEmpty()&&password.length()<8) throw new ApiException(400,"新账号初始密码至少8位，请在导入窗口填写");
+                if(dept==0)dept=departments.ensure(project,parent);
                 user=members.invite(Map.of("tenantId_",tenant(),"deptId",dept,"nickName",name,"phonenumber",phone,"password",password),AuthContext.username());
                 created++;
             } else {
@@ -224,22 +259,33 @@ public class ProjectWorkforceService {
                         || user==1 || d.system.isSuperAdminIdentity(user))
                     throw new ApiException(409,"手机号已属于内部员工、停用或其他身份，不能自动转换："+phone);
                 if(!name.equals(text(u.get("nickName")))) throw new ApiException(409,"手机号对应姓名不一致，请先核实："+phone);
+                if(!card.isEmpty()&&!text(u.get("profileCard")).isEmpty()&&!card.equalsIgnoreCase(text(u.get("profileCard"))))
+                    throw new ApiException(409,name+"的身份证号与已有员工档案不一致，请先核实");
                 if(!validateOnly)projectRoles.grantIfUnassigned(user);
             }
             String active=project+":"+user;
             var current=d.rows("SELECT * FROM oa_project_employee WHERE active_key=?",active);
             if(!current.isEmpty()) {
                 if(validateOnly)throw new ApiException(409,name+"已关联本项目，请先移除重复人员再提交审批");
-                if(!position.equals(current.get(0).get("positionName"))||!start.equals(date(current.get(0).get("startDate"))))
+                if(!position.equals(current.get(0).get("positionName"))||(suppliedStart!=null&&!suppliedStart.equals(date(current.get(0).get("startDate")))))
                     throw new ApiException(409,name+"已有在岗关联；变更岗位请先结束原关联，再建立新记录");
                 unchanged++;continue;
             }
             if(validateOnly)continue;
-            long assignment=d.insert("INSERT INTO oa_project_employee(project_id,user_id,position_name,start_date,active_key,create_by) VALUES(?,?,?,?,?,?)",project,user,position,start,active,AuthContext.userId());
+            if(dept==0)dept=departments.ensure(project,parent);
+            long assignment=d.insert("""
+                    INSERT INTO oa_project_employee(project_id,user_id,position_name,city_name,id_card,personnel_type_name,start_date,active_key,create_by)
+                    VALUES(?,?,?,?,?,?,?,?,?)
+                    """,project,user,position,city,card,type,start,active,AuthContext.userId());
             if(fresh) {
                 LocalDate contractStart=nullableDate(row.get("contractStart")),contractEnd=nullableDate(row.get("contractEnd"));
                 if(contractStart!=null && contractEnd!=null && contractEnd.isBefore(contractStart)) throw new ApiException(400,"劳动合同截止日不能早于开始日");
-                d.jdbc.update("UPDATE oa_hr_employee SET entry_date=?,contract_start=?,contract_end=?,account_name=?,bank_name=?,bank_account=?,revision=revision+1 WHERE user_id=?",start,contractStart,contractEnd,
+                var location=locations.findCity(city);
+                d.jdbc.update("""
+                        UPDATE oa_hr_employee SET entry_date=?,contract_start=?,contract_end=?,id_card=?,
+                        work_province=COALESCE(?,work_province),work_city=COALESCE(?,work_city),
+                        account_name=?,bank_name=?,bank_account=?,revision=revision+1 WHERE user_id=?
+                        """,start,contractStart,contractEnd,card,location.map(HrWorkLocations.Workplace::province).orElse(null),location.map(HrWorkLocations.Workplace::city).orElse(null),
                         text(row.get("accountName")).isEmpty()?name:limited(row.get("accountName"),100),limited(row.get("bankName"),200),limited(row.get("bankAccount"),100),user);
                 d.insert("INSERT INTO oa_hr_employment_period(user_id,entry_date) VALUES(?,?)",user,start);
             }

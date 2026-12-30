@@ -4,7 +4,7 @@ import test from 'node:test'
 import Vue from 'vue'
 import compiler from 'vue-template-compiler'
 import Antd from 'ant-design-vue'
-import * as XLSX from 'xlsx'
+import * as XLSX from 'xlsx/xlsx.mjs'
 import { employeeCostFields,projectEmployeeCostFieldsFor,projectEmployeeInput,hasEmployeeServices,aggregateEmployeeCosts,detailedEmployeeCosts } from '../../src/views/eos/crm/finance/employeeCosts.js'
 import { calculateCustomerBill,customerLineAmount,settlementSchema } from '../../src/views/eos/crm/finance/settlementTemplates.js'
 import { serviceFeeRuleDefinition } from '../../src/views/eos/crm/contract/serviceFeeRules.js'
@@ -17,6 +17,8 @@ const editor=read('ProjectEmployeeWages'),workforce=read('ProjectWorkforce')
 const editorOptions=new Function('AutoComplete','projectEmployeeCostFieldsFor',editor.script.content.replace(/^import .*$/gm,'').replace('export const','const').replace('export default','return'))(Antd.AutoComplete,projectEmployeeCostFieldsFor)
 function create(api=async()=>({data:{}})) {
   const deps={serviceFormView,serviceFormGuidance,DocumentVoidDialog:{},withdrawDocument:async()=>{},employeeCostFields,projectEmployeeCostFieldsFor,projectEmployeeInput,hasEmployeeServices,aggregateEmployeeCosts,detailedEmployeeCosts,serviceFeeRuleDefinition,XLSX,saveAs:()=>{},workforceRequest:api,withModuleContexts:()=>({}),settlementSchema,calculateCustomerBill,customerLineAmount,newSettlementLine:()=>({}),normalizeSettlementLine:r=>r,readSettlementRows:r=>r,downloadSettlementTemplate:()=>{},previousServiceMonth:()=> '2026-11',ProjectPersonnelLedger:{},ProjectServiceFormDetails:{},ProjectEmployeeWages:editorOptions,employeeWageFields:editorOptions.data().fields}
+  const files=[]
+  deps.saveAs=(blob,name)=>files.push({blob,name})
   const options=new Function(...Object.keys(deps),workforce.script.content.replace(/^import .*$/gm,'').replace('export default','return'))(...Object.values(deps))
   delete options.mounted
   options.methods.showModuleAction=()=>true
@@ -25,7 +27,7 @@ function create(api=async()=>({data:{}})) {
   vm.contract={serviceFeeRule:'Fee1',serviceConfig:{payrollService:true,socialInsuranceService:false,housingFundService:false,commercialInsuranceService:false,managementFeeUnit:'h',pricingMode:'bundled'}}
   const messages=[];vm.$message=Object.fromEntries(['info','warning','error','success'].map(type=>[type,msg=>messages.push({type,msg})]))
   vm.load=async()=>{}
-  return {vm,messages}
+  return {vm,messages,files}
 }
 test('workforce form and the shared employee cards compile for Vue 2',()=>{
   for(const source of [editor,workforce]) assert.deepEqual(compiler.compile(source.template.content).errors,[])
@@ -245,13 +247,101 @@ test('guide actions retain permission checks and navigate to the exact existing 
  vm.checkModuleAction=async()=>true;await vm.openStatement({...row,statementId:17});assert.deepEqual(route,{path:'/finance/statements',query:{statementId:'17'}});vm.$destroy()
 })
 
+test('staff workbook and form share columns, preserve text identifiers and skip formatted blank rows on re-import',async()=>{
+  const idCard='00000020000101001X'
+  const {vm,files}=create(async()=>({data:[{id:5,employeeNo:'UMM000005',nickName:'员工甲',phonenumber:'13800000001',positionName:'客服',cityName:'南京',idCard,personnelTypeName:'门店全职',startDate:'2026-01-01'}]}))
+  const labels=['姓名','手机号','服务岗位','城市名称','身份证号','人员类型名称','劳动合同开始日期','劳动合同截止日期','户名','银行名称','银行账号']
+  assert.deepEqual(vm.peopleColumns.slice(0,-1).map(c=>c.title),labels)
+  vm.peopleTemplate()
+  const book=XLSX.read(await files[0].blob.arrayBuffer(),{type:'array',cellNF:true})
+  const sheet=book.Sheets[book.SheetNames[0]]
+  assert.deepEqual(XLSX.utils.sheet_to_json(sheet,{header:1})[0],labels)
+  assert.equal(sheet.E2.z,'@')
+  assert.equal(sheet.E501.z,'@')
+  assert.equal(sheet.B2.z,'@')
+  assert.equal(sheet.K2.z,'@')
+  XLSX.utils.sheet_add_aoa(sheet,[['员工甲','13800000001','客服','南京',idCard,'门店全职']],{origin:'A2'})
+  vm.openPeople()
+  await vm.importPeople({arrayBuffer:async()=>XLSX.write(book,{bookType:'xlsx',type:'array'})})
+  assert.equal(vm.peopleForm.rows.length,1)
+  const person=vm.peopleForm.rows[0]
+  assert.equal(person.idCard,idCard)
+  assert.equal(person.personnelTypeName,'门店全职')
+  assert.equal(person.cityName,'南京')
+  assert.equal('startDate' in person,false)
+  vm.options={canExport:true}
+  await vm.exportPeople([{id:5}])
+  const exported=XLSX.read(await files[1].blob.arrayBuffer(),{type:'array'})
+  const [headers,values]=XLSX.utils.sheet_to_json(exported.Sheets[exported.SheetNames[0]],{header:1})
+  assert.deepEqual(headers,['员工编号',...labels])
+  assert.equal(values[5],idCard)
+  assert.equal(values[6],'门店全职')
+  vm.$destroy()
+})
+
+test('customer headings are recognized without treating entry date as project start, and rounded ID cards are rejected',async()=>{
+  const {vm,messages}=create()
+  const file=card=>{
+    const book=XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([
+      ['城市名称','身份证号','岗位名称','人员类型名称','员工姓名','手机号','入职日期','项目开始日期'],
+      ['青岛',card,'分拣员','门店全职','样例甲','13800000001','20261001','2026-10-01']
+    ]),'数据')
+    return {arrayBuffer:async()=>XLSX.write(book,{bookType:'xlsx',type:'array'})}
+  }
+  vm.openPeople()
+  await vm.importPeople(file('000000200001010012'))
+  const row=vm.peopleForm.rows[0]
+  assert.equal(row.name,'样例甲')
+  assert.equal(row.positionName,'分拣员')
+  assert.equal(row.idCard,'000000200001010012')
+  assert.equal(row.cityName,'青岛')
+  assert.equal(row.personnelTypeName,'门店全职')
+  assert.equal('startDate' in row,false)
+  await vm.importPeople(file(123456789012345678))
+  assert.match(messages[0].msg,/第2行身份证号.*文本/)
+  assert.equal(vm.peopleForm.rows[0],row)
+  vm.$destroy()
+})
+
+test('manual and imported staff permit empty dates, retain Excel calendar dates and show the target project department',async()=>{
+  const calls=[]
+  const {vm,messages}=create(async (id,path,method,body)=>{calls.push(body);return {data:{createdCount:1,associatedCount:1,unchangedCount:0}}})
+  vm.options={defaultDepartment:{id:370,name:'外包项目'},projectDepartmentName:'服务项目',departments:[{id:370},{id:371}]}
+  vm.openPeople()
+  for (const field of vm.staffDateFields) assert.equal(vm.peopleForm.rows[0][field],'')
+  assert.equal(vm.peopleForm.deptId,370)
+  assert.match(workforce.template.content,/新员工归属/)
+  assert.doesNotMatch(workforce.template.content,/a-select v-model="peopleForm.deptId"/)
+  assert.match(workforce.template.content,/:before-upload="beforeImportPeople"/)
+  const file=rows=>{
+    const book=XLSX.utils.book_new()
+    const sheet=XLSX.utils.aoa_to_sheet([vm.personFields.map(([,label])=>label),...rows])
+    XLSX.utils.book_append_sheet(book,sheet,'数据')
+    return {arrayBuffer:async()=>XLSX.write(book,{bookType:'xlsx',type:'array'})}
+  }
+  assert.equal(vm.beforeImportPeople(file([['甲','13800000001','客服'],['乙','13800000002','客服','','','',new Date(2026,0,3),'2026/5/8']])),false)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(vm.staffDateFields.map(k=>vm.peopleForm.rows[0][k]),['',''])
+  assert.deepEqual(vm.staffDateFields.map(k=>vm.peopleForm.rows[1][k]),['2026-01-03','2026-05-08'])
+  await vm.importPeople(file([['丙','13800000003','客服','','','','2026-02-30']]))
+  assert.match(messages[0].msg,/第2行的劳动合同开始日期无效/)
+  assert.equal(vm.peopleForm.rows[0].name,'甲')
+  await vm.savePeople()
+  assert.equal('startDate' in calls[0].rows[0],false)
+  assert.equal(calls[0].deptId,370)
+  vm.retryBatch({deptId:343,source:'import',rows:[{name:'甲'}]})
+  assert.equal(vm.peopleForm.deptId,370)
+  vm.$destroy()
+})
+
 test('direct staff uses a single approval request, retaining source on return and exporting only filtered employees',async()=>{
   const calls=[]
   const {vm,messages}=create(async (id,path,method,body)=>{
     calls.push({path,method,body})
     return path==='/workforce/export' ? {data:[{id:13,nickName:'在岗'},{id:14,nickName:'其他'}]} : {data:{status:'pendingApproval'}}
   })
-  const row={name:'张三',phone:'13800000001',positionName:'测试岗位',startDate:'2026-11-03'}
+  const row={name:'张三',phone:'13800000001',positionName:'测试岗位',cityName:'南京',idCard:'00000020000101001X',personnelTypeName:'门店全职'}
   vm.options={canManage:true,canExport:true,staffApproval:true,departments:[{id:4}]}
   vm.showModuleAction=()=>false
   assert.equal(vm.canAddPeople,false)

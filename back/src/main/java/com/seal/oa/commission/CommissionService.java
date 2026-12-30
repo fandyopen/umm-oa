@@ -6,7 +6,8 @@ import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.common.JdbcGeneratedKeys;
 import com.seal.oa.common.JdbcMaps;
-import com.seal.oa.delivery.DeliveryProjectService;
+import com.seal.oa.system.BusinessDepartments;
+import com.seal.oa.system.BusinessDepartments.Area;
 import com.seal.oa.hr.HrPayrollService;
 import com.seal.oa.system.DataScopeService;
 import com.seal.oa.oa.StatementAccounting;
@@ -28,7 +29,6 @@ import java.util.*;
 @Service
 public class CommissionService {
     public static final long MODULE = 341410;
-    private static final long DELIVERY_DEPARTMENT_ID = DeliveryProjectService.DELIVERY_DEPARTMENT_ID;
     private static final BigDecimal HUNDRED = new BigDecimal("100");
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
@@ -556,28 +556,11 @@ public class CommissionService {
         for(String key:List.of("deptId","userId")) if(!text(query.get(key)).isBlank()&&!text(query.get(key)).matches("[1-9][0-9]*")) throw new ApiException(400,"筛选条件无效");
 
         long tenantId=tenant();
-        String memberCondition;
-        List<Object> memberArgs=new ArrayList<>(); memberArgs.add(tenantId);
-        if("development".equals(side)) {
-            Set<Long> departmentIds=salesDepartments(tenantId);
-            if(departmentIds.isEmpty()) memberCondition=" AND 1=0";
-            else {
-                memberCondition=" AND u.dept_id IN ("+String.join(",",Collections.nCopies(departmentIds.size(),"?"))+")";
-                memberArgs.addAll(departmentIds);
-            }
-        } else {
-            memberCondition=" AND u.dept_id=? AND EXISTS (SELECT 1 FROM sys_user_role ur JOIN sys_role r ON r.role_id=ur.role_id JOIN sys_role_module rm ON rm.role_id=r.role_id JOIN sys_module m ON m.module_id=rm.module_id WHERE ur.user_id=u.user_id AND r.status='0' AND r.del_flag='0' AND rm.module_id IN (341305,341303) AND m.status='0')";
-            memberArgs.add(DELIVERY_DEPARTMENT_ID);
-        }
-        var members=rows("""
-                SELECT DISTINCT u.user_id AS id,u.nick_name AS name,u.dept_id AS dept_id,d.dept_name AS dept_name
-                FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id
-                WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND %s %s
-                ORDER BY u.user_id
-                """.formatted(com.seal.oa.system.MemberIdentity.internalCondition("u"),memberCondition),memberArgs.toArray());
+        var area="development".equals(side)?Area.CUSTOMER:Area.RECRUITMENT;
+        var members=new BusinessDepartments(jdbc,tenantId).members(area,actor(),scope.resolve(actor()));
         Map<Long,Map<String,Object>> visibleMembers=new LinkedHashMap<>();
-        for(var member:members) if(scope.canAccess(actor(),member.get("deptId"),member.get("id"))) visibleMembers.put(number(member.get("id")),member);
-        if(!text(query.get("deptId")).isBlank()) visibleMembers.values().removeIf(m->number(m.get("deptId"))!=number(query.get("deptId")));
+        for(var member:members) if(BusinessDepartments.matches(member,query.get("deptId")))
+            visibleMembers.put(number(member.get("userId")),member);
         if(!text(query.get("userId")).isBlank()) {
             long selected=number(query.get("userId"));
             if(!visibleMembers.containsKey(selected)) {
@@ -589,10 +572,11 @@ public class CommissionService {
 
         Map<Long,Map<String,Object>> stats=new LinkedHashMap<>();
         for(var member:visibleMembers.values()) {
-            var row=new LinkedHashMap<String,Object>(); row.put("userId",member.get("id")); row.put("userName",member.get("name")); row.put("deptId",member.get("deptId")); row.put("deptName",member.get("deptName"));
+            var row=new LinkedHashMap<String,Object>(); row.put("userId",member.get("userId")); row.put("userName",member.get("userName")); row.put("deptId",member.get("deptId")); row.put("deptName",member.get("deptName"));
             row.put("signedContracts",0); row.put("signedAmount",money(BigDecimal.ZERO)); row.put("entered",0); row.put("acceptances",0);
             row.put("totalCommission",money(BigDecimal.ZERO)); row.put("eligibleCommission",money(BigDecimal.ZERO)); row.put("heldCommission",money(BigDecimal.ZERO)); row.put("accountedCommission",money(BigDecimal.ZERO)); row.put("paidCommission",money(BigDecimal.ZERO));
-            stats.put(number(member.get("id")),row);
+            row.put("estimatedCommission",money(0));row.put("receivedCommission",money(0));
+            stats.put(number(member.get("userId")),row);
         }
 
         if("development".equals(side)) {
@@ -609,10 +593,25 @@ public class CommissionService {
             contractIds.clear();
         }
 
+        String startMonth=YearMonth.from(start).toString(),endMonth=YearMonth.from(end).toString();
+        if("development".equals(side)){
+            var projects=new HashSet<Long>();
+            for(var p:rows("SELECT p.id,m.owner_user_id FROM oa_delivery_project p JOIN oa_merchant m ON p.customer_id=m.id AND p.tenant_id=m.tenant_id WHERE p.tenant_id=? AND p.deleted=0",tenantId))
+                if(visibleMembers.containsKey(number(p.get("ownerUserId"))))projects.add(number(p.get("id")));
+            for(var line:portfolioCommissions(end,startMonth,projects,visibleMembers.keySet(),system.hasModuleAction(actor(),341112,"view_profit"),true)){
+                if(side.equals(line.get("side")))addRankingAmount(stats.get(number(line.get("userId"))),object(line.get("detail")));
+            }
+        }
         var calculated=calculate(end,0).overview();
         for(var attribution:calculated) for(var person:list(attribution.get("participants"))) {
             if(!side.equals(person.get("side"))) continue;
             var row=stats.get(number(person.get("userId"))); if(row==null) continue;
+            if("development".equals(side)&&!"bill_net_cash".equals(person.get("calculationMode"))&&money(person.get("eligible")).signum()!=0){
+                var detail=new LinkedHashMap<String,Object>();
+                detail.put("legacy",true);detail.put("projectName",attribution.getOrDefault("projectName",attribution.get("contractName")));
+                detail.put("serviceMonth",endMonth);detail.put("name",person.get("name"));detail.put("estimatedCommission",money(0));
+                detail.put("receivedCommission",person.get("eligible"));detail.put("cumulative",true);addRankingAmount(row,detail);
+            }
             row.put("totalCommission",money(decimal(row.get("totalCommission")).add(decimal(person.get("totalCommission")))));
             row.put("eligibleCommission",money(decimal(row.get("eligibleCommission")).add(decimal(person.get("eligible")))));
             row.put("heldCommission",money(decimal(row.get("heldCommission")).add(decimal(person.get("held")))));
@@ -625,7 +624,6 @@ public class CommissionService {
             }
         }
 
-        String startMonth=YearMonth.from(start).toString(),endMonth=YearMonth.from(end).toString();
         for(var amount:rows("""
                 SELECT l.user_id,COALESCE(SUM(l.amount),0) AS accounted
                 FROM oa_commission_line l JOIN oa_commission_batch b ON b.id=l.batch_id
@@ -649,13 +647,14 @@ public class CommissionService {
         result.put("rulesApplied",true); result.put("eligibilityAsOf",end); result.put("accountingPeriod",startMonth.equals(endMonth)?startMonth:startMonth+" 至 "+endMonth);
         return result;
     }
-    private Set<Long> salesDepartments(long tenantId) {
-        var departments=rows("SELECT dept_id,parent_id FROM sys_dept WHERE tenant_id=? AND status='0' AND del_flag='0'",tenantId);
-        Set<Long> result=new HashSet<>();
-        if(departments.stream().noneMatch(d->number(d.get("deptId"))==326L)) return result;
-        result.add(326L); boolean added;
-        do { added=false; for(var d:departments) if(result.contains(number(d.get("parentId")))) added|=result.add(number(d.get("deptId"))); } while(added);
-        return result;
+    @SuppressWarnings("unchecked")
+    private void addRankingAmount(Map<String,Object> row,Map<String,Object> detail){
+        for(String field:List.of("estimatedCommission","receivedCommission"))row.put(field,money(row.get(field)).add(money(detail.get(field))));
+        ((List<Map<String,Object>>)row.computeIfAbsent("commissionDetails",k->new ArrayList<>())).add(detail);
+    }
+    /** Called with the dashboard's already authorized project, member and field scopes. */
+    public List<Map<String,Object>> portfolioCommissions(LocalDate cutoff,String start,Set<Long> projects,Set<Long> users,boolean profit,boolean business){
+        return CustomerStatementCommission.portfolio(this,cutoff,start,projects,users,profit,business);
     }
     public Map<String,Object> departmentOptions(){return departments.options(this);}
     public Map<String,Object> departmentPlanCatalog(){return departments.catalog(this);}
@@ -737,10 +736,38 @@ public class CommissionService {
             long source=number(input.get("attributionId"));if(!seen.add(source))throw new ApiException(400,"项目提成来源重复");
             if(source!=0&&!allowed.containsKey(source))throw new ApiException(409,"项目提成来源已变化或尚未核定，请刷新后重试");
             if(input.get("amount")==null||text(input.get("amount")).isBlank()||decimal(input.get("amount")).scale()>2||decimal(input.get("amount")).abs().compareTo(new BigDecimal("999999999999.99"))>0)throw new ApiException(400,"请填写有效的最终提成金额，最多两位小数");
+            var billRows=progress.stream().filter(r->number(r.get("userId"))==user&&"bill_net_cash".equals(r.get("calculationMode"))).toList();
+            var matching=billRows.stream().filter(r->number(r.get("attributionId"))==source).toList();
+            if(source==0&&money(input.get("amount")).signum()>0&&billRows.stream().anyMatch(this::uncollected))
+                throw new ApiException(400,"请按已回款项目核对，不能将未回款提成计入其他提成");
+            if(matching.stream().anyMatch(this::uncollected)){
+                var released=matching.stream().map(r->money(r.get("availableAmount"))).reduce(BigDecimal.ZERO,BigDecimal::add);
+                if(money(input.get("amount")).compareTo(released)>0)throw new ApiException(400,"本项目最终提成不能超过本期净回款可结算金额");
+                if(source<0&&released.signum()==0){
+                    if(money(input.get("amount")).signum()!=0)throw new ApiException(400,"尚未回款的账单不能调整提成");
+                    continue;
+                }
+            }
             var snapshot=new LinkedHashMap<>(allowed.getOrDefault(source,Map.of()));snapshot.put("name",person.get("name"));snapshot.put("deptName",text(person.get("deptName")));
             targets.add(new LinkedHashMap<>(Map.of("attributionId",source,"amount",money(input.get("amount")),"snapshot",snapshot)));
         }
         if(!seen.containsAll(required))throw new ApiException(409,"项目提成明细已变化，请刷新后完整核对");return targets;
+    }
+    private boolean uncollected(Map<String,Object> row){
+        return money(row.get("billAmount")).signum()<=0||money(row.get("netReceivedAmount")).compareTo(money(row.get("billAmount")))<0;
+    }
+
+    // Includes adjustments carried over from an older draft, even when the underlying receipt was reversed.
+    private void validateCashAdjustments(Calculation calc){
+        for(var line:calc.lines()){
+            if(!"manual".equals(line.get("side"))||money(line.get("amount")).signum()<=0)continue;
+            long source=number(line.get("attributionId")),user=number(line.get("userId"));
+            for(var view:calc.overview())if(source==0||source==number(view.get("id"))){
+                for(var person:list(view.get("participants")))if(user==number(person.get("userId"))&&"bill_net_cash".equals(person.get("calculationMode"))
+                        &&money(person.get("netCash")).compareTo(money(person.get("billAmount")))<0)
+                    throw new ApiException(400,"账单未收齐，不能调增未回款提成，请按最新回款重新核对");
+            }
+        }
     }
     private void replaceDraftCalculation(long id,LocalDate cutoff){
         var calculated=calculate(cutoff,id);
@@ -785,6 +812,9 @@ public class CommissionService {
         if(!YearMonth.from(cutoff).toString().equals(period)||cutoff.isAfter(today()))throw new ApiException(400,"请选择有效的核算月份和截止日期");
         String preview=text(body.get("previewSignature"));
         if(preview.isBlank()||!preview.equals(calculate(cutoff,0).signature()))throw new ApiException(409,"月度草稿资料已变化，请刷新后重新核对员工提成");
+        if(money(body.get("amount")).signum()>0&&calculate(cutoff,0).lines().stream().noneMatch(l->number(l.get("userId"))==number(body.get("userId")))
+                &&CommissionAccrualView.load(this,period,cutoff,0,null).stream().anyMatch(r->number(r.get("userId"))==number(body.get("userId"))&&"bill_net_cash".equals(r.get("calculationMode"))&&uncollected(r)))
+            throw new ApiException(400,"尚未回款，不能生成该员工的账单提成");
         var draft=generate(0,Map.of("period",period,"cutoffDate",cutoff.toString(),"allowEmpty",true));
         var adjustment=new LinkedHashMap<>(body);adjustment.put("revision",draft.get("revision"));
         if(body.containsKey("allocations")){
@@ -809,6 +839,9 @@ public class CommissionService {
         String reason=text(body.get("reason")).trim();if(reason.length()>1000)throw new ApiException(400,"调整说明最多1000字");var old=rows("SELECT * FROM oa_commission_adjustment WHERE batch_id=? AND user_id=?",batchId,user);
         var snap=new LinkedHashMap<String,Object>();snap.put("name",person.get("name"));snap.put("deptName",text(person.get("deptName")));snap.put("rule",Map.of("name","财务逐人核对调整"));snap.put("reason",reason);snap.put("targetAmount",desired);snap.put("automaticAmount",automatic);snap.put("customerName","");snap.put("jobTitle","本期提成修正");snap.put("talentName","");snap.put("eligible",desired);snap.put("reserved",0);snap.put("share",100);
         BigDecimal delta=desired.subtract(automatic);
+        if(delta.signum()>0&&!body.containsKey("allocations")&&CommissionAccrualView.load(this,text(batch.get("period")),day(batch.get("cutoffDate")),batchId,null)
+                .stream().anyMatch(r->number(r.get("userId"))==user&&"bill_net_cash".equals(r.get("calculationMode"))&&uncollected(r)))
+            throw new ApiException(400,"账单尚未收齐，请按已回款来源核对员工提成");
         if(body.containsKey("allocations")) {
             var allocations=new ArrayList<Map<String,Object>>();var seen=new HashSet<Long>();BigDecimal assigned=BigDecimal.ZERO;
             for(var input:list(body.get("allocations"))) {
@@ -819,6 +852,10 @@ public class CommissionService {
                 var source=target==0?List.<Map<String,Object>>of():rows("SELECT snapshot_json FROM oa_commission_line WHERE batch_id=? AND user_id=? AND attribution_id=? AND side<>'manual' ORDER BY id",batchId,user,target);
                 if(target>0&&source.isEmpty())throw new ApiException(400,"只能调整该员工本批已有的项目或合同来源");
                 var sourceSnapshot=target==0?new LinkedHashMap<String,Object>(snap):object(source.get(0).get("snapshotJson"));
+                if(amount.signum()>0&&("bill_net_cash".equals(sourceSnapshot.get("calculationMode"))&&money(sourceSnapshot.get("netCash")).compareTo(money(sourceSnapshot.get("billAmount")))<0
+                        ||target==0&&CommissionAccrualView.load(this,text(batch.get("period")),day(batch.get("cutoffDate")),batchId,null)
+                        .stream().anyMatch(r->number(r.get("userId"))==user&&"bill_net_cash".equals(r.get("calculationMode"))&&uncollected(r))))
+                    throw new ApiException(400,"账单尚未收齐，不能调增未回款提成");
                 sourceSnapshot.put("name",person.get("name"));sourceSnapshot.put("deptName",text(person.get("deptName")));
                 allocations.add(Map.of("attributionId",target,"deltaAmount",amount,"snapshot",sourceSnapshot));
             }
@@ -915,6 +952,7 @@ public class CommissionService {
     }
     void fresh(long id) {
         var b=batch(id); var calc=calculate(day(b.get("cutoffDate")),id,frozenScope(b));
+        validateCashAdjustments(calc);
         if(!text(b.get("signature")).equals(calc.signature())) throw new ApiException(409,"归属、回款、退款、保证期或已占用提成已变化，请重新核算");
         if(!hash(rows("SELECT attribution_id,user_id,side,amount FROM oa_commission_line WHERE batch_id=? ORDER BY attribution_id,side,user_id",id))
                 .equals(hash(calc.lines().stream().map(l->Map.of("attributionId",l.get("attributionId"),"userId",l.get("userId"),"side",l.get("side"),"amount",l.get("amount")))

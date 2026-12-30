@@ -4,7 +4,7 @@
       <div><h2>提成核算</h2><p>按月自动计算员工提成，财务核对调整并提交审批，人事生成工资时引用已批准数据。</p></div>
       <a-space><a-button v-if="commissionDocsTarget" icon="book" @click="$router.push(commissionDocsTarget)">核算规则与流程</a-button><a-button icon="reload" :loading="loading" @click="load">刷新</a-button></a-space>
     </div>
-    <a-alert type="info" show-icon class="tw-mb-4" message="先在项目选用基础提成方案并确认人员，再在客户账单审批通过后核定毛利／提成，最后按月汇总员工提成、核对并提交审批。缺少资料时可按提示前往对应账单；历史金额保留，不重复计提。" />
+    <a-alert type="info" show-icon class="tw-mb-4" message="项目选用方案并确认人员，客户账单审批并核定后可查看预估提成。确认回款后，财务按月核算新增差额并提交审批。历史金额保留，不重复计提。" />
     <a-tabs v-model="tab">
       <a-tab-pane key="monthly" tab="月度提成核算"><monthly-commission ref="monthly" :can-generate="allowed('generate')" :can-adjust="allowed('adjust')" :can-submit="allowed('submit')" :people="options.people || []" @submit="submitMonthly" @prepare="prepareMonthly" @changed="load" /></a-tab-pane>
 

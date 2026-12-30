@@ -43,7 +43,7 @@ public class DepartmentCommissionService {
         if(simpleRule)options.put("cooperationStart",month);
         else if(text(options.get("cooperationStart")).compareTo(month)>0)throw new ApiException(400,"合作起始月份不能晚于生效月份");
         options.put("pmCoefficient",simpleRule?new BigDecimal("100"):rate(body.getOrDefault("pmCoefficient",45)));
-        String policy=simpleRule?"bill_confirmed":text(body.getOrDefault("cashPolicy","proportional"));if(!Set.of("proportional","full","bill_confirmed").contains(policy)||!simpleRule&&"bill_confirmed".equals(policy))throw new ApiException(400,"请选择分次回款按比例或收齐后结算");options.put("cashPolicy",policy);
+        String policy=simpleRule?"proportional":text(body.getOrDefault("cashPolicy","proportional"));if(!Set.of("proportional","full").contains(policy))throw new ApiException(400,"请选择分次回款按比例或收齐后结算");options.put("cashPolicy",policy);
         options.put("supervisorEnabled",!simpleRule&&Boolean.TRUE.equals(body.get("supervisorEnabled")));
         var requested=s.list(body.get("participants"));
         if(simpleRule)requested=requested.stream().filter(p->Set.of("development","commercial","pm","backoffice").contains(text(p.get("side")))).toList();
@@ -151,6 +151,7 @@ public class DepartmentCommissionService {
 
     void contribute(CommissionService s,LocalDate cutoff,long excluded,Set<Long> scope,Long self,List<Map<String,Object>> lines,List<Map<String,Object>> views,List<Object> evidence){
         var sources=CustomerStatementCommission.sources(s,cutoff);
+        var receipts=new Receipts(s,sources,cutoff);
         var supervisorGroups=new LinkedHashMap<String,List<Map<String,Object>>>();var quarterGroups=new LinkedHashMap<String,List<Map<String,Object>>>();var taxGroups=new ArrayList<Map<String,Object>>();
         for(var source:sources){
             if(source.get("attributionId")==null||source.get("resultJson")==null||s.object(source.get("resultJson")).isEmpty())continue;
@@ -160,23 +161,25 @@ public class DepartmentCommissionService {
             var plan=s.object(source.get("planJson"));var rule=s.object(plan.get("rule"));var config=s.object(rule.get("config"));var input=s.object(source.get("inputJson"));var result=s.object(source.get("resultJson"));
             if(!text(input.get("accountingDate")).isBlank()&&day(input.get("accountingDate")).isAfter(cutoff))continue;
             if(!simple(config)&&self==null&&(Boolean.TRUE.equals(s.object(plan.get("options")).get("supervisorEnabled"))||Boolean.TRUE.equals(config.get("quarterEnabled")))&&!s.allDataScope())throw new ApiException(403,"主管及季度汇总提成需要完整客户数据范围，请授权提成核算全部数据或由超级管理员核算");
-            var people=s.list(plan.get("participants"));if(people.isEmpty())continue;var inv=invoice(s,source);
+            var people=s.list(plan.get("participants"));if(people.isEmpty()||source.containsKey("suggestedParticipants"))continue;
             boolean billBased=Boolean.TRUE.equals(source.get("customerAccounting"));
+            var inv=billBased?money(source.get("billAmount")):invoice(s,source);
             if(!billBased&&inv.compareTo(money(result.get("invoiceAmount")))!=0)throw new ApiException(409,"项目“"+source.get("projectName")+"” "+source.get("serviceMonth")+"开票金额变化，请重新核定部门提成");
-            BigDecimal cash=BigDecimal.ZERO;
-            if(billBased){try{cash=netCash(s,source,cutoff);}catch(ApiException ignored){/* Receipt reconciliation does not change approved bill entitlement. */}}
-            else cash=netCash(s,source,cutoff);
-            BigDecimal ratio=billBased?BigDecimal.ONE:inv.signum()>0?cash.max(BigDecimal.ZERO).min(inv).divide(inv,8,RoundingMode.HALF_UP):BigDecimal.ZERO;
+            var cash=receipts.net(source);
+            if(billBased&&attr<0&&cash.signum()<=0)continue;
+            var progress=new CustomerStatementCommission.Cash(inv,cash);
+            BigDecimal ratio=billBased?progress.ratio():inv.signum()>0?cash.max(BigDecimal.ZERO).min(inv).divide(inv,8,RoundingMode.HALF_UP):BigDecimal.ZERO;
+            if(billBased)source.put("netCash",cash);
             if(!billBased&&"full".equals(s.object(plan.get("options")).get("cashPolicy"))&&cash.compareTo(money(source.get("billAmount")))<0)ratio=BigDecimal.ZERO;
             BigDecimal groupRatio="active".equals(source.get("statementStatus"))&&(Boolean.TRUE.equals(result.get("qualified"))||decimal(result.get("residual")).signum()<0)?ratio:BigDecimal.ZERO;
             if(!"active".equals(source.get("statementStatus"))||!Boolean.TRUE.equals(result.get("qualified")))ratio=BigDecimal.ZERO;
-            evidence.add(List.of(source,billBased?money(result.get("accountingBasisAmount")):inv,billBased?BigDecimal.ZERO:cash,ratio));source.put("ratio",ratio);source.put("groupRatio",groupRatio);source.put("plan",plan);source.put("rule",rule);source.put("config",config);source.put("result",result);source.put("input",input);
+            evidence.add(List.of(source,inv,cash,ratio));source.put("ratio",ratio);source.put("groupRatio",groupRatio);source.put("plan",plan);source.put("rule",rule);source.put("config",config);source.put("result",result);source.put("input",input);
             var participants=new ArrayList<Map<String,Object>>();boolean released=!text(input.get("riskReleaseDate")).isBlank()&&!day(input.get("riskReleaseDate")).isAfter(cutoff);
             for(String side:List.of("development","commercial","pm","backoffice")){
                 var team=people.stream().filter(p->side.equals(p.get("side"))).toList();BigDecimal due=money(s.object(result.get("due")).get(side));
                 BigDecimal qualified=money(due.multiply(ratio));BigDecimal held=Set.of("development","pm").contains(side)?pct(qualified,result.get("riskRate")):BigDecimal.ZERO;
                 var eligible=released?qualified:qualified.subtract(held);
-                addTeam(s,source,side,team,qualified,eligible,excluded,self,lines,participants,evidence);
+                addTeam(s,source,side,team,billBased?due:qualified,eligible,excluded,self,lines,participants,evidence);
             }
             views.add(view(source,participants));
             if(!simple(config)&&Boolean.TRUE.equals(s.object(plan.get("options")).get("supervisorEnabled")))for(var person:people)if("supervisor".equals(person.get("side")))supervisorGroups.computeIfAbsent(source.get("serviceMonth")+":"+person.get("userId"),k->new ArrayList<>()).add(withPerson(source,person));
@@ -200,15 +203,43 @@ public class DepartmentCommissionService {
             var people=s.list(s.object(source.get("plan")).get("participants")).stream().filter(p->"tax_bonus".equals(p.get("side"))).toList();var participants=new ArrayList<Map<String,Object>>();BigDecimal total=pct(residual.max(BigDecimal.ZERO),rate);addTeam(s,source,"tax_bonus",people,total,total,excluded,self,lines,participants,evidence);views.add(view(source,participants));}
         if(self!=null)for(var view:views)if("department".equals(view.get("sourceType")))view.put("participants",s.list(view.get("participants")).stream().filter(p->number(p.get("userId"))==self).toList());
     }
-    static BigDecimal netCash(CommissionService s,Map<String,Object> source,LocalDate cutoff){
-        if(s.count("SELECT COUNT(*) FROM oa_crm_contract_receipt r WHERE r.contract_id=? AND r.term_key=? AND r.amount<0 AND r.receipt_date<=? AND NOT EXISTS(SELECT 1 FROM oa_finance_record f WHERE f.receipt_id=r.id AND f.status='confirmed' AND f.original_receipt_id IS NOT NULL)",source.get("contractId"),source.get("termKey"),cutoff)>0)
-            throw new ApiException(409,"合同存在未关联原到账的负向流水，须先核对后才能计算提成");
-        BigDecimal total=BigDecimal.ZERO;
-        for(var receipt:s.rows("SELECT id,amount FROM oa_crm_contract_receipt WHERE contract_id=? AND term_key=? AND amount>0 AND receipt_date<=? ORDER BY id",source.get("contractId"),source.get("termKey"),cutoff)){
-            var refund=s.moneyValue("SELECT COALESCE(SUM(amount),0) FROM oa_finance_record WHERE original_receipt_id=? AND record_type IN ('refund','reversal') AND status='confirmed' AND business_date<=?",receipt.get("id"),cutoff);
-            var net=money(receipt.get("amount")).subtract(refund);if(net.signum()<0)throw new ApiException(409,"原到账的累计退款冲销超过到账金额");total=total.add(net);
+    static boolean legacyRelease(CommissionService s,long attribution,long user,String side) {
+        return s.rows("SELECT l.snapshot_json FROM oa_commission_line l JOIN oa_commission_batch b ON b.id=l.batch_id WHERE b.tenant_id=? AND l.attribution_id=? AND l.user_id=? AND l.side=? AND b.status IN ('approved','linked')",s.tenant(),attribution,user,side)
+                .stream().anyMatch(r->"bill_confirmed".equals(s.object(r.get("snapshotJson")).get("calculationMode")));
+    }
+    /** One read per set of contracts. Refunds are charged to the original receipt, never to two months. */
+    static final class Receipts {
+        private record Key(long contract,String term) {}
+        private final Map<Key,BigDecimal> totals=new HashMap<>();
+        private final Map<Key,String> errors=new HashMap<>();
+        Receipts(CommissionService s,List<Map<String,Object>> bills,LocalDate cutoff){
+            var contracts=bills.stream().map(b->number(b.get("contractId"))).filter(id->id>0).distinct().toList();
+            if(contracts.isEmpty())return;
+            var args=new ArrayList<Object>(List.of(cutoff,cutoff));args.addAll(contracts);
+            for(var receipt:s.rows("""
+                    SELECT r.contract_id,r.term_key,r.amount,
+                      (SELECT COALESCE(SUM(f.amount),0) FROM oa_finance_record f
+                       WHERE f.original_receipt_id=r.id AND f.record_type IN ('refund','reversal')
+                       AND f.status='confirmed' AND f.business_date<=?) AS refunded,
+                      CASE WHEN r.amount<0 AND NOT EXISTS(SELECT 1 FROM oa_finance_record f
+                       WHERE f.receipt_id=r.id AND f.status='confirmed' AND f.original_receipt_id IS NOT NULL)
+                       THEN 1 ELSE 0 END AS unmatched
+                    FROM oa_crm_contract_receipt r WHERE r.receipt_date<=? AND r.contract_id IN (
+                    """+String.join(",",Collections.nCopies(contracts.size(),"?"))+")",args.toArray())){
+                var key=key(receipt);
+                if(number(receipt.get("unmatched"))==1)errors.put(key,"合同存在未关联原到账的负向流水，须先核对后才能计算提成");
+                if(money(receipt.get("amount")).signum()<=0)continue;
+                var net=money(receipt.get("amount")).subtract(money(receipt.get("refunded")));
+                if(net.signum()<0)errors.put(key,"原到账的累计退款冲销超过到账金额");
+                totals.merge(key,net,BigDecimal::add);
+            }
         }
-        return money(total);
+        private Key key(Map<String,Object> row){return new Key(number(row.get("contractId")),text(row.get("termKey")));}
+        BigDecimal net(Map<String,Object> row){
+            var key=key(row);
+            if(errors.containsKey(key))throw new ApiException(409,errors.get(key));
+            return totals.getOrDefault(key,money(0));
+        }
     }
     private Map<String,Object> withPerson(Map<String,Object> source,Map<String,Object> person){var r=new LinkedHashMap<>(source);r.put("person",person);return r;}
     private void distributeGroup(CommissionService s,List<Map<String,Object>> group,String side,BigDecimal total,long excluded,Long self,List<Map<String,Object>> lines,List<Map<String,Object>> views,List<Object> evidence){
@@ -218,10 +249,24 @@ public class DepartmentCommissionService {
     }
     private Map<String,Object> view(Map<String,Object> source,List<Map<String,Object>> participants){var r=new LinkedHashMap<String,Object>();r.put("id",source.get("attributionId"));r.put("applicationId",0);r.put("customerId",source.get("customerId"));r.put("customerName",source.get("customerName"));r.put("contractId",source.get("contractId"));r.put("projectId",source.get("projectId"));r.put("contractName",source.get("contractName"));r.put("projectName",source.get("projectName"));r.put("jobTitle",source.get("serviceMonth")+" 项目月度提成");r.put("talentName","");r.put("participants",participants);r.put("sourceType","department");r.put("basisDate",text(source.get("serviceMonth"))+"-01");return r;}
     private void addTeam(CommissionService s,Map<String,Object> source,String side,List<Map<String,Object>> team,BigDecimal total,BigDecimal eligible,long excluded,Long self,List<Map<String,Object>> lines,List<Map<String,Object>> persons,List<Object> evidence){
-        if(team.isEmpty())return;var totals=s.split(total,team);var earnings=s.split(eligible,team);for(int i=0;i<team.size();i++){
-            var person=team.get(i);long user=number(person.get("userId"));long attribution=number(source.get("attributionId"));var previous=s.reserved(attribution,user,side,excluded);var amount=earnings.get(i).subtract(previous);
+        if(team.isEmpty())return;
+        var totals=s.split(total,team);
+        boolean billBased=Boolean.TRUE.equals(source.get("customerAccounting"));
+        var cash=new CustomerStatementCommission.Cash(money(source.get("billAmount")),money(source.get("netCash")));
+        var earnings=billBased?totals.stream().map(t->"active".equals(source.get("statementStatus"))?cash.received(t):money(0)).toList():s.split(eligible,team);
+        for(int i=0;i<team.size();i++){
+            var person=team.get(i);long user=number(person.get("userId"));long attribution=number(source.get("attributionId"));var previous=s.reserved(attribution,user,side,excluded);
+            var amount=earnings.get(i).subtract(previous);
+            // A previously approved bill-only entitlement was already released under the old policy.
+            if(billBased&&previous.signum()>0&&amount.signum()<0&&legacyRelease(s,attribution,user,side))
+                amount=totals.get(i).min(previous).max(earnings.get(i)).subtract(previous);
             var snap=new LinkedHashMap<>(person);snap.put("side",side);snap.put("rule",source.get("rule"));snap.put("customerName",source.get("customerName"));snap.put("contractName",source.get("contractName"));snap.put("contractId",source.get("contractId"));snap.put("customerId",source.get("customerId"));snap.put("projectName",source.get("projectName"));snap.put("jobTitle",source.get("serviceMonth")+" "+label(side));snap.put("talentName","");snap.put("projectId",source.get("projectId"));snap.put("serviceMonth",source.get("serviceMonth"));snap.put("statementId",source.get("statementId"));snap.put("sourceType","department");snap.put("netAllocated",money(decimal(s.object(source.get("result")).get("grossMargin")).multiply(decimal(source.get("ratio")))));snap.put("totalCommission",totals.get(i));snap.put("eligible",earnings.get(i));snap.put("reserved",previous);snap.put("held",totals.get(i).subtract(earnings.get(i)));snap.put("calculation",source.get("result"));snap.put("cutoffDate",source.get("serviceMonth"));snap.put("holdReason","按确认回款进度结算；风险暂扣单列，满足财务确认释放日期后结算");
-            if(Boolean.TRUE.equals(source.get("customerAccounting"))){snap.put("calculationMode","bill_confirmed");snap.put("holdReason","按已审批客户账单的正式核定基数计提，回款仅供参考");}
+            if(billBased){
+                snap.put("calculationMode","bill_net_cash");snap.put("netCash",cash.net());snap.put("billAmount",cash.bill());
+                snap.put("receiptPercent",money(cash.ratio().movePointRight(2)));snap.put("eligible",previous.add(amount));
+                snap.put("held",totals.get(i).subtract(previous.add(amount)).max(BigDecimal.ZERO));
+                snap.put("holdReason","按账单累计净回款比例计算，扣除已核算金额，退款或冲销在后续批次补差");
+            }
             persons.add(snap);evidence.add(List.of(attribution,user,side,previous,earnings.get(i)));if(amount.signum()!=0&&(self==null||self==user))lines.add(Map.of("attributionId",attribution,"userId",user,"side",side,"amount",amount,"snapshot",snap));
         }
     }

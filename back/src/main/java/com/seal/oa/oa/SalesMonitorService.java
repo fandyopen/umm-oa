@@ -6,7 +6,8 @@ import com.seal.oa.auth.AuthContext;
 import com.seal.oa.common.ApiException;
 import com.seal.oa.common.JdbcMaps;
 import com.seal.oa.system.DataScopeService;
-import com.seal.oa.system.MemberIdentity;
+import com.seal.oa.system.BusinessDepartments;
+import com.seal.oa.system.BusinessDepartments.Area;
 import com.seal.oa.system.SystemService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,8 +22,6 @@ import java.util.stream.Collectors;
 /** Read-only sales facts; all summaries and drilldowns share the same scoped projection. */
 @Service
 public class SalesMonitorService {
-    // Stable organization identity; changing the department's display name does not change its scope.
-    static final long SALES_DEPARTMENT_ID = 326L;
     static final List<String> METRICS = List.of("customers", "newCustomers", "contacted", "followups", "activeOpportunities", "newOpportunities", "demand", "quotation", "negotiation", "won", "pendingContracts", "signedContracts", "signedAmount", "receivedAmount", "stagnant", "overdue", "stagnantOpportunities");
     static final Map<String,String> STAGES = Map.of("需求确认", "demand", "方案报价", "quotation", "商务谈判", "negotiation", "赢单", "won", "已赢单", "won");
     static final Set<String> CLOSED = Set.of("赢单", "已赢单", "输单", "已输单", "已关闭");
@@ -71,16 +70,10 @@ public class SalesMonitorService {
         if (period.end.isBefore(period.start) || ChronoUnit.DAYS.between(period.start, period.end) > 365) throw new ApiException(400, "统计时间须正序且不超过366天");
         for (String key : List.of("deptId", "userId", "customerId")) if (!text(query.get(key)).isBlank() && !text(query.get(key)).matches("[1-9][0-9]*")) throw new ApiException(400, "筛选条件无效");
         var scope = scopes.resolve(AuthContext.userId());
-        Set<Long> salesDepartments = salesDepartments(tenant);
+        var business = new BusinessDepartments(jdbc, tenant);
         Map<Long,Map<String,Object>> users = new LinkedHashMap<>();
-        for (var u : rows("""
-                SELECT u.user_id,u.nick_name AS user_name,u.dept_id,d.dept_name
-                FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id
-                WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND %s ORDER BY u.user_id
-                """.formatted(MemberIdentity.internalCondition("u")), tenant)) {
-            if (!salesDepartments.contains(num(u.get("deptId")))) continue;
-            if (scope.all() || num(u.get("userId")) == AuthContext.userId() || (!scope.selfOnly() && scope.deptIds().contains(num(u.get("deptId"))))) users.put(num(u.get("userId")), u);
-        }
+        for (var u : business.members(Area.CUSTOMER, AuthContext.userId(), scope))
+            users.put(num(u.get("userId")), u);
         Map<Long,Map<String,Object>> customers = new LinkedHashMap<>();
         for (var c : rows("SELECT * FROM oa_merchant WHERE tenant_id=? AND status='0' AND public_pool='0'", tenant)) {
             if (users.containsKey(num(c.get("ownerUserId")))) customers.put(num(c.get("id")), c);
@@ -92,6 +85,7 @@ public class SalesMonitorService {
             p.put("recordCreated", raw.get("createTime")); p.putIfAbsent("id", raw.get("id")); opportunities.add(p);
         }
         Map<String,Object> options = options(users, customers, opportunities);
+        options.put("departmentName", business.names(Area.CUSTOMER));
         Map<String,Object> rules = new LinkedHashMap<>(Map.of("firstFollowupDays", 3, "followupIntervalDays", 7, "stagnantOpportunityDays", 14));
         var config = rows("SELECT config_value FROM sys_config WHERE config_key=?", "crm.sales.rules." + tenant);
         if (!config.isEmpty()) rules.putAll(parse(config.get(0).get("configValue")));
@@ -213,23 +207,10 @@ public class SalesMonitorService {
         return new Snapshot(people, details, options, rules, period, now);
     }
 
-    private Set<Long> salesDepartments(long tenant) {
-        var departments = rows("SELECT dept_id,parent_id FROM sys_dept WHERE tenant_id=? AND status='0' AND del_flag='0'", tenant);
-        Set<Long> result = new HashSet<>();
-        if (departments.stream().noneMatch(d -> num(d.get("deptId")) == SALES_DEPARTMENT_ID)) return result;
-        result.add(SALES_DEPARTMENT_ID);
-        boolean added;
-        do {
-            added = false;
-            for (var d : departments) if (result.contains(num(d.get("parentId")))) added |= result.add(num(d.get("deptId")));
-        } while (added);
-        return result;
-    }
-
     private Map<String,Object> record(String type, long id, long owner, long customer, String name, Map<Long,Map<String,Object>> users) {
         var r = new LinkedHashMap<String,Object>(); var u = users.get(owner);
         r.put("key", type + ":" + id); r.put("entityType", type); r.put("recordId", id); r.put("customerId", customer);
-        r.put("name", name); r.put("customerName", name); r.put("userId", owner); r.put("userName", u.get("userName")); r.put("deptId", u.get("deptId")); r.put("deptName", u.get("deptName"));
+        r.put("name", name); r.put("customerName", name); r.put("userId", owner); r.put("userName", u.get("userName")); r.put("deptId", u.get("deptId")); r.put("deptName", u.get("deptName")); r.put("deptPath", u.get("deptPath"));
         return r;
     }
     private void annotate(Map<String,Object> r, LocalDateTime last, Object content, Object operator, LocalDateTime since, LocalDateTime now) {
@@ -245,15 +226,17 @@ public class SalesMonitorService {
         return Set.of("signedAmount", "receivedAmount").contains(metric) ? rows.stream().map(r -> decimal(r.get("amount"))).reduce(BigDecimal.ZERO, BigDecimal::add) : rows.size();
     }
     private boolean matches(Map<String,String> query, Map<String,Object> row) {
-        for (String key : List.of("deptId", "userId", "customerId")) if (num(query.get(key)) > 0 && row.containsKey(key) && num(query.get(key)) != num(row.get(key))) return false;
+        if (!BusinessDepartments.matches(row, query.get("deptId"))) return false;
+        for (String key : List.of("userId", "customerId")) if (num(query.get(key)) > 0 && row.containsKey(key) && num(query.get(key)) != num(row.get(key))) return false;
         return true;
     }
     private Map<String,Object> options(Map<Long,Map<String,Object>> users, Map<Long,Map<String,Object>> customers, List<Map<String,Object>> opportunities) {
-        Map<Long,Map<String,Object>> depts = new LinkedHashMap<>(), cs = new LinkedHashMap<>();
-        users.values().forEach(u -> depts.put(num(u.get("deptId")), Map.of("id", num(u.get("deptId")), "name", text(u.get("deptName")))));
+        Map<Long,Map<String,Object>> cs = new LinkedHashMap<>();
         customers.values().forEach(c -> cs.put(num(c.get("id")), Map.of("id", num(c.get("id")), "name", text(c.get("name")))));
         opportunities.stream().filter(o -> num(o.get("customerId")) > 0).forEach(o -> cs.putIfAbsent(num(o.get("customerId")), Map.of("id", num(o.get("customerId")), "name", text(o.get("customerName")))));
-        return Map.of("departments", depts.values(), "users", users.values().stream().map(u -> Map.of("id", num(u.get("userId")), "name", text(u.get("userName")), "deptId", num(u.get("deptId")))).toList(), "customers", cs.values());
+        var result = new LinkedHashMap<>(BusinessDepartments.options(users.values()));
+        result.put("customers", cs.values());
+        return result;
     }
     private List<Map<String,Object>> rows(String sql, Object... args) { return JdbcMaps.camelCase(jdbc.queryForList(sql, args)); }
     private Map<String,Object> parse(Object v) { try { return v == null ? new LinkedHashMap<>() : json.readValue(v.toString(), new TypeReference<LinkedHashMap<String,Object>>() {}); } catch (Exception e) { return new LinkedHashMap<>(); } }

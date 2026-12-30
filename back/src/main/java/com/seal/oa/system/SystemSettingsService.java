@@ -36,7 +36,7 @@ public class SystemSettingsService {
 
     public static boolean managedKey(String key) {
         return key != null && (KEYS.values().stream().anyMatch(managed->managed.equalsIgnoreCase(key.trim()))
-                || secretKey(key) || REVISION_KEY.equalsIgnoreCase(key.trim()));
+                || key.trim().toLowerCase(java.util.Locale.ROOT).startsWith(BusinessDepartments.PREFIX) || secretKey(key) || REVISION_KEY.equalsIgnoreCase(key.trim()));
     }
     public static boolean secretKey(String key) {
         return key!=null && (PASSWORD_KEY.equalsIgnoreCase(key.trim()) || PASSWORD_DISPLAY_KEY.equalsIgnoreCase(key.trim()));
@@ -73,6 +73,12 @@ public class SystemSettingsService {
         return !Set.of("false", "0", "n", "disabled").contains(value);
     }
 
+    public Map<String,Object> view(long tenant) {
+        var result = view();
+        result.put("businessDepartments", new BusinessDepartments(jdbc, tenant).settings());
+        return result;
+    }
+
     public Map<String,Object> view() {
         var keys=new java.util.HashSet<>(KEYS.values());keys.addAll(Set.of(PASSWORD_KEY,PASSWORD_DISPLAY_KEY,REVISION_KEY));
         var values=snapshot(keys);
@@ -102,9 +108,15 @@ public class SystemSettingsService {
 
     @Transactional
     public Map<String,Object> save(Map<String,Object> body) {
+        return save(body, null);
+    }
+
+    @Transactional
+    public Map<String,Object> save(Map<String,Object> body, Long tenant) {
         if (!Set.of("revision","values").containsAll(body.keySet()) || !(body.get("values") instanceof Map<?,?> values))
             throw new ApiException(400,"系统设置参数无效");
         var allowed=new java.util.HashSet<>(KEYS.keySet());allowed.add("initialPassword");
+        if (tenant != null) allowed.add("businessDepartments");
         if (values.isEmpty() || !allowed.containsAll(values.keySet())) throw new ApiException(400,"包含不支持的系统设置");
         // Migration creates this row. Lock it so multiple administrators cannot overwrite each other.
         String revision=jdbc.queryForObject("SELECT config_value FROM sys_config WHERE config_key=? FOR UPDATE",String.class,REVISION_KEY);
@@ -114,6 +126,10 @@ public class SystemSettingsService {
             String field=String.valueOf(entry.getKey());Object raw=entry.getValue();
             String text=raw==null?"":String.valueOf(raw).trim();
             switch(field) {
+                case "businessDepartments" -> {
+                    new BusinessDepartments(jdbc, tenant).save(raw);
+                    continue;
+                }
                 case "sessionDays" -> text=validateInteger(text,1,30,"登录有效期");
                 case "uploadMaxMb" -> text=validateInteger(text,1,50,"上传上限");
                 case "siteName", "docsTitle" -> { if(text.isEmpty()||text.length()>60)throw new ApiException(400,LABELS.get(field)+"必填且不能超过60字"); }
@@ -138,7 +154,7 @@ public class SystemSettingsService {
         }
         validated.forEach((field,text)->put(KEYS.get(field),LABELS.get(field),text));
         put(REVISION_KEY,"系统设置版本",String.valueOf(Long.parseLong(revision)+1));
-        return view();
+        return tenant == null ? view() : view(tenant);
     }
 
     public String initialPasswordHash() {

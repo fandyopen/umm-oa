@@ -174,6 +174,98 @@ class ProjectWorkforceIntegrationTest {
     }
     long wage(long project,long form) {return id(s.generatePayroll(project,form,Map.of("revision",raw(form).get("revision"))).get("payrollId"));}
 
+    long child(long project) {
+        return d.jdbc.queryForObject("SELECT workforce_dept_id FROM oa_delivery_project WHERE id=?",Long.class,project);
+    }
+    @Test void projectImportRetainsClientFieldsAndOnlyExportsSubmittedIdentityWithPermission() {
+        String card="00000020000101001X";
+        var row=Map.of("name","外包样例","phone","13811000016","positionName","分拣员",
+                "cityName","南京","idCard",card,"personnelTypeName","门店全职");
+        login(pm);
+        s.associate(project,Map.of("source","import","rows",List.of(row)));
+        var staff=s.roster(project).get(0);
+        assertFalse(staff.containsKey("idCard"));
+        assertEquals("****001X",staff.get("maskedIdCard"));
+        assertEquals("南京",staff.get("cityName"));
+        assertEquals("门店全职",staff.get("personnelTypeName"));
+        assertThrows(ApiException.class,()->s.exportRoster(project));
+        admin();
+        assertEquals(card,s.exportRoster(project).get(0).get("idCard"));
+        long user=id(staff.get("userId"));
+        var profile=employees.detail(user);
+        assertEquals("江苏省",profile.get("workProvince"));assertEquals("南京市",profile.get("workCity"));
+        assertEquals(card,profile.get("idCard"));
+        assertFalse(d.records(profile.get("projectAssignments")).get(0).containsKey("idCard"));
+        var second=new LinkedHashMap<String,Object>(row);
+        second.put("cityName","南昌");second.put("personnelTypeName","门店兼职");
+        second.put("idCard","000000200001010012");
+        assertThrows(ApiException.class,()->s.associate(otherProject,Map.of("rows",List.of(second))));
+        second.remove("idCard");
+        s.associate(otherProject,Map.of("rows",List.of(second)));
+        assertEquals("南昌",s.roster(otherProject).get(0).get("cityName"));
+        assertEquals("门店兼职",s.roster(otherProject).get(0).get("personnelTypeName"));
+        assertTrue(text(s.exportRoster(otherProject).get(0).get("idCard")).isEmpty());
+        assertEquals("南京市",employees.detail(user).get("workCity"));
+        assertEquals("南京",s.roster(project).get(0).get("cityName"));
+    }
+    @Test void invalidNumericIdentityIsRejectedBeforeOnboarding() {
+        var row=person("13811000016","外包样例");
+        for(Object card:List.of(123456789012345678L,"1.23456E+17","0".repeat(33))) {
+            row.put("idCard",card);
+            assertTrue(assertThrows(ApiException.class,()->s.associate(project,Map.of("rows",List.of(row)))).getMessage().contains("身份证号"));
+        }
+        assertTrue(s.roster(project).isEmpty());
+    }
+    @Test void missingDatesAndDeletedDefaultUseCompanyOutsourcingFolderOnce() {
+        long root=d.jdbc.queryForObject("SELECT company_dept_id FROM sys_tenant WHERE tenant_id=1",Long.class);
+        d.jdbc.update("UPDATE sys_dept SET del_flag='2' WHERE dept_id=?",dept);
+        d.jdbc.update("INSERT INTO sys_dept(dept_id,parent_id,ancestors,dept_name,dept_type) VALUES(99642,?,?,'外包项目','outsourced')",root,"0,"+root);
+        assertEquals(99642,id(d.object(s.options(project).get("defaultDepartment")).get("id")));
+        var row=person("13811000008","导入甲");
+        row.put("startDate"," ");row.put("contractStart",null);row.remove("contractEnd");
+        var body=Map.<String,Object>of("source","import","rows",List.of(row));
+        assertEquals(1,s.associate(project,body).get("createdCount"));
+        var staff=s.roster(project).get(0);
+        assertEquals(com.seal.oa.recruitment.RecruitmentService.today().toString(),text(staff.get("startDate")));
+        assertEquals("在职中",staff.get("personnelStatus"));
+        assertNull(staff.get("contractStart"));assertNull(staff.get("contractEnd"));
+        var dep=d.one("SELECT d.* FROM sys_dept d JOIN sys_user u ON u.dept_id=d.dept_id WHERE u.user_id=?",staff.get("userId"));
+        assertEquals(99642,id(dep.get("parentId")));assertEquals(child(project),id(dep.get("deptId")));
+        assertEquals("人员项目A",dep.get("deptName"));assertEquals("outsourced",dep.get("deptType"));
+        assertEquals("0,"+root+",99642",dep.get("ancestors"));
+        assertEquals(1,s.associate(project,body).get("unchangedCount"));
+        var other=Map.of("phone","13811000009","name","手动乙","positionName","客服","contractEnd","2027-03-01");
+        s.associate(project,Map.of("rows",List.of(other)));
+        assertEquals(2,d.jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE dept_id=?",Integer.class,child(project)));
+        assertEquals(1,d.jdbc.queryForObject("SELECT COUNT(*) FROM sys_dept WHERE parent_id=99642",Integer.class));
+    }
+    @Test void projectBindingSurvivesRenameAndSeparatesNamesakesWithoutMovingSharedAccounts() {
+        d.jdbc.update("INSERT INTO sys_dept(dept_id,parent_id,ancestors,dept_name,dept_type) VALUES(99642,99640,'0,99640','人员项目A','outsourced')");
+        long user=associate(project,"13811000008","共享员工");
+        assertEquals(99642,child(project));
+        long namesake=project("人员项目A",pm);
+        associate(namesake,"13811000008","共享员工");
+        assertNotEquals(child(project),child(namesake));
+        assertEquals(99642,d.jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE user_id=?",Long.class,user));
+        d.jdbc.update("UPDATE oa_delivery_project SET name='改名后的项目A' WHERE id=?",project);
+        associate(project,"13811000009","新员工");
+        assertEquals(99642,child(project));
+        assertEquals(2,d.jdbc.queryForObject("SELECT COUNT(*) FROM sys_dept WHERE parent_id=?",Integer.class,dept));
+        assertEquals("人员项目A",s.options(project).get("projectDepartmentName"));
+    }
+    @Test void invalidDatesDoNotCreateDepartmentsAndBlankReimportsKeepTheOriginalStart() {
+        var row=person("13811000008","导入甲");
+        row.put("startDate","2026-02-30");
+        assertThrows(ApiException.class,()->s.associate(project,Map.of("rows",List.of(row))));
+        row.put("startDate","");row.put("contractEnd","2025-12-31");
+        assertThrows(ApiException.class,()->s.associate(project,Map.of("rows",List.of(row))));
+        assertEquals(0,d.jdbc.queryForObject("SELECT COUNT(*) FROM sys_dept WHERE parent_id=?",Integer.class,dept));
+        associate(project,"13811000008","导入甲");
+        row.put("contractEnd","");
+        assertEquals(1,s.associate(project,Map.of("rows",List.of(row))).get("unchangedCount"));
+        assertEquals("2026-01-01",text(s.roster(project).get(0).get("startDate")));
+    }
+
     @Test void sharedExternalDepartmentDoesNotExposeOtherProjectsOrCreateInternalPermissions() {
         login(pm);long a=associate(project,"13811000001","外包甲");
         login(otherPm);long b=associate(otherProject,"13811000002","外包乙");
@@ -373,7 +465,8 @@ class ProjectWorkforceIntegrationTest {
         assertFalse(text(raw(f).get("detailsJson")).contains("roleIds"));
         submit(project,f);
         long uid=d.jdbc.queryForObject("SELECT user_id FROM sys_user WHERE phonenumber='13811000011'",Long.class);
-        var employee=employees.detail(uid);assertEquals(dept,id(employee.get("deptId")));
+        var employee=employees.detail(uid);assertEquals(child(project),id(employee.get("deptId")));
+        assertEquals(dept,id(d.one("SELECT parent_id FROM sys_dept WHERE dept_id=?",child(project)).get("parentId")));
         assertEquals(List.of("project_employee"),d.system.roleKeys(uid));
         assertEquals(1,s.roster(project).size());assertTrue(wage(project,f)>0);
         assertFalse(d.one("SELECT password FROM sys_user WHERE user_id=?",uid).get("password").equals("admin123123"));
@@ -453,7 +546,8 @@ class ProjectWorkforceIntegrationTest {
         assertEquals(dept,id(d.object(s.options(project).get("defaultDepartment")).get("id")));
         long f=id(s.saveForm(project,0,onboardingBody("13811000011","服务员工甲")).get("id"));submit(project,f);
         var u=d.one("SELECT user_id,dept_id FROM sys_user WHERE phonenumber='13811000011'");
-        assertEquals(dept,id(u.get("deptId")));assertFalse(d.system.isSuperAdminIdentity(id(u.get("userId"))));
+        assertEquals(child(project),id(u.get("deptId")));assertFalse(d.system.isSuperAdminIdentity(id(u.get("userId"))));
+        assertEquals(dept,id(d.one("SELECT parent_id FROM sys_dept WHERE dept_id=?",child(project)).get("parentId")));
     }
     @Test void aSharedWorkerDoesNotLeakAnotherProjectsPayroll() {
         long user=associate(project,"13811000001","外包甲");associate(otherProject,"13811000001","外包甲");

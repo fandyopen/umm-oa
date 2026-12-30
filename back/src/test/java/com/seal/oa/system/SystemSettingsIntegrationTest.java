@@ -49,6 +49,56 @@ class SystemSettingsIntegrationTest {
         mvc.perform(get("/system/settings").header("Authorization",admin)).andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.initialPasswordConfigured").value(true)).andExpect(jsonPath("$.data.initialPassword").doesNotExist());
     }
+    @Autowired BusinessDepartmentMigration departmentMigration;
+
+    @Test void businessDepartmentDefaultsAreSeededOnceAndNeverReboundByDisplayName() {
+        jdbc.update("DELETE FROM sys_config WHERE config_key LIKE 'sys.business.departments.1.%'");
+        jdbc.update("UPDATE sys_dept SET del_flag='2' WHERE dept_id IN (326,330)");
+        jdbc.update("""
+                INSERT INTO sys_dept(dept_id,tenant_id,parent_id,dept_name,dept_type,status,del_flag) VALUES
+                (96101,1,0,'拓展部','internal','0','0'),(96102,1,0,'线索业务部','internal','0','0'),
+                (96103,1,96101,'拓展部A组','internal','0','0'),(96104,1,96103,'下属小组','internal','0','0'),
+                (96105,1,96101,'外包','outsourced','0','0'),(96106,1,96101,'停用组','internal','1','0'),
+                (96107,1,96101,'已删除','internal','0','2'),(96108,2,96101,'其他公司','internal','0','0'),
+                (96109,1,0,'项目管理部·','internal','0','0'),(96110,1,0,'招聘部','internal','0','0')
+                """);
+        departmentMigration.run(null);
+        var business = new BusinessDepartments(jdbc,1);
+        assertEquals(Set.of(96101L,96102L,96103L,96104L),business.ids(BusinessDepartments.Area.CUSTOMER));
+        assertEquals(Set.of(96109L),business.ids(BusinessDepartments.Area.DELIVERY));
+        assertEquals(Set.of(96110L),business.ids(BusinessDepartments.Area.RECRUITMENT));
+        jdbc.update("UPDATE sys_dept SET dept_name='拓展一部' WHERE dept_id=96101");
+        jdbc.update("UPDATE sys_dept SET del_flag='2' WHERE dept_id=96102");
+        jdbc.update("INSERT INTO sys_dept(dept_id,tenant_id,dept_name) VALUES(96111,1,'线索业务部')");
+        departmentMigration.run(null);
+        business = new BusinessDepartments(jdbc,1);
+        assertEquals(Set.of(96101L,96103L,96104L),business.ids(BusinessDepartments.Area.CUSTOMER));
+        assertEquals("拓展一部",business.names(BusinessDepartments.Area.CUSTOMER));
+        for(long invalid : List.of(96105L,96106L,96107L,96108L,96102L,
+                jdbc.queryForObject("SELECT company_dept_id FROM sys_tenant WHERE tenant_id=1",Long.class))) {
+            var current = business;
+            assertThrows(ApiException.class,()->current.save(Map.of("customer",List.of(invalid))));
+        }
+        assertThrows(ApiException.class,()->SystemSettingsService.requireGenericWritable("sys.business.departments.1.customer"));
+    }
+
+    @Test void departmentSettingsUseAdminAndRevisionChecksAndAllowExplicitEmptyScope() throws Exception {
+        var values=Map.of("businessDepartments",Map.of("customer",List.of(325,330,330),"delivery",List.of()));
+        String body=json.writeValueAsString(Map.of("revision",settings.view().get("revision"),"values",values));
+        mvc.perform(put("/system/settings").header("Authorization",member).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(jsonPath("$.code").value(403));
+        mvc.perform(put("/system/settings").header("Authorization",admin).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.businessDepartments.selected.customer.length()").value(2))
+                .andExpect(jsonPath("$.data.businessDepartments.selected.delivery.length()").value(0));
+        mvc.perform(put("/system/settings").header("Authorization",admin).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(jsonPath("$.code").value(409));
+        departmentMigration.run(null);
+        var scope=new BusinessDepartments(jdbc,1);
+        assertTrue(scope.ids(BusinessDepartments.Area.CUSTOMER).containsAll(Set.of(325L,330L,332L)));
+        assertTrue(scope.ids(BusinessDepartments.Area.DELIVERY).isEmpty());
+    }
+
     @Test void onlySuperAdminCanRevealTheCurrentTemplateOnDemand()throws Exception{
         save(Map.of("initialPassword","Initial567!"));
         String path="/system/settings/initial-password";

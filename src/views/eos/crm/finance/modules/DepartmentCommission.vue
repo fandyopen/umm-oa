@@ -1,7 +1,7 @@
 <template>
   <div>
     <template v-if="!editorOnly">
-    <a-alert type="info" show-icon class="notice" message="办理顺序：配置项目提成方案和人员 → 客户账单核定毛利／提成 → 月度员工提成核算 → 审批后入薪。" description="这里只管理提成方案及人员。账单成本、毛利与可提成基数统一在客户账单核定。历史核算保留原快照。" />
+    <a-alert type="info" show-icon class="notice" message="办理顺序：配置项目提成方案和人员 → 客户账单核定毛利／提成 → 确认回款 → 月度员工提成核算 → 审批后入薪。" description="这里只管理提成方案及人员。账单成本、毛利与可提成基数统一在客户账单核定。历史核算保留原快照。" />
     <div class="toolbar"><a-select v-model="projectId" show-search option-filter-prop="children" placeholder="选择项目查看方案及月度账单" style="width:420px;max-width:100%" @change="projectChanged"><a-select-option v-for="p in projectChoices" :key="p.id" :value="p.id" :disabled="!!p.historical">{{ p.name }} · {{ p.contractName }}</a-select-option></a-select><a-button v-if="projectId && canManage && activeProject" @click="openPlan('project')">项目提成方案</a-button><a-button v-if="(projectId || initialContractId) && canManage" @click="openPlan('contract')">合同默认方案</a-button><a-button @click="reload">刷新</a-button><a-button @click="$emit('dictionary')">去字典维护规则</a-button></div>
     <a-alert v-if="initialContractId && !(options.projects || []).length" type="info" show-icon message="合同尚无可查看项目，可先配置合同默认方案，后续项目月份按生效月份选用。" class="notice" />
     <a-button v-if="projectId" @click="openStatement()">前往客户账单</a-button>
@@ -17,9 +17,9 @@
         </div>
         <a-form-model-item label="提成规则（数据字典 CommissionRules）" required><a-select v-model="planForm.ruleCode" @change="ruleChanged" show-search option-filter-prop="children" placeholder="请选择规则"><a-select-option v-for="r in options.rules || []" :key="r.code" :value="r.code">{{ r.name }} · {{ r.code }} · 版本{{ r.revision }}</a-select-option></a-select></a-form-model-item>
         <a-form-model-item v-if="!simplePlan" label="历史回款结算方式"><a-radio-group v-model="planForm.cashPolicy"><a-radio value="proportional">分次回款按比例结算</a-radio><a-radio value="full">本账单收齐后结算</a-radio></a-radio-group></a-form-model-item>
-        <p class="hint">销售、PM、商务、中后台按客户账单核定的同一份提成基数乘各自比例。新基础方案在账单审批通过并正式核定后计提，回款仅参考。</p>
+        <p class="hint">销售、PM、商务、中后台按客户账单核定的同一份提成基数乘各自比例。账单审批通过且财务核定后可查看预估提成，按累计净回款比例结算。</p>
         <h4 class="notice">提成人员：同一角色内份额合计100%</h4>
-        <p class="hint">这里填写同一角色内的个人分配份额，部门提成比例在字典规则中设置。一个角色只有一名员工时填100%；不参与分配的人员请移除该行。</p>
+        <p class="hint">销售和项目负责人按已关联的内部员工推荐，已有分配优先。请核对推荐人并补齐商务、中后台等参与人员。一个角色只有一名员工时填100%；不参与分配的人员请移除该行。</p>
         <div v-for="(p,i) in planForm.participants" :key="i" class="participant"><a-select v-model="p.side" style="width:145px"><a-select-option v-for="r in roles" :key="r[0]" :value="r[0]">{{ r[1] }}</a-select-option></a-select><a-select v-model="p.userId" style="width:260px" show-search option-filter-prop="children" placeholder="选择内部员工"><a-select-option v-for="u in options.people || []" :key="u.id" :value="u.id">{{ u.name }} · {{ u.deptName }}</a-select-option></a-select><a-input-number v-model="p.share" :min="0" :max="100" :precision="4" /><span>%</span><a @click="planForm.participants.splice(i,1)">移除</a></div>
         <a-button size="small" @click="planForm.participants.push({side:'development',share:100})">增加提成人员</a-button>
       </a-form-model>
@@ -68,8 +68,8 @@ export default {
     },
     async loadStatements(){const version=++this.requestVersion;this.statements=[];if(!this.projectId){this.loading=false;return}this.loading=true;try{const r=await commission('/department/projects/'+this.projectId+'/statements');if(version===this.requestVersion)this.statements=r.data||[]}finally{if(version===this.requestVersion)this.loading=false}},
     async openPlan(type){const project=this.projectId,p=this.options.projects.find(p=>p.id===project);const id=type==='contract'?Number(this.initialContractId)||p?.contractId:p?.id;if(!id)return;const data=(await commission('/department/plans/'+type+'/'+id)).data;if(project!==this.projectId)return;this.planData=data;this.planEntityId=id;this.selectVersion(data.plans?.[0]?.id);this.planType=type},
-    selectVersion(id){this.planVersion=id;this.planError='';const row=this.planData.plans.find(p=>p.id===id);if(!row){this.planForm=blankPlan();return}this.planForm={...blankPlan(),...row.plan.options,effectiveMonth:row.effectiveMonth,ruleCode:row.plan.rule.code,participants:JSON.parse(JSON.stringify(row.plan.participants.filter(p=>departmentRoles.some(r=>r[0]===p.side)))),revision:row.revision};if(!this.planForm.participants.length)this.ruleChanged(this.planForm.ruleCode)},
-    ruleChanged(code){const config=this.options.rules.find(r=>r.code===code)?.config||{};for(const [side,key] of [['development','salesRate'],['commercial','commercialRate'],['pm','pmRate'],['backoffice','backofficeRate']])if(Number(config[key])>0&&!this.planForm.participants.some(p=>p.side===side)){const suggested=side==='development'?this.planData.entity.ownerUserId:side==='pm'?this.planData.entity.managerUserId:undefined;this.planForm.participants.push({side,userId:this.options.people.some(u=>u.id===suggested)?suggested:undefined,share:100})}},
+    selectVersion(id){this.planVersion=id;this.planError='';const row=this.planData.plans.find(p=>p.id===id);if(!row){this.planForm=blankPlan();return}this.planForm={...blankPlan(),...row.plan.options,effectiveMonth:row.effectiveMonth,ruleCode:row.plan.rule.code,participants:JSON.parse(JSON.stringify(row.plan.participants.filter(p=>departmentRoles.some(r=>r[0]===p.side)))),revision:row.revision};this.ruleChanged(this.planForm.ruleCode)},
+    ruleChanged(code){const config=(this.options.rules || []).find(r=>r.code===code)?.config || (this.planData.plans || []).find(p=>p.id===this.planVersion && p.plan.rule.code===code)?.plan.rule.config || {};for(const [side,key] of [['development','salesRate'],['commercial','commercialRate'],['pm','pmRate'],['backoffice','backofficeRate']])if(Number(config[key])>0&&!this.planForm.participants.some(p=>p.side===side)){const suggested=side==='development'?this.planData.entity?.ownerUserId:side==='pm'?this.planData.entity?.managerUserId:undefined;this.planForm.participants.push({side,userId:(this.options.people || []).find(u=>Number(u.id)===Number(suggested))?.id,share:100})}},
     planValidationError(){
       if(!['project','contract'].includes(this.planType)||!Number.isSafeInteger(Number(this.planEntityId))||Number(this.planEntityId)<=0)return '请先选择项目或合同，并重新打开提成方案'
       const form=this.planForm

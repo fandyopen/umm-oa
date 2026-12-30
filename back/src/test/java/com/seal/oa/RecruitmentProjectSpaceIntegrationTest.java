@@ -62,7 +62,9 @@ class RecruitmentProjectSpaceIntegrationTest {
         company();confirm();long entry=((Number)rows().get(0).get("id")).longValue();assertEquals("在职中",rows().get(0).get("personnelStatus"));
         assertEquals("待建立外包档案",rows().get(0).get("profileStatus"));
         assertEquals(1,pipeline.list(Map.of("projectId",String.valueOf(project),"stage","employed")).size());
-        action(onboarding(entry));assertEquals("在职中",rows().get(0).get("personnelStatus"));assertEquals("已建档",rows().get(0).get("profileStatus"));
+        action(Map.of("projectId",project,"entryId",entry,"deptId",dept,"profile",Map.of("contractEnd","2027-12-31")));assertEquals("在职中",rows().get(0).get("personnelStatus"));assertEquals("已建档",rows().get(0).get("profileStatus"));
+        assertNull(workforce.roster(project).get(0).get("contractStart"));
+        assertEquals("招聘项目空间",workforce.roster(project).get(0).get("deptName"));
         long user=db.jdbc().queryForObject("SELECT user_id FROM sys_user WHERE phonenumber='13877001234'",Long.class);assertEquals("outsourced",db.jdbc().queryForObject("SELECT d.dept_type FROM sys_user u JOIN sys_dept d ON d.dept_id=u.dept_id WHERE u.user_id=?",String.class,user));
         assertThrows(ApiException.class,()->action(onboarding(entry)));assertEquals(1,workforce.roster(project).size());
         pipeline.action(application,"guarantee",Map.of("revision",1,"operation","exit","exitDate",today.toString()));assertEquals("已离职",rows().get(0).get("personnelStatus"));assertTrue(pipeline.list(Map.of("projectId",String.valueOf(project),"stage","employed")).isEmpty());

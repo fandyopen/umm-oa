@@ -12,9 +12,7 @@
         <a-select v-model="query.deptId" allow-clear placeholder="全部部门" @change="changeDepartment"
           ><a-select-option v-for="item in options.departments || []" :key="item.id" :value="item.id">{{ item.name || '未分部门' }}</a-select-option></a-select
         >
-        <a-select v-model="query.userId" allow-clear show-search option-filter-prop="children" placeholder="全部人员" @change="refresh"
-          ><a-select-option v-for="item in userOptions" :key="item.id" :value="item.id">{{ item.name }}</a-select-option></a-select
-        >
+        <department-member-select v-model="query.userId" :members="options.users || []" :root-id="query.deptId" allow-clear placeholder="全部人员" aria-label="全部人员" @change="refresh" />
         <a-select v-model="query.customerId" allow-clear show-search option-filter-prop="children" placeholder="全部客户" @change="refresh"
           ><a-select-option v-for="item in options.customers || []" :key="item.id" :value="item.id">{{ item.name }}</a-select-option></a-select
         >
@@ -38,7 +36,7 @@
             ><small>查看明细 <a-icon type="right" /></small>
           </button>
         </div>
-        <div class="scope-note">统计范围：拓展客户部及其下属部门，当前 {{ people.length }} 位在职人员（含零业绩）；客户与风险不受成果日期限制。客户连续 3 天（72 小时）未跟进提示停滞，商机按 {{ rules.stagnantOpportunityDays }} 天未推进提示。更新于 {{ asOf || '—' }}。</div>
+        <div class="scope-note"><span v-if="options.departmentName">统计{{ options.departmentName }}及其下属部门，当前筛选共 {{ people.length }} 位在职人员（含零业绩）。</span><span v-else-if="!loading && !error">请联系管理员在系统设置中检查客户与合同管理的业务部门配置。</span>客户与风险不受成果日期限制。客户连续 3 天（72 小时）未跟进提示停滞，商机按 {{ rules.stagnantOpportunityDays }} 天未推进提示。更新于 {{ asOf || '—' }}。</div>
         <a-tabs v-model="tab">
           <a-tab-pane key="profit" tab="人员项目收益"><department-profit-board v-if="tab === 'profit'" perspective="customer" @projects="showDepartmentProjects" /></a-tab-pane>
           <a-tab-pane key="people" tab="人员跟进情况">
@@ -80,19 +78,17 @@
             <p class="muted ranking-period">签约按合同首次实际签署日期统计，草稿不计入，后续改版不重复计数；独立续约合同单独计数。点击数量可查看对应档案或合同明细。</p>
           </a-tab-pane>
           <a-tab-pane v-if="canViewCommission" key="commission" tab="提成排行">
-            <p class="muted ranking-period">签约成果按所选日期统计；可提成与保证期暂缓为截至 {{ appliedQuery.endDate }} 的累计值，已核算和已发放按核算月份统计，统一沿用当前提成规则。</p>
+            <p class="muted ranking-period">签约成果按所选日期统计，月结提成按账单服务月统计，净回款累计至 {{ appliedQuery.endDate }}。原方案沿用截止日累计可结算金额。</p>
             <a-alert v-if="commissionError" type="error" show-icon :message="commissionError" class="notice" />
             <a-table row-key="userId" :data-source="commissionPeople" :loading="commissionLoading" :pagination="{ pageSize: 10, showSizeChanger: true }" :scroll="{ x: 1250 }" size="middle">
-              <a-table-column title="排名" data-index="rank" :width="80"><template slot-scope="_, row"><span :class="['rank', { medal: row.rank <= 3 && row.eligibleCommission > 0 }]">{{ row.rank }}</span></template></a-table-column>
+              <a-table-column title="排名" data-index="rank" :width="80"><template slot-scope="_, row"><span :class="['rank', { medal: row.rank <= 3 && row.receivedCommission > 0 }]">{{ row.rank }}</span></template></a-table-column>
               <a-table-column title="人员 / 部门" :width="170"><template slot-scope="_, row"><strong>{{ row.userName }}</strong><div class="muted">{{ row.deptName || '未分部门' }}</div></template></a-table-column>
               <a-table-column title="签约合同数" data-index="signedContracts" :width="120" :sorter="(a, b) => a.signedContracts - b.signedContracts" />
               <a-table-column title="签约金额" data-index="signedAmount" :width="150" :sorter="(a, b) => a.signedAmount - b.signedAmount"><template slot-scope="v">{{ formatMoney(v) }}</template></a-table-column>
-              <a-table-column title="截止日可提成累计" data-index="eligibleCommission" :width="175" :sorter="(a, b) => a.eligibleCommission - b.eligibleCommission"><template slot-scope="v">{{ formatMoney(v) }}</template></a-table-column>
-              <a-table-column title="保证期暂缓" data-index="heldCommission" :width="130" :sorter="(a, b) => a.heldCommission - b.heldCommission"><template slot-scope="v">{{ formatMoney(v) }}</template></a-table-column>
-              <a-table-column title="期间已核算" data-index="accountedCommission" :width="130" :sorter="(a, b) => a.accountedCommission - b.accountedCommission"><template slot-scope="v">{{ formatMoney(v) }}</template></a-table-column>
-              <a-table-column title="期间已发放" data-index="paidCommission" :width="130" :sorter="(a, b) => a.paidCommission - b.paidCommission"><template slot-scope="v">{{ formatMoney(v) }}</template></a-table-column>
+              <a-table-column title="预估提成（未回款）" data-index="estimatedCommission" :width="185" :sorter="(a,b) => a.estimatedCommission - b.estimatedCommission"><template slot-scope="_, row"><commission-balance :row="row" field="estimatedCommission" /></template></a-table-column>
+              <a-table-column title="已回款提成" data-index="receivedCommission" :width="160" :sorter="(a,b) => a.receivedCommission - b.receivedCommission"><template slot-scope="_, row"><commission-balance :row="row" field="receivedCommission" /></template></a-table-column>
             </a-table>
-            <p class="muted">签约金额按归属人员分配比例分摊。提成来自已确认归属和现行规则；未批准批次不计入“已核算”，未付款项不计入“已发放”。</p>
+            <p class="muted">签约金额按归属人员分配比例分摊。点击金额查看份额和回款进度，最终入薪以财务核算审批为准。</p>
           </a-tab-pane>
           <a-tab-pane key="risks" tab="停滞与超期监控">
             <div class="ranking-filters">
@@ -183,9 +179,6 @@ export default {
     detailTotal: 0
   }),
   computed: {
-    userOptions() {
-      return (this.options.users || []).filter(u => !this.query.deptId || u.deptId === this.query.deptId)
-    },
     rankings() {
       return salesRankings.map(board => ({ ...board, people: rankedPeople(this.people, board.metric), maximum: Math.max(1, ...this.people.map(p => Number(p[board.metric] || 0))) }))
     },
@@ -194,8 +187,8 @@ export default {
       const peopleById = new Map((this.people || []).map(person => [Number(person.userId), person]))
       return [...byId.values()].map(stats => {
         const person = peopleById.get(Number(stats.userId)) || stats
-        return { ...person, ...stats, signedContracts: Number(stats.signedContracts || 0), signedAmount: Number(stats.signedAmount || 0), eligibleCommission: Number(stats.eligibleCommission || 0), heldCommission: Number(stats.heldCommission || 0), accountedCommission: Number(stats.accountedCommission || 0), paidCommission: Number(stats.paidCommission || 0) }
-      }).sort((a, b) => b.eligibleCommission - a.eligibleCommission || b.signedAmount - a.signedAmount).map((row, index) => ({ ...row, rank: index + 1 }))
+        return { ...person, ...stats, signedContracts: Number(stats.signedContracts || 0), signedAmount: Number(stats.signedAmount || 0), estimatedCommission: Number(stats.estimatedCommission || 0), receivedCommission: Number(stats.receivedCommission ?? stats.eligibleCommission ?? 0) }
+      }).sort((a, b) => b.receivedCommission - a.receivedCommission || b.estimatedCommission - a.estimatedCommission || b.signedAmount - a.signedAmount).map((row, index) => ({ ...row, rank: index + 1 }))
     },
     peopleColumns() {
       return [
@@ -395,7 +388,7 @@ export default {
   gap: 12px;
   margin: 15px 0;
 }
-.filters .ant-select {
+.filters .ant-select, .filters .department-member-select {
   width: 195px;
 }
 .period .ant-input {
@@ -484,7 +477,7 @@ export default {
   .cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .filters .ant-select {
+  .filters .ant-select, .filters .department-member-select {
     width: 100%;
   }
 }

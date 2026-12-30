@@ -12,8 +12,8 @@ import { rememberRouteTab } from '../src/utils/multiTab.js'
 const require=createRequire(import.meta.url),Vue=require('vue'),compiler=require('vue-template-compiler')
 const source=compiler.parseComponent(fs.readFileSync(new URL('../src/views/eos/components/PersonalProjectWorkspace.vue',import.meta.url),'utf8'))
 function instance(list=async()=>({data:{rows:[],summary:{}}}),perspective='customer'){
- const factory=new Function('ProjectListCell','projectListColumns','dayjs','getPersonalWorkspace','projectStatuses','statusInfo','handoverStatusLabels','formatTime','myProjectRoles','projectSpaceLocation','displayContractStatus',source.script.content.replace(/^import .*$/gm,'').replace('export default','return'))
- const options=factory({},projectListColumns,dayjs,(_,q)=>list(q),projectStatuses,statusInfo,handoverStatusLabels,formatTime,myProjectRoles,projectSpaceLocation,displayContractStatus)
+ const factory=new Function('ProjectRowActions','ProjectListCell','projectListColumns','dayjs','getPersonalWorkspace','projectStatuses','statusInfo','handoverStatusLabels','formatTime','myProjectRoles','projectSpaceLocation','displayContractStatus',source.script.content.replace(/^import .*$/gm,'').replace('export default','return'))
+ const options=factory({},{},projectListColumns,dayjs,(_,q)=>list(q),projectStatuses,statusInfo,handoverStatusLabels,formatTime,myProjectRoles,projectSpaceLocation,displayContractStatus)
  const vm=new Vue({...options,propsData:{perspective},created:undefined});Object.defineProperty(vm,'$route',{value:{query:{},hash:''}});return vm
 }
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}

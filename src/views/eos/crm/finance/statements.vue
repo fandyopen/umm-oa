@@ -183,7 +183,7 @@ export default {
         const response = await accountMonthlyStatement(payload.id, payload)
         this.accounting = null
         await this.load()
-        this.$message.success('毛利与提成基数已核定，账单审批通过后即可计算员工提成，无需等待开票或回款')
+        this.$message.success('毛利与提成基数已核定，账单审批通过后可查看预估提成，回款后按比例结算')
       } finally {
         this.saving = false
       }

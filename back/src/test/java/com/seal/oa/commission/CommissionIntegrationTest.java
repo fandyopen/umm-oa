@@ -138,7 +138,8 @@ class CommissionIntegrationTest {
     }
     @Test void deliveryBoardSeparatesGuaranteeHoldFromApprovedAccounting() {
         jdbc.update("MERGE INTO sys_dept(dept_id,tenant_id,parent_id,ancestors,dept_name,dept_type,status,del_flag) KEY(dept_id) VALUES(335,1,322,'0,322','招聘交付部','internal','0','0')");
-        jdbc.update("UPDATE sys_user SET dept_id=? WHERE user_id=?",com.seal.oa.delivery.DeliveryProjectService.DELIVERY_DEPARTMENT_ID,user);addBoardRole(341303);contractPlan("entry");long attribution=deliveryAttribution();allocate(attribution,"10000");
+        jdbc.update("UPDATE sys_config SET config_value='335' WHERE config_key='sys.business.departments.1.recruitment'");
+        jdbc.update("UPDATE sys_user SET dept_id=? WHERE user_id=?",335L,user);addBoardRole(341303);contractPlan("entry");long attribution=deliveryAttribution();allocate(attribution,"10000");
         var board=service.board("delivery",Map.of("startDate",date.toString(),"endDate",date.toString()));
         var row=((List<Map<String,Object>>)board.get("people")).stream().filter(r->CommissionService.number(r.get("userId"))==user).findFirst().orElseThrow();
         assertEquals(1,CommissionService.number(row.get("entered")));

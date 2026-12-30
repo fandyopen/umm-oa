@@ -204,7 +204,9 @@ class ProjectSpaceIntegrationTest {
         var h=save();submit(h);confirm(h);
         long dept=jdbc.queryForObject("SELECT MIN(dept_id) FROM sys_dept WHERE dept_type='outsourced' AND status='0'",Long.class);
         people.associate(project,Map.of("deptId",dept,"initialPassword","SpaceTest123!","rows",List.of(Map.of("phone","13811009901","name","外包测试员工","positionName","客服","startDate","2026-12-01","accountName","外包测试员工","bankName","测试银行","bankAccount","6222000011112222"))));
-        long user=jdbc.queryForObject("SELECT user_id FROM sys_user WHERE phonenumber='13811009901'",Long.class);assertEquals(dept,jdbc.queryForObject("SELECT dept_id FROM sys_user WHERE user_id=?",Long.class,user));
+        long user=jdbc.queryForObject("SELECT user_id FROM sys_user WHERE phonenumber='13811009901'",Long.class);
+        assertEquals(dept,jdbc.queryForObject("SELECT d.parent_id FROM sys_user u JOIN sys_dept d ON u.dept_id=d.dept_id WHERE u.user_id=?",Long.class,user));
+        assertEquals("空间项目",people.roster(project).get(0).get("deptName"));
         var source=wages.save(project,Map.of("serviceMonth","2026-12","details",Map.of("companyBearsIncomeTax",false,"rows",List.of(Map.of("userId",user,"grossPay",5000,"incomeTax",100)))));long id=((Number)source.get("id")).longValue();completedForPayroll();wages.submit(project,id,Map.of("revision",source.get("revision")));
         var result=wages.generate(project,id,Map.of("revision",1));long batch=((Number)result.get("payrollId")).longValue();assertEquals(4900,jdbc.queryForObject("SELECT net_amount FROM oa_hr_payroll_item WHERE payroll_id=?",java.math.BigDecimal.class,batch).intValue());assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_service_form WHERE project_id=?",Integer.class,project));
         payroll.returnProjectSource(batch,Map.of("revision",0));assertEquals("rejected",jdbc.queryForObject("SELECT status FROM oa_project_payroll_source WHERE id=?",String.class,id));assertNull(jdbc.queryForObject("SELECT payroll_id FROM oa_project_payroll_source WHERE id=?",Long.class,id));

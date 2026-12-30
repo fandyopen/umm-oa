@@ -92,11 +92,12 @@ export function employeeFinalAmounts(lines, progress, userId) {
     if (seen.has(key)) continue
     seen.add(key)
     const source = ensure(row)
+    if (row.calculationMode === 'bill_net_cash' && Number(row.netReceivedAmount) < Number(row.billAmount)) source.cashLimited = true
     if (row.availableAmount == null) source.unknown = true
     else source.ruleCents += cents(row.availableAmount) - (roles.get(key) || 0)
   }
   if (!sources.size) ensure({ attributionId: 0 })
-  return [...sources.values()].map(row => ({ attributionId: row.attributionId, projectName: row.projectName, contractName: row.contractName, serviceMonth: row.serviceMonth, ruleAmount: row.unknown ? null : amount(row.ruleCents), amount: row.unknown ? null : amount(row.ruleCents + row.manualCents) }))
+  return [...sources.values()].map(row => ({ ...(row.cashLimited ? { cashLimited: true, cashLocked: row.ruleCents === 0 && !row.manualCents } : {}), attributionId: row.attributionId, projectName: row.projectName, contractName: row.contractName, serviceMonth: row.serviceMonth, ruleAmount: row.unknown ? null : amount(row.ruleCents), amount: row.unknown ? null : amount(row.ruleCents + row.manualCents) }))
 }
 
 export function commissionTotals(lines, progress = []) {
@@ -146,7 +147,7 @@ export function employeeCommissionDetails(group, batch) {
     const snap = line.snapshot || {}, calculation = snap.calculation || {}
     const detail = ensure({ ...line, statementId: snap.statementId, rule: snap.rule || {}, rate: (snap.rule?.config || {})[{ development: 'salesRate', pm: 'pmRate', commercial: 'commercialRate', backoffice: 'backofficeRate' }[line.side]],
       share: snap.share, grossMargin: calculation.grossMargin, commissionBase: calculation.commissionableAmount ?? calculation.grossMargin,
-      accruedAmount: snap.totalCommission, reservedAmount: snap.reserved, ruleName: line.ruleName || snap.rule?.name, calculation, calculationMode: snap.calculationMode, reasons: [], actionKind: '', reason: snap.reason })
+      accruedAmount: snap.totalCommission, reservedAmount: snap.reserved, ruleName: line.ruleName || snap.rule?.name, calculation, calculationMode: snap.calculationMode, receiptPercent: snap.receiptPercent, waitingAmount: snap.held, receivedCommission: snap.calculationMode === 'bill_net_cash' ? snap.eligible : null, reasons: [], actionKind: '', reason: snap.reason })
     if (line.side === 'manual') Object.assign(detail, { ruleName: '财务调整', rule: {}, rate: null, share: null, grossMargin: null, commissionBase: null, accruedAmount: null, reservedAmount: null, calculation: null })
     if (Number(line.batchId) > 0 || !group.progress.length) detail.monthlyCents += cents(line.amount)
     if (activeDraft(batch) && Number(line.batchId) === Number(batch.id)) detail.draftCents += cents(line.automaticAmount)

@@ -386,7 +386,7 @@ class NotificationNodeIntegrationTest extends ProjectLaunchIntegrationTest {
         jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,'workforce')",manager);login(manager);
         var body=new LinkedHashMap<>(directStaffBody("13897611004"));
         body.put("source","import");
-        body.put("rows",List.of(Map.of("name","增员甲","phone","13897611004","positionName","客服","startDate",LocalDate.now().toString()),
+        body.put("rows",List.of(Map.of("name","增员甲","phone","13897611004","positionName","客服","cityName","青岛","personnelTypeName","门店全职","idCard","00000020000101001X"),
                 Map.of("name","增员乙","phone","13897611005","positionName","专员","startDate",LocalDate.now().plusDays(7).toString())));
         var task=people.associate(project,body);
         assertEquals("pendingApproval",task.get("status"));
@@ -395,11 +395,20 @@ class NotificationNodeIntegrationTest extends ProjectLaunchIntegrationTest {
         assertEquals(409,assertThrows(ApiException.class,()->people.associate(project,body)).code());
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM oa_project_employee WHERE project_id=?",Integer.class,project));assertEquals(0,count(creator));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE phonenumber='13897611004'",Integer.class));
+        var pending=((List<?>)people.options(project).get("staffBatches")).get(0);
+        assertTrue(pending.toString().contains("门店全职"));assertFalse(pending.toString().contains("00000020000101001X"));
         login(reviewer);decide(task,false);login(manager);
         assertTrue(people.roster(project).isEmpty());
+        assertNull(jdbc.queryForObject("SELECT workforce_dept_id FROM oa_delivery_project WHERE id=?",Long.class,project));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM sys_dept WHERE parent_id=? AND dept_name=(SELECT name FROM oa_delivery_project WHERE id=?)",Integer.class,body.get("deptId"),project));
         assertEquals(1,((List<?>)people.options(project).get("staffBatches")).size());
+        assertTrue(people.options(project).get("staffBatches").toString().contains("00000020000101001X"));
         var retry=people.associate(project,body);login(reviewer);decide(retry,true);login(manager);
         var roster=people.roster(project);assertEquals(2,roster.size());
+        var imported=roster.stream().filter(r->"增员甲".equals(r.get("nickName"))).findFirst().orElseThrow();
+        assertEquals("青岛",imported.get("cityName"));assertEquals("门店全职",imported.get("personnelTypeName"));
+        assertEquals("****001X",imported.get("maskedIdCard"));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM sys_user u JOIN oa_delivery_project p ON u.dept_id=p.workforce_dept_id WHERE p.id=? AND u.phonenumber IN ('13897611004','13897611005')",Integer.class,project));
         assertEquals(Set.of("在职中","待入职"),roster.stream().map(row->row.get("personnelStatus")).collect(java.util.stream.Collectors.toSet()));
         assertTrue(roster.stream().allMatch(row->"批量导入".equals(row.get("staffSource"))));
         assertEquals(409,assertThrows(ApiException.class,()->people.associate(project,body)).code());

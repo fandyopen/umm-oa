@@ -121,7 +121,7 @@ class DepartmentCommissionIntegrationTest {
         for(var entry:Map.of("transfer","4800.00","position","4050.00","recruitment","4125.00").entrySet()){
             configureNetProfit(entry.getKey());var row=projectNetProfitRow();assertEquals(new BigDecimal(entry.getValue()),money(row.get("projectNetProfit")));assertFalse(text(row.get("netProfitFormula")).isBlank());
         }
-        configureNetProfit("transfer");var frozen=generate();assertEquals(new BigDecimal("4800.00"),money(projectNetProfitRow().get("projectNetProfit")));
+        configureNetProfit("transfer");pay(statement,10000);var frozen=generate();assertEquals(new BigDecimal("4800.00"),money(projectNetProfitRow().get("projectNetProfit")));
         var line=service.list(frozen.get("lines")).get(0);assertEquals(new BigDecimal("4800.00"),money(service.object(service.object(line.get("snapshot")).get("calculation")).get("projectNetProfit")));
         configureNetProfit("recruitment");assertEquals(new BigDecimal("4800.00"),money(projectNetProfitRow().get("projectNetProfit")),"bill retains its frozen scheme");
         jdbc.update("UPDATE oa_finance_record SET amount=11000 WHERE contract_id=? AND record_type='invoice'",contract);assertEquals(new BigDecimal("4800.00"),money(projectNetProfitRow().get("projectNetProfit")));
@@ -418,26 +418,26 @@ class DepartmentCommissionIntegrationTest {
             assertEquals(new BigDecimal("2500.00"),money(bill.get("commissionableAmount")));
             var preview=CommissionMonthlyWorkbench.load(service,YearMonth.from(today()).toString(),null);
             var sales=service.list(preview.get("progress")).stream().filter(r->number(r.get("statementId"))==statement&&"development".equals(r.get("side"))).findFirst().orElseThrow();
-            assertEquals(new BigDecimal("750.00"),money(sales.get("availableAmount")));assertEquals(new BigDecimal("2500.00"),money(sales.get("commissionBase")));assertEquals(List.of(),sales.get("reasons"));
+            assertEquals(new BigDecimal("750.00"),money(sales.get("waitingAmount")));assertEquals(new BigDecimal("2500.00"),money(sales.get("commissionBase")));assertEquals(money(0),sales.get("availableAmount"));
         }
         assertEquals(before,service.one("SELECT * FROM oa_crm_contract_monthly_settlement WHERE id=?",statement));
         assertEquals(counts,tables.stream().map(t->service.count("SELECT COUNT(*) FROM "+t)).toList());
-        assertEquals(new BigDecimal("750.00"),side(generate(),"development"));
+        assertThrows(ApiException.class,this::generate);
     }
-    @Test void approvedBillWithoutInvoiceCalculatesProfitAndCommissionAndIgnoresLaterInvoicesAndCash(){
+    @Test void approvedBillProfitIsIndependentButCommissionTracksReceiptsAndBasisChanges(){
         long statement=accountedCustomerBill("gross_margin",0,false);configureNetProfit("transfer");
         assertEquals(new BigDecimal("4800.00"),money(projectNetProfitRow().get("projectNetProfit")));
-        var batch=generate();long batchId=number(batch.get("id"));assertEquals(new BigDecimal("2250.00"),side(batch,"development"));
-        service.fresh(batchId);
+        assertThrows(ApiException.class,this::generate);
         String term=text(service.one("SELECT term_key FROM oa_crm_contract_monthly_settlement WHERE id=?",statement).get("termKey"));
         jdbc.update("INSERT INTO oa_finance_record(record_type,customer_id,contract_id,term_key,amount,status,create_token) VALUES('invoice',?,?,?,3000,'confirmed',?)",customer,contract,term,UUID.randomUUID().toString());
-        service.fresh(batchId);
+        assertThrows(ApiException.class,this::generate);
         jdbc.update("UPDATE oa_finance_record SET amount=10000 WHERE contract_id=? AND record_type='invoice'",contract);pay(statement,2000);
+        var batch=generate();long batchId=number(batch.get("id"));assertEquals(money(450),side(batch,"development"));
         service.fresh(batchId);approve(batch);
         var approved=service.detail(batchId);
         var bill=finance.monthlyStatementDetail(statement);
         finance.accountMonthlyStatement(statement,Map.of("revision",bill.get("revision"),"accountingBasisAmount",10000,"directCostAmount",1000,"accountingTaxAmount",500));
-        var difference=generate();assertEquals(new BigDecimal("300.00"),side(difference,"development"));
+        var difference=generate();assertEquals(new BigDecimal("60.00"),side(difference,"development"));
         assertEquals(approved.get("amount"),service.detail(batchId).get("amount"));assertEquals(approved.get("lines"),service.detail(batchId).get("lines"));
     }
     @Test void missingFinancialConfirmationCannotSupplyCommissionAndARealZeroBaseStaysZero(){
@@ -458,14 +458,14 @@ class DepartmentCommissionIntegrationTest {
         assertTrue(service.calculate(today(),0).lines().isEmpty());
     }
     @Test void editingOrClearingAProjectSchemeKeepsFrozenBillsAndNeverReversesApprovedCommission(){
-        long first=accountedCustomerBill("gross_margin",0,false);configureNetProfit("transfer");var batch=generate();approve(batch);
+        long first=accountedCustomerBill("gross_margin",0,false);configureNetProfit("transfer");pay(first,10000);var batch=generate();approve(batch);
         String frozen=jdbc.queryForObject("SELECT plan_json FROM oa_commission_statement_basis WHERE statement_id=?",String.class,first);
         jdbc.update("UPDATE oa_commission_dictionary SET config_json=? WHERE rule_code='position_monthly'",service.json(DepartmentCommissionCalculator.validateFourRates(Map.of("netProfitType","position","salesRate",15,"pmRate",15,"commercialRate",0,"backofficeRate",1))));
         var row=service.one("SELECT p.*,c.start_date AS project_start_date FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id WHERE p.id=?",project);projectSelection.decorate(row);
         var change=new LinkedHashMap<String,Object>(Map.of("commissionSchemeCode","position_monthly"));projectSelection.freezeEdit(change,row,false);projectSelection.edit(row,change,1);
         long next=bill(project,10000,YearMonth.from(today()).toString());jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET settlement_details_json='{\"manualEntry\":true}' WHERE id=?",next);
         finance.accountMonthlyStatement(next,Map.of("revision",0,"accountingBasisAmount",10000,"directCostAmount",2000,"accountingTaxAmount",500));
-        var available=service.calculate(today(),0).lines();
+        pay(next,10000);var available=service.calculate(today(),0).lines();
         assertEquals(new BigDecimal("1125.00"),money(available.stream().filter(l->"development".equals(l.get("side"))).map(l->decimal(l.get("amount"))).reduce(BigDecimal.ZERO,BigDecimal::add)));
         row=service.one("SELECT p.*,c.start_date AS project_start_date FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id WHERE p.id=?",project);projectSelection.decorate(row);
         var clear=new LinkedHashMap<String,Object>();clear.put("commissionSchemeCode",null);projectSelection.freezeEdit(clear,row,false);projectSelection.edit(row,clear,1);
@@ -505,16 +505,65 @@ class DepartmentCommissionIntegrationTest {
         assertEquals(2,sales.stream().map(r->number(service.object(r.get("snapshot")).get("projectId"))).distinct().count());
         assertEquals(2,service.count("SELECT COUNT(*) FROM oa_commission_statement_basis WHERE statement_id IN (?,?)",first,second));
     }
-    @Test void approvedBillCommissionDoesNotWaitForCashAndReceiptsDoNotInvalidateItsDraft(){
+    @Test void approvedBillSplitsNetReceiptsAndOnlySettlesNewCash(){
         long statement=accountedCustomerBill("gross_margin",2000);
-        var preview=CommissionMonthlyWorkbench.load(service,YearMonth.from(today()).toString(),null);
+        var preview=CommissionMonthlyWorkbench.load(service,currentMonth(),null);
         var person=service.list(preview.get("progress")).stream().filter(r->number(r.get("statementId"))==statement&&"development".equals(r.get("side"))).findFirst().orElseThrow();
-        assertEquals(new BigDecimal("2250.00"),money(person.get("availableAmount")));assertEquals(List.of(),person.get("reasons"));assertEquals("bill_confirmed",person.get("calculationMode"));
-        assertEquals(new BigDecimal("7500.00"),money(person.get("grossMargin")));assertEquals(new BigDecimal("7500.00"),money(person.get("commissionBase")));
-        var batch=generate();assertEquals(new BigDecimal("2250.00"),side(batch,"development"));service.fresh(number(batch.get("id")));
-        pay(statement,1000);service.fresh(number(batch.get("id")));approve(batch);
-        var original=service.detail(number(batch.get("id")));pay(statement,9000);
-        assertThrows(ApiException.class,this::generate);assertEquals(original.get("amount"),service.detail(number(batch.get("id"))).get("amount"));
+        assertEquals(money(0),person.get("availableAmount"));assertEquals(money(2250),person.get("waitingAmount"));assertEquals("bill_net_cash",person.get("calculationMode"));
+        assertThrows(ApiException.class,this::generate);
+        assertThrows(ApiException.class,()->service.saveMonthlyEmployeeAmounts(finalAmountsCommand(preview,-statement,2250)));
+        pay(statement,2500);
+        var partial=CommissionMonthlyWorkbench.load(service,currentMonth(),null);
+        assertThrows(ApiException.class,()->service.saveMonthlyEmployeeAmounts(finalAmountsCommand(partial,-statement,2000)));
+        var first=generate();assertEquals(money("562.50"),side(first,"development"));service.fresh(number(first.get("id")));approve(first);
+        assertThrows(ApiException.class,this::generate);
+        pay(statement,2500);
+        var second=generate();assertEquals(money("562.50"),side(second,"development"));approve(second);
+        pay(statement,5000);var last=generate();assertEquals(money(1125),side(last,"development"));approve(last);
+        assertThrows(ApiException.class,this::generate);
+        var receipt=service.one("SELECT id,term_key FROM oa_crm_contract_receipt WHERE contract_id=? AND amount=5000",contract);
+        jdbc.update("INSERT INTO oa_finance_record(record_type,customer_id,contract_id,term_key,amount,status,create_token,original_receipt_id,business_date) VALUES('refund',?,?,?,1000,'confirmed',?,?,?)",customer,contract,receipt.get("termKey"),UUID.randomUUID().toString(),receipt.get("id"),today());
+        var reversal=generate();assertEquals(money(-225),side(reversal,"development"));approve(reversal);
+        assertThrows(ApiException.class,this::generate);
+        assertEquals(first.get("amount"),service.detail(number(first.get("id"))).get("amount"));
+    }
+    @Test void differentCutoffsRecognizeOnlyTheNewInstallmentAndInvalidateAnUnsubmittedDraft(){
+        long statement=accountedCustomerBill("gross_margin",2000);
+        var previous=YearMonth.parse(month).atEndOfMonth();
+        var details=service.object(service.one("SELECT settlement_details_json FROM oa_crm_contract_monthly_settlement WHERE id=?",statement).get("settlementDetailsJson"));
+        details.put("accountingTime",previous.toString());
+        jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET settlement_details_json=? WHERE id=?",service.json(details),statement);
+        pay(statement,2500);
+        jdbc.update("UPDATE oa_crm_contract_receipt SET receipt_date=? WHERE contract_id=?",previous,contract);
+        var first=service.generate(0,Map.of("period",month,"cutoffDate",previous.toString(),"reason","上月核算"));
+        assertEquals(money("562.50"),side(first,"development"));approve(first);
+        pay(statement,2500);
+        var next=generate();assertEquals(money("562.50"),side(next,"development"));
+        pay(statement,5000);assertThrows(ApiException.class,()->service.fresh(number(next.get("id"))));
+        var updated=service.recalculateMonthly(Map.of("period",currentMonth(),"batchId",next.get("id")));
+        assertEquals(money("1687.50"),side(updated,"development"));
+        assertEquals(first.get("amount"),service.detail(number(first.get("id"))).get("amount"));
+    }
+    @Test void portfolioEstimatesOnlyTheLinkedSalespersonWithoutMakingFinancialRecords(){
+        long statement=accountedCustomerBill("gross_margin",2000);configureNetProfit("transfer");
+        jdbc.update("UPDATE oa_merchant SET owner_user_id=? WHERE id=?",user,customer);
+        var stored=service.one("SELECT id,snapshot_json FROM oa_commission_plan WHERE entity_type='project' AND entity_id=?",project);
+        var plan=service.object(stored.get("snapshotJson"));plan.put("participants",List.of());
+        jdbc.update("UPDATE oa_commission_plan SET snapshot_json=? WHERE id=?",service.json(plan),stored.get("id"));
+        jdbc.update("UPDATE oa_crm_contract_monthly_settlement SET amount=20000 WHERE id=?",statement);
+        var bill=finance.monthlyStatementDetail(statement);
+        finance.accountMonthlyStatement(statement,Map.of("revision",bill.get("revision"),"accountingBasisAmount",20000,"directCostAmount",5000,"accountingTaxAmount",500));
+        for(int step=0;step<=4;step++){
+            if(step>0)pay(statement,5000);
+            var rows=service.portfolioCommissions(today(),month,Set.of(project),Set.of(user),false,true);
+            assertEquals(1,rows.size());var detail=service.object(rows.get(0).get("detail"));
+            assertEquals(money(1087.5*step),detail.get("receivedCommission"));assertEquals(money(4350-1087.5*step),detail.get("estimatedCommission"));
+            assertFalse(detail.containsKey("commissionBase"));assertFalse(detail.containsKey("rate"));assertTrue((boolean)detail.get("suggested"));
+            assertTrue(service.calculate(today(),0).lines().isEmpty());
+        }
+        assertTrue(service.portfolioCommissions(today(),month,Set.of(project),Set.of(1L),true,true).isEmpty());
+        assertTrue(service.portfolioCommissions(today(),currentMonth(),Set.of(project),Set.of(user),true,true).isEmpty());
+        assertEquals(0,service.count("SELECT COUNT(*) FROM oa_commission_statement_basis WHERE statement_id=?",statement));
     }
     @Test void missingPeopleExposeLinkedSalesAndPmAsUnconfirmedWithoutFinancialWrites(){
         long statement=accountedCustomerBill("gross_margin",2000);
@@ -528,7 +577,7 @@ class DepartmentCommissionIntegrationTest {
         var empty=service.generate(0,Map.of("period",YearMonth.from(today()).toString(),"cutoffDate",today().toString(),"allowEmpty",true));service.fresh(number(empty.get("id")));
     }
     @Test void savingAnUnsubmittedEmployeeCreatesOnlyAnEditableDraftAndMapsItsBillSource(){
-        long statement=accountedCustomerBill("gross_margin",2000);
+        long statement=accountedCustomerBill("gross_margin",2000);pay(statement,10000);
         var preview=CommissionMonthlyWorkbench.load(service,YearMonth.from(today()).toString(),null);
         long requests=service.count("SELECT COUNT(*) FROM oa_workflow_request"),instances=service.count("SELECT COUNT(*) FROM oa_process_instance");
         var saved=service.saveMonthlyEmployeeDraft(Map.of("period",preview.get("period"),"cutoffDate",preview.get("cutoffDate"),"previewSignature",preview.get("previewSignature"),"userId",user,"amount",4000,"allocations",List.of(Map.of("attributionId",-statement,"deltaAmount",175),Map.of("attributionId",0,"deltaAmount",0))));
@@ -543,7 +592,7 @@ class DepartmentCommissionIntegrationTest {
     }
     @Test void emptySavedDraftCanSaveTheDisplayedFinalAmountWithoutRecalculationOrAnExplanation(){
         var empty=service.generate(0,Map.of("period",YearMonth.from(today()).toString(),"cutoffDate",today().toString(),"allowEmpty",true));long id=number(empty.get("id"));
-        long statement=accountedCustomerBill("gross_margin",0,false);var preview=CommissionMonthlyWorkbench.load(service,YearMonth.from(today()).toString(),null);
+        long statement=accountedCustomerBill("gross_margin",0,false);pay(statement,10000);var preview=CommissionMonthlyWorkbench.load(service,YearMonth.from(today()).toString(),null);
         assertTrue(service.list(service.object(preview.get("batch")).get("lines")).isEmpty());assertFalse(service.list(preview.get("previewLines")).isEmpty());
         long requests=service.count("SELECT COUNT(*) FROM oa_workflow_request"),instances=service.count("SELECT COUNT(*) FROM oa_process_instance");
         var saved=service.saveMonthlyEmployeeAmounts(finalAmountsCommand(preview,-statement,4000));assertEquals(id,number(saved.get("id")));assertEquals(new BigDecimal("4000.00"),employeeAmount(saved));service.fresh(id);
@@ -558,7 +607,7 @@ class DepartmentCommissionIntegrationTest {
         approve(regenerated);var approved=CommissionMonthlyWorkbench.load(service,YearMonth.from(today()).toString(),null);var locked=finalAmountsCommand(approved,source,4200);assertThrows(ApiException.class,()->service.saveMonthlyEmployeeAmounts(locked));
     }
     @Test void directAmountsCreateOneDraftSupportZeroAndRejectStaleOrForgedSourcesWithoutWrites(){
-        long statement=accountedCustomerBill("gross_margin",0,false);var view=CommissionMonthlyWorkbench.load(service,YearMonth.from(today()).toString(),null);
+        long statement=accountedCustomerBill("gross_margin",0,false);pay(statement,10000);var view=CommissionMonthlyWorkbench.load(service,YearMonth.from(today()).toString(),null);
         var bad=finalAmountsCommand(view,-999999,4000);assertThrows(ApiException.class,()->service.saveMonthlyEmployeeAmounts(bad));assertEquals(0,service.count("SELECT COUNT(*) FROM oa_commission_batch"));
         var stale=finalAmountsCommand(view,-statement,4000);stale.put("editSignature","stale-preview");assertThrows(ApiException.class,()->service.saveMonthlyEmployeeAmounts(stale));assertEquals(0,service.count("SELECT COUNT(*) FROM oa_commission_batch"));
         var saved=service.saveMonthlyEmployeeAmounts(finalAmountsCommand(view,-statement,0));assertEquals(new BigDecimal("0.00"),employeeAmount(saved));service.fresh(number(saved.get("id")));
@@ -568,7 +617,7 @@ class DepartmentCommissionIntegrationTest {
         AuthContext.set(new AuthContext.CurrentUser(user,"no-finance-permission"));assertEquals(403,assertThrows(ApiException.class,()->service.saveMonthlyEmployeeAmounts(old)).code());
     }
     @Test void directProjectAmountsAreSummedAndPayrollUsesTheApprovedFinalTotal(){
-        long first=accountedCustomerBill("service_fee",2000,false);project=newProject("另一个核对项目");long second=accountedCustomerBill("service_fee",1000,false);
+        long first=accountedCustomerBill("service_fee",2000,false);pay(first,10000);project=newProject("另一个核对项目");long second=accountedCustomerBill("service_fee",1000,false);pay(second,10000);
         var view=CommissionMonthlyWorkbench.load(service,YearMonth.from(today()).toString(),null);var body=finalAmountsCommand(view,-first,400);
         body.put("sourceAmounts",List.of(Map.of("attributionId",-first,"amount",400),Map.of("attributionId",-second,"amount",600)));
         var saved=service.saveMonthlyEmployeeAmounts(body);assertEquals(new BigDecimal("1000.00"),employeeAmount(saved));service.fresh(number(saved.get("id")));approve(saved);
@@ -582,7 +631,7 @@ class DepartmentCommissionIntegrationTest {
     }
     @Test void monthlyRecalculationReplacesAnOldCutoffAndRepeatingItDoesNotCreateAnotherVersion(){
         var empty=service.generate(0,Map.of("period",currentMonth(),"cutoffDate",today().toString(),"allowEmpty",true));long id=number(empty.get("id"));
-        jdbc.update("UPDATE oa_commission_batch SET cutoff_date=? WHERE id=?",today().minusDays(1),id);accountedCustomerBill("gross_margin",0,false);
+        jdbc.update("UPDATE oa_commission_batch SET cutoff_date=? WHERE id=?",today().minusDays(1),id);pay(accountedCustomerBill("gross_margin",0,false),10000);
         var recalculated=service.recalculateMonthly(Map.of("batchId",id,"period",currentMonth(),"cutoffDate",today().minusDays(1).toString()));
         assertEquals(today(),day(recalculated.get("cutoffDate")));assertEquals(new BigDecimal("3825.00"),employeeAmount(recalculated));assertEquals(false,recalculated.get("unchanged"));service.fresh(id);
         long history=service.count("SELECT COUNT(*) FROM oa_commission_history WHERE entity_type='batch' AND entity_id=?",id);
@@ -591,7 +640,7 @@ class DepartmentCommissionIntegrationTest {
     }
     @Test void monthlyRecalculationWithNoDataIsInformationalAndUnmodifiedAmountsFollowNewRules(){
         assertEquals(true,service.recalculateMonthly(Map.of("period",currentMonth())).get("empty"));assertEquals(0,service.count("SELECT COUNT(*) FROM oa_commission_batch"));
-        long statement=accountedCustomerBill("service_fee",2000,false);var view=CommissionMonthlyWorkbench.load(service,currentMonth(),null);
+        long statement=accountedCustomerBill("service_fee",2000,false);pay(statement,10000);var view=CommissionMonthlyWorkbench.load(service,currentMonth(),null);
         var saved=service.saveMonthlyEmployeeAmounts(finalAmountsCommand(view,-statement,1020));long id=number(saved.get("id"));
         assertEquals(0,service.count("SELECT COUNT(*) FROM oa_commission_adjustment WHERE batch_id=?",id));
         var bill=finance.monthlyStatementDetail(statement);finance.accountMonthlyStatement(statement,Map.of("revision",bill.get("revision"),"accountingBasisAmount",10000,"directCostAmount",2000,"accountingTaxAmount",500,"commissionBasis","service_fee","serviceFeeAmount",3000));
@@ -603,7 +652,7 @@ class DepartmentCommissionIntegrationTest {
     }
     long bulkEmployee(String name){String login="BULK-"+UUID.randomUUID();jdbc.update("INSERT INTO sys_user(tenant_id,dept_id,user_name,nick_name,password,status,del_flag) SELECT 1,dept_id,?,? ,password,'0','0' FROM sys_user WHERE user_id=1",login,name);long id=jdbc.queryForObject("SELECT user_id FROM sys_user WHERE user_name=?",Long.class,login);employees.ensure(id);return id;}
     @Test void bulkFinalAmountsValidateAllPeopleBeforeSavingAndLeaveUnselectedPeopleUnchanged(){
-        long second=bulkEmployee("批量核对乙"),third=bulkEmployee("未勾选丙"),statement=accountedCustomerBill("gross_margin",0,false);
+        long second=bulkEmployee("批量核对乙"),third=bulkEmployee("未勾选丙"),statement=accountedCustomerBill("gross_margin",0,false);pay(statement,10000);
         var planRow=service.one("SELECT id,snapshot_json FROM oa_commission_plan WHERE entity_type='project' AND entity_id=?",project);var snapshot=service.object(planRow.get("snapshotJson"));
         var participants=new ArrayList<Map<String,Object>>();for(var person:service.list(snapshot.get("participants"))){var copy=new LinkedHashMap<>(person);if("commercial".equals(copy.get("side"))){copy.put("userId",second);copy.put("name","批量核对乙");}if("backoffice".equals(copy.get("side"))){copy.put("userId",third);copy.put("name","未勾选丙");}participants.add(copy);}snapshot.put("participants",participants);jdbc.update("UPDATE oa_commission_plan SET snapshot_json=? WHERE id=?",service.json(snapshot),planRow.get("id"));
         var view=CommissionMonthlyWorkbench.load(service,currentMonth(),null);var body=finalAmountsCommand(view,-statement,3400);body.remove("userId");body.remove("sourceAmounts");
@@ -616,7 +665,7 @@ class DepartmentCommissionIntegrationTest {
         assertEquals(1,service.count("SELECT COUNT(*) FROM oa_commission_batch"));assertEquals(1,service.count("SELECT COUNT(*) FROM oa_commission_statement_basis WHERE statement_id=?",statement));service.fresh(number(saved.get("id")));
     }
     @Test void worksheetSubmissionRejectsUnseenChangesAndUsesThePublishedFlowAfterSavingTheCurrentPreview(){
-        var empty=service.generate(0,Map.of("period",currentMonth(),"cutoffDate",today().toString(),"allowEmpty",true));long id=number(empty.get("id")),statement=accountedCustomerBill("gross_margin",0,false);
+        var empty=service.generate(0,Map.of("period",currentMonth(),"cutoffDate",today().toString(),"allowEmpty",true));long id=number(empty.get("id")),statement=accountedCustomerBill("gross_margin",0,false);pay(statement,10000);
         jdbc.update("UPDATE oa_commission_batch SET cutoff_date=? WHERE id=?",today().minusDays(1),id);
         jdbc.update("INSERT INTO sys_role(role_id,tenant_id,role_name,role_key,data_scope,status,del_flag) VALUES(99631,1,'月度审批测试','monthly_workbook_reviewer','1','0','0')");jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,99631)",user);
         var design=Map.of("nodes",List.of(Map.of("id","start","type","start","name","提交"),Map.of("id","approve","type","approval","name","财务核对审批","approver","monthly_workbook_reviewer"),Map.of("id","end","type","end","name","结束")),"edges",List.of(Map.of("source","start","target","approve"),Map.of("source","approve","target","end")));
@@ -638,7 +687,7 @@ class DepartmentCommissionIntegrationTest {
         assertThrows(ApiException.class,()->monthlyWorkflows.execute(command));assertEquals(0,service.count("SELECT COUNT(*) FROM oa_commission_batch"));assertEquals(requests,service.count("SELECT COUNT(*) FROM oa_workflow_request"));
     }
     @Test void staleDraftCanBeEditedButRequiresRecalculationBeforeApproval(){
-        long statement=accountedCustomerBill("gross_margin",2000);var batch=generate();long batchId=number(batch.get("id"));
+        long statement=accountedCustomerBill("gross_margin",2000);pay(statement,10000);var batch=generate();long batchId=number(batch.get("id"));
         var billRow=finance.monthlyStatementDetail(statement);finance.accountMonthlyStatement(statement,Map.of("revision",billRow.get("revision"),"accountingBasisAmount",10000,"invoicedAmount",10000,"directCostAmount",3000,"accountingTaxAmount",500,"commissionBasis","gross_margin"));
         var edited=service.adjustEmployee(batchId,Map.of("revision",batch.get("revision"),"userId",user,"amount",4000));assertEquals("draft",edited.get("status"));assertEquals(new BigDecimal("4000.00"),employeeAmount(edited));
         assertEquals(true,CommissionMonthlyWorkbench.load(service,YearMonth.from(today()).toString(),null).get("needsRecalculation"));assertThrows(ApiException.class,()->approve(edited));
@@ -647,7 +696,7 @@ class DepartmentCommissionIntegrationTest {
         var finalDraft=service.adjustEmployee(batchId,Map.of("revision",recalculated.get("revision"),"userId",user,"amount",4000));approve(finalDraft);assertEquals("approved",service.detail(batchId).get("status"));
     }
     @Test void changedPreviewAndMissingPermissionsCannotCreateAnEmployeeDraft(){
-        long statement=accountedCustomerBill("gross_margin",2000);var preview=CommissionMonthlyWorkbench.load(service,YearMonth.from(today()).toString(),null);
+        long statement=accountedCustomerBill("gross_margin",2000);pay(statement,10000);var preview=CommissionMonthlyWorkbench.load(service,YearMonth.from(today()).toString(),null);
         var billRow=finance.monthlyStatementDetail(statement);finance.accountMonthlyStatement(statement,Map.of("revision",billRow.get("revision"),"accountingBasisAmount",10000,"invoicedAmount",10000,"directCostAmount",3000,"accountingTaxAmount",500));
         var body=Map.<String,Object>of("period",preview.get("period"),"cutoffDate",preview.get("cutoffDate"),"previewSignature",preview.get("previewSignature"),"userId",user,"amount",4000);
         assertEquals(409,assertThrows(ApiException.class,()->service.saveMonthlyEmployeeDraft(body)).code());assertEquals(0,service.count("SELECT COUNT(*) FROM oa_commission_batch WHERE tenant_id=1"));

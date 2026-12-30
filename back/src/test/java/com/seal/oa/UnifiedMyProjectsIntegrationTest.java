@@ -27,6 +27,7 @@ class UnifiedMyProjectsIntegrationTest {
     long actor=96901,manager=96902,sales=96903,stranger=96904,creator=96905,boss=96906,customer,contract,project,job,application;
     @BeforeEach void setup()throws Exception{
         for(long dept:List.of(326L,330L,335L))jdbc.update("INSERT INTO sys_dept(dept_id,tenant_id,dept_name,parent_id,dept_type) SELECT ?,1,?,0,'internal' WHERE NOT EXISTS(SELECT 1 FROM sys_dept WHERE dept_id=?)",dept,"业务部门"+dept,dept);
+        jdbc.update("UPDATE sys_config SET config_value='335' WHERE config_key='sys.business.departments.1.recruitment'");
         jdbc.update("UPDATE sys_dept SET dept_type='internal',status='0',del_flag='0' WHERE dept_id IN (326,330,335)");
         for(long[] pair:new long[][]{{actor,335},{manager,330},{sales,326},{stranger,335},{creator,330},{boss,335}}){
             jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,password,status,del_flag) VALUES(?,1,?,?,?,'unused','0','0')",pair[0],pair[1],"portfolio"+pair[0],"项目成员"+pair[0]);
@@ -56,8 +57,14 @@ class UnifiedMyProjectsIntegrationTest {
             mvc.perform(get("/project/delivery/my-projects").header("Authorization","Bearer "+jwt.createToken(actor,"portfolio"+actor))).andExpect(jsonPath("$.code").value(200)).andExpect(jsonPath("$.rows[0].id").value(project));login(actor);
         }
     }
+    void grantReadOnlySpace(long user) {
+        assertEquals(403,assertThrows(ApiException.class,()->space.view(project)).code());
+        grant(user,341802);
+        jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(?,341802,'view_space')",user);
+    }
     @Test void consultantCanEnterSameSpaceWithoutBeingGivenPayrollFinanceOrEditing(){
         var row=projects.myDetail(project);assertEquals("consultant",row.get("myRole"));assertEquals(1,((List<?>)row.get("jobs")).size());
+        grantReadOnlySpace(actor);
         var info=space.view(project);assertEquals(project,((Number)((Map<?,?>)info.get("project")).get("id")).longValue());
         for(String flag:List.of("canEditProject","canManagePeople","canViewPayroll","canManagePayroll","canManageRecruitment","canManageMembers","financeVisible"))assertEquals(false,info.get(flag),flag);
     }
@@ -85,7 +92,7 @@ class UnifiedMyProjectsIntegrationTest {
         assertTrue(participation.relations(List.of(project),1,null).get(project).containsKey(actor),"consultant relation");
         assertEquals("internal",jdbc.queryForObject("SELECT dept_type FROM sys_dept WHERE dept_id=335",String.class),"department type");
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE user_id=? AND "+com.seal.oa.system.MemberIdentity.internalCondition("sys_user"),Integer.class,actor),"internal member");
-        assertTrue(participation.departmentAccess(project,1,boss));var info=space.view(project);assertEquals(false,info.get("canEditProject"));assertEquals(false,info.get("financeVisible"));
+        assertTrue(participation.departmentAccess(project,1,boss));grantReadOnlySpace(boss);var info=space.view(project);assertEquals(false,info.get("canEditProject"));assertEquals(false,info.get("financeVisible"));
         jdbc.update("UPDATE sys_user SET dept_id=330 WHERE user_id=?",actor);assertFalse(participation.departmentAccess(project,1,boss));assertEquals(403,assertThrows(ApiException.class,()->space.view(project)).code());
     }
     @Test void tenantBoundaryStillAppliesToAnAssignedConsultant(){jdbc.update("UPDATE oa_delivery_project SET tenant_id=2 WHERE id=?",project);assertTrue(projects.myProjects(Map.of("status","all")).isEmpty());assertEquals(404,assertThrows(ApiException.class,()->space.view(project)).code());}

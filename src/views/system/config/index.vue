@@ -72,6 +72,27 @@
                 </a-form-model-item>
               </a-form-model>
             </a-tab-pane>
+            <a-tab-pane key="departments" tab="业务部门配置">
+              <a-alert v-if="!businessSupported" type="warning" show-icon message="当前后端暂不支持业务部门配置，请更新后端后重新加载。" />
+              <a-form-model v-else layout="vertical" class="settings-form">
+                <a-alert type="info" show-icon class="tw-mb-4" message="选择内部部门后，自动包含所有有效下级部门。部门改名不影响关联，重复选择不会重复统计。"
+                  description="设置用于部门统计与相应负责人选项。成员可查看的数据仍受角色权限限制。清空某项后，该业务范围内将没有人员。" />
+                <a-form-model-item v-for="area in businessAreas" :key="area.key" :label="area.label">
+                  <a-tree-select
+                    style="width:100%" tree-checkable tree-check-strictly show-search allow-clear
+                    :value="departmentSelection(area.key)" :disabled="!loaded || saving"
+                    :tree-data="departmentTree" tree-node-filter-prop="title"
+                    :dropdown-style="{ maxHeight: '320px', overflow: 'auto' }"
+                    placeholder="搜索并选择一个或多个内部部门" @change="items => changeDepartments(area.key, items)"
+                  />
+                  <div class="setting-help">{{ area.help }}</div>
+                  <div v-if="departmentSelection(area.key).some(item => item.invalid)" class="invalid-department">
+                    有部门已停用、删除或不再属于内部部门，已从统计中排除。请移除失效项并重新选择。
+                  </div>
+                  <div v-else-if="!businessSelected[area.key].length" class="invalid-department">未选择部门，该模块暂无可统计人员。</div>
+                </a-form-model-item>
+              </a-form-model>
+            </a-tab-pane>
             <a-tab-pane key="advanced" tab="高级参数">
               <a-alert type="warning" show-icon message="保留原有参数管理。常用设置请在前面的分类维护，这些内置参数不能在此修改或删除。" class="tw-mb-4" />
               <raw-parameters />
@@ -97,12 +118,28 @@ export default {
   components: { RawParameters: () => import('./RawParameters.vue') },
   data() {
     return {
+      businessAreas: [
+        { key: 'customer', label: '客户与合同管理', help: '按客户当前销售负责人统计关联项目，用于客户、商机负责人选择及销售排行。' },
+        { key: 'delivery', label: '项目管理', help: '用于项目人员统计、交接承办人员及项目负责人选择。' },
+        { key: 'recruitment', label: '招聘管理', help: '用于招聘看板、交付提成排行及交付人员选择。指派人员仍须具备相应操作权限。' }
+      ],
+      businessSupported: false, businessOptions: [], businessSelected: {}, businessOriginal: {},
       activeTab: 'account', loading: false, loaded: false, saving: false, revision: 0, themeSwitcherSupported: false,
       passwordConfigured: false, passwordViewable: false, visiblePassword: '', passwordRequest: null,
       form: { initialPassword: '', sessionDays: 7, siteName: '', adminContact: '', uploadMaxMb: 50, loginNotice: '', themeSwitcherEnabled: true, docsEnabled: true, docsTitle: '使用文档' }
     }
   },
   computed: {
+    departmentTree() {
+      const nodes = new Map(this.businessOptions.map(d => [d.id, { key: String(d.id), value: String(d.id), title: d.name, children: [] }]))
+      const roots = []
+      for (const dept of this.businessOptions) {
+        const parent = nodes.get(dept.parentId)
+        if (parent && dept.parentId !== dept.id) parent.children.push(nodes.get(dept.id))
+        else roots.push(nodes.get(dept.id))
+      }
+      return roots
+    },
     canManage() { return (this.$store.getters.roles || []).includes('admin') }
   },
   watch: {
@@ -127,7 +164,21 @@ export default {
       } catch (_) { /* 拦截器显示查看失败的原因。 */ }
       finally { if (this.passwordRequest === request) this.passwordRequest = null }
     },
+    departmentSelection(key) {
+      return this.businessSelected[key].map(id => {
+        const dept = this.businessOptions.find(d => d.id === id)
+        return { value: String(id), label: dept ? dept.name : '失效部门 #' + id, invalid: !dept }
+      })
+    },
+    changeDepartments(key, items) {
+      this.$set(this.businessSelected, key, (items || []).map(item => Number(item.value)))
+    },
     apply(data) {
+      const business = data.businessDepartments
+      this.businessSupported = !!business
+      this.businessOptions = business?.options || []
+      this.businessOriginal = business?.selected || {}
+      this.businessSelected = Object.fromEntries(this.businessAreas.map(({ key }) => [key, [...(this.businessOriginal[key] || [])]]))
       this.themeSwitcherSupported = typeof data.themeSwitcherEnabled === 'boolean'
       for (const field of editableFields) this.$set(this.form, field, data[field])
       if (!this.themeSwitcherSupported) this.form.themeSwitcherEnabled = true
@@ -153,6 +204,15 @@ export default {
       try {
         const values = Object.fromEntries(editableFields.map(field => [field, this.form[field]]))
         if (!this.themeSwitcherSupported) delete values.themeSwitcherEnabled
+        if (this.businessSupported) {
+          const changes = {}
+          for (const { key } of this.businessAreas) {
+            if (JSON.stringify(this.businessSelected[key]) !== JSON.stringify(this.businessOriginal[key] || [])) {
+              changes[key] = this.businessSelected[key]
+            }
+          }
+          if (Object.keys(changes).length) values.businessDepartments = changes
+        }
         if (this.form.initialPassword) values.initialPassword = this.form.initialPassword
         const { data } = await saveSystemSettings({ revision: this.revision, values })
         this.apply(data)
@@ -169,6 +229,7 @@ export default {
 </script>
 
 <style scoped>
+.invalid-department { color: #ad4e00; margin-top: 4px; line-height: 1.6; }
 .settings-form { max-width: 680px; padding: 12px 0; }
 .current-password { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; line-height: 1.6; color: #595959; }
 .current-password code { color: #262626; user-select: all; overflow-wrap: anywhere; }

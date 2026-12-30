@@ -2,9 +2,9 @@
   <div class="monthly-commission">
     <div class="monthly-guide">
       <a-steps :current="workflowStep" size="small">
-        <a-step title="项目方案与人员" /><a-step title="客户账单审批并核定" /><a-step title="财务核对提成并审批" /><a-step title="人事读取已批提成" />
+        <a-step title="项目方案与人员" /><a-step title="客户账单审批并核定" /><a-step title="确认回款" /><a-step title="财务核对提成并审批" /><a-step title="人事读取已批提成" />
       </a-steps>
-      <p>客户账单审批通过并由财务确认提成基数后即可计算；多个项目按员工累加。开票、回款独立处理，不作为计提前置条件。</p>
+      <p>客户账单审批并核定后可预估提成。财务确认回款后按比例结算，跨月只计新增差额，退款、冲销会扣回。点击项目明细查看回款进度。</p>
     </div>
     <div class="monthly-filters">
       <label>核算月份 <a-month-picker v-model="period" value-format="YYYY-MM" :allow-clear="false" @change="monthChanged" /></label>
@@ -42,43 +42,45 @@
       <a-table-column title="核算／入薪状态" :width="180"><template slot-scope="_,r"><a-tag v-for="s in rowStatuses(r)" :key="s" :color="s==='linked'?'green':s==='approved'?'blue':s==='approving'?'orange':undefined">{{ s==='linked'?'已通过·已入薪':s==='approved'?'已通过·待入薪':commissionStatus(s) }}</a-tag><small v-if="r.reasons.length">{{ r.reasons[0] }}</small></template></a-table-column>
       <a-table-column title="操作" fixed="right" :width="150"><template slot-scope="_,r"><a @click="selectedGroup=r">项目明细</a><a v-if="canEditDraft" class="tw-ml-3" @click="openAdjustment(r)">修改提成</a></template></a-table-column>
     </a-table>
-    <a-alert v-if="!loading && !groups.length && !error" type="info" show-icon class="tw-mt-4" message="本月暂无符合条件的员工提成" description="请先完成客户账单审批、财务核定及项目提成人员确认；可从上方待处理事项进入办理。" />
+    <a-alert v-if="!loading && !groups.length && !error" type="info" show-icon class="tw-mt-4" message="本月暂无符合条件的员工提成" description="请确认客户账单审批、财务核定、回款及提成人员份额；可从上方待处理事项进入办理。" />
     <a-drawer :visible="!!selectedGroup" :title="selectedGroup ? selectedGroup.name+' · 项目提成明细' : '项目提成明细'" width="min(1420px,96vw)" @close="selectedGroup=null">
       <template v-if="selectedGroup">
-        <a-alert type="info" show-icon class="tw-mb-4" message="系统按项目方案计算提成，财务可直接修改最终金额。审批通过后，人事按最终确认金额生成工资。" />
-        <a-table :data-source="sourceDetails" row-key="key" :pagination="{pageSize:10}" :scroll="{x:1460}" size="small">
+        <a-alert type="info" show-icon class="tw-mb-4" message="未回款部分仅供预估。部分回款时，本期提成上限为对应的可结算差额。审批通过后，人事按最终确认金额生成工资。" />
+        <a-table :data-source="sourceDetails" row-key="key" :pagination="{pageSize:10}" :scroll="{x:1750}" size="small">
           <a-table-column title="项目／客户账单" :width="220" fixed="left"><template slot-scope="_,r">{{ r.projectName || r.contractName || '未归属调整' }}<small>{{ r.contractName }}</small><small>{{ r.serviceMonth }}</small><a v-if="r.statementId" @click="prepareSource({...r,actionKind:'statement'})">查看账单 #{{ r.statementId }}</a></template></a-table-column>
           <a-table-column title="核定毛利（元）" :width="135"><template slot-scope="_,r">{{ detailMoney(r.grossMargin) }}</template></a-table-column>
           <a-table-column title="提成基数（元）" :width="140"><template slot-scope="_,r">{{ detailMoney(r.commissionBase) }}<small v-if="r.calculation">{{ r.calculation.commissionBasis==='service_fee'?'服务费／差价':'毛利' }}</small></template></a-table-column>
           <a-table-column title="方案／提成角色" :width="190"><template slot-scope="_,r">{{ r.ruleName || r.rule?.name || '财务调整' }}<small>{{ departmentRoleName(r.side) }}<span v-if="r.rule && r.rule.version!=null"> · V{{ r.rule.version }}</span></small></template></a-table-column>
           <a-table-column title="比例／个人份额" :width="140"><template slot-scope="_,r">{{ r.rate==null?'历史口径':r.rate+'%' }}<small v-if="r.share!=null">个人份额 {{ r.share }}%</small></template></a-table-column>
           <a-table-column title="个人应计（元）" :width="130"><template slot-scope="_,r">{{ detailMoney(r.accruedAmount) }}</template></a-table-column>
+          <a-table-column title="预估（未回款）" :width="140"><template slot-scope="_,r">{{ r.calculationMode==='bill_net_cash' ? detailMoney(r.waitingAmount) : '—' }}</template></a-table-column>
+          <a-table-column title="已回款提成（元）" :width="150"><template slot-scope="_,r">{{ detailMoney(r.receivedCommission) }}</template></a-table-column>
           <a-table-column title="已核算／占用（元）" :width="145"><template slot-scope="_,r">{{ detailMoney(r.reservedAmount) }}</template></a-table-column>
           <a-table-column title="本月提成（元）" :width="140"><template slot-scope="_,r"><strong>{{ detailMoney(r.monthlyAmount) }}</strong><small v-if="r.side==='manual'">财务调整</small></template></a-table-column>
-          <a-table-column title="核对说明／下一步" :width="220"><template slot-scope="_,r"><small v-for="reason in r.reasons || []" :key="reason">{{ reason }}</small><small v-if="r.reason">{{ r.reason }}</small><small v-if="r.calculationMode==='bill_confirmed'">按账单正式核定计提</small><a v-if="r.actionKind" @click="prepareSource(r)">{{ actionName(r.actionKind) }}</a></template></a-table-column>
+          <a-table-column title="核对说明／下一步" :width="220"><template slot-scope="_,r"><small v-for="reason in r.reasons || []" :key="reason">{{ reason }}</small><small v-if="r.reason">{{ r.reason }}</small><small v-if="r.calculationMode==='bill_confirmed'">历史账单计提</small><small v-if="r.calculationMode==='bill_net_cash'">净回款进度 {{ r.receiptPercent }}%</small><a v-if="r.actionKind" @click="prepareSource(r)">{{ actionName(r.actionKind) }}</a></template></a-table-column>
         </a-table>
       </template>
     </a-drawer>
     <a-drawer :visible="pendingVisible" title="提成核算待处理事项" width="min(900px,96vw)" @close="pendingVisible=false">
-      <p>先处理项目方案和人员，再核定已审批的客户账单，最后回到本页核对最终提成并提交审批。</p>
+      <p>先处理项目方案和人员，再核定已审批的客户账单。开票并确认回款后，回到本页核对提成并提交审批。</p>
       <a-list :data-source="pending"><a-list-item slot="renderItem" slot-scope="r"><a-list-item-meta :title="[r.projectName || r.contractName,r.serviceMonth].filter(Boolean).join(' · ')" :description="r.reason" /><a v-if="r.kind" @click="preparePending(r)">{{ actionName(r.kind) }}</a></a-list-item></a-list>
     </a-drawer>
     <a-modal :visible="!!adjustment" title="修改员工提成草稿" ok-text="保存草稿" width="min(900px,96vw)" :confirm-loading="saving" @cancel="adjustment=null" @ok="saveAdjustment">
-      <template v-if="adjustment"><a-alert type="info" show-icon class="tw-mb-4" message="直接填写各项目的最终提成，保存即可。系统计算金额供核对，提交审批前可继续修改。" />
+      <template v-if="adjustment"><a-alert type="info" show-icon class="tw-mb-4" message="未回款的账单不能提前结算。部分回款时可调低本期金额，收齐后可核对修正最终提成。" />
         <p v-if="adjustment.lockedAmount">本月已提交／已审批锁定金额：{{ money(adjustment.lockedAmount) }} 元；本次仅修改下方草稿金额。</p>
         <a-select v-model="adjustment.userId" show-search option-filter-prop="children" placeholder="选择内部员工" style="width:100%" @change="personChanged"><a-select-option v-for="p in people" :key="p.id" :value="p.id">{{ p.name }} · {{ p.deptName || '公司直属' }}</a-select-option></a-select>
-        <a-table :data-source="adjustment.sources" row-key="attributionId" :pagination="false" size="small" class="tw-my-4"><a-table-column title="项目／合同"><template slot-scope="_,r">{{ r.projectName }}<small>{{ r.contractName }} {{ r.serviceMonth }}</small></template></a-table-column><a-table-column title="系统计算（元）"><template slot-scope="_,r">{{ detailMoney(r.ruleAmount) }}</template></a-table-column><a-table-column title="最终提成（元）"><template slot-scope="_,r"><a-input-number v-model="r.amount" :precision="2" :max="999999999999.99" :min="-999999999999.99" style="width:160px" /></template></a-table-column></a-table>
+        <a-table :data-source="adjustment.sources" row-key="attributionId" :pagination="false" size="small" class="tw-my-4"><a-table-column title="项目／合同"><template slot-scope="_,r">{{ r.projectName }}<small>{{ r.contractName }} {{ r.serviceMonth }}</small></template></a-table-column><a-table-column title="系统计算（元）"><template slot-scope="_,r">{{ detailMoney(r.ruleAmount) }}</template></a-table-column><a-table-column title="最终提成（元）"><template slot-scope="_,r"><a-input-number v-model="r.amount" :precision="2" :disabled="r.cashLocked" :max="r.cashLimited ? r.ruleAmount : 999999999999.99" :min="-999999999999.99" style="width:160px" /></template></a-table-column></a-table>
         <p><strong>本批最终提成：{{ money(adjustedTotal) }} 元</strong></p>
       </template>
     </a-modal>
     <a-modal :visible="!!bulkAdjustment" title="批量修改员工提成" ok-text="保存全部修改" width="min(1200px,96vw)" :confirm-loading="saving" :mask-closable="!saving" :closable="!saving" :body-style="{maxHeight:'72vh',overflowY:'auto'}" @cancel="closeBulkAdjustment" @ok="saveBulkAdjustment">
       <template v-if="bulkAdjustment">
-        <a-alert type="info" show-icon class="tw-mb-4" message="只修改已勾选员工，直接填写各项目的最终提成后统一保存。" />
+        <a-alert type="info" show-icon class="tw-mb-4" message="仅修改勾选员工。未回款部分不可提前结算，部分回款时可调低本期提成。" />
         <a-table :data-source="bulkAdjustment.rows" row-key="key" :pagination="false" size="small" :scroll="{x:900}">
           <a-table-column title="员工／部门" :width="170"><template slot-scope="_,r">{{ r.name }}<small>{{ r.deptName || '公司直属' }}</small></template></a-table-column>
           <a-table-column title="项目／合同" :width="260"><template slot-scope="_,r">{{ r.projectName }}<small>{{ r.contractName }} {{ r.serviceMonth }}</small></template></a-table-column>
           <a-table-column title="系统计算（元）" :width="150"><template slot-scope="_,r">{{ detailMoney(r.ruleAmount) }}</template></a-table-column>
-          <a-table-column title="最终提成（元）" :width="180"><template slot-scope="_,r"><a-input-number v-model="r.amount" :precision="2" :max="999999999999.99" :min="-999999999999.99" style="width:160px" /></template></a-table-column>
+          <a-table-column title="最终提成（元）" :width="180"><template slot-scope="_,r"><a-input-number v-model="r.amount" :precision="2" :disabled="r.cashLocked" :max="r.cashLimited ? r.ruleAmount : 999999999999.99" :min="-999999999999.99" style="width:160px" /></template></a-table-column>
         </a-table>
         <p class="tw-mt-4"><strong>已选 {{ bulkAdjustment.employeeCount }} 人 · 最终提成合计：{{ money(bulkTotal) }} 元</strong></p>
       </template>
@@ -116,8 +118,16 @@ export default {
     needsRecalculation(){if(!this.editable)return false;if(this.data.needsRecalculation)return true;return (this.data.progress || []).some(p=>{const saved=(this.data.lines || []).filter(l=>Number(l.batchId)===Number(this.data.batch.id)&&Number(l.userId)===Number(p.userId)&&Number(l.attributionId)===Number(p.attributionId)&&l.side===p.side).reduce((sum,l)=>sum+Math.round(Number(l.automaticAmount || 0)*100),0);return p.availableAmount==null?saved!==0:saved!==Math.round(Number(p.availableAmount)*100)})},
     departments(){return [...new Map([...(this.data.lines || []),...(this.data.progress || [])].filter(r=>r.deptId).map(r=>[r.deptId,{id:r.deptId,name:r.deptName || '未命名部门'}])).values()]},
     projectOptions(){return this.businessOptions('project')},contractOptions(){return this.businessOptions('contract')},
-    pending(){const rows=[...(this.data.pending || []),...(this.data.progress || []).filter(r=>r.statementId!==0&&r.actionKind&&(r.reasons || []).length).map(r=>({...r,kind:r.actionKind,reason:r.reasons.join('；')}))];return [...new Map(rows.filter(r=>(!this.query.projectId||String(r.projectId)===String(this.query.projectId))&&(!this.query.contractId||String(r.contractId)===String(this.query.contractId))&&(!this.query.customerId||String(r.customerId)===String(this.query.customerId))).map(r=>[(r.statementId || r.projectId)+':'+r.kind,r])).values()]},
-    workflowStep(){if(this.data.batch&&['approved','linked'].includes(this.data.batch.status)&&!this.groups.some(r=>r.changed))return 3;return this.pending.some(r=>r.kind==='plan')?0:this.pending.length?1:2},
+    pending(){
+      const progress=(this.data.progress || []).filter(r=>r.statementId!==0&&r.actionKind&&(r.reasons || []).length)
+        .map(r=>({...r,kind:r.actionKind,reason:r.reasons.join('；')}))
+      const rows=[...progress,...(this.data.pending || [])].filter(r=>
+        (!this.query.projectId || String(r.projectId)===String(this.query.projectId)) &&
+        (!this.query.contractId || String(r.contractId)===String(this.query.contractId)) &&
+        (!this.query.customerId || String(r.customerId)===String(this.query.customerId)))
+      return [...new Map(rows.map(r=>[(r.statementId || r.projectId)+':'+r.kind,r])).values()]
+    },
+    workflowStep(){if(this.data.batch&&['approved','linked'].includes(this.data.batch.status)&&!this.groups.some(r=>r.changed))return 4;return this.pending.some(r=>r.kind==='plan')?0:this.pending.some(r=>['basis','statement'].includes(r.kind))?1:(this.data.progress || []).some(r=>r.actionKind==='receipt')&&!this.data.previewLines?.length?2:3},
     sourceDetails(){return employeeCommissionDetails(this.selectedGroup,this.data.batch)},
     adjustedTotal(){return (this.adjustment?.sources || []).reduce((sum,r)=>sum+Math.round(Number(r.amount || 0)*100),0)/100}
   },

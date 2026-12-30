@@ -33,6 +33,7 @@ class RecruitmentMonitorIntegrationTest {
     long customer, job, talent, app;
 
     @BeforeEach void setup() {
+        jdbc.update("UPDATE sys_config SET config_value='99881' WHERE config_key='sys.business.departments.1.recruitment'");
         jdbc.update("INSERT INTO sys_dept(dept_id,dept_name) VALUES (?,'看板测试招聘部'),(?,'看板测试外部')",dept,otherDept);
         jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES (?,'看板统计测试','monitor_test','3')",role);
         for (long id : List.of(employee, outsider)) {

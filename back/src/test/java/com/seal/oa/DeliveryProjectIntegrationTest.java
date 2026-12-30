@@ -54,10 +54,11 @@ class DeliveryProjectIntegrationTest {
         jdbc.update("UPDATE sys_module_action SET status='0',flow_design_enabled=1 WHERE module_id=341802 AND action_code='assign_manager'");
         jdbc.update("INSERT INTO sys_dept(dept_id,dept_name) VALUES (99770,'项目测试部'),(99771,'其他测试部')");
         jdbc.update("UPDATE sys_dept SET parent_id=330,ancestors='0,330' WHERE dept_id=99770");
+        jdbc.update("UPDATE sys_config SET config_value='335' WHERE config_key='sys.business.departments.1.recruitment'");
         jdbc.update("MERGE INTO sys_dept(dept_id,dept_name,dept_type) KEY(dept_id) VALUES (335,'招聘交付部','internal')");
         jdbc.update("INSERT INTO sys_role(role_id,role_name,role_key,data_scope) VALUES (?,'项目测试','project_test','1'),(?,'交付测试','delivery_test','5')",role,deliveryRole);
         for (long id : List.of(manager,recruiter,free,outsider,outsideDepartment)) {
-            long department=id==manager?99770:id==outsideDepartment?99771:DeliveryProjectService.DELIVERY_DEPARTMENT_ID;
+            long department=id==manager?99770:id==outsideDepartment?99771:335L;
             jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,password,status,del_flag,phonenumber) SELECT ?,1,?,?,?,password,'0','0',? FROM sys_user WHERE user_id=4",id,department,"delivery"+id,"交付测试"+id,"139000"+id);
             jdbc.update("INSERT INTO oa_hr_employee(user_id,employee_no,employment_status) VALUES (?,?,'active')",id,"D-"+id);
             jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES (?,?)",id,id==manager?role:deliveryRole);
@@ -1118,6 +1119,8 @@ class DeliveryProjectIntegrationTest {
     @Test void rebuiltManagementDepartmentIncludesItsEmployeesAndNestedTeams() {
         jdbc.update("UPDATE sys_dept SET del_flag='2' WHERE dept_id=330");
         jdbc.update("INSERT INTO sys_dept(dept_id,dept_name,parent_id,dept_type) VALUES(99780,'项目管理部·',0,'internal'),(99781,'商务部',99780,'internal'),(99782,'外包',99780,'outsourced')");
+        assertTrue(((List<?>)projects.options().get("managers")).isEmpty(), "deleted department must not rebind by name");
+        jdbc.update("UPDATE sys_config SET config_value='99780' WHERE config_key='sys.business.departments.1.delivery'");
         jdbc.update("UPDATE sys_dept SET parent_id=99781 WHERE dept_id=99770");
         jdbc.update("UPDATE sys_user SET dept_id=99780 WHERE user_id=?",free);
         jdbc.update("UPDATE sys_user SET dept_id=99781 WHERE user_id=?",recruiter);

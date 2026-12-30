@@ -112,7 +112,8 @@ public class PendingWorkflowService {
             if(kind.equals("recruit-entry")){join=" JOIN oa_delivery_project p ON p.id=b.project_id";scope="p.tenant_id=?";fields="b.onboarding_request_id AS workflow_request_id";}
             if(kind.equals("record")||kind.equals("statement")){join=" JOIN oa_crm_contract c ON c.id=b.contract_id";scope="c.tenant_id=?";if(kind.equals("record")){join=" JOIN oa_merchant c ON c.id=b.customer_id";}}
             if(kind.equals("handover"))fields+=",b.review_request_id,b.assignment_request_id";
-            for(var chunk:chunks(ids))for(var row:rows("SELECT b.id,"+fields+" FROM "+table+" b"+join+" WHERE "+scope+" AND b.id IN ("+marks(chunk.size())+")",args(tenant,chunk)))for(String key:List.of("workflowRequestId","reviewRequestId","assignmentRequestId"))add(result,number(row.get("id")),number(row.get(key)));
+            if(kind.equals("project"))fields+=",b.launch_request_id";
+            for(var chunk:chunks(ids))for(var row:rows("SELECT b.id,"+fields+" FROM "+table+" b"+join+" WHERE "+scope+" AND b.id IN ("+marks(chunk.size())+")",args(tenant,chunk)))for(String key:List.of("workflowRequestId","reviewRequestId","assignmentRequestId","launchRequestId"))add(result,number(row.get("id")),number(row.get(key)));
         }else if(kind.equals("contract")){
             for(var chunk:chunks(ids))for(var row:rows("SELECT c.id,c.lifecycle_request_id,v.snapshot_json FROM oa_crm_contract c LEFT JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.version_no WHERE c.tenant_id=? AND c.id IN ("+marks(chunk.size())+")",args(tenant,chunk))){long id=number(row.get("id"));add(result,id,number(row.get("lifecycleRequestId")));var snap=object(row.get("snapshotJson"));add(result,id,number(snap.get("workflowRequestId")));add(result,id,number(snap.get("signWorkflowRequestId")));}
         }else if(Set.of("job","talent","application").contains(kind)){

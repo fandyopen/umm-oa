@@ -1,6 +1,10 @@
 package com.seal.oa.oa;
 
 import com.seal.oa.system.DataScopeService;
+import com.seal.oa.system.BusinessDepartments;
+import com.seal.oa.system.DepartmentMemberOptions;
+import com.seal.oa.system.MemberIdentity;
+import com.seal.oa.common.JdbcMaps;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -19,6 +23,25 @@ public class CustomerAccessService {
     public CustomerAccessService(JdbcTemplate jdbc, DataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.dataScopes = dataScopes;
+    }
+
+    public List<Map<String,Object>> ownerOptions(long userId, String keyword) {
+        return new BusinessDepartments(jdbc, tenant(userId))
+                .owners(userId, dataScopes.resolve(userId), keyword);
+    }
+
+    // A former salesperson can still have customers to transfer. Collaborators can work in other departments.
+    public List<Map<String,Object>> assignmentOptions(long actor, boolean previousOwner) {
+        long tenant = tenant(actor);
+        String condition = previousOwner
+                ? " AND EXISTS (SELECT 1 FROM oa_merchant m WHERE m.owner_user_id=u.user_id AND m.tenant_id=u.tenant_id)"
+                : " AND NOT EXISTS (SELECT 1 FROM oa_hr_employee e WHERE e.user_id=u.user_id AND e.employment_status='departed')";
+        var rows = JdbcMaps.camelCase(jdbc.queryForList("""
+                SELECT u.user_id,u.nick_name AS name,u.dept_id,d.dept_name
+                FROM sys_user u LEFT JOIN sys_dept d ON d.dept_id=u.dept_id AND d.tenant_id=u.tenant_id
+                WHERE u.tenant_id=? AND u.status='0' AND u.del_flag='0' AND %s %s ORDER BY u.user_id
+                """.formatted(MemberIdentity.internalCondition("u"), condition), tenant));
+        return DepartmentMemberOptions.paths(jdbc, tenant, filterRows(actor, rows, "userId"));
     }
 
     public boolean canAccessOwner(long userId, Object ownerId) {

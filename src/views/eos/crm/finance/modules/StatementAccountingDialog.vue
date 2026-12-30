@@ -2,7 +2,7 @@
   <a-modal :visible="!!statement" title="财务核定毛利与提成" :width="760" :confirm-loading="busy" :mask-closable="!busy" :closable="!busy" :body-style="{ maxHeight: '72vh', overflowY: 'auto' }" ok-text="确认核定" @cancel="close" @ok="submit">
     <template v-if="statement">
       <a-alert class="notice" type="info" show-icon message="在此统一核定本账单的毛利和可提成基数。项目已选择基础提成方案并确认提成人员后，月度提成核算会直接使用本次核定结果。" />
-      <a-alert class="notice" show-icon type="info" message="按本期客户账单金额核定毛利与提成基数。账单审批通过且财务确认后即可计算提成，不要求实际开票或回款。" />
+      <a-alert class="notice" show-icon type="info" message="按本期客户账单金额核定毛利与提成基数。账单审批通过且财务确认后可预估提成，实际结算以累计净回款为准。" />
       <a-alert v-if="statement.accountingNeedsReview" class="notice" type="warning" show-icon message="核定资料已变化，请按当前客户账单重新核定毛利和提成基数。" />
       <a-descriptions bordered size="small" :column="2" class="notice">
         <a-descriptions-item label="项目">{{ statement.projectName || '历史合同级账单' }}</a-descriptions-item>
@@ -12,7 +12,7 @@
         <a-descriptions-item label="已确认净回款">{{ money(statement.netReceivedAmount) }} 元</a-descriptions-item>
         <a-descriptions-item label="本次核算基数（账单金额）"><strong>{{ money(statement.accountingBasisAmount) }} 元</strong></a-descriptions-item>
       </a-descriptions>
-      <p class="hint">开票与回款金额仅供参考。成本和税费填写本期整张客户账单对应的金额，后续开票不重复核定或计提。</p>
+      <p class="hint">开票金额不计入回款。成本和税费填写本期整张客户账单对应的金额，后续开票不重复核定或计提。</p>
       <a-form-model layout="vertical">
         <a-form-model-item label="公司直接成本（元）" required>
           <a-input-number v-model="form.directCostAmount" :min="0" :max="999999999999.99" :precision="2" class="full" placeholder="填写本次核算基数对应的成本" />
@@ -34,7 +34,7 @@
           <div><span>核定毛利（自动计算）</span><strong :class="{ loss: Number(preview.grossMargin) < 0 }">{{ preview.grossMargin }} 元</strong></div>
           <p>核算基数 − 公司直接成本 − 项目税费</p>
           <div><span>核定可提成基数</span><strong>{{ preview.commissionableAmount }} 元</strong></div>
-          <p>{{ form.commissionBasis === 'gross_margin' ? '按毛利计提，亏损时基数为 0。' : '按单独核定的服务费／差价计提。' }}账单审批通过后按核定基数及项目比例计提；开票、回款独立处理，已核算来源不重复计提。</p>
+          <p>{{ form.commissionBasis === 'gross_margin' ? '按毛利计提，亏损时基数为 0。' : '按单独核定的服务费／差价计提。' }}审批通过后按项目比例预估，回款后只结算本期新增差额。</p>
         </div>
         <a-form-model-item label="核算备注"><a-textarea v-model="form.remark" :rows="2" :max-length="2000" /></a-form-model-item>
       </a-form-model>
