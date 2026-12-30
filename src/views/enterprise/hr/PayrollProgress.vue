@@ -16,7 +16,7 @@
 <script>
 export default {
   name: 'PayrollProgress',
-  props: { progress: { type: Object, required: true }, scope: String }
+  props: { progress: { type: Object, required: true }, scope: { type: String, default: '' } }
 }
 </script>
 <style scoped>
@@ -41,15 +41,18 @@ export default {
 .progress-message .warning { color: #ad5700; }
 .progress-scope { color: #22766c; font-weight: 500; }
 .progress-actions { gap: 6px; margin-left: auto; }
+</style>
+<style>
+/* Keep these nested selectors outside Vue 2's scoped-style transform. */
 @container (max-width: 930px) {
-  .payroll-progress ::v-deep .ant-steps-item:not(:first-child) { margin-left: 5px; padding-left: 4px; }
-  .payroll-progress ::v-deep .ant-steps-item-title { padding-right: 6px; font-size: 12px; }
-  .payroll-progress ::v-deep .ant-steps-item-icon { margin-right: 4px; }
+  .payroll-progress .ant-steps-item:not(:first-child) { margin-left: 5px; padding-left: 4px; }
+  .payroll-progress .ant-steps-item-title { padding-right: 6px; font-size: 12px; }
+  .payroll-progress .ant-steps-item-icon { margin-right: 4px; }
 }
 @container (max-width: 760px) {
-  .payroll-progress ::v-deep .ant-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(102px, 1fr)); gap: 10px 4px; }
-  .payroll-progress ::v-deep .ant-steps-item { margin: 0 !important; padding: 0 !important; }
-  .payroll-progress ::v-deep .ant-steps-item-title::after { display: none; }
-  .payroll-progress ::v-deep .ant-steps-item-content { min-height: 0; }
+  .payroll-progress .ant-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(102px, 1fr)); gap: 10px 4px; }
+  .payroll-progress .ant-steps-item { margin: 0 !important; padding: 0 !important; }
+  .payroll-progress .ant-steps-item-title::after { display: none; }
+  .payroll-progress .ant-steps-item-content { min-height: 0; }
 }
 </style>

@@ -13,8 +13,14 @@
     </div>
     <a-spin :spinning="loading" :delay="200">
       <payroll-progress :progress="progress" :scope="progressScope">
-        <a-select v-if="progressOptions.length > 1" :value="progressBatch && progressBatch.id" size="small"
-          style="width: 185px" aria-label="查看批次进度" @change="progressId = $event">
+        <a-select
+          v-if="progressOptions.length > 1"
+          :value="progressBatch && progressBatch.id"
+          size="small"
+          style="width: 185px"
+          aria-label="查看批次进度"
+          @change="progressId = $event"
+        >
           <a-select-option v-for="row in progressOptions" :key="row.id" :value="row.id">
             #{{ row.id }} · {{ row.projectName || statusNames[row.batchType] }}
           </a-select-option>
