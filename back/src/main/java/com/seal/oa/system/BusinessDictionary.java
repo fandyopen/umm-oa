@@ -58,8 +58,31 @@ public final class BusinessDictionary {
     public static void requireDeletable(JdbcTemplate jdbc, String type, Object value) {
         if ("OpportunitySourceDetails".equals(type) && jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant WHERE source_detail=?",Long.class,value)>0)
             throw new ApiException(409,"已有客户引用此来源明细，请改用停用");
-        if (OpportunityDictionaryMigration.TYPES.contains(type) && jdbc.queryForObject("SELECT COUNT(*) FROM biz_record WHERE module='/project/business/list' AND payload_json LIKE ?",Long.class,"%\""+value+"\"%")>0)
-            throw new ApiException(409,"已有商机引用此选项，请改用停用");
+        if (CUSTOMER_SOURCE.equals(type)) {
+            for (String code:jdbc.queryForList("SELECT dict_value FROM sys_dict_data WHERE dict_type='OpportunitySourceDetails'",String.class))
+                if (code.startsWith(value+"_")) throw new ApiException(409,"请先处理此来源下的明细，或停用一级来源");
+        }
+        if (OpportunityDictionaryMigration.TYPES.contains(type)) {
+            String field=switch(type){
+                case "OpportunityTypes" -> "opportunityTypes";
+                case "OpportunityInvoiceTypes" -> "invoiceTypes";
+                case "OpportunityFollowupFrequency" -> "frequency";
+                default -> "";
+            };
+            if(!field.isEmpty()) {
+                var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+                for(String json:jdbc.queryForList("SELECT payload_json FROM biz_record WHERE module='/project/business/list' UNION ALL SELECT payload_json FROM oa_workflow_request WHERE module_id=340590 AND status='running'",String.class)){
+                    try {
+                        var node=mapper.readTree(json).path(field);
+                        if(node.isArray()){
+                            for(var item:node) if(value.equals(item.asText()))throw new ApiException(409,"已有商机引用此选项，请改用停用");
+                        }else if(value.equals(node.asText()))throw new ApiException(409,"已有商机引用此选项，请改用停用");
+                    }catch(com.fasterxml.jackson.core.JsonProcessingException ex){
+                        throw new ApiException(409,"商机历史格式异常，暂时无法检查引用");
+                    }
+                }
+            }
+        }
         if (CONTRACT_SERVICE.equals(type) && contractReferences(jdbc,value)>0) throw new ApiException(409, "已有合同或历史版本使用此分类，请停用或选择替代分类后删除");
         if (customerReferences(jdbc, type, value) > 0) throw new ApiException(409, "已有客户档案使用此选项，不能删除；可停用或修改显示名称");
         if (HR_EMPLOYMENT.equals(type) && employmentReferences(jdbc, value) > 0) throw new ApiException(409, "已有员工档案使用此选项，不能删除；可停用或修改显示名称");

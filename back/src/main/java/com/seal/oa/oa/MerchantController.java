@@ -125,7 +125,9 @@ public class MerchantController {
             }
             try {
                 // System-owned columns in exported files cannot drive business actions.
-                for(String key:List.of("sales","lastFollowupTime","attachment","contractDrafts","customerFiles","publicPool"))row.remove(key);
+                for(String key:List.of("sales","lastFollowupTime","attachment","contractDrafts","customerFiles","publicPool",
+                        "contractAmount","receivedAmount","contractExpireDate","lastPaymentDate","cooperationPositions","referralCount","hireCount",
+                        "sealMerchantUsers","sealMerchantAccounts","collaboratorIds"))row.remove(key);
                 if(text(value(row.get("ownerUserName"),"")) && number(row.get("ownerUserId"),0)==0){
                     String owner=value(row.get("ownerUserName"),"").trim();
                     var ids=jdbc.queryForList("SELECT user_id FROM sys_user WHERE tenant_id=? AND del_flag='0' AND status='0' AND (nick_name=? OR user_name=?)",

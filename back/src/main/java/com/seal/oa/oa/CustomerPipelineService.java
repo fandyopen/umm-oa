@@ -203,7 +203,7 @@ public class CustomerPipelineService {
 
     @SuppressWarnings("unchecked")
     void guideContracts(List<Map<String,Object>> rows) {
-        // 项目数量和交接权限只查询当前页，导出不加载这些操作信息。
+        // 列表按页加载，导出按批加载。服务费仅来自有权限查看的项目。
         var contracts=new ArrayList<Map<String,Object>>();
         for (var row:rows) {
             if (row.get("pipelineContract") instanceof Map<?,?> contract)
@@ -223,7 +223,7 @@ public class CustomerPipelineService {
             String fee=OpportunityProfile.joined(labels,"ServiceFeeRules",data.get("serviceFeeRule"));
             if(fee.isBlank())continue;
             if(data.get("serviceConfig") instanceof Map<?,?> config){
-                if(!blank(config.get("managementFeeUnit")))fee+=" "+Objects.toString(config.get("signedUnitPrice"),"")+OpportunityProfile.UNITS.getOrDefault(String.valueOf(config.get("managementFeeUnit")),"");
+                if(!blank(config.get("managementFeeUnit")))fee+=" "+Objects.toString(config.get("signedUnitPrice"),"单价待确认 ")+OpportunityProfile.UNITS.getOrDefault(String.valueOf(config.get("managementFeeUnit")),"");
                 if(ContractServiceFeeRule.percentage(String.valueOf(data.get("serviceFeeRule"))))fee+=" "+Objects.toString(config.get("serviceFeePercent"),"待确认")+"%";
             }
             fees.computeIfAbsent(id(item.get("contractId")),k->new ArrayList<>()).add(item.get("name")+" · "+fee);

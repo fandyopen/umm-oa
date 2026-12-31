@@ -10,7 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.List;
 import java.util.Map;
 
-/** 客户首次跟进提醒：保存时派发一次，实际跟进后办结。 */
+/** 首次跟进和计划到期复用同一条客户待办，实际跟进后办结。 */
 @Service
 public class CustomerFollowupReminderService {
     public static final String BUSINESS_TYPE = "crmCustomerFollowup";
@@ -67,7 +67,7 @@ public class CustomerFollowupReminderService {
                     """,Long.class,customer.get("tenant_id"),customerId,current==null?0:CustomerOpportunityStore.id(current.get("id")),
                         current!=null&&Boolean.TRUE.equals(current.get("reactivated"))?1:0,current==null?0:1)>0)eligible=false;
                 if(followed&&eligible){
-                    var latest=jdbc.queryForList("SELECT next_followup_time,followup_time FROM oa_customer_followup WHERE merchant_id=? ORDER BY followup_time DESC,id DESC LIMIT 1",customerId);
+                    var latest=jdbc.queryForList("SELECT next_followup_time,followup_time FROM oa_customer_followup WHERE merchant_id=? AND tenant_id=? ORDER BY followup_time DESC,id DESC LIMIT 1",customerId,customer.get("tenant_id"));
                     if(!latest.isEmpty()&&latest.get(0).get("next_followup_time")!=null){
                         var next=latest.get(0).get("next_followup_time").toString();
                         due=next.compareTo(java.time.LocalDateTime.now().toString().replace('T',' '))<=0;
