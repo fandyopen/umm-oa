@@ -336,12 +336,17 @@ public class DeliveryProjectService {
     }
     /** Count the overview's all-state project scope without loading project forms or finances. */
     public Map<Long,Long> contractProjectCounts(Collection<Long> contracts){
+        var counts=new LinkedHashMap<Long,Long>();
+        for(var row:visibleContractProjects(contracts))counts.merge(num(row.get("contractId")),1L,Long::sum);
+        return counts;
+    }
+    public List<Map<String,Object>> visibleContractProjects(Collection<Long> contracts){
         long actor=AuthContext.userId();
         if(!system.hasModuleAccess(actor,LEDGER)||!system.hasModuleAction(actor,LEDGER,"view_projects")&&!system.hasModuleAction(actor,LEDGER,"view_department"))throw new ApiException(403,"没有项目列表查看权限");
-        var counts=new LinkedHashMap<Long,Long>();if(contracts.isEmpty())return counts;
+        var counts=new ArrayList<Map<String,Object>>();if(contracts.isEmpty())return counts;
         var args=new ArrayList<Object>();args.add(tenant());args.addAll(contracts);
         for(var p:s.rows("SELECT p.*,u.dept_id AS manager_dept_id FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id JOIN oa_merchant m ON m.id=p.customer_id LEFT JOIN sys_user u ON u.user_id=p.manager_user_id WHERE p.tenant_id=? AND p.deleted=0 AND p.contract_id IN ("+String.join(",",Collections.nCopies(contracts.size(),"?"))+")",args.toArray()))
-            if(managementCanSee(p,actor))counts.merge(num(p.get("contractId")),1L,Long::sum);
+            if(managementCanSee(p,actor))counts.add(p);
         return counts;
     }
     private boolean matches(Map<String,Object> p, Map<String,String> q) {

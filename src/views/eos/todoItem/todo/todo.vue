@@ -246,14 +246,14 @@ export default {
         this.$set(item, 'isRead', true)
         return
       }
-      updateReadUsers(item.workflowId, item.taskId, 1).then(res => {
+      return updateReadUsers(item.workflowId, item.taskId, 1).then(res => {
         // 设置本地缓存
         this.$set(item, 'isRead', true)
       })
     },
     // 未读事件
     handleMarkUnread(item) {
-      updateReadUsers(item.workflowId, item.taskId, 0).then(res => {
+      return updateReadUsers(item.workflowId, item.taskId, 0).then(res => {
         // 设置本地缓存
         this.$set(item, 'isRead', false)
       })

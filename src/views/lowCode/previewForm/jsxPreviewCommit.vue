@@ -177,7 +177,7 @@ export default {
   methods: {
     submitForm(callbackFunc) {
       const isTableValid = this.checkTableData()
-      this.$refs[this.confGlobal.formRef].validate(valid => {
+      return new Promise(resolve => this.$refs[this.confGlobal.formRef].validate(resolve)).then(valid => {
         if (!valid) return
         if (!isTableValid) return
         // this.$notify({
@@ -191,7 +191,7 @@ export default {
         // })
         // TODO 提交表单
         if (callbackFunc instanceof Function) {
-          callbackFunc(this.formModel)
+          return callbackFunc(this.formModel)
         }
       })
     },

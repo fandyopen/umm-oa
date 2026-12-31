@@ -186,7 +186,10 @@ public class BusinessCleanupService {
                 jdbc.update("INSERT INTO sys_business_deleted_record(table_name,record_id,tenant_id,cleanup_id) VALUES(?,?,?,?)",row.table,s(row.values.get(BusinessCleanupSql.key(row.table))),user.tenantId(),operation);soft++;
             }
         }
-        if (soft > 0) PayrollMonthKeys.release(jdbc, operation);
+        if (soft > 0) {
+            PayrollMonthKeys.release(jdbc, operation);
+            AttendanceMonthKeys.release(jdbc, operation);
+        }
         if(hard==0&&soft==0)throw new ApiException(409,"所选记录已经软删除；可在清理记录中恢复，或重新预览后选择彻底删除");
         var result=new LinkedHashMap<String,Object>();result.put("id",operation);result.put("physicalDeleted",hard);result.put("softDeleted",soft);result.put("rootCount",plan.roots.size());result.put("tables",summaryTables(plan));result.put("restorable",soft>0);
          refreshCustomerTotals(plan.rows.values());
@@ -210,6 +213,7 @@ public class BusinessCleanupService {
         Set<String> restored=new HashSet<>();for(var row:rows)restored.add(s(row.get("table_name"))+":"+s(row.get("record_id")));
         var affected=new ArrayList<Row>();for(var marker:rows){String table=s(marker.get("table_name"));var found=data.cleanupRows(table,BusinessCleanupSql.key(table),marker.get("record_id"),true,tenant());if(found.isEmpty())throw new ApiException(409,"部分原始记录已被物理删除，请从备份核对后处理");affected.add(new Row(table,found.get(0)));for(var rel:data.cleanupRelations())if(rel.table().equals(table)&&BusinessCleanupSql.TABLES.contains(rel.target())&&found.get(0).get(rel.column())!=null){var parent=data.cleanupRows(rel.target(),rel.targetColumn(),found.get(0).get(rel.column()),false,tenant());for(var p:parent)if(deleted(rel.target(),p.get(BusinessCleanupSql.key(rel.target())))&&!restored.contains(identity(rel.target(),p)))throw new ApiException(409,"仍有关联上游处于已删除状态，请先恢复上游清理批次");}}
         PayrollMonthKeys.restore(jdbc, id);
+        AttendanceMonthKeys.restore(jdbc, id);
         int count=jdbc.update("DELETE FROM sys_business_deleted_record WHERE cleanup_id=? AND tenant_id=?",id,admin().tenantId());refreshCustomerTotals(affected);catalogCache.remove(admin().tenantId());return Map.of("restored",count,"id",id);
     })));}
     public byte[] backup(String id){return raw(()->{var rows=jdbc.queryForList("SELECT backup_name FROM sys_business_cleanup_history WHERE id=? AND tenant_id=?",id,admin().tenantId());if(rows.isEmpty())throw new ApiException(404,"清理记录不存在");Path path=backups.resolve(s(rows.get(0).get("backup_name"))).normalize();if(!path.getParent().equals(backups))throw new ApiException(400,"备份路径无效");try{return Files.readAllBytes(path);}catch(Exception e){throw new ApiException(404,"清理备份不存在");}});}

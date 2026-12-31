@@ -282,9 +282,9 @@ public class HrPayrollService {
         d.require(PAYROLL, "generate");
         return d
                 .rows(
-                        "SELECT id,period,status FROM oa_hr_attendance_batch WHERE period=? AND"
-                                + " kind='monthly' AND status='confirmed' ORDER BY id DESC",
-                        period(period))
+                        "SELECT id,period,status,revision FROM oa_hr_attendance_batch WHERE period=? AND"
+                                + " kind='monthly' AND status='confirmed' AND tenant_id=? AND archive_active_slot=1",
+                        period(period),d.system.requireCurrentUser().tenantId())
                 .stream()
                 .filter(
                         row -> {
@@ -304,7 +304,8 @@ public class HrPayrollService {
         readAccess(finance);
         var result = new ArrayList<Map<String, Object>>();
         StringBuilder sql = new StringBuilder("""
-                SELECT p.*, CASE WHEN p.attendance_id IS NOT NULL AND (a.id IS NULL OR a.status<>'confirmed')
+                SELECT p.*, CASE WHEN p.attendance_id IS NOT NULL AND (a.id IS NULL OR a.status<>'confirmed'
+                                    OR a.archive_active_slot IS NULL OR p.attendance_revision IS NULL OR a.revision<>p.attendance_revision)
                                  THEN 1 ELSE 0 END AS attendance_changed
                 FROM oa_hr_payroll p LEFT JOIN oa_hr_attendance_batch a ON a.id=p.attendance_id
                 WHERE p.status<>'void' AND (p.status<>'superseded' OR p.merged_into_payroll_id IS NOT NULL)
@@ -379,11 +380,14 @@ public class HrPayrollService {
         }
         b.put("rules", d.object(b.remove("rulesJson")));
         b.put("rulesChanged", "regular".equals(b.get("batchType")) && ruleService.changed(text(b.get("period")), d.object(b.get("rules"))));
+        // Keep full pre-recalculation snapshots in the audit table, not in every payroll response.
         b.put(
                 "history",
-                d.rows(
-                        "SELECT action,operator_id,create_time,detail_json FROM oa_hr_history WHERE"
-                                + " entity_type='payroll' AND entity_id=? ORDER BY id DESC",
+                d.rows("""
+                        SELECT action,operator_id,create_time,
+                               CASE WHEN action='重算前工资快照' THEN '{}' ELSE detail_json END AS detail_json
+                        FROM oa_hr_history WHERE entity_type='payroll' AND entity_id=? ORDER BY id DESC
+                        """,
                         id).stream().map(h -> {
                             h.put("detail", d.object(h.remove("detailJson")));
                             return h;
@@ -444,8 +448,22 @@ public class HrPayrollService {
 
     boolean attendanceChanged(Map<String, Object> batch) {
         return optionalId(batch.get("attendanceId")) > 0
-                && d.rows("SELECT id FROM oa_hr_attendance_batch WHERE id=? AND status='confirmed'",
-                        batch.get("attendanceId")).isEmpty();
+                && d.rows("SELECT id FROM oa_hr_attendance_batch WHERE id=? AND status='confirmed'"
+                        + " AND archive_active_slot=1 AND revision=?",
+                        batch.get("attendanceId"),batch.get("attendanceRevision")).isEmpty();
+    }
+
+    private Map<String,Object> confirmedMonth(String period, Map<String,Object> request) {
+        var months = d.rows("SELECT id,revision FROM oa_hr_attendance_batch WHERE period=? AND kind='monthly'"
+                + " AND tenant_id=? AND archive_active_slot=1 AND status='confirmed' FOR UPDATE",
+                period,d.system.requireCurrentUser().tenantId());
+        if (months.isEmpty()) throw new ApiException(409, "请先在人事考勤中确认本月的月度汇总");
+        var month = months.get(0);
+        if ((request.get("attendanceId") != null && id(request.get("attendanceId")) != id(month.get("id")))
+                || (request.get("attendanceRevision") != null
+                    && id(request.get("attendanceRevision")) != id(month.get("revision"))))
+            throw new ApiException(409, "本月考勤已变化，请刷新后再核算");
+        return month;
     }
 
     String sourceSignature(long user, String period) {
@@ -488,11 +506,8 @@ public class HrPayrollService {
         d.require(PAYROLL, "generate");
         commissionMutex();
         String period = period(b.get("period"));
-        long source = id(b.get("attendanceId"));
-        var a = d.one("SELECT * FROM oa_hr_attendance_batch WHERE id=? FOR UPDATE", source);
-        d.expect(a, "confirmed");
-        if (!period.equals(a.get("period")) || !"monthly".equals(a.get("kind")))
-            throw new ApiException(400, "请选择本月已确认的月度考勤");
+        var a = confirmedMonth(period, b);
+        long source = id(a.get("id"));
         var rules = ruleService.resolve(period, b);
         var rows = attendance.visibleRows(source, false);
         if (rows.size() != attendance.memberUserIds(source).size()) throw new ApiException(403, "工资批次包含超出权限的员工");
@@ -507,9 +522,9 @@ public class HrPayrollService {
         long batch;
         try {
             batch = d.insert(
-                    "INSERT INTO oa_hr_payroll(period,batch_type,regular_key,attendance_id,rules_json,create_by)"
-                            + " VALUES(?,'regular',?,?,?,?)",
-                    period, period, source, d.json(rules), AuthContext.userId());
+                    "INSERT INTO oa_hr_payroll(period,batch_type,regular_key,attendance_id,attendance_revision,rules_json,create_by)"
+                            + " VALUES(?,'regular',?,?,?,?,?)",
+                    period, period, source, a.get("revision"), d.json(rules), AuthContext.userId());
         } catch (org.springframework.dao.DuplicateKeyException conflict) {
             throw new ApiException(409, "本月工资表已生成或恢复，请刷新工资列表后查看");
         }
@@ -640,11 +655,8 @@ public class HrPayrollService {
                 && !Boolean.TRUE.equals(body.get("discardAdjustments")))
             throw new ApiException(409, "工资已有核对或调整，请导出留存并明确确认后重算");
         String recalcReason = required(body.get("reason"), "重算原因", 1000);
-        long source = id(body.get("attendanceId"));
-        var a = d.one("SELECT * FROM oa_hr_attendance_batch WHERE id=? FOR UPDATE", source);
-        d.expect(a, "confirmed");
-        if (!a.get("period").equals(b.get("period")) || !"monthly".equals(a.get("kind")))
-            throw new ApiException(400, "考勤月份或类型不一致");
+        var a = confirmedMonth(text(b.get("period")), body);
+        long source = id(a.get("id"));
         var rows = attendance.visibleRows(source, false);
         if (rows.size() != attendance.memberUserIds(source).size()) throw new ApiException(403, "考勤包含越权员工");
         rows = rows.stream().filter(r -> !d.system.isOutsourced(id(r.get("userId")))).toList();
@@ -675,8 +687,9 @@ public class HrPayrollService {
         relinkCommissionSources(batch, commissionReasons);
         d.jdbc.update(
                 "UPDATE oa_hr_payroll SET"
-                    + " attendance_id=?,rules_json=?,status='draft',revision=revision+1 WHERE id=?",
+                    + " attendance_id=?,attendance_revision=?,rules_json=?,status='draft',revision=revision+1 WHERE id=?",
                 source,
+                a.get("revision"),
                 d.json(rules),
                 batch);
         d.history("payroll", batch, null, "重新核算工资", body);
@@ -1062,6 +1075,16 @@ public class HrPayrollService {
         return detail(payroll, false);
     }
 
+    // Re-read under locks as an edit may have committed after the workflow transaction started.
+    private boolean currentAttendanceForSubmission(Map<String, Object> payroll) {
+        if (optionalId(payroll.get("attendanceId")) == 0) return true;
+        return com.seal.oa.system.BusinessCleanupScope.raw(() -> !d.rows("""
+                SELECT p.id FROM oa_hr_payroll p JOIN oa_hr_attendance_batch a ON a.id=p.attendance_id
+                WHERE p.id=? AND p.revision=? AND a.status='confirmed' AND a.archive_active_slot=1
+                  AND a.revision=p.attendance_revision FOR UPDATE
+                """, payroll.get("id"), payroll.get("revision")).isEmpty());
+    }
+
     public void validateWorkflow(WorkflowActionContext ctx) {
         if (ctx.moduleId() != PAYROLL || !"submit".equals(ctx.actionCode()))
             throw new ApiException(400, "工资审批动作无效");
@@ -1075,9 +1098,10 @@ public class HrPayrollService {
                 throw new ApiException(409, "员工收款账户已变更，请先同步最新收款账户并重新核对");
         } else if (optionalId(b.get("workflowRequestId")) != ctx.requestId()
                 || !"approving".equals(b.get("status"))) throw new ApiException(409, "工资审批版本已变化");
-        if (attendanceChanged(b)) throw new ApiException(409, "考勤已有新版本，请重新核算工资后提交");
+        if (attendanceChanged(b) || !currentAttendanceForSubmission(b))
+            throw new ApiException(409, "月度考勤已变化，请确认考勤并重新核算工资后提交");
         if (sourcesChanged(b, items(batch)))
-            throw new ApiException(409, "薪资标准、任职日期或每日考勤已有变化，请重新核算工资");
+            throw new ApiException(409, "薪资标准或任职日期已有变化，请重新核算工资");
         if (d.jdbc.queryForObject(
                         "SELECT COUNT(*) FROM oa_hr_payroll_item WHERE payroll_id=? AND verified=0",
                         Long.class,

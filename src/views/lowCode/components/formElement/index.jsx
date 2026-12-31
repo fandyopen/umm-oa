@@ -202,11 +202,7 @@ export default {
     },
     // 提交表单
     submitForm(callbackFunc) {
-      this.$refs.jsxPreviewCommit.submitForm(formData => {
-        if (callbackFunc instanceof Function) {
-          callbackFunc(formData)
-        }
-      })
+      return this.$refs.jsxPreviewCommit.submitForm(callbackFunc)
     },
     // 重置表单
     resetForm() {

@@ -244,7 +244,7 @@ export default {
     this.loadTypes()
     this.loadLocations()
     this.load()
-    if (this.$route.query.userId) this.open({ userId: this.$route.query.userId })
+    if (this.$route.query.userId) this.open({ userId: this.$route.query.userId }, this.$route.query.tab)
   },
   methods: {
     dateText,
@@ -307,10 +307,10 @@ export default {
       this.employee = form
     },
     async reloadSalaries() { this.setEmployee((await hr('/employees/' + this.employee.userId)).data) },
-    async open(row) {
+    async open(row, tab) {
       if (!this.isInternalTab) return
       this.setEmployee((await hr('/employees/' + row.userId)).data)
-      this.tab = 'profile'
+      this.tab = tab === 'payAccount' ? 'payAccount' : 'profile'
     },
     async save() {
       const accountOnly = this.tab === 'payAccount'

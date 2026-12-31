@@ -56,6 +56,8 @@ import {
   Collapse
 } from 'ant-design-vue'
 import 'ant-design-vue/dist/antd.less'
+import { installBusinessTable } from '/src/components/Table/businessTable.js'
+import '/src/components/Table/businessTable.css'
 import SDrawer from '/src/components/Drawer/index.js'
 import themePluginConfig from '/src/config/themePluginConfig.js'
 import { installOverlayNavigation } from '/src/utils/overlayNavigation.js'
@@ -80,6 +82,7 @@ Vue.use(Row)
 Vue.use(Col)
 Vue.use(Modal)
 Vue.use(Table)
+installBusinessTable(Vue, Table)
 Vue.use(Tabs)
 Vue.use(Icon)
 Vue.use(Badge)

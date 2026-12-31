@@ -183,7 +183,7 @@ CREATE TABLE IF NOT EXISTS oa_hr_history (
     entity_id BIGINT NOT NULL,
     user_id BIGINT,
     action VARCHAR(64) NOT NULL,
-    detail_json TEXT,
+    detail_json LONGTEXT,
     operator_id BIGINT NOT NULL,
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

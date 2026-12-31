@@ -69,6 +69,9 @@ public class ModuleService {
                     && !isModuleAllowed(row, moduleId, permissions, expandedAllowedIds)) {
                 continue;
             }
+            if (moduleId == 340352L || moduleId == 340590L) row.put("moduleName","客户商机");
+            // 保留旧路由和独立授权。仅有商机权限的角色仍可进入其原有数据范围。
+            if (moduleId == 340590L && nodes.containsKey(340352L)) row.put("hidden",1);
             Map<String, Object> meta = new LinkedHashMap<>();
             meta.put("title", row.get("moduleName"));
             meta.put("icon", row.get("icon"));

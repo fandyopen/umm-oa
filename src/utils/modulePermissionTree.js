@@ -98,7 +98,8 @@ export function readOnlyPermissionSelection(nodes, keys, targetKey) {
 
 export function groupedPermissionTree(nodes = []) {
   const labels = { view: '普通查看', sensitive: '敏感数据查看', operation: '业务操作', approval: '审批与办理', export: '导出与下载' }
-  return nodes.map(node => {
+  const hasBoth = nodes.some(node => String(node.id) === '340352') && nodes.some(node => String(node.id) === '340590')
+  const grouped = nodes.map(node => {
     const modules = (node.children || []).filter(child => !child.isAction)
     const actions = (node.children || []).filter(child => child.isAction)
     const groups = Object.entries(labels).flatMap(([category, label]) => {
@@ -107,6 +108,12 @@ export function groupedPermissionTree(nodes = []) {
     })
     return { ...node, children: [...groupedPermissionTree(modules), ...groups] }
   })
+  if (!hasBoth) return grouped
+  const sales = grouped.find(node => String(node.id) === '340590')
+  // Display grouping only. Keep both saved role grants and each underlying action ID.
+  return grouped.filter(node => node !== sales).map(node => String(node.id) === '340352'
+    ? { ...node, label: '客户商机', children: [...node.children, { ...sales, label: '商机信息与阶段推进' }] }
+    : node)
 }
 
 export function permissionPageOptions(nodes = [], prefix = '') {

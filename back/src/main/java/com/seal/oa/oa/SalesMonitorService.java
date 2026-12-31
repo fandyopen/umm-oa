@@ -84,6 +84,8 @@ public class SalesMonitorService {
             if (!users.containsKey(num(p.get("ownerUserId")))) continue;
             p.put("recordCreated", raw.get("createTime")); p.putIfAbsent("id", raw.get("id")); opportunities.add(p);
         }
+        // 历史成交仍按实际发生期计数，进行中和停滞指标仅计当前一轮。
+        var currentSales = CustomerOpportunityStore.current(opportunities);
         Map<String,Object> options = options(users, customers, opportunities);
         options.put("departmentName", business.names(Area.CUSTOMER));
         Map<String,Object> rules = new LinkedHashMap<>(Map.of("firstFollowupDays", 3, "followupIntervalDays", 7, "stagnantOpportunityDays", 14));
@@ -150,7 +152,7 @@ public class SalesMonitorService {
                 milestone(details, e.getKey(), event, time(e.getValue().get("recordTime")), text(e.getValue().get("state")) + "：" + text(e.getValue().get("remark")), period, now);
             }
             milestone(details, "newOpportunities", row, created, "商机建档", period, now);
-            if (!CLOSED.contains(stage)) {
+            if (!CLOSED.contains(stage) && currentSales.getOrDefault(customerId,o)==o) {
                 details.get("activeOpportunities").add(row);
                 LocalDateTime base = latest == null ? created : latest;
                 if (base != null && !base.plusDays(num(rules.get("stagnantOpportunityDays"))).isAfter(now)) {

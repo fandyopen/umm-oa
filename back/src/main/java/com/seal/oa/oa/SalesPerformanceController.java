@@ -138,13 +138,21 @@ public class SalesPerformanceController {
         }
 
         List<Map<String,Object>> opportunities=new ArrayList<>();
+        var sales=new ArrayList<Map<String,Object>>();
         for(var raw:jdbc.queryForList("SELECT id,payload_json,create_time,update_time FROM biz_record WHERE tenant_id=? AND module='/project/business/list'",tenant)){
-            Map<String,Object> payload=parse(raw.get("payload_json"));long owner=number(payload.get("ownerUserId"));if(!people.containsKey(owner))continue;
+            var sale=parse(raw.get("payload_json"));
+            sale.putIfAbsent("id",raw.get("id"));
+            sale.put("lastActivity",date(raw.get("update_time"),date(raw.get("create_time"),LocalDate.now())));
+            sales.add(sale);
+        }
+        for(var payload:CustomerOpportunityStore.currentAndStandalone(sales)){
+            if(CustomerOpportunityStore.ended(payload))continue;
+            long owner=number(payload.get("ownerUserId"));if(!people.containsKey(owner))continue;
             String stage=Objects.toString(payload.getOrDefault("stage",payload.get("businessState")),"");
             if(Set.of("\u8d62\u5355","\u5df2\u8d62\u5355","\u8f93\u5355","\u5df2\u5173\u95ed").contains(stage))continue;
-            long days=ChronoUnit.DAYS.between(date(raw.get("update_time"),date(raw.get("create_time"),LocalDate.now())),LocalDate.now());
+            long days=ChronoUnit.DAYS.between((LocalDate)payload.get("lastActivity"),LocalDate.now());
             BigDecimal amount=decimal(payload.getOrDefault("expectedAmount",payload.get("amount")));
-            Map<String,Object> row=new LinkedHashMap<>();row.put("opportunityId",payload.getOrDefault("id",raw.get("id")));row.put("customerId",payload.get("customerId"));row.put("name",payload.getOrDefault("name","Unnamed opportunity"));
+            Map<String,Object> row=new LinkedHashMap<>();row.put("opportunityId",payload.get("id"));row.put("customerId",payload.get("customerId"));row.put("name",payload.getOrDefault("name","Unnamed opportunity"));
             row.put("customerName",payload.getOrDefault("customerName",""));row.put("stage",stage);row.put("ownerUserId",owner);row.put("ownerName",people.get(owner).get("name"));row.put("updatedDays",days);row.put("amount",amount);opportunities.add(row);
             Map<String,Object> p=people.get(owner);p.put("activeOpportunities",number(p.get("activeOpportunities"))+1);p.put("pipelineAmount",decimal(p.get("pipelineAmount")).add(amount));
             if(days>=number(rules.get("stagnantOpportunityDays")))p.put("stagnantOpportunities",number(p.get("stagnantOpportunities"))+1);

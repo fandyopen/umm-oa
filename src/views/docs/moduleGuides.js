@@ -125,7 +125,7 @@ export const moduleGroups = [
     audience: '销售、客户负责人、合同审批人、财务、业务主管',
     prerequisites: ['先建立有效客户并分配负责人；公海客户先领取或分配。', '合同经办、审批和财务分别需要对应页面及按钮权限；审批人须为其他具有审批权限的在职成员。'],
     flow: ['客户建档', '商机跟进', '合同起草', '审批签署', '收费回款', '风险跟进', '续约 / 结案'],
-    pages: ['客户档案', '商机管理', '合同列表', '部门看板', '我的看板', '客户分析', '风险提醒'],
+    pages: ['客户商机', '合同列表', '部门看板', '我的看板', '客户分析', '风险提醒'],
     permissions: ['project:merchant:list', 'project:business:list', 'crm:contract:list', 'crm:approval:list', 'crm:fee:list', 'crm:version:list', 'crm:reminder:list', 'project:analysis:list', 'project:risk:list'],
     backend: ['MerchantController', 'BusinessQueryController', 'CrmContractController', 'CrmContractService', 'CrmController'],
     data: ['oa_merchant', 'oa_merchant_contact', 'oa_customer_followup', 'biz_record', 'oa_crm_contract', 'oa_crm_contract_version', 'oa_crm_contract_receipt', 'oa_crm_contract_reminder_log'],
@@ -161,8 +161,8 @@ export const moduleGroups = [
         ]
       },
       {
-        name: '客户档案',
-        entry: '客户与合同管理 → 客户档案',
+        name: '客户商机',
+        entry: '客户与合同管理 → 客户商机',
         roles: '销售、客户负责人、业务主管',
         steps: [
           { title: '建档与查重', description: '先搜索已有客户，避免重复；新建或通过页面提供的导入功能录入公司、行业、来源、联系人等信息。' },
@@ -172,25 +172,14 @@ export const moduleGroups = [
               '有新增权限时，在列表行的更多操作中选择“复制新建”，带入基础资料、联系人和银行账户；修改公司名称、填写新客户税号并核对内容后保存。新客户编号重新生成，负责人默认为当前用户，合作状态重置为潜在客户，合作数据及合同、回款、跟进历史不复制。'
           },
           { title: '明确负责关系', description: '为客户分配负责人和协作人员；公海客户通过领取或分配进入负责人的管理范围。' },
-          { title: '持续维护跟进', description: '打开详情维护联系人，在跟进时间轴记录沟通内容、下一步计划和计划跟进时间。' },
-          { title: '关联商机和合同', description: '在详情查看关联商机、关联合同和客户风险；从客户直接新建合同，自动带入客户。' },
+          { title: '保存并跟进', description: '新增客户商机时填写客户资料、联系人及商机信息，名称和负责人共用。按权限发起商机审批，审批通过后生效。' },
+          { title: '记录沟通', description: '点击去跟进或更多中的新增跟进。仅沟通时不改变阶段，需求有进展时可勾选同时推进。审批中请等待处理。' },
+          { title: '推进阶段', description: '按初步接洽、需求确认、方案报价、商务谈判依次推进。记录活动和附件，确认赢单或输单。新需求可重新激活，历史轮次保留在详情中。' },
+          { title: '赢单后创建合同', description: '核对带入的客户、商机和预计金额。完成合同审批和签署后，继续创建项目交接单。' },
           { title: '交接与经营复核', description: '负责人变更时使用分配或客户交接；已纳入合同台账的金额、回款和到期日期由生效合同汇总。' }
         ],
         outcome: '客户形成统一档案、明确负责人和连续跟进历史，成为商机、合同及风险的共同归属。',
         tips: ['待审批、待签署或履约中的合同会阻止客户转入公海，应办理负责人交接。', '已有合同的客户不能直接删除；首份托管合同生效前保留历史手工经营数据。']
-      },
-      {
-        name: '商机管理',
-        entry: '客户与合同管理 → 商机管理',
-        roles: '销售、客户负责人',
-        steps: [
-          { title: '建立客户商机', description: '新建商机并关联客户，填写客户需求、潜在合作、预计金额、预计成交时间和负责人。' },
-          { title: '记录阶段推进', description: '通过跟踪操作记录活动时间、事件及附件，按初步接洽、需求确认、方案报价、商务谈判推进。' },
-          { title: '记录赢单或输单', description: '根据实际商务结果更新阶段并留下说明，不用预计金额替代合同签约金额。' },
-          { title: '从商机起草合同', description: '已关联客户且具备合同新建权限时，打开详情点击“从此商机起草合同”，核对自动带入的客户、商机和报价，再补全合同条款。' }
-        ],
-        outcome: '保留需求和报价过程，后续合同能够追溯到来源商机。',
-        tips: ['商机赢单不会自动签署合同；仍需完成合同审批和签署。']
       },
       {
         name: '合同列表',

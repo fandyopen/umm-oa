@@ -14,7 +14,7 @@
         <view :class="['project-field', { late: project.overdue }]">交付期限：{{ project.targetDate }}{{ project.overdue ? '（逾期）' : '' }}</view>
         <view class="project-field">整体进度：需求 {{ project.headcount }} / 入职 {{ project.hired }} / 保证期通过 {{ project.guaranteed }}</view>
         <view class="pre-wrap">交付要求：{{ project.requirements || '—' }}</view>
-        <view class="actions"><button v-if="allowed('accept')" class="btn" :disabled="busy" @click="accept">确认接单</button></view>
+        <view class="actions"><button v-if="allowed('accept')" class="btn" :disabled="busy || confirming" :loading="busy" @click="accept">确认接单</button></view>
       </view>
       <view class="section"><text class="h2">职位与招聘进度</text></view>
       <view class="muted">JD 由项目部 PM 准备，岗位新增或变更请联系 PM。</view>
@@ -41,7 +41,7 @@ import { jobAssignmentInfo, statusInfo, projectLifecycleStatus, recruitmentStage
 import { projectRoles, formatTime, eventLabels, canProjectAction, saveProjectAction } from '../../services/projects'
 export default {
   components: { AppShell },
-  data: () => ({ state, id: null, project: null, error: '', busy: false, roles: projectRoles, eventLabels, loadVersion: 0 }),
+  data: () => ({ state, id: null, project: null, error: '', busy: false, confirming: false, roles: projectRoles, eventLabels, loadVersion: 0 }),
   computed: {
     visibleEvents() { return (this.project && this.project.events || []).filter(event => event.eventType !== 'followup') },
     guidance() {
@@ -69,8 +69,13 @@ export default {
     },
     accept() { this.confirm('accept', '确认接单？', '接单后请按已确认 JD 在招聘流程推进候选人。', {}) },
     confirm(action, title, content, payload) {
-      if (this.busy || !this.allowed(action)) return
-      uni.showModal({ title, content, success: async result => { if (result.confirm) await this.submit(action, payload) } })
+      if (this.confirming || this.busy || !this.allowed(action)) return
+      this.confirming = true
+      uni.showModal({
+        title, content,
+        success: result => { if (result.confirm) this.submit(action, payload) },
+        complete: () => { this.confirming = false }
+      })
     },
     async submit(action, payload) {
       if (this.busy) return

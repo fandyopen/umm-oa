@@ -1,8 +1,8 @@
 // Stable business selectors; authorization IDs and permission codes remain server-owned.
 export const crmModules = {
   commission: { component: 'eos/crm/finance/commission', label: '提成核算' },
-  customer: { component: 'eos/crm/customer/index', label: '客户档案' },
-  opportunity: { component: 'eos/business/index', label: '商机管理' },
+  customer: { component: 'eos/crm/customer/index', label: '客户商机' },
+  opportunity: { component: 'eos/business/index', label: '商机推进' },
   contract: { component: 'eos/crm/contract/index', label: '合同列表' },
   approval: { component: 'eos/crm/contract/approvals', label: '合同审批' },
   fee: { component: 'eos/crm/contract/fees', label: '合同回款' },

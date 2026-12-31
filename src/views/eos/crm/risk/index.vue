@@ -238,7 +238,7 @@ export default {
     },
     synchronize() {
       this.syncing = true
-      syncCustomerRisks()
+      return syncCustomerRisks()
         .then(res => {
           this.$message.success(`检查完成，新增 ${res.data?.createdTodos || 0} 条待办`)
           this.loadData()

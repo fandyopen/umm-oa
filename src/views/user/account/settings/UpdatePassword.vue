@@ -81,9 +81,9 @@ export default {
     },
     /** 重置密码按钮操作 */
     submitForm: function () {
-      this.$refs.form.validate(valid => {
+      return new Promise(resolve => this.$refs.form.validate(resolve)).then(valid => {
         if (valid) {
-          updateUserPwd(this.form.oldPassword, this.form.newPassword).then(response => {
+          return updateUserPwd(this.form.oldPassword, this.form.newPassword).then(response => {
             this.$message.success('修改成功', 3)
             this.cancel()
           })

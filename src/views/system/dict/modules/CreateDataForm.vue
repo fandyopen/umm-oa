@@ -135,16 +135,16 @@ export default {
     /** 提交按钮 */
     submitForm: function () {
       if (this.customerCategory && this.form.dictCode === undefined && !this.form.dictValue) this.form.dictValue = String(this.form.dictLabel || '').trim()
-      this.$refs.form.validate(valid => {
+      return new Promise(resolve => this.$refs.form.validate(resolve)).then(valid => {
         if (valid) {
           if (this.form.dictCode !== undefined) {
-            updateData(this.form).then(response => {
+            return updateData(this.form).then(response => {
               this.$message.success('修改成功', 3)
               this.open = false
               this.$emit('ok')
             })
           } else {
-            addData(this.form).then(response => {
+            return addData(this.form).then(response => {
               this.$message.success('新增成功', 3)
               this.open = false
               this.$emit('ok')

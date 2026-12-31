@@ -27,6 +27,10 @@ public class ContractListGuidanceService {
         if(system.hasModuleAccess(actor,341306))return "recruitment";
         return "";
     }
+    public List<Map<String,Object>> visibleProjects(Collection<Long> ids) {
+        String area=perspective();
+        return area.isEmpty()?List.of():area.equals("overview")?projects.visibleContractProjects(ids):personal.visibleContractProjects(area,ids);
+    }
     public void enrich(List<Map<String,Object>> rows){
         if(rows.isEmpty())return;
         var ids=new LinkedHashSet<Long>();rows.forEach(row->ids.add(num(row.get("id"))));

@@ -41,6 +41,12 @@
         </a-descriptions>
       </section>
       <a-form-model v-if="loaded && currentIndex >= 0 && !isFinished" v-show="!viewingHistory" ref="form" :model="formData" :rules="rules" :label-col="{ span: 4 }" :wrapper-col="{ span: 20 }">
+        <a-form-model-item v-if="currentStage === '商务谈判'" label="成交结果">
+          <a-radio-group :value="formData.state" :disabled="saving" @change="handleStepChange(stages.indexOf($event.target.value))">
+            <a-radio value="赢单">赢单</a-radio><a-radio value="输单">输单</a-radio>
+          </a-radio-group>
+        </a-form-model-item>
+        <a-alert v-if="missingQuote && ['方案报价','赢单'].includes(formData.state)" class="tw-mb-3" type="warning" show-icon message="尚未登记报价。建议先在「编辑客户商机」补充岗位和报价，确认预估月毛利后再推进。" />
         <a-form-model-item label="活动时间" prop="recordTime">
           <a-date-picker v-model="formData.recordTime" :disabled="saving" class="tw-w-full" />
         </a-form-model-item>
@@ -56,7 +62,7 @@
       <div class="form-actions">
         <a-button :disabled="saving" @click="handleCancel">{{ isFinished ? '关闭' : '取消' }}</a-button>
         <a-button v-if="viewingHistory && !isFinished" type="primary" @click="returnToNextStage">返回下一步：{{ formData.state }}</a-button>
-        <a-button v-else-if="!isFinished" type="primary" :loading="saving" :disabled="!loaded || currentIndex < 0 || uploading" @click="handleSubmit">确定</a-button>
+        <a-button v-else-if="!isFinished" type="primary" :loading="saving" :disabled="!loaded || currentIndex < 0 || uploading" @click="handleSubmit">确认{{ formData.state }}</a-button>
       </div>
     </div>
   </a-spin>
@@ -75,7 +81,8 @@ const newActivity = state => ({ state, recordTime: moment(), remark: '', attachm
 export default {
   name: 'BusinessStageForm',
   props: {
-    formId: { type: Number, required: true }
+    formId: { type: Number, required: true },
+    closeAfterSave: Boolean
   },
   data() {
     return {
@@ -85,6 +92,7 @@ export default {
       loadError: false,
       saving: false,
       currentStage: '',
+      missingQuote:false,
       stageRecords: [],
       viewingStage: '',
       formData: newActivity(''),
@@ -140,6 +148,7 @@ export default {
       this.loadError = false
       try {
         const { data } = await getBusiness(this.formId)
+        this.missingQuote = !!data.unifiedCustomer && !(data.positions || []).some(item => item.price != null && item.price !== '')
         this.stageRecords = data.sealBusinessStages || []
         this.currentStage = data.stage || data.businessState || this.historyStates[this.historyStates.length - 1] || stages[0]
         this.resetActivity()
@@ -222,6 +231,7 @@ export default {
         this.resetActivity()
         this.$message.success('已推进至“' + state + '”')
         this.$emit('saveSuccess', { stage: state, nextStage: this.formData.state })
+        if (this.closeAfterSave) this.$emit('close')
         return true
       } finally {
         this.saving = false

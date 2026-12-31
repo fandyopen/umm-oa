@@ -164,7 +164,7 @@ export default {
             flowName: this.formGroupName
           }
         }
-        createdFrom(defaultData).then(res => {
+        return createdFrom(defaultData).then(res => {
           if (res.code === 200) {
             this.formGroupName = ''
             this.formGroupVisible = false
@@ -182,7 +182,7 @@ export default {
               flowName: this.formGroupName
             }
           }
-          createdFrom(defaultData).then(res => {
+          return createdFrom(defaultData).then(res => {
             if (res.code === 200) {
               this.formGroupName = ''
               this.formGroupVisible = false
@@ -201,7 +201,7 @@ export default {
               flowId: this.retData.data.id
             }
           }
-          updateForm(defaultData).then(res => {
+          return updateForm(defaultData).then(res => {
             if (res.code === 200) {
               this.formGroupName = ''
               this.retData = ''
@@ -271,7 +271,7 @@ export default {
     },
     /* 删除应用 */
     deleteGroupItem(formid) {
-      deleteForm({ formId: formid, tenantAppId: this.$route.params.id }).then(res => {
+      return deleteForm({ formId: formid, tenantAppId: this.$route.params.id }).then(res => {
         if (res.code === 200) {
           this.initMenuList()
           return this.$message.success('删除成功')
@@ -298,7 +298,7 @@ export default {
     },
     /* 提交 */
     submitFrom() {
-      this.$refs.formElement.submitForm(formData => {
+      return this.$refs.formElement.submitForm(formData => {
         if (this.submitting) return
         this.submitting = true
         const formId = this.selectedKeys[0]

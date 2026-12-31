@@ -5,7 +5,10 @@ import { ACCESS_TOKEN } from '/src/store/mutation-types.js'
 import { previewDoc, deleteDoc } from '/src/components/Office/office.js'
 import { isEmpty, uuidv4 } from '/src/utils/common/util.js'
 
+import submission from './submission.js'
+
 export default {
+  mixins: [submission],
   name: 'SFormTable',
   props: Object.assign({}, FormModel.props, {
     // 表单标题
@@ -383,19 +386,14 @@ export default {
             <Space>
               <Button
                 type="primary"
-                onClick={() => {
-                  this.$refs.ruleForm.validate(valid => {
-                    if (valid) {
-                      this.$emit('submit', this.formData)
-                    } else {
-                      return false
-                    }
-                  })
-                }}
+                loading={this.pendingFormAction === 'submit'}
+                disabled={!!this.pendingFormAction}
+                onClick={() => this.submitFormAction('submit')}
               >
                 {this.okText}
               </Button>
               <Button
+                disabled={!!this.pendingFormAction}
                 onClick={() => {
                   this.$emit('cancel')
                 }}

@@ -94,7 +94,7 @@ public class CrmController {
                     return row;
                 })
                 .toList());
-        result.put("opportunityCount", parityRecords.rows(BUSINESS_MODULE).stream()
+        result.put("opportunityCount", CustomerOpportunityStore.currentAndStandalone(parityRecords.rows(BUSINESS_MODULE)).stream()
                 .filter(this::canAccessOpportunity)
                 .count());
         result.put("riskCount", risks(true).size());

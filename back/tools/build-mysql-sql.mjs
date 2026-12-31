@@ -183,6 +183,7 @@ fs.writeFileSync(path.join(outputDir, 'umm_oa.sql'), output)
 fs.writeFileSync(path.join(outputDir, 'recruitment-upgrade.sql'), '-- Existing MySQL 8 databases: recruitment upgrade; preserves business data.\n' + recruitmentSchema + '\n' + recruitmentMenu)
 fs.writeFileSync(path.join(outputDir, 'customer-finance-upgrade.sql'), '-- Existing MySQL 8 databases: customer finance upgrade; preserves business data.\n' + customerFinanceSchema + '\n' + customerFinanceMenu)
 fs.writeFileSync(path.join(outputDir, 'sales-performance-upgrade.sql'), '-- Existing MySQL 8 databases: customer sales performance menu upgrade.\n' + salesPerformanceMenu)
+const historyCapacity = fs.readFileSync(path.join(projectDir, 'src/main/resources/db/mysql/migrations/V20261231_001__hr_history_detail_capacity.sql'), 'utf8')
 const hrColumns = [
   ['oa_hr_employee', 'work_province', "VARCHAR(64) NOT NULL DEFAULT '广东省'"],
   ['oa_hr_employee', 'work_city', "VARCHAR(64) NOT NULL DEFAULT '广州市'"],
@@ -201,5 +202,5 @@ WHERE tax_entered=0 AND (tax<>0 OR verified=1 OR payroll_id IN (SELECT id FROM o
 AND NOT EXISTS (SELECT 1 FROM oa_hr_upgrade WHERE upgrade_key='manual_tax_v1');
 INSERT INTO oa_hr_upgrade(upgrade_key) SELECT 'manual_tax_v1' WHERE NOT EXISTS (SELECT 1 FROM oa_hr_upgrade WHERE upgrade_key='manual_tax_v1');
 `
-fs.writeFileSync(path.join(outputDir, 'hr-upgrade.sql'), '-- Existing MySQL 8 databases: personnel, attendance and payroll upgrade; preserves business data.\n' + hrSchema + '\n' + hrColumnUpgrade + '\n' + hrMenu)
+fs.writeFileSync(path.join(outputDir, 'hr-upgrade.sql'), '-- Existing MySQL 8 databases: personnel, attendance and payroll upgrade; preserves business data.\n' + hrSchema + '\n' + historyCapacity + hrColumnUpgrade + '\n' + hrMenu)
 console.log(`Generated ${path.join(outputDir, 'umm_oa.sql')}`)

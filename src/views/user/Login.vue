@@ -154,12 +154,13 @@ export default {
       return true
     },
     handleSubmit() {
+      if (this.logining) return
       if (!this.validateLogin()) {
         return
       }
       this.logining = true
       this.saveLoginCredentials()
-      this.Login(this.loginForm)
+      return this.Login(this.loginForm)
         .then(() => this.loginSuccess())
         .catch(err => this.requestFailed(err))
         .finally(() => {
@@ -223,6 +224,7 @@ export default {
       this.isNext = false
     },
     handleRegistered() {
+      if (this.logining) return
       if (!this.firmForm.firmName) {
         this.showError('请输入企业名称')
         return
@@ -236,7 +238,7 @@ export default {
           countryCode: this.areaCode
         }
       }
-      this._registered(params)
+      return this._registered(params)
         .then(() => this.loginSuccess())
         .catch(err => this.requestFailed(err))
         .finally(() => {

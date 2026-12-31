@@ -180,8 +180,8 @@ export default {
           title: '操作',
           align: 'center',
           width: 80,
-          customRender: (text, record, index) => {
-            return <a-button type="danger" ghost icon="delete" onClick={() => this.handleDeleteBank(record, index)} />
+          customRender: (text, record) => {
+            return <a-button type="danger" ghost icon="delete" onClick={event => this.$runAction(event, () => this.handleDeleteBank(record))} />
           }
         }
       ],
@@ -214,8 +214,8 @@ export default {
           title: '操作',
           align: 'center',
           width: 80,
-          customRender: (text, record, index) => {
-            return <a-button type="danger" ghost icon="delete" onClick={() => this.handleDeleteLinkMan(record, index)} />
+          customRender: (text, record) => {
+            return <a-button type="danger" ghost icon="delete" onClick={event => this.$runAction(event, () => this.handleDeleteLinkMan(record))} />
           }
         }
       ]
@@ -234,21 +234,21 @@ export default {
     }
   },
   methods: {
-    handleDeleteBank(record, index) {
+    async handleDeleteBank(record) {
       if (record.id) {
-        deleteMerchatAccount(record.id).then(_ => {
-          this.$message.success('删除成功')
-        })
+        await deleteMerchatAccount(record.id)
+        this.$message.success('删除成功')
       }
-      this.bankList.splice(index, 1)
+      const index = this.bankList.indexOf(record)
+      if (index >= 0) this.bankList.splice(index, 1)
     },
-    handleDeleteLinkMan(record, index) {
+    async handleDeleteLinkMan(record) {
       if (record.id) {
-        deleteMerchatUser(record.id).then(_ => {
-          this.$message.success('删除成功')
-        })
+        await deleteMerchatUser(record.id)
+        this.$message.success('删除成功')
       }
-      this.linkManList.splice(index, 1)
+      const index = this.linkManList.indexOf(record)
+      if (index >= 0) this.linkManList.splice(index, 1)
     },
     handleAddBank() {
       this.bankList.push({})

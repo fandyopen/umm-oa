@@ -111,9 +111,10 @@ public class ProjectSpaceService {
         }
         return new PendingHandovers(signed,awaitingSignature);
     }
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<com.seal.oa.oa.CustomerPipelineService> pipeline;
     public Map<String,Object> handoverManagementOptions(){
         if(!system.hasModuleAccess(AuthContext.userId(),HANDOVER_MODULE))throw new ApiException(403,"没有项目交接管理权限");var tenant=system.requireCurrentUser().tenantId();
-        var contracts=db.rows("SELECT c.id,c.name,c.code,c.customer_id,c.effective_version,c.start_date,c.end_date,c.service_type,m.name AS customer_name,m.owner_user_id,u.dept_id AS sales_dept_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN sys_user u ON u.user_id=m.owner_user_id AND u.tenant_id=m.tenant_id WHERE c.tenant_id=? AND c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','cancelled','void','terminated') ORDER BY c.create_time DESC,c.id DESC",tenant).stream().filter(c->{
+        var contracts=db.rows("SELECT c.id,c.name,c.code,c.customer_id,c.opportunity_id,m.industry,c.effective_version,c.start_date,c.end_date,c.service_type,m.name AS customer_name,m.owner_user_id,u.dept_id AS sales_dept_id FROM oa_crm_contract c JOIN oa_merchant m ON m.id=c.customer_id AND m.tenant_id=c.tenant_id LEFT JOIN sys_user u ON u.user_id=m.owner_user_id AND u.tenant_id=m.tenant_id WHERE c.tenant_id=? AND c.effective_version>0 AND c.deleted=0 AND c.status NOT IN ('completed','cancelled','void','terminated') ORDER BY c.create_time DESC,c.id DESC",tenant).stream().filter(c->{
             try{
                 var context=contractContext(num(c.get("id")));
                 // 合同分类选填。这里只预填生效版本的分类，保存交接单时再校验必填项。
@@ -124,6 +125,7 @@ public class ProjectSpaceService {
                 return true;
             }catch(ApiException e){if(e.code()==403||e.code()==409)return false;throw e;}
         }).toList();
+        pipeline.getObject().prefillHandovers(contracts);
         var pending=pendingHandovers().signed();
         contracts.forEach(c->c.put("pendingHandover",pending.contains(num(c.get("id")))));
         return Map.of("contracts",contracts,"serviceTypes",serviceTypes(),"handoverFields",List.of("positions","socialInsurance","housingFund","commercialInsurance","settlementNote","invoiceFields","requirements","agreements","risks"));
@@ -406,6 +408,8 @@ public class ProjectSpaceService {
         var positions=new ArrayList<Map<String,Object>>();
         for(var value:db.array(input.get("positions"))){var row=db.object(value);if(positions.size()>=200)throw new ApiException(400,"岗位最多200行");positions.add(Map.of("name",required(row.get("name"),200,"服务岗位"),"count",integer(row.getOrDefault("count",0),0,100000,"服务人数"),"location",limited(row.get("location"),200,"岗位地点"),"remark",limited(row.get("remark"),1000,"岗位说明")));}
         result.put("positions",positions);
+        if(input.containsKey("salesContact")) result.put("salesContact",limited(input.get("salesContact"),4000,"客户对接人"));
+        if(input.containsKey("customerFiles")) result.put("customerFiles",com.seal.oa.oa.OpportunityProfile.files(input.get("customerFiles")));
         var contract=db.one("SELECT c.effective_version,v.snapshot_json FROM oa_crm_contract c JOIN oa_crm_contract_version v ON v.contract_id=c.id AND v.version_no=c.effective_version WHERE c.id=?",project.get("contractId"));
         var signed=configuration.snapshot(num(project.get("contractId")),num(contract.get("effectiveVersion")),db.object(contract.get("snapshotJson")));
         signed=projectConfiguration.snapshot(num(project.get("id")),signed);

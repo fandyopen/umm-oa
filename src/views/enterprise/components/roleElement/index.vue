@@ -133,7 +133,7 @@ export default {
     adjustConfirm(v) {
       if (v === 1) {
         if (this.groupId === null || this.groupId === undefined) return this.$message.warning('请选择目标分组')
-        updateRole({ groupId: this.groupId, roleId: this.roleId }).then(res => {
+        return updateRole({ groupId: this.groupId, roleId: this.roleId }).then(res => {
           if (res.code === 200) {
             this.adjustVisible = false
             this.current = -1
@@ -186,7 +186,7 @@ export default {
     },
     /* 添加成员提交 */
     handleOk() {
-      addRoleinMember({ roleId: this.roleId, userIds: this.intoCheckedData }).then(res => {
+      return addRoleinMember({ roleId: this.roleId, userIds: this.intoCheckedData }).then(res => {
         if (res.code === 200) {
           this.visible = false
           this.$message.success('添加成功')
@@ -205,7 +205,7 @@ export default {
         title: '您是否要移除所选成员？',
         content: h => <div>移除成员会同时移除所选成员的当前角色身份，但不会在通讯录中删除所选成员</div>,
         onOk: () => {
-          deleteRoleinMember({ roleId: this.roleMenuId, userIds: id }).then(res => {
+          return deleteRoleinMember({ roleId: this.roleMenuId, userIds: id }).then(res => {
             if (res.code === 200) {
               this.$refs.table.refresh()
               this.$message.success('删除成功')
@@ -220,7 +220,7 @@ export default {
         title: '您是否要移除所选成员？',
         content: h => <div>移除成员会同时移除所选成员的当前角色身份，但不会在通讯录中删除所选成员</div>,
         onOk: () => {
-          deleteRoleinMember({ roleId: this.roleId, userIds: this.selectedRowKeys }).then(res => {
+          return deleteRoleinMember({ roleId: this.roleId, userIds: this.selectedRowKeys }).then(res => {
             if (res.code === 200) {
               this.$refs.table.refresh()
               this.$message.success('删除成功')

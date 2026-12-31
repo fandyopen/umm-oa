@@ -118,7 +118,7 @@ public class HrAttendanceService {
                                 + ("daily".equals(kind)
                                         ? r.get("workDate")
                                         : "leave".equals(kind) ? r.get("leaveId") : "monthly");
-                if (!unique.add(key)) throw new ApiException(400, "批次内存在重复员工、日期或请假实例");
+                if (!unique.add(key)) throw new ApiException(400, "存在重复员工、日期或请假实例");
                 result.add(r);
             } catch (ApiException ex) {
                 errors.add("第" + line + "行：" + ex.getMessage());
@@ -130,7 +130,7 @@ public class HrAttendanceService {
     @Transactional
     public Map<String, Object> save(Map<String, Object> b) {
         d.require(ATTENDANCE, "import");
-        return persist(b, "导入覆盖考勤", false);
+        return persist(b, Write.IMPORT);
     }
 
     @Transactional
@@ -141,7 +141,7 @@ public class HrAttendanceService {
         body.put("period", base.get("period"));
         body.put("kind", base.get("kind"));
         body.put("baseBatchId", batch);
-        return persist(body, "修改考勤", true);
+        return persist(body, Write.EDIT);
     }
 
     @Transactional
@@ -165,9 +165,9 @@ public class HrAttendanceService {
         for (var user : d.rows("""
                 SELECT u.user_id,u.dept_id FROM sys_user u
                 JOIN oa_hr_employee e ON e.user_id=u.user_id AND e.employment_status='active'
-                WHERE u.del_flag='0' AND u.status='0' AND %s
+                WHERE u.del_flag='0' AND u.status='0' AND u.tenant_id=? AND %s
                 ORDER BY u.user_id
-                """.formatted(com.seal.oa.system.MemberIdentity.internalCondition("u")))) {
+                """.formatted(com.seal.oa.system.MemberIdentity.internalCondition("u")), tenant())) {
             long uid = id(user.get("userId"));
             if (!d.scope.canAccess(AuthContext.userId(), user.get("deptId"), uid)) continue;
             var employee = d.employee(uid);
@@ -206,7 +206,9 @@ public class HrAttendanceService {
         body.put("period", period);
         body.put("kind", kind);
         body.put("rows", rows);
-        return persist(body, "生成正常考勤", true);
+        if (b.containsKey("baseBatchId")) body.put("baseBatchId", b.get("baseBatchId"));
+        if (b.containsKey("revision")) body.put("revision", b.get("revision"));
+        return persist(body, Write.GENERATE);
     }
 
     private Map<String, Object> normalRow(Map<String, Object> employee, List<String> fields) {
@@ -250,62 +252,121 @@ public class HrAttendanceService {
         return String.join("；", parts);
     }
 
+    private enum Write {
+        IMPORT("导入覆盖考勤"), EDIT("修改考勤"), GENERATE("生成正常考勤");
+        final String label;
+        Write(String label) { this.label = label; }
+    }
+
+    private long tenant() {
+        return d.system.requireCurrentUser().tenantId();
+    }
+
+    private void requireMutable(String period, String kind) {
+        if (!"monthly".equals(kind)) return;
+        // Lock the actual payroll row (visibility queries can be wrapped in a derived table).
+        var month = com.seal.oa.system.BusinessCleanupScope.raw(() -> d.rows(
+                "SELECT status,published FROM oa_hr_payroll WHERE regular_key=? FOR UPDATE", period));
+        for (var row : month) {
+            if ("approving".equals(row.get("status")))
+                throw new ApiException(409, "本月工资审批中，请先撤回工资审批再修改月度考勤");
+            if (!Set.of("draft", "rejected").contains(row.get("status")) || optionalId(row.get("published")) != 0)
+                throw new ApiException(409, "本月工资已批准或发放，请通过工资更正、补发或扣回处理");
+        }
+    }
+
     @SuppressWarnings("unchecked")
-    private Map<String, Object> persist(Map<String, Object> b, String action, boolean internalFile) {
+    private Map<String, Object> persist(Map<String, Object> b, Write mode) {
+        String action = mode.label;
         var checked = validate(b);
         if (!Boolean.TRUE.equals(checked.get("valid")))
             throw new ApiException(400, String.join("；", ((List<String>) checked.get("errors")).stream().limit(10).toList()));
         String period = period(b.get("period")), kind = text(b.get("kind"));
-        long baseId = optionalId(b.get("baseBatchId"));
-        Map<String, Object> base = null;
-        List<Map<String, Object>> records = (List<Map<String, Object>>) checked.get("rows");
-        if (baseId > 0) {
-            base = d.one("SELECT * FROM oa_hr_attendance_batch WHERE id=? FOR UPDATE", baseId);
-            d.revision(base, b);
+        requireMutable(period, kind);
+        long tenant = tenant();
+        var active = d.rows("SELECT * FROM oa_hr_attendance_batch WHERE tenant_id=? AND period=? AND kind=?"
+                + " AND archive_active_slot=1 FOR UPDATE", tenant, period, kind);
+        var base = active.isEmpty() ? null : active.get(0);
+        long batch = base == null ? 0 : id(base.get("id"));
+        if (b.containsKey("baseBatchId") && optionalId(b.get("baseBatchId")) != batch)
+            throw new ApiException(409, "本月考勤已变化，请刷新后重新核对");
+        boolean regenerate = mode == Write.GENERATE;
+        var previous = new LinkedHashMap<String, Map<String, Object>>();
+        if (base != null) {
             d.expect(base, "draft", "confirmed");
-            if (!period.equals(base.get("period")) || !kind.equals(base.get("kind")))
-                throw new ApiException(400, "覆盖批次的月份或类型不一致");
-            var merged = new LinkedHashMap<String, Map<String, Object>>();
-            for (var raw : d.rows("SELECT r.user_id,r.data_json FROM oa_hr_attendance_row r JOIN sys_user u ON u.user_id=r.user_id WHERE r.batch_id=? AND " + d.memberCondition("u") + " ORDER BY r.user_id,r.work_date,r.id", baseId)) {
-                d.employee(id(raw.get("userId")));
-                var row = d.object(raw.get("dataJson"));
-                merged.put(rowKey(row, kind), row);
-            }
-            for (var row : records) {
-                String key = rowKey(row, kind);
-                if (internalFile && !merged.containsKey(key)) throw new ApiException(400, "只能修改当前批次已有员工的考勤记录");
-                merged.put(key, row);
-            }
-            records = new ArrayList<>(merged.values());
+            if (b.containsKey("baseBatchId") || b.containsKey("revision")) d.revision(base, b);
+            // Replacing a month or changing its confirmation requires access to the whole sheet.
+            new LinkedHashSet<>(memberUserIds(batch)).forEach(d::employee);
+            for (var entry : d.rows("SELECT id,data_json FROM oa_hr_attendance_row WHERE batch_id=? ORDER BY id", batch))
+                previous.put(rowKey(d.object(entry.get("dataJson")),kind), entry);
         }
-        if (records.size() > 5000) throw new ApiException(400, "每批最多5000条考勤记录，请缩小范围");
-        String canonical = d.json(records);
-        String hash, fingerprint = (base == null ? "" : baseId + ":" + base.get("revision") + ":") + canonical;
-        while (true) {
-            try {
-                hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(fingerprint.getBytes(StandardCharsets.UTF_8)));
-            } catch (Exception ex) { throw new IllegalStateException(ex); }
-            var existing = d.rows("SELECT id,status,revision FROM oa_hr_attendance_batch WHERE period=? AND kind=? AND source_hash=?", period, kind, hash);
-            if (existing.isEmpty()) break;
-            if (!"superseded".equals(existing.get(0).get("status"))) return detail(id(existing.get(0).get("id")), false);
-            fingerprint += ":after:" + existing.get(0).get("id") + ":" + existing.get(0).get("revision");
+        var merged = new LinkedHashMap<String, Map<String, Object>>();
+        if (!regenerate) previous.forEach((key, entry) -> merged.put(key,d.object(entry.get("dataJson"))));
+        var updates = new LinkedHashMap<String, Map<String, Object>>();
+        for (var row : (List<Map<String, Object>>) checked.get("rows")) {
+            String key = rowKey(row, kind);
+            if (mode == Write.EDIT && !previous.containsKey(key))
+                throw new ApiException(400, "只能修改当前考勤中已有的记录");
+            if (!regenerate && "monthly".equals(kind) && merged.containsKey(key)) {
+                // A spreadsheet may not include the full-month divisor for a mid-month hire.
+                var old = merged.get(key);
+                for (String field : List.of("fullScheduleDays","employmentPeriod"))
+                    if (old.containsKey(field)) row.put(field, old.get(field));
+            }
+            updates.put(key, row);
+            merged.put(key, row);
         }
+        if (merged.size() > 5000) throw new ApiException(400, "每月每类最多5000条考勤记录");
+        String canonical = d.json(merged.values());
+        String hash;
+        try {
+            hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception ex) { throw new IllegalStateException(ex); }
+        if (base != null && hash.equals(base.get("sourceHash"))) return detail(batch, false);
+
         var source = new LinkedHashMap<>(b);
-        if (internalFile) {
+        if (mode != Write.IMPORT) {
             source.put("fileName", action + "-" + period + "-" + kind + ".json");
             source.put("fileContent", Base64.getEncoder().encodeToString(canonical.getBytes(StandardCharsets.UTF_8)));
         }
         long file = saveFile(null, null, source);
-        long batch;
-        if (base != null && "draft".equals(base.get("status"))) {
-            batch = baseId;
-            d.jdbc.update("UPDATE oa_hr_attendance_batch SET file_id=?,source_hash=?,revision=revision+1 WHERE id=?", file, hash, batch);
-            d.jdbc.update("DELETE FROM oa_hr_attendance_row WHERE batch_id=?", batch);
+        if (base == null) {
+            try {
+                batch = d.insert("INSERT INTO oa_hr_attendance_batch(tenant_id,period,kind,file_id,source_hash,create_by)"
+                        + " VALUES(?,?,?,?,?,?)",tenant,period,kind,file,hash,AuthContext.userId());
+            } catch (org.springframework.dao.DuplicateKeyException conflict) {
+                throw new ApiException(409, "本月已有同类型考勤，请刷新后再操作");
+            }
         } else {
-            batch = d.insert("INSERT INTO oa_hr_attendance_batch(period,kind,file_id,source_hash,create_by) VALUES(?,?,?,?,?)", period, kind, file, hash, AuthContext.userId());
+            if (d.jdbc.update("UPDATE oa_hr_attendance_batch SET file_id=?,source_hash=?,status='draft',"
+                    + "confirmed_by=NULL,revision=revision+1 WHERE id=? AND revision=? AND archive_active_slot=1",
+                    file,hash,batch,base.get("revision")) != 1)
+                throw new ApiException(409, "考勤已变化，请刷新后重新核对");
+            if (regenerate) {
+                var removed = previous.entrySet().stream()
+                        .filter(entry -> !merged.containsKey(entry.getKey()))
+                        .map(entry -> new Object[]{entry.getValue().get("id")}).toList();
+                if (!removed.isEmpty())
+                    d.jdbc.batchUpdate("DELETE FROM oa_hr_attendance_row WHERE id=?", removed);
+            }
         }
-        for (var row : records) d.insert("INSERT INTO oa_hr_attendance_row(batch_id,user_id,work_date,data_json) VALUES(?,?,?,?)", batch, row.get("userId"), row.get("workDate"), d.json(row));
-        d.history("attendance", batch, null, action, Map.of("period", period, "kind", kind, "rows", records.size(), "baseBatchId", baseId));
+        var inserts = new ArrayList<Object[]>();
+        var changes = new ArrayList<Object[]>();
+        for (var entry : updates.entrySet()) {
+            var row = entry.getValue();
+            var existing = previous.get(entry.getKey());
+            String json = d.json(row);
+            if (existing == null)
+                inserts.add(new Object[]{batch, row.get("userId"), row.get("workDate"), json});
+            else if (!json.equals(existing.get("dataJson")))
+                changes.add(new Object[]{json, existing.get("id")});
+        }
+        if (!inserts.isEmpty())
+            d.jdbc.batchUpdate("INSERT INTO oa_hr_attendance_row(batch_id,user_id,work_date,data_json) VALUES(?,?,?,?)", inserts);
+        if (!changes.isEmpty())
+            d.jdbc.batchUpdate("UPDATE oa_hr_attendance_row SET data_json=? WHERE id=?", changes);
+        d.history("attendance", batch, null, action, Map.of("period",period,"kind",kind,"rows",merged.size(),
+                "inputRows",updates.size(),"fileId",file,"previousFileId",base==null ? 0 : base.get("fileId")));
         return detail(batch, false);
     }
 
@@ -342,13 +403,10 @@ public class HrAttendanceService {
                         "SELECT"
                             + " b.id,b.period,b.kind,b.status,b.revision,b.file_id,f.file_name,b.create_time"
                             + " FROM oa_hr_attendance_batch b JOIN oa_hr_attachment f ON"
-                            + " f.id=b.file_id ORDER BY b.period DESC,b.create_time DESC,b.id DESC")
+                            + " f.id=b.file_id WHERE b.tenant_id=? AND b.archive_active_slot=1"
+                            + " AND (?='' OR b.period=?) AND (?='' OR b.kind=?) ORDER BY b.period DESC,b.kind",
+                        tenant(), text(q.get("period")), text(q.get("period")), text(q.get("kind")), text(q.get("kind")))
                 .stream()
-                .filter(
-                        b ->
-                                text(q.get("period")).isEmpty()
-                                        || q.get("period").equals(b.get("period")))
-                .filter(b -> text(q.get("kind")).isEmpty() || q.get("kind").equals(b.get("kind")))
                 .filter(b -> visibleRows(id(b.get("id")), false).size() > 0)
                 .toList();
     }
@@ -383,9 +441,9 @@ public class HrAttendanceService {
                 new LinkedHashMap<>(
                         d.one(
                                 "SELECT id,period,kind,status,revision,file_id,create_time FROM"
-                                        + " oa_hr_attendance_batch WHERE id=?",
-                                batch));
-        if (self && !Set.of("confirmed", "superseded").contains(text(row.get("status"))))
+                                        + " oa_hr_attendance_batch WHERE id=? AND tenant_id=? AND archive_active_slot=1",
+                                batch,tenant()));
+        if (self && !"confirmed".equals(row.get("status")))
             throw new ApiException(403, "考勤尚未确认");
         var records = visibleRows(batch, self);
         if (records.isEmpty()) throw new ApiException(403, "没有可查看的员工数据");
@@ -403,35 +461,18 @@ public class HrAttendanceService {
     @Transactional
     public void confirm(long batch, Map<String, Object> b) {
         d.require(ATTENDANCE, "confirm");
-        var current = d.one("SELECT * FROM oa_hr_attendance_batch WHERE id=? FOR UPDATE", batch);
+        var current = d.one("SELECT * FROM oa_hr_attendance_batch WHERE id=? AND tenant_id=? AND archive_active_slot=1",
+                batch, tenant());
         d.revision(current, b);
         d.expect(current, "draft");
-        var users = memberUserIds(batch);
-        if (users.isEmpty()) throw new ApiException(400, "当前批次没有可确认的员工考勤");
+        requireMutable(text(current.get("period")), text(current.get("kind")));
+        var users = new LinkedHashSet<>(memberUserIds(batch));
+        if (users.isEmpty()) throw new ApiException(400, "当前没有可确认的员工考勤");
         users.forEach(d::employee);
-        // Serialize confirmation of overlapping monthly versions.
-        d.jdbc.queryForList("SELECT user_id FROM oa_hr_employee ORDER BY user_id FOR UPDATE");
-        for (var old :
-                d.rows(
-                        "SELECT id FROM oa_hr_attendance_batch WHERE period=? AND kind=? AND"
-                                + " status='confirmed' AND id<>?",
-                        current.get("period"),
-                        current.get("kind"),
-                        batch)) {
-            var oldUsers = memberUserIds(id(old.get("id")));
-            if (Collections.disjoint(users, oldUsers)) continue;
-            if (!new HashSet<>(users).containsAll(oldUsers))
-                throw new ApiException(409, "重新导入须覆盖被替换批次的全部员工，避免遗漏");
-            d.jdbc.update(
-                    "UPDATE oa_hr_attendance_batch SET status='superseded',revision=revision+1"
-                            + " WHERE id=?",
-                    old.get("id"));
-        }
-        d.jdbc.update(
-                "UPDATE oa_hr_attendance_batch SET"
-                        + " status='confirmed',revision=revision+1,confirmed_by=? WHERE id=?",
-                AuthContext.userId(),
-                batch);
+        if (d.jdbc.update("UPDATE oa_hr_attendance_batch SET status='confirmed',revision=revision+1,confirmed_by=?"
+                + " WHERE id=? AND revision=? AND status='draft' AND archive_active_slot=1",
+                AuthContext.userId(), batch, current.get("revision")) != 1)
+            throw new ApiException(409, "考勤已变化，请刷新后重新核对");
         d.history("attendance", batch, null, "确认考勤", b);
     }
 
@@ -441,8 +482,8 @@ public class HrAttendanceService {
         return d.rows(
                 "SELECT DISTINCT b.id,b.period,b.kind,b.status,b.revision FROM"
                     + " oa_hr_attendance_batch b JOIN oa_hr_attendance_row r ON r.batch_id=b.id"
-                    + " WHERE r.user_id=? AND b.status IN ('confirmed','superseded') ORDER BY b.period DESC,b.id DESC",
-                AuthContext.userId());
+                    + " WHERE r.user_id=? AND b.status='confirmed' AND b.tenant_id=? AND b.archive_active_slot=1 ORDER BY b.period DESC,b.kind",
+                AuthContext.userId(), tenant());
     }
 
     public Map<String, Object> file(long file) {
@@ -462,7 +503,7 @@ public class HrAttendanceService {
             users.forEach(d::employee);
         } else {
             d.require(ATTENDANCE, "export");
-            var batch = d.one("SELECT id FROM oa_hr_attendance_batch WHERE file_id=?", file);
+            var batch = d.one("SELECT id FROM oa_hr_attendance_batch WHERE file_id=? AND tenant_id=? AND archive_active_slot=1", file, tenant());
             memberUserIds(id(batch.get("id"))).forEach(d::employee);
         }
         return Map.of("fileName", f.get("fileName"), "fileContent", f.get("contentBase64"));

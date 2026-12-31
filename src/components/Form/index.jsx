@@ -4,7 +4,10 @@ import storage from 'store'
 import { ACCESS_TOKEN } from '/src/store/mutation-types.js'
 import { previewDoc, deleteDoc } from '/src/components/Office/office.js'
 import { isEmpty, uuidv4 } from '/src/utils/common/util.js'
+import submission from './submission.js'
+
 export default {
+  mixins: [submission],
   name: 'SForm',
   props: Object.assign({}, FormModel.props, {
     formItems: {
@@ -61,9 +64,7 @@ export default {
       // 高级搜索 展开/关闭
       advanced: true,
       // 字典映射存储
-      dictMap: {},
-      saveBtnLoading: false,
-      loading: false
+      dictMap: {}
     }
   },
   created() {
@@ -475,20 +476,9 @@ export default {
             <Space>
               <Button
                 type="primary"
-                loading={this.saveBtnLoading}
-                onClick={() => {
-                  this.$refs.ruleForm.validate(valid => {
-                    if (valid) {
-                      this.saveBtnLoading = true
-                      this.$emit('submit', this.formData)
-                      setTimeout(() => {
-                        this.saveBtnLoading = false
-                      }, 2000)
-                    } else {
-                      return false
-                    }
-                  })
-                }}
+                loading={this.pendingFormAction === 'submit'}
+                disabled={!!this.pendingFormAction}
+                onClick={() => this.submitFormAction('submit')}
               >
                 {this.okText}
               </Button>
@@ -496,25 +486,15 @@ export default {
                 <Button
                   ghost
                   type="primary"
-                  loading={this.loading}
-                  onClick={() => {
-                    this.$refs.ruleForm.validate(valid => {
-                      if (valid) {
-                        this.loading = true
-                        this.$emit('apply', this.formData)
-                        setTimeout(() => {
-                          this.loading = false
-                        }, 2000)
-                      } else {
-                        return false
-                      }
-                    })
-                  }}
+                  loading={this.pendingFormAction === 'apply'}
+                  disabled={!!this.pendingFormAction}
+                  onClick={() => this.submitFormAction('apply')}
                 >
                   {this.applyBtnText}
                 </Button>
               ) : null}
               <Button
+                disabled={!!this.pendingFormAction}
                 onClick={() => {
                   this.$emit('cancel')
                 }}

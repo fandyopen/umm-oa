@@ -174,7 +174,7 @@ CREATE TABLE IF NOT EXISTS oa_hr_history (
     entity_id BIGINT NOT NULL,
     user_id BIGINT,
     action VARCHAR(64) NOT NULL,
-    detail_json TEXT,
+    detail_json LONGTEXT,
     operator_id BIGINT NOT NULL,
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -190,6 +190,18 @@ CREATE TABLE IF NOT EXISTS oa_hr_handover (
     UNIQUE (user_id, business_type, business_id)
 );
 
+-- A single payroll audit entry retains every employee's previous payslip.
+SET @hr_history_ddl = COALESCE((
+    SELECT CONCAT('ALTER TABLE oa_hr_history MODIFY COLUMN detail_json LONGTEXT CHARACTER SET ',
+                  character_set_name, ' COLLATE ', collation_name,
+                  IF(is_nullable='YES', ' NULL', ' NOT NULL'))
+    FROM information_schema.columns
+    WHERE table_schema=DATABASE() AND table_name='oa_hr_history' AND column_name='detail_json'
+      AND data_type IN ('tinytext', 'text', 'mediumtext')
+), 'SELECT 1');
+PREPARE hr_history_stmt FROM @hr_history_ddl;
+EXECUTE hr_history_stmt;
+DEALLOCATE PREPARE hr_history_stmt;
 SET @hr_sql = (SELECT IF(COUNT(*)=0,'ALTER TABLE oa_hr_employee ADD COLUMN work_province VARCHAR(64) NOT NULL DEFAULT ''广东省''','SELECT 1') FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='oa_hr_employee' AND column_name='work_province');
 PREPARE hr_stmt FROM @hr_sql;
 EXECUTE hr_stmt;

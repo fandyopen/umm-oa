@@ -32,6 +32,7 @@ public class BusinessCleanupMigration implements ApplicationRunner {
         }
         ((BusinessCleanupDataSource.Visibility)jdbc.getDataSource()).enableCleanupVisibility();
         repairPayrollMonths();
+        BusinessCleanupScope.raw(() -> { AttendanceMonthKeys.migrate(jdbc); return null; });
     }
 
     public void repairPayrollMonths() {

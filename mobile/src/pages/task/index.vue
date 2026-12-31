@@ -31,8 +31,8 @@
         <view class="h3">审批意见</view>
         <textarea class="control" v-model="comment" maxlength="2000" :placeholder="task.rejectionCommentRequired === false ? '审批意见（选填）' : '请填写意见（退回时必填）'" />
         <view class="actions">
-          <button class="danger" :disabled="busy" @click="complete(false)">退回</button>
-          <button class="btn" :loading="busy" :disabled="busy" @click="complete(true)">同意</button>
+          <button class="danger" :loading="busy && !passing" :disabled="busy || confirming" @click="complete(false)">退回</button>
+          <button class="btn" :loading="busy && passing" :disabled="busy || confirming" @click="complete(true)">同意</button>
         </view>
       </view>
       <view v-else class="notice">
@@ -60,7 +60,7 @@ import { pageRows, positiveId, taskPaths } from '../../services/catalog'
 import ReadOnly from '../../components/ReadOnly.vue'
 export default {
   components: { AppShell, ReadOnly },
-  data: () => ({ kind: 'todo', key: '', task: null, error: '', historyError: '', history: [], comment: '', busy: false }),
+  data: () => ({ kind: 'todo', key: '', task: null, error: '', historyError: '', history: [], comment: '', busy: false, confirming: false, passing: false }),
   computed: {
     pageTitle() {
       if (!this.task) return '审批详情'
@@ -127,15 +127,18 @@ export default {
       }
     },
     complete(pass) {
-      if (this.busy) return
+      if (this.busy || this.confirming) return
       if (!pass && this.task.rejectionCommentRequired !== false && !this.comment.trim()) return this.$toast('退回请填写原因')
+      this.confirming = true
       uni.showModal({
+        complete: () => { this.confirming = false },
         confirmText: '确定',
         cancelText: '取消',
         title: pass ? '同意审批' : '退回审批',
         content: '确认提交当前审批意见？',
         success: async (r) => {
-          if (!r.confirm) return
+          if (!r.confirm || this.busy) return
+          this.passing = pass
           this.busy = true
           try {
             await request('/activiti/process/complete', 'POST', {

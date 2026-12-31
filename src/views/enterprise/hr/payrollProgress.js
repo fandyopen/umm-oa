@@ -29,7 +29,6 @@ export function payrollProgress({ batch, attendance, period, type = 'regular', f
     if (kind === 'supplement') return result(0, '暂无差额批次', '需要更正已批准的工资时，可按员工登记补发或扣回。', 'supplement')
     if (attendance?.status === 'confirmed') return result(2, '考勤已确认', '生成内部工资时自动带入本月已批准、未入薪的提成。后续批准的提成可在草稿中同步。', 'generate')
     if (attendance?.status === 'draft') return result(1, '待确认考勤', '核对月度出勤、请假和缺卡情况后，确认本期考勤。', 'attendance')
-    if (attendance?.status === 'superseded') return overview('历史考勤', '请切换到最新的已确认批次。')
     if (attendance?.status === 'unknown') return overview('待核实考勤', '请人事确认月度考勤，再生成内部工资。')
     return result(0, '待准备考勤', '请先生成或导入本月考勤，核对并确认后再生成工资。', 'attendance')
   }

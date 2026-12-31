@@ -64,13 +64,11 @@ test('late automatic code suggestions never overwrite a manually entered track c
 
 test('manual track creation uses its original identity, preserves blank permissions for defaults, and refreshes the session', async () => {
   const { vm, calls, messages } = editor()
-  let pending
-  vm.$refs.actionForm = { validate: callback => { pending = callback(true) } }
+  vm.$refs.actionForm = { validate: callback => callback(true) }
   vm.moduleId = 340352
   vm.form.actionCode = 'track'
   vm.form.actionName = '新增跟进'
-  vm.submit()
-  await pending
+  await vm.submit()
   assert.equal(calls[0][0], 340352)
   assert.equal(calls[0][1].actionCode, 'track')
   assert.equal(calls[0][1].permissionCode, '')

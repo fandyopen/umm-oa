@@ -1,21 +1,130 @@
 {
   "templates": {
     "customer": {
-      "name": "客户档案导入模板",
+      "name": "客户商机导入模板",
       "moduleId": 340352,
-      "note": "公司名称和行业必填。客户编号由系统自动生成，导入文件中的编号不会生效。税号作为匹配标识：税号已存在时更新该客户的非空档案资料，税号为空或不存在时新增客户；相同税号在一个文件中只能出现一次。日期填写YYYY-MM-DD。更新已有客户需要客户编辑权限。",
+      "note": "新建客户商机请填企业全称和商机类型，负责人留空默认本人。多选用顿号分隔。多岗位在相应列用中文分号分隔，顺序保持一致。按税号更新已有客户，空白不覆盖。阶段、跟进、签约及附件只供查看。",
       "fields": [
         {
           "key": "name",
-          "label": "公司名称",
+          "label": "企业全称",
           "type": "text",
           "required": true
         },
         {
-          "key": "serial",
-          "label": "客户编号",
+          "key": "opportunityTypes",
+          "label": "商机类型",
+          "type": "text",
+          "required": true,
+          "hint": "填写编码，如 A1、A3。详见基础数据中的商机类型字典。"
+        },
+        {
+          "key": "jobName",
+          "label": "岗位名称",
+          "type": "text",
+          "required": false,
+          "hint": "例：普工；仓管。代发等业务可留空。"
+        },
+        {
+          "key": "socialInsurance",
+          "label": "社保情况",
           "type": "text",
           "required": false
+        },
+        {
+          "key": "jobCount",
+          "label": "需求人数",
+          "type": "text",
+          "required": false,
+          "hint": "各岗位分别填写整数，如 50；20。"
+        },
+        {
+          "key": "jobPrice",
+          "label": "最新报价",
+          "type": "text",
+          "required": false,
+          "hint": "按所选单位填写数值，如 80；120。百分比填 5 表示 5%。"
+        },
+        {
+          "key": "jobUnit",
+          "label": "报价单位",
+          "type": "text",
+          "required": false,
+          "hint": "元/人/月、元/人/天、元/人/小时、元/人/次或固定百分比。"
+        },
+        {
+          "key": "jobQuantity",
+          "label": "当月计费量",
+          "type": "text",
+          "required": false,
+          "hint": "按月可留空。其他填总人天、总工时、总人次或计提基数。"
+        },
+        {
+          "key": "frequency",
+          "label": "跟进节奏",
+          "type": "text",
+          "required": false,
+          "hint": "重点跟进、正常跟进或低频跟进。"
+        },
+        {
+          "key": "lastFollowupResult",
+          "label": "跟进结果（最近跟进）",
+          "type": "text",
+          "required": false,
+          "readOnly": true
+        },
+        {
+          "key": "nextFollowupPlan",
+          "label": "下步行动",
+          "type": "text",
+          "required": false,
+          "readOnly": true
+        },
+        {
+          "key": "nextFollowupTime",
+          "label": "下步行动时间",
+          "type": "text",
+          "required": false,
+          "readOnly": true
+        },
+        {
+          "key": "businessRisk",
+          "label": "业务风险提示",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "opportunityStage",
+          "label": "最新跟进阶段",
+          "type": "text",
+          "required": false,
+          "readOnly": true
+        },
+        {
+          "key": "lastFollowupTime",
+          "label": "最新跟进时间",
+          "type": "text",
+          "required": false,
+          "readOnly": true
+        },
+        {
+          "key": "monthlyProfit",
+          "label": "预估签约毛利/月",
+          "type": "money",
+          "required": false
+        },
+        {
+          "key": "expectedCloseDate",
+          "label": "预估签约时间",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "invoiceTypes",
+          "label": "开票类型",
+          "type": "text",
+          "required": false,
+          "hint": "增值税专用发票、增值税差额发票、小规模普通发票。"
         },
         {
           "key": "industry",
@@ -25,7 +134,7 @@
         },
         {
           "key": "companyScale",
-          "label": "规模",
+          "label": "企业规模",
           "type": "text",
           "required": false
         },
@@ -33,7 +142,108 @@
           "key": "region",
           "label": "地区",
           "type": "text",
+          "required": false,
+          "hint": "如 广东省 · 广州市 · 天河区"
+        },
+        {
+          "key": "regionCode",
+          "label": "地区编码",
+          "type": "text",
+          "required": false,
+          "hint": "六位行政区划代码，可留空。"
+        },
+        {
+          "key": "customerSource",
+          "label": "商机来源",
+          "type": "text",
+          "required": false,
+          "hint": "转介绍、招投标、网销、外出、电销。"
+        },
+        {
+          "key": "sourceDetail",
+          "label": "来源明细",
+          "type": "text",
+          "required": false,
+          "hint": "填写一级来源对应的二级明细，如网销对应小红书。"
+        },
+        {
+          "key": "sourceNote",
+          "label": "来源补充说明",
+          "type": "text",
           "required": false
+        },
+        {
+          "key": "primaryContactName",
+          "label": "对接人姓名",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "primaryContactPosition",
+          "label": "对接人职位",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "primaryContactPhone",
+          "label": "对接人联系方式",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "signStatus",
+          "label": "签约状态",
+          "type": "text",
+          "required": false,
+          "readOnly": true
+        },
+        {
+          "key": "signedDate",
+          "label": "合同签约时间",
+          "type": "text",
+          "required": false,
+          "readOnly": true
+        },
+        {
+          "key": "signedServiceFee",
+          "label": "签约服务费",
+          "type": "text",
+          "required": false,
+          "readOnly": true
+        },
+        {
+          "key": "customerFiles",
+          "label": "客户相关资料",
+          "type": "text",
+          "required": false,
+          "readOnly": true
+        },
+        {
+          "key": "contractDrafts",
+          "label": "商务合同附件（草案）",
+          "type": "text",
+          "required": false,
+          "readOnly": true
+        },
+        {
+          "key": "ownerUserName",
+          "label": "业务负责人",
+          "type": "text",
+          "required": false,
+          "hint": "填写唯一账号或姓名。变更已有负责人请使用客户分配。"
+        },
+        {
+          "key": "estimatedCost",
+          "label": "预估月服务成本",
+          "type": "money",
+          "required": false
+        },
+        {
+          "key": "serial",
+          "label": "客户编号",
+          "type": "text",
+          "required": false,
+          "readOnly": true
         },
         {
           "key": "enterpriseNature",
@@ -42,16 +252,11 @@
           "required": false
         },
         {
-          "key": "customerSource",
-          "label": "客户来源",
-          "type": "text",
-          "required": false
-        },
-        {
           "key": "cooperationStatus",
           "label": "合作状态",
           "type": "text",
-          "required": false
+          "required": false,
+          "readOnly": true
         },
         {
           "key": "address",
@@ -75,48 +280,79 @@
           "key": "cooperationPositions",
           "label": "合作职位数",
           "type": "number",
-          "required": false
+          "required": false,
+          "readOnly": true
         },
         {
           "key": "referralCount",
           "label": "推荐人数",
           "type": "number",
-          "required": false
+          "required": false,
+          "readOnly": true
         },
         {
           "key": "hireCount",
           "label": "入职人数",
           "type": "number",
-          "required": false
+          "required": false,
+          "readOnly": true
         },
         {
           "key": "contractAmount",
           "label": "合同金额",
           "type": "number",
-          "required": false
+          "required": false,
+          "readOnly": true
         },
         {
           "key": "receivedAmount",
           "label": "回款金额",
           "type": "number",
-          "required": false
+          "required": false,
+          "readOnly": true
         },
         {
           "key": "contractExpireDate",
           "label": "合同到期",
           "type": "date",
-          "required": false
+          "required": false,
+          "readOnly": true
         },
         {
           "key": "lastPaymentDate",
           "label": "最近回款",
           "type": "date",
-          "required": false
+          "required": false,
+          "readOnly": true
         },
         {
           "key": "remark",
           "label": "备注",
           "type": "text",
+          "required": false
+        },
+        {
+          "key": "potentialCooperation",
+          "label": "历史潜在合作业务",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "requirement",
+          "label": "客户需求",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "cooperationIntent",
+          "label": "合作意向",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "expectedAmount",
+          "label": "预计成交金额",
+          "type": "money",
           "required": false
         }
       ]

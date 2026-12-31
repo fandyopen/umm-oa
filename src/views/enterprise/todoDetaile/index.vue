@@ -144,7 +144,7 @@ export default {
           formData: { ...item.formData, taskId: item.taskId, taskName: item.taskName, type: item.type }
         }
       }
-      activitiProcess(params).then(res => {
+      return activitiProcess(params).then(res => {
         if (res.code === 200) {
           this.initTaskList()
           return this.$message.success('处理成功')

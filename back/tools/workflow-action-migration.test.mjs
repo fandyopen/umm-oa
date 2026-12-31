@@ -115,7 +115,7 @@ test('member invite transfer and dismissal keep dialogs and selection when submi
     $refs: { ruleForm: { validate: done => done(true) }, table: { refresh: () => assert.fail('unexpected refresh') } },
     $message: { success: () => assert.fail('unexpected success') }
   }
-  method(memberFile, 'onSubmit').call(vm)
+  await method(memberFile, 'onSubmit').call(vm)
   method(memberFile, 'adjusting').call(vm, 1)
   method(memberFile, 'mitosis').call(vm)
   await new Promise(resolve => setImmediate(resolve))

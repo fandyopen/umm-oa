@@ -12,7 +12,7 @@
       <a-col :md="12" :xs="24">
         <a-form-model-item label="合作类型" required class="cooperation-type">
           <a-select :value="form.serviceType" show-search option-filter-prop="children" placeholder="请选择合作类型" @change="selectServiceType">
-            <a-select-option v-for="t in serviceTypeOptions" :key="t.value" :value="t.value" :disabled="!!t.disabled">{{ t.label }}</a-select-option>
+            <a-select-option v-for="t in serviceTypeOptions" :key="t.value" :value="t.value" :disabled="!!t.disabled">{{ t.label }}{{ (form.suggestedTypes || []).includes(t.value) ? ' · 商机推荐' : '' }}</a-select-option>
           </a-select>
           <small v-if="!form.serviceType">合同未设置分类，请按本次合作内容选择。</small>
         </a-form-model-item>
@@ -24,6 +24,10 @@
         ><a-form-model-item :label="f[1]"><a-input v-model="form[f[0]]" :max-length="f[3]" :placeholder="f[2]" /></a-form-model-item
       ></a-col>
     </a-row>
+    <a-form-model-item v-if="form.salesContact" label="客户对接人"><a-input v-model="form.salesContact" /></a-form-model-item>
+    <a-form-model-item v-if="form.customerFiles && form.customerFiles.length" label="客户相关资料">
+      <a v-for="file in form.customerFiles" :key="file.url" :href="file.url" target="_blank" rel="noopener noreferrer" class="tw-mr-4">{{ file.name }}</a>
+    </a-form-model-item>
     <a-form-model-item label="岗位名称及项目初始人数">
       <a-table :data-source="form.positions || []" :pagination="false" size="small" :row-key="(_, i) => i" :scroll="{ x: 680 }">
         <a-table-column title="岗位名称"

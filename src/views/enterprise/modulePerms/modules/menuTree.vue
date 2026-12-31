@@ -197,10 +197,10 @@ export default {
     },
     /** 提交按钮 */
     submitForm: function () {
-      this.$refs.form.validate(valid => {
+      return new Promise(resolve => this.$refs.form.validate(resolve)).then(valid => {
         if (valid) {
           this.form.tenantModuleIds = this.getMenuAllCheckedKeys()
-          addMenuPerm(this.form).then(response => {
+          return addMenuPerm(this.form).then(response => {
             this.$message.success('修改成功', 3)
             this.open = false
             this.$emit('ok')

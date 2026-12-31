@@ -11,11 +11,53 @@
         </div>
       </div>
       <div class="customer-owner">
-        <span>负责人</span>
+        <span>业务负责人</span>
         <strong>{{ customer.ownerUserName || '未分配' }}</strong>
         <small>{{ customer.ownerDept?.deptName || '' }}</small>
       </div>
     </div>
+
+    <section v-if="customer.id && customer.publicPool !== '1'" class="sale-progress">
+      <a-steps v-if="customer.opportunityId" :current="progressIndex" :status="customer.opportunityStage === '输单' ? 'error' : 'process'" size="small">
+        <a-step v-for="item in progressStages" :key="item" :title="item" />
+      </a-steps>
+      <div class="guide-row">
+        <div><a-tag :color="stageColors[customer.pipelineStage]">{{ customer.pipelineStage }}</a-tag>{{ guide(customer).hint }}</div>
+        <a-button v-if="guide(customer).key !== 'detail'" type="primary" :loading="!!busyRow" @click="runGuide(customer)">{{ guide(customer).label }}</a-button>
+      </div>
+      <a-descriptions v-if="customer.opportunityId" :column="3" size="small">
+        <a-descriptions-item label="商机类型">{{ customer.opportunityTypeNames || customer.potentialCooperation || '—' }}</a-descriptions-item>
+        <a-descriptions-item label="跟进节奏">{{ customer.frequencyLabel || '—' }}</a-descriptions-item>
+        <a-descriptions-item label="预估签约毛利/月">{{ customer.monthlyProfit === '' || customer.monthlyProfit == null ? '—' : formatMoney(customer.monthlyProfit) }}</a-descriptions-item>
+        <a-descriptions-item label="岗位及最新报价" :span="3">{{ positionText(customer.positions) || '—' }}</a-descriptions-item>
+        <a-descriptions-item label="社保情况" :span="2">{{ customer.socialInsurance || '—' }}</a-descriptions-item>
+        <a-descriptions-item label="开票类型">{{ customer.invoiceTypesLabel || '—' }}</a-descriptions-item>
+        <a-descriptions-item v-if="customer.businessRisk" label="业务风险提示" :span="3"><span style="color:#c55220">{{ customer.businessRisk }}</span></a-descriptions-item>
+        <a-descriptions-item label="合作意向">{{ customer.cooperationIntent || '未填写' }}</a-descriptions-item>
+        <a-descriptions-item label="预估签约时间">{{ customer.expectedCloseDate || '未填写' }}</a-descriptions-item>
+        <a-descriptions-item label="预计金额">{{ customer.expectedAmount === '' || customer.expectedAmount == null ? '—' : formatMoney(customer.expectedAmount) }}</a-descriptions-item>
+        <a-descriptions-item label="客户需求" :span="2">{{ customer.requirement || '未填写' }}</a-descriptions-item>
+      </a-descriptions>
+      <a-descriptions size="small" :column="3">
+        <a-descriptions-item label="商机来源">{{ customer.customerSourceLabel || customer.customerSource || '—' }}</a-descriptions-item>
+        <a-descriptions-item label="来源明细" :span="2">{{ customer.sourceDetailLabel || '—' }} {{ customer.sourceNote }}</a-descriptions-item>
+        <a-descriptions-item label="跟进结果">{{ customer.lastFollowupResult || '—' }}</a-descriptions-item>
+        <a-descriptions-item label="下步行动及时间" :span="2">{{ customer.nextFollowupPlan || '—' }} {{ customer.nextFollowupTime }}</a-descriptions-item>
+        <a-descriptions-item v-if="customer.signStatus" label="签约状态">{{ customer.signStatus }}</a-descriptions-item>
+        <a-descriptions-item v-if="customer.signedDate" label="合同签约时间">{{ customer.signedDate }}</a-descriptions-item>
+        <a-descriptions-item v-if="customer.pipelineContract" label="商务合同附件"><a @click="openContract(customer.pipelineContract.id)">查看关联合同与附件</a></a-descriptions-item>
+        <a-descriptions-item v-if="customer.signedDate" label="签约服务费" :span="3">{{ customer.signedServiceFee || '待确认或无项目查看权限' }}</a-descriptions-item>
+      </a-descriptions>
+      <a-collapse v-if="customer.opportunityId" :bordered="false">
+        <a-collapse-panel key="quotes" :header="'报价历史（' + (customer.quoteHistory || []).length + '）'">
+          <p v-for="(change, index) in (customer.quoteHistory || []).slice().reverse()" :key="index">{{ change.time.replace('T',' ') }} · {{ change.by }} · {{ positionText(change.positions) || '已移除报价' }}</p>
+        </a-collapse-panel>
+        <a-collapse-panel key="files" header="客户相关资料及商务合同草案">
+          <sales-files readonly :value="customer.customerFiles" />
+          <sales-files readonly :value="customer.contractDrafts" />
+        </a-collapse-panel>
+      </a-collapse>
+    </section>
 
     <div class="metric-grid">
       <div class="metric-item">
@@ -45,49 +87,7 @@
     </div>
 
     <a-tabs :active-key="activeTab" @change="handleTabChange">
-      <a-tab-pane v-if="showModuleAction('contract')" key="contracts" :tab="`关联合同（${contractsTotal}）`">
-        <div class="tab-toolbar">
-          <span>合同、收费与回款统一关联当前客户</span>
-          <div>
-            <a-button type="link" @click="viewContracts">查看全部合同</a-button
-            ><a-button v-if="canContractAdd && customer.publicPool !== '1'" type="primary" icon="plus" @click="createContract" :loading="!!moduleActionBusy.createContract">新建合同</a-button>
-          </div>
-        </div>
-        <a-alert v-if="customer.contractManaged" type="info" message="客户合同金额、回款和到期日期由已签署生效的合同自动汇总。" class="tw-mb-4" />
-        <a-table :loading="relatedLoading.contracts" :columns="contractColumns" :data-source="contracts" :pagination="false" row-key="id" size="small"
-          ><span slot="contractName" slot-scope="text, record"
-            ><a @click="openContract(record.id)">{{ text }}</a></span
-          ><span slot="contractStatus" slot-scope="text, record"
-            ><a-tag :color="contractColors[text]">{{ contractStatuses[text] }}</a-tag><pending-workflow :record="record" /></span
-          ><span slot="money" slot-scope="text">{{ formatMoney(text) }}</span></a-table
-        >
-      </a-tab-pane>
-      <a-tab-pane v-if="showModuleAction('risk')" key="risks" :tab="`客户风险（${risks.length}）`">
-        <a-table :loading="relatedLoading.risks" :columns="riskColumns" :data-source="risks" :pagination="false" row-key="taskId" size="small"
-          ><span slot="riskLevel" slot-scope="value"
-            ><a-tag :color="value === 'high' ? 'red' : 'orange'">{{ value === 'high' ? '高风险' : '中风险' }}</a-tag></span
-          ><span slot="riskAction" slot-scope="_, record"
-            ><a-button type="link" @click="record.contractId ? openContract(record.contractId) : (activeTab = 'followups')">{{ record.contractId ? '处理关联合同' : '跟进客户' }}</a-button></span
-          ></a-table
-        >
-      </a-tab-pane>
-      <a-tab-pane v-if="showModuleAction('jobs')" key="recruitJobs" tab="合作职位">
-        <div class="tab-toolbar"><span>职位名额与实际入职自动汇总至客户档案</span><a-button type="primary" @click="viewRecruitJobs">进入职位管理</a-button></div>
-        <a-table :loading="relatedLoading.recruitJobs" :columns="recruitJobColumns" :data-source="recruitJobs" :pagination="false" row-key="id" size="small"
-          ><span slot="recruitJob" slot-scope="text, row"
-            ><a @click="viewRecruitJobs(row.id)">{{ text }}</a><pending-workflow :record="row" /></span
-          ></a-table
-        >
-      </a-tab-pane>
-      <a-tab-pane v-if="showModuleAction('applications')" key="recruitApplications" tab="招聘进展">
-        <div class="tab-toolbar"><span>推荐、面试、Offer、入职和保证期由招聘流程统一维护</span><a-button @click="viewRecruitApplications">进入招聘流程</a-button></div>
-        <a-table :loading="relatedLoading.recruitApplications" :columns="recruitApplicationColumns" :data-source="recruitApplications" :pagination="false" row-key="id" size="small"
-          ><span slot="recruitApplication" slot-scope="text, row"
-            ><a @click="viewRecruitApplications(row.id)">{{ text }}</a></span
-          ><span slot="recruitStage" slot-scope="text, row">{{ recruitStages[text] || text }}<pending-workflow :record="row" /></span></a-table
-        >
-      </a-tab-pane>
-      <a-tab-pane key="overview" tab="客户档案">
+      <a-tab-pane key="overview" tab="基本资料">
         <a-descriptions bordered :column="2" size="small">
           <a-descriptions-item label="客户编号">{{ customer.serial || '-' }}</a-descriptions-item>
           <a-descriptions-item label="客户来源">{{ customer.customerSourceLabel || customer.customerSource || '-' }}</a-descriptions-item>
@@ -142,10 +142,74 @@
         </a-timeline>
       </a-tab-pane>
 
-      <a-tab-pane key="opportunities" tab="关联商机">
-        <a-table :columns="opportunityColumns" :data-source="opportunities" :pagination="false" row-key="id" size="small">
-          <span slot="expectedAmount" slot-scope="text">{{ formatMoney(text) }}</span>
-        </a-table>
+      <a-tab-pane v-if="canViewModule('opportunity') && customer.publicPool !== '1'" key="opportunities" tab="商机推进">
+        <a-spin :spinning="relatedLoading.opportunities">
+          <a-empty v-if="!opportunities.length" :description="customer.salesPending || '还没有商机推进记录'" />
+          <a-collapse v-else :key="String(customer.opportunityId)" :default-active-key="[String(focusBusinessId || customer.opportunityId)]">
+            <a-collapse-panel v-for="sale in opportunities" :key="String(sale.id)"
+              :header="(Number(sale.id) === Number(customer.opportunityId) ? '当前商机' : '历史商机') + ' · ' + sale.name + ' · ' + (sale.stage || sale.businessState) + ' · ' + (sale.code || '#' + sale.id)">
+              <p>{{ sale.requirement || sale.potentialCooperation || '未填写需求' }}</p>
+              <a-timeline>
+                <a-timeline-item v-for="(item,index) in sale.sealBusinessStages" :key="index">
+                  <strong>{{ item.state }}</strong>　{{ item.recordTime }}
+                  <div>{{ item.remark }}</div>
+                  <a v-for="file in attachments(item)" :key="file.url" class="tw-mr-2" @click="previewDoc(file.name,file.url)">{{ file.name }}</a>
+                </a-timeline-item>
+              </a-timeline>
+            </a-collapse-panel>
+          </a-collapse>
+        </a-spin>
+      </a-tab-pane>
+      <a-tab-pane v-if="projectContracts.length" key="projects" tab="关联项目">
+        <div v-for="contract in projectContracts" :key="contract.id" class="guide-row">
+          <strong>{{ contract.name }}</strong>
+          <a-button type="link" @click="runGuide({ id: customer.id, pipelineContract: contract }, 'projects')">查看关联项目（{{ contract.projectCount }}）</a-button>
+        </div>
+      </a-tab-pane>
+      <a-tab-pane v-if="canViewModule('commission')" key="commission" tab="业绩与提成">
+        <a-button type="primary" @click="viewCommission">查看该客户的提成核算</a-button>
+      </a-tab-pane>
+      <a-tab-pane v-if="showModuleAction('contract')" key="contracts" :tab="`关联合同（${contractsTotal}）`">
+        <div class="tab-toolbar">
+          <span>合同、收费与回款统一关联当前客户</span>
+          <div>
+            <a-button type="link" @click="viewContracts">查看全部合同</a-button
+            ><a-button v-if="canContractAdd && customer.publicPool !== '1'" type="primary" icon="plus" @click="createContract" :loading="!!moduleActionBusy.createContract">新建合同</a-button>
+          </div>
+        </div>
+        <a-alert v-if="customer.contractManaged" type="info" message="客户合同金额、回款和到期日期由已签署生效的合同自动汇总。" class="tw-mb-4" />
+        <a-table :loading="relatedLoading.contracts" :columns="contractColumns" :data-source="contracts" :pagination="false" row-key="id" size="small"
+          ><span slot="contractName" slot-scope="text, record"
+            ><a @click="openContract(record.id)">{{ text }}</a></span
+          ><span slot="contractStatus" slot-scope="text, record"
+            ><a-tag :color="contractColors[text]">{{ contractStatuses[text] }}</a-tag><pending-workflow :record="record" /></span
+          ><span slot="money" slot-scope="text">{{ formatMoney(text) }}</span></a-table
+        >
+      </a-tab-pane>
+      <a-tab-pane v-if="showModuleAction('risk')" key="risks" :tab="`客户风险（${risks.length}）`">
+        <a-table :loading="relatedLoading.risks" :columns="riskColumns" :data-source="risks" :pagination="false" row-key="taskId" size="small"
+          ><span slot="riskLevel" slot-scope="value"
+            ><a-tag :color="value === 'high' ? 'red' : 'orange'">{{ value === 'high' ? '高风险' : '中风险' }}</a-tag></span
+          ><span slot="riskAction" slot-scope="_, record"
+            ><a-button type="link" @click="record.contractId ? openContract(record.contractId) : (activeTab = 'followups')">{{ record.contractId ? '处理关联合同' : '跟进客户' }}</a-button></span
+          ></a-table
+        >
+      </a-tab-pane>
+      <a-tab-pane v-if="showModuleAction('jobs')" key="recruitJobs" tab="合作职位">
+        <div class="tab-toolbar"><span>职位名额与实际入职自动汇总至客户档案</span><a-button type="primary" @click="viewRecruitJobs">进入职位管理</a-button></div>
+        <a-table :loading="relatedLoading.recruitJobs" :columns="recruitJobColumns" :data-source="recruitJobs" :pagination="false" row-key="id" size="small"
+          ><span slot="recruitJob" slot-scope="text, row"
+            ><a @click="viewRecruitJobs(row.id)">{{ text }}</a><pending-workflow :record="row" /></span
+          ></a-table
+        >
+      </a-tab-pane>
+      <a-tab-pane v-if="showModuleAction('applications')" key="recruitApplications" tab="招聘进展">
+        <div class="tab-toolbar"><span>推荐、面试、Offer、入职和保证期由招聘流程统一维护</span><a-button @click="viewRecruitApplications">进入招聘流程</a-button></div>
+        <a-table :loading="relatedLoading.recruitApplications" :columns="recruitApplicationColumns" :data-source="recruitApplications" :pagination="false" row-key="id" size="small"
+          ><span slot="recruitApplication" slot-scope="text, row"
+            ><a @click="viewRecruitApplications(row.id)">{{ text }}</a></span
+          ><span slot="recruitStage" slot-scope="text, row">{{ recruitStages[text] || text }}<pending-workflow :record="row" /></span></a-table
+        >
       </a-tab-pane>
     </a-tabs>
   </a-spin>
@@ -154,6 +218,9 @@
 <script>
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { crmModules } from '/src/views/eos/crm/moduleContexts.js'
+import { pipelineActions } from '../pipelineActions.js'
+import { stages } from '../pipeline.js'
+import { previewDoc } from '/src/components/Office/office.js'
 import { listBusiness } from '/src/api/eos/business/business.js'
 import { deleteFollowup, getCustomer, listFollowups, listCustomerRisks } from '/src/api/eos/crm/index.js'
 import { listContracts, normalizeContractId } from '/src/api/eos/crm/contracts.js'
@@ -161,13 +228,17 @@ import { statuses, statusColors } from '../../contract/shared.js'
 import ContractDetail from '../../contract/modules/ContractDetail.vue'
 import ContractForm from '../../contract/modules/ContractForm.vue'
 import FollowupForm from './FollowupForm.vue'
+import SalesFiles from './SalesFiles.vue'
+import { positionText } from '../quote.js'
 import { recruitmentModules, stages as recruitStages } from '/src/views/eos/recruitment/shared.js'
 import { recruitmentRequest } from '/src/api/eos/recruitment/index.js'
 
 export default {
+  components: { SalesFiles },
   mixins: [
     withModuleContexts(
-      { customer: crmModules.customer, contract: crmModules.contract, risk: crmModules.risk, opportunity: crmModules.opportunity, jobs: recruitmentModules.jobs, applications: recruitmentModules.applications },
+      { customer: crmModules.customer, contract: crmModules.contract, risk: crmModules.risk, opportunity: crmModules.opportunity,
+        commission: crmModules.commission, handovers: { component: 'eos/delivery/handovers/index', label: '项目交接' }, jobs: recruitmentModules.jobs, applications: recruitmentModules.applications },
       {
         createContract: { module: 'contract', action: 'add', label: '新建合同' },
         openContract: { module: 'contract', action: 'view', label: '查看合同详情' },
@@ -185,11 +256,13 @@ export default {
           }[key]
         }
       }
-    )
+    ),
+    pipelineActions
   ],
   name: 'CustomerDetail',
   props: {
     formId: { type: Number, required: true },
+    focusBusinessId: { type: Number, default: 0 },
     initialTab: { type: String, default: 'overview' }
   },
   data() {
@@ -254,19 +327,18 @@ export default {
         { title: '银行账号', dataIndex: 'account' },
         { title: '账号名称', dataIndex: 'accountName' },
         { title: '开户银行', dataIndex: 'bank' }
-      ],
-      opportunityColumns: [
-        { title: '商机名称', dataIndex: 'name' },
-        { title: '阶段', dataIndex: 'stage' },
-        { title: '预计成交', dataIndex: 'expectedCloseDate' },
-        { title: '预计金额', dataIndex: 'expectedAmount', scopedSlots: { customRender: 'expectedAmount' } },
-        { title: '负责人', dataIndex: 'ownerUserName' }
       ]
     }
   },
   computed: {
+    progressStages() { return ['待跟进', ...stages, this.customer.opportunityStage === '输单' ? '输单' : '赢单'] },
+    progressIndex() {
+      if (this.customer.pipelineStage === '已签约') return this.progressStages.length
+      return Math.max(0, this.progressStages.indexOf(this.customer.pipelineStage === '待跟进' ? '待跟进' : this.customer.opportunityStage))
+    },
+    projectContracts() { return this.contracts.filter(row => row.canViewProjects && row.projectCount > 0) },
     canTrack() {
-      return this.showModuleAction('customer', 'track')
+      return this.customer.publicPool !== '1' && this.showModuleAction('customer', 'track')
     },
     canContractAdd() {
       return this.showModuleAction('contract', 'add')
@@ -285,6 +357,23 @@ export default {
     this.loadCustomer()
   },
   methods: {
+    positionText,
+    previewDoc,
+    attachments(item) {
+      try {
+        const files = typeof item.attachment === 'string' ? JSON.parse(item.attachment) : item.attachment
+        return Array.isArray(files) ? files.filter(file => file?.url && file?.name) : []
+      } catch { return [] }
+    },
+    refreshPipeline() {
+      this.$emit('changed')
+      return this.loadCustomer()
+    },
+    async viewCommission() {
+      if (!(await this.checkModuleAction({ module: 'commission', label: '查看客户提成' }))) return
+      this.$router.push({ path: '/finance/commission', query: { customerId: String(this.formId) } })
+      this.$emit('close')
+    },
     viewRecruitJobs(id) {
       this.$router.push({ name: 'RecruitmentJobs', query: { customerId: this.formId, ...(Number.isSafeInteger(id) ? { recordId: id } : {}) } })
       this.$emit('close')
@@ -303,7 +392,7 @@ export default {
       this.$createAntdDrawer({
         stopPropagation: true,
         drawerProps: { title: '合同详情', width: '86%', maskClosable: true },
-        content: { template: ContractDetail, props: { moduleMeta: this.moduleContexts.contract, contractId }, on: { changed: () => this.loadCustomer() } }
+        content: { template: ContractDetail, props: { moduleMeta: this.moduleContexts.contract, contractId }, on: { changed: () => this.refreshPipeline() } }
       })
     },
     createContract() {
@@ -314,10 +403,10 @@ export default {
             this.$message.error('保存结果缺少有效合同编号，请刷新列表核对')
             return false
           }
-          this.loadCustomer()
+          this.refreshPipeline()
           this.openContract(payload.id)
         },
-        content: { template: ContractForm, props: { initial: { customerId: this.formId, customerName: this.customer.name } } }
+        content: { template: ContractForm, props: { initial: { customerId: this.formId, customerName: this.customer.name, opportunityId: this.customer.opportunityId || undefined, amount: Number(this.customer.expectedAmount || 0) } } }
       })
     },
     viewContracts() {
@@ -347,7 +436,7 @@ export default {
         await this.ensureModuleContexts([module]).catch(() => {})
         if (!this.canViewModule(module)) return
         if (key === 'contracts') {
-          const response = await listContracts({ customerId: this.formId, pageNum: 1, pageSize: 20 })
+          const response = await listContracts({ customerId: this.formId, pageNum: 1, pageSize: 200 })
           this.contracts = response.rows || []
           this.contractsTotal = response.total || 0
         } else if (key === 'risks') {
@@ -356,7 +445,7 @@ export default {
           this.recruitJobs = (await recruitmentRequest('/jobs', 'get', { customerId: this.formId, pageSize: 200 })).rows || []
         } else if (key === 'recruitApplications') {
           this.recruitApplications = (await recruitmentRequest('/applications', 'get', { customerId: this.formId, pageSize: 200 })).rows || []
-        } else {
+        } else if (this.customer.publicPool !== '1') {
           this.opportunities = (await listBusiness({ customerId: this.formId, pageNum: 1, pageSize: 200 })).rows || []
         }
       } finally {
@@ -371,10 +460,13 @@ export default {
           maskClosable: true,
           footer: null
         },
-        onOk: () => this.loadCustomer(),
+        onOk: () => {
+          this.$emit?.('changed')
+          return this.loadCustomer()
+        },
         content: {
           template: FollowupForm,
-          props: { customerId: this.formId, customerName: this.customer.name, moduleMeta: this.moduleContexts.customer }
+          props: { record: this.customer, customerId: this.formId, customerName: this.customer.name, moduleMeta: this.moduleContexts.customer }
         }
       })
     },
@@ -385,7 +477,7 @@ export default {
         onOk: () =>
           deleteFollowup(item.id).then(() => {
             this.$message.success('已删除')
-            this.loadCustomer()
+            this.refreshPipeline()
           })
       })
     },
@@ -412,6 +504,20 @@ export default {
 </script>
 
 <style lang="less" scoped>
+.sale-progress {
+  margin: 16px 0;
+  background: #f5f9ff;
+  border: 1px solid #e1ebfa;
+  border-radius: 8px;
+  padding: 16px;
+}
+.guide-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 0;
+}
 .customer-hero {
   display: flex;
   gap: 20px;

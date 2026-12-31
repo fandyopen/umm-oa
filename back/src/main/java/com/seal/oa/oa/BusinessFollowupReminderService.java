@@ -20,6 +20,11 @@ public class BusinessFollowupReminderService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void synchronize(Map<String, Object> opportunity) {
         long id = Long.parseLong(String.valueOf(opportunity.get("id")));
+        // 合并建档的首次联系由客户待办统一负责，避免保存时同时收到两条提醒。
+        if (Boolean.TRUE.equals(opportunity.get("unifiedCustomer"))) {
+            cancel(id);
+            return;
+        }
         String stage = String.valueOf(opportunity.getOrDefault("stage", opportunity.getOrDefault("businessState", "初步接洽")));
         String status = String.valueOf(opportunity.getOrDefault("statusLabel", "推进中"));
         boolean ended = List.of("赢单", "输单").contains(stage) || List.of("已赢单", "已输单").contains(status);

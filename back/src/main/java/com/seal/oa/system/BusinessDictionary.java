@@ -28,7 +28,7 @@ public final class BusinessDictionary {
     private BusinessDictionary() {}
 
     public static boolean managed(String type) {
-        return "CommissionRules".equals(type) || CONTRACT_SERVICE.equals(type) || HR_EMPLOYMENT.equals(type) || CUSTOMER_COLUMNS.containsKey(type);
+        return OpportunityDictionaryMigration.TYPES.contains(type) || "CommissionRules".equals(type) || CONTRACT_SERVICE.equals(type) || HR_EMPLOYMENT.equals(type) || CUSTOMER_COLUMNS.containsKey(type);
     }
 
     public static boolean fixedOptions(String type) {
@@ -56,6 +56,10 @@ public final class BusinessDictionary {
     }
 
     public static void requireDeletable(JdbcTemplate jdbc, String type, Object value) {
+        if ("OpportunitySourceDetails".equals(type) && jdbc.queryForObject("SELECT COUNT(*) FROM oa_merchant WHERE source_detail=?",Long.class,value)>0)
+            throw new ApiException(409,"已有客户引用此来源明细，请改用停用");
+        if (OpportunityDictionaryMigration.TYPES.contains(type) && jdbc.queryForObject("SELECT COUNT(*) FROM biz_record WHERE module='/project/business/list' AND payload_json LIKE ?",Long.class,"%\""+value+"\"%")>0)
+            throw new ApiException(409,"已有商机引用此选项，请改用停用");
         if (CONTRACT_SERVICE.equals(type) && contractReferences(jdbc,value)>0) throw new ApiException(409, "已有合同或历史版本使用此分类，请停用或选择替代分类后删除");
         if (customerReferences(jdbc, type, value) > 0) throw new ApiException(409, "已有客户档案使用此选项，不能删除；可停用或修改显示名称");
         if (HR_EMPLOYMENT.equals(type) && employmentReferences(jdbc, value) > 0) throw new ApiException(409, "已有员工档案使用此选项，不能删除；可停用或修改显示名称");

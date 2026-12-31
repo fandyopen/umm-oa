@@ -396,7 +396,7 @@ export default {
       if (!label) {
         return this.$message.warning('部门名称不能为空')
       }
-      editDeptName({ deptId: this.editDepartmentId, deptName: label }).then(res => {
+      return editDeptName({ deptId: this.editDepartmentId, deptName: label }).then(res => {
         if (res.code === 200) {
           if (String(this.deptId) === String(this.editDepartmentId)) this.mTitle = label
           this.editDepartmentVisible = false
@@ -530,7 +530,7 @@ export default {
       if (!roleName) {
         return this.$message.warning('角色名称不能为空')
       }
-      updateRole({ roleId: this.editRoleId, roleName, dataScope: this.editRoleDataScope }).then(res => {
+      return updateRole({ roleId: this.editRoleId, roleName, dataScope: this.editRoleDataScope }).then(res => {
         if (res.code === 200) {
           if (this.roleMenuId === this.editRoleId) {
             this.rtitle = roleName
@@ -582,7 +582,7 @@ export default {
           if (id === null) {
             return this.$message.warning('请选择角色')
           }
-          delSaasRole(id).then(res => {
+          return delSaasRole(id).then(res => {
             if (res.code === 200) {
               this.initRoleList(this.roleMenuId)
               return this.$message.success('删除成功')
@@ -625,7 +625,7 @@ export default {
           if (id === null) {
             return this.$message.warning('请选择角色组')
           }
-          delRoleGroup(id).then(res => {
+          return delRoleGroup(id).then(res => {
             if (res.code === 200) {
               this.initRoleList()
               return this.$message.success('删除成功')

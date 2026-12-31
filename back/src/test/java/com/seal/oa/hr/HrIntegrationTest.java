@@ -456,7 +456,7 @@ class HrIntegrationTest {
     }
 
     @Test
-    void confirmedAttendanceChangesCreateDraftAndInvalidatePayrollOnlyAfterConfirmation() {
+    void confirmedAttendanceEditsKeepTheSameSheetAndInvalidatePayrollEvenAfterReconfirmation() {
         var wage = draft();
         long original = id(wage.get("attendanceId"));
         var before = attendance.detail(original, false);
@@ -464,16 +464,90 @@ class HrIntegrationTest {
         row.put("actualDays", 20);
         row.put("personalLeaveHours", 16);
         var edited = attendance.update(original, Map.of("revision", before.get("revision"), "rows", List.of(row)));
-        assertNotEquals(original, id(edited.get("id")));
+        assertEquals(original, id(edited.get("id")));
         assertEquals("draft", edited.get("status"));
+        assertTrue(payroll.attendanceOptions("2026-10").isEmpty());
+        long payrollId = id(wage.get("id"));
+        assertEquals(true, payroll.detail(payrollId, false).get("attendanceChanged"));
+        assertThrows(ApiException.class, () -> attendance.confirm(original, Map.of("revision", before.get("revision"))));
+        attendance.confirm(original, Map.of("revision", edited.get("revision")));
         assertEquals("confirmed", attendance.detail(original, false).get("status"));
-        assertEquals(false, payroll.detail(id(wage.get("id")), false).get("attendanceChanged"));
-        attendance.confirm(id(edited.get("id")), Map.of("revision", edited.get("revision")));
-        assertEquals("superseded", attendance.detail(original, false).get("status"));
-        assertEquals(true, payroll.detail(id(wage.get("id")), false).get("attendanceChanged"));
-        assertEquals(0, number(attendanceRow(attendance.detail(original, false), user).get("actualDays"), "actual").compareTo(new BigDecimal("21")));
-        assertEquals(edited.get("rows"), reports.attendance(id(edited.get("id"))).get("rows"));
-        assertThrows(ApiException.class, () -> attendance.update(original, Map.of("revision", attendance.detail(original, false).get("revision"), "rows", List.of(row))));
+        assertEquals(true, payroll.detail(payrollId, false).get("attendanceChanged"));
+        assertEquals(true, payroll.list(Map.of("period","2026-10"),false).get(0).get("attendanceChanged"));
+        assertEquals(0, number(attendanceRow(attendance.detail(original, false), user).get("actualDays"), "actual").compareTo(new BigDecimal("20")));
+        assertEquals(edited.get("rows"), reports.attendance(original).get("rows"));
+        assertEquals(1, attendance.batches(Map.of("period","2026-10","kind","monthly")).size());
+        var recalculated = payroll.recalculate(payrollId, Map.of("revision",wage.get("revision"),"reason","考勤变更"));
+        assertEquals(false, recalculated.get("attendanceChanged"));
+        assertEquals(false, payroll.list(Map.of("period","2026-10"),false).get(0).get("attendanceChanged"));
+    }
+
+    @Test
+    void regenerationOverwritesInPlaceAndDoesNotAcceptAStaleMonth() {
+        var first = attendance.generate(Map.of("period","2026-12","kind","monthly","baseBatchId",0));
+        long sheet = id(first.get("id"));
+        long row = jdbc.queryForObject("SELECT id FROM oa_hr_attendance_row WHERE batch_id=? AND user_id=?",Long.class,sheet,user);
+        attendance.confirm(sheet,Map.of("revision", first.get("revision")));
+        var repeat = Map.<String,Object>of("period","2026-12","kind","monthly","workdays", List.of(1,2,3,4),
+                "baseBatchId",sheet,"revision",attendance.detail(sheet,false).get("revision"));
+        var replaced = attendance.generate(repeat);
+        assertEquals(sheet, id(replaced.get("id")));
+        assertEquals("draft",replaced.get("status"));
+        assertEquals(19,id(attendanceRow(replaced,user).get("requiredDays")));
+        assertEquals(row,jdbc.queryForObject("SELECT id FROM oa_hr_attendance_row WHERE batch_id=? AND user_id=?",Long.class,sheet,user));
+        assertEquals(409,assertThrows(ApiException.class,() -> attendance.generate(repeat)).code());
+        assertEquals(409,assertThrows(ApiException.class,() -> attendance.generate(Map.of("period","2026-12","baseBatchId",0))).code());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM oa_hr_attendance_batch WHERE period='2026-12' AND kind='monthly'",Integer.class));
+    }
+
+    @Test
+    void payrollAutomaticallyUsesTheConfirmedSheetAndProtectsItAfterSubmission() {
+        salary("2026-01-01","2200");
+        long sheet = confirmed();
+        var before = attendance.detail(sheet,false);
+        assertEquals(409,assertThrows(ApiException.class,() -> payroll.generate(Map.of("period","2026-10","attendanceRevision",0))).code());
+        var wage = payroll.generate(Map.of("period","2026-10"));
+        assertEquals(sheet,id(wage.get("attendanceId")));
+        for (String status : List.of("approving","approved")) {
+            jdbc.update("UPDATE oa_hr_payroll SET status=? WHERE id=?", status,wage.get("id"));
+            assertEquals(409,assertThrows(ApiException.class,() -> attendance.generate(Map.of("period","2026-10"))).code());
+            assertEquals(409,assertThrows(ApiException.class,() -> attendance.update(sheet,
+                    Map.of("revision",before.get("revision"),"rows",List.of(monthly())))).code());
+            assertEquals(409,assertThrows(ApiException.class,() -> attendance.save(source(monthly()))).code());
+            assertEquals("confirmed",attendance.detail(sheet,false).get("status"));
+        }
+    }
+
+    @Test
+    void importKeepsTheFullMonthDivisorAndMatchesLeaveByInstance() {
+        var profile = employees.detail(user);
+        profile.put("entryDate","2026-12-07");
+        employees.save(user,profile);
+        var month = attendance.generate(Map.of("period","2026-12"));
+        var row = monthly();
+        row.put("requiredDays",19);
+        row.put("actualDays",18);
+        var input = new LinkedHashMap<>(source(row));
+        input.putAll(Map.of("period","2026-12","baseBatchId",month.get("id"),"revision",month.get("revision")));
+        var changed = attendance.save(input);
+        assertEquals(month.get("id"),changed.get("id"));
+        assertEquals(23,id(attendanceRow(changed,user).get("fullScheduleDays")));
+        assertEquals(19,id(attendanceRow(changed,user).get("requiredDays")));
+        assertEquals(18,id(attendanceRow(changed,user).get("actualDays")));
+        var leave = new LinkedHashMap<String,Object>(Map.of("employeeNo",employeeNo(user),"leaveId","A",
+                "startDate","2026-12-08","endDate","2026-12-08","leaveType","事假","leaveHours",4,"approvalStatus","已通过"));
+        var other = new LinkedHashMap<>(leave);
+        other.put("leaveId","B");
+        var file = new LinkedHashMap<>(source(leave));
+        file.putAll(Map.of("kind","leave","period","2026-12","rows",List.of(leave,other)));
+        var initial = attendance.save(file);
+        leave.put("leaveHours",8);
+        file.putAll(Map.of("rows",List.of(leave),"baseBatchId",initial.get("id"),"revision",initial.get("revision")));
+        var updated = attendance.save(file);
+        assertEquals(initial.get("id"),updated.get("id"));
+        var rows = (List<Map<String,Object>>)updated.get("rows");
+        assertEquals(2,rows.size());
+        for (var r : rows) assertEquals(r.get("leaveId").equals("A")?8:4,id(r.get("leaveHours")));
     }
 
     @Test
@@ -495,7 +569,9 @@ class HrIntegrationTest {
         for (String code : List.of("generate", "edit", "import", "export"))
             jdbc.update("INSERT INTO sys_role_module_action(role_id,module_id,action_code) VALUES(99331,341004,?)", code);
         AuthContext.set(new AuthContext.CurrentUser(user, "scope-member"));
-        var mine = attendance.generate(Map.of("period", "2026-10", "kind", "monthly"));
+        assertEquals(403, assertThrows(ApiException.class, () ->
+                attendance.generate(Map.of("period", "2026-10", "kind", "monthly"))).code());
+        var mine = attendance.generate(Map.of("period", "2026-11", "kind", "monthly"));
         assertEquals(1, ((List<?>) mine.get("rows")).size());
         assertEquals(user, id(attendanceRow(mine, user).get("userId")));
         assertEquals(1, ((List<?>) reports.attendance(id(mixed.get("id"))).get("rows")).size());
@@ -762,6 +838,50 @@ class HrIntegrationTest {
         }
         jdbc.update("UPDATE oa_hr_payroll SET status='rejected' WHERE id=?",batch);
         assertEquals(new BigDecimal("2310.00"),payroll.saveTax(batch,item,Map.of("revision",changed.get("revision"),"tax",0,"reason","退回修正")).get("netAmount"));
+    }
+
+    @Test
+    void recalculationRetainsLargeAuditSnapshotWithoutReturningAllPreviousPayslips() throws Exception {
+        salary("2026-01-01", "2200");
+        var rows = new ArrayList<Map<String, Object>>();
+        rows.add(monthly());
+        for (int i = 1; i < 43; i++) {
+            long uid = 890000 + i;
+            String code = "UMM" + uid;
+            jdbc.update("INSERT INTO sys_user(user_id,tenant_id,dept_id,user_name,nick_name,password) "
+                    + "SELECT ?,1,dept_id,?,?,password FROM sys_user WHERE user_id=?", uid, code, "核算员工" + i, user);
+            jdbc.update("INSERT INTO oa_hr_employee(user_id,employee_no,entry_date,account_name,bank_name,bank_account) "
+                    + "SELECT ?,?,entry_date,account_name,bank_name,bank_account FROM oa_hr_employee WHERE user_id=?", uid, code, user);
+            jdbc.update("INSERT INTO oa_hr_employment_period(user_id,entry_date) VALUES(?,'2026-01-01')", uid);
+            jdbc.update("INSERT INTO oa_hr_salary(user_id,effective_date,pay_type,status,base_amount,allowance,reason,operator_id) "
+                    + "VALUES(?,'2026-01-01','monthly','confirmed',2200,220,'测试定薪',1)", uid);
+            var row = monthly();
+            row.put("employeeNo", code);
+            rows.add(row);
+        }
+        var input = new LinkedHashMap<>(source(rows.get(0)));
+        input.put("rows", rows);
+        var month = attendance.save(input);
+        attendance.confirm(id(month.get("id")), Map.of("revision", month.get("revision")));
+        var original = payroll.generate(Map.of("period", "2026-10", "attendanceId", month.get("id")));
+        long batch = id(original.get("id"));
+        var request = Map.<String, Object>of("revision", original.get("revision"), "reason", "重新核算全员工资", "discardAdjustments", true);
+        var updated = payroll.recalculate(batch, request);
+        assertEquals(batch, id(updated.get("id")));
+        assertEquals(43, ((List<?>) updated.get("rows")).size());
+        assertEquals(id(original.get("revision")) + 1, id(updated.get("revision")));
+        assertEquals(409, assertThrows(ApiException.class, () -> payroll.recalculate(batch, request)).code());
+
+        String json = jdbc.queryForObject("SELECT detail_json FROM oa_hr_history WHERE entity_type='payroll' "
+                + "AND entity_id=? AND action='重算前工资快照'", String.class, batch);
+        assertTrue(json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 65535);
+        var snapshot = new com.fasterxml.jackson.databind.ObjectMapper().readTree(json);
+        assertEquals("重新核算全员工资", snapshot.path("reason").asText());
+        assertEquals(43, snapshot.path("rows").size());
+        assertTrue(snapshot.path("rows").get(42).path("snapshot").has("attendance"));
+        var event = ((List<Map<String, Object>>) updated.get("history")).stream()
+                .filter(h -> "重算前工资快照".equals(h.get("action"))).findFirst().orElseThrow();
+        assertEquals(Map.of(), event.get("detail"));
     }
 
     @Test
@@ -1111,6 +1231,8 @@ class HrIntegrationTest {
 
     @Test
     void midMonthEmploymentUsesMonthlyAttendanceWithoutDailyEvidence() {
+        // This test provisions a salary only for its own employee, not the sample directory.
+        jdbc.update("UPDATE oa_hr_employee SET employment_status='departed' WHERE user_id<>?", user);
         var profile = employees.detail(user);
         profile.put("entryDate", "2026-10-16");
         employees.save(user, profile);
@@ -1118,7 +1240,8 @@ class HrIntegrationTest {
         var generated = attendance.generate(Map.of("period", "2026-10", "kind", "monthly"));
         var row = ((List<Map<String, Object>>) generated.get("rows")).stream()
                 .filter(r -> id(r.get("userId")) == user).findFirst().orElseThrow();
-        assertEquals(new BigDecimal("11"), row.get("requiredDays"));
+        assertEquals(0, new BigDecimal("11").compareTo(number(row.get("requiredDays"), "应出勤")));
+        assertEquals(22, id(row.get("fullScheduleDays")));
         assertEquals("2026-10-16 起", row.get("employmentPeriod"));
         attendance.confirm(id(generated.get("id")), Map.of("revision", generated.get("revision")));
         var batch = payroll.generate(Map.of("period", "2026-10", "attendanceId", generated.get("id"), "rules", rules()));

@@ -155,7 +155,7 @@ export default {
       this.$refs.form && this.$refs.form.clearValidate()
     },
     submit() {
-      this.$refs.form.validate(async valid => {
+      return new Promise(resolve => this.$refs.form.validate(resolve)).then(async valid => {
         if (!valid) {
           return
         }

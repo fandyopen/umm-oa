@@ -71,6 +71,8 @@ public class ProjectServiceConfiguration implements ApplicationRunner {
             String unit=ContractServiceFeeRule.unit(rule,input);
             if(!Set.of("m","t","h","c").contains(unit)||jdbc.queryForObject("SELECT COUNT(*) FROM sys_dict_data WHERE dict_type='FeeJldw' AND dict_value=? AND status='0'",Integer.class,unit)==0)throw new ApiException(400,"请选择项目管理费计量单位");
             config.put("managementFeeUnit",unit);
+            if(!text(input.get("signedUnitPrice")).isBlank())
+                config.put("signedUnitPrice",MonthlySettlementCalculator.nonnegative(input.get("signedUnitPrice"),"签约服务单价"));
         }
         return new LinkedHashMap<>(Map.of("serviceConfig",config,"serviceFeeRule",rule,"settlementTemplate",ContractServiceFeeRule.settlementTemplate(rule,"unit_price_quantity")));
     }

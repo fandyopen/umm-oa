@@ -35,6 +35,12 @@ import java.util.Set;
 public class MerchantController {
     @org.springframework.beans.factory.annotation.Autowired private PersonalWorkspaceService personalWorkspace;
 
+    @org.springframework.beans.factory.annotation.Autowired private CustomerPipelineService pipeline;
+    @org.springframework.beans.factory.annotation.Autowired private CustomerOpportunityStore opportunities;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<BusinessQueryController> business;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.transaction.PlatformTransactionManager transactions;
+
+    @org.springframework.beans.factory.annotation.Autowired private OpportunityProfile profile;
     private static final long CUSTOMER_MODULE_ID = 340352L;
 
     private final JdbcTemplate jdbc;
@@ -61,22 +67,28 @@ public class MerchantController {
     @GetMapping("/project/merchant/list")
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "access")
     @com.seal.oa.workflow.PendingWorkflowView({"customer"}) public Map<String, Object> list(@RequestParam Map<String, String> query) {
-        List<Map<String, Object>> rows = filteredCustomers(query);
+        Map<String,Object> totals = new LinkedHashMap<>();
+        List<Map<String, Object>> rows = CustomerPipelineService.filter(filteredCustomers(query),query,totals);
         int pageSize = Math.min(Math.max(integer(query.get("pageSize"), 10), 1), 200);
         int pageNum = Math.max(integer(query.get("pageNum"), 1), 1);
         int from = Math.min((pageNum - 1) * pageSize, rows.size());
         int to = Math.min(from + pageSize, rows.size());
-        return ApiResult.page(rows.subList(from, to), rows.size());
+        var pageRows=rows.subList(from,to);
+        pipeline.guideContracts(pageRows);
+        var page=ApiResult.page(pageRows,rows.size());
+        page.put("pipelineTotals",totals);
+        return page;
     }
 
     @GetMapping("/project/merchant/export")
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "export")
     public Map<String, Object> export(@RequestParam Map<String, String> query) {
-        return ApiResult.ok(filteredCustomers(query));
+        var rows=CustomerPipelineService.filter(filteredCustomers(query),query,new LinkedHashMap<>());
+        for(int i=0;i<rows.size();i+=100)pipeline.guideContracts(rows.subList(i,Math.min(rows.size(),i+100)));
+        return ApiResult.ok(rows);
     }
 
     @PostMapping("/project/merchant/import")
-    @Transactional
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "add")
     public Map<String, Object> importCustomers(@RequestBody Map<String, Object> body) {
         if (!(body.get("rows") instanceof List<?> rows) || rows.isEmpty()) {
@@ -86,6 +98,9 @@ public class MerchantController {
             throw new ApiException(400, "单次最多导入 500 条客户档案");
         }
 
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(transactions);
+        transaction.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+        int pending=0;
         int imported = 0;
         int updated = 0;
         List<Map<String, Object>> errors = new ArrayList<>();
@@ -99,21 +114,31 @@ public class MerchantController {
                 });
             }
             String name = value(row.get("name"), "").trim();
-            String industry = value(row.get("industry"), "").trim();
+
             String taxNumber = value(row.get("taxNumber"), "").trim();
-            String reason = name.isBlank() ? "公司名称不能为空"
-                    : industry.isBlank() ? "行业不能为空" : "";
+            if (!text(row.get("region")) && text(row.get("regionCode")))row.remove("regionCode");
+            String reason = name.isBlank() ? "企业全称不能为空"
+                    : !row.containsKey("opportunityTypes")&&!text(row.get("industry")) ? "旧版模板请填写行业" : "";
             if (!reason.isBlank()) {
                 errors.add(importError(index + 2, name, reason));
                 continue;
             }
             try {
+                // System-owned columns in exported files cannot drive business actions.
+                for(String key:List.of("sales","lastFollowupTime","attachment","contractDrafts","customerFiles","publicPool"))row.remove(key);
+                if(text(value(row.get("ownerUserName"),"")) && number(row.get("ownerUserId"),0)==0){
+                    String owner=value(row.get("ownerUserName"),"").trim();
+                    var ids=jdbc.queryForList("SELECT user_id FROM sys_user WHERE tenant_id=? AND del_flag='0' AND status='0' AND (nick_name=? OR user_name=?)",
+                            Long.class,systemService.requireCurrentUser().tenantId(),owner,owner);
+                    if(ids.size()!=1)throw new ApiException(400,"业务负责人未找到或存在重名，请填写唯一账号");
+                    row.put("ownerUserId",ids.get(0));
+                }
                 if (!taxNumber.isBlank() && !seenTaxNumbers.add(taxNumber)) {
                     throw new ApiException(409, "同一个税号在导入文件中重复出现");
                 }
                 List<Long> matches = taxNumber.isBlank() ? List.of() : jdbc.queryForList(
-                        "SELECT id FROM oa_merchant WHERE tenant_id = 1 AND tax_number = ? ORDER BY id",
-                        Long.class, taxNumber);
+                        "SELECT id FROM oa_merchant WHERE tenant_id = ? AND tax_number = ? ORDER BY id",
+                        Long.class, systemService.requireCurrentUser().tenantId(),taxNumber);
                 if (matches.size() > 1) {
                     throw new ApiException(409, "系统中存在多个相同税号的客户，请先处理重复档案");
                 }
@@ -122,10 +147,23 @@ public class MerchantController {
                     if (!systemService.hasModuleAction(AuthContext.userId(), CUSTOMER_MODULE_ID, "edit")) {
                         throw new ApiException(403, "更新已有客户需要客户编辑权限");
                     }
-                    updateImportedCustomer(id, row);
+                    var sales=pipeline.importFields(row);
+                    String status=transaction.execute(tx -> {
+                        updateImportedCustomer(id,row);
+                        pipeline.syncOwner(id);
+                        return sales.isEmpty()?"":pipeline.submit(id,sales,true,false);
+                    });
+                    if ("pendingApproval".equals(status)) pending++;
                     updated++;
                 } else {
-                    create(row);
+                    var sales=pipeline.importFields(row);
+                    if(row.containsKey("opportunityTypes")&&OpportunityProfile.list(row.get("opportunityTypes")).isEmpty()
+                            &&systemService.hasModuleAction(AuthContext.userId(),340590L,"add"))throw new ApiException(400,"新建客户商机请填写商机类型编码");
+                    if(text(value(row.get("primaryContactName"),"")))row.put("sealMerchantUsers",List.of(importedContact(row)));
+                    if (!sales.isEmpty() || systemService.hasModuleAction(AuthContext.userId(),340590L,"add"))
+                        row.put("sales",sales);
+                    var result=transaction.execute(tx -> create(row));
+                    if ("pendingApproval".equals(result.get("salesStatus"))) pending++;
                     imported++;
                 }
             } catch (ApiException exception) {
@@ -133,6 +171,7 @@ public class MerchantController {
             }
         }
         return ApiResult.ok(Map.of(
+                "pending", pending,
                 "imported", imported,
                 "updated", updated,
                 "skipped", errors.size(),
@@ -144,6 +183,18 @@ public class MerchantController {
         Map<String, Object> existing = requireAccessibleMerchant(id);
         validateDuplicate(row, id);
         row = normalizeCustomerDictionaries(row, existing);
+        profile.customerFields(row,existing,true);
+        saveSource(id,row);
+        if(number(row.get("ownerUserId"),0)>0 && number(row.get("ownerUserId"),0)!=number(existing.get("ownerUserId"),0))
+            throw new ApiException(400,"已有客户变更负责人请使用客户分配");
+        if(text(value(row.get("primaryContactName"),""))){
+            var contact=importedContact(row);
+            var contacts=jdbc.queryForList("SELECT id FROM oa_merchant_contact WHERE merchant_id=? AND name=? ORDER BY id",Long.class,id,contact.get("name"));
+            if(contacts.size()>1)throw new ApiException(400,"客户对接人重名，请手动核对");
+            jdbc.update("UPDATE oa_merchant_contact SET primary_contact='0' WHERE merchant_id=?",id);
+            if(contacts.isEmpty())saveChildren(id,Map.of("sealMerchantUsers",List.of(contact)));
+            else jdbc.update("UPDATE oa_merchant_contact SET primary_contact='1',position=COALESCE(NULLIF(?,''),position),phone=COALESCE(NULLIF(?,''),phone) WHERE id=?",contact.get("position"),contact.get("phone"),contacts.get(0));
+        }
         Map<String, String> columns = new LinkedHashMap<>();
         columns.put("name", "name");
         columns.put("type", "type");
@@ -172,6 +223,16 @@ public class MerchantController {
         jdbc.update(sql.toString(), args.toArray());
     }
 
+    private Map<String,String> importedContact(Map<String,Object> row) {
+        return Map.of("name",value(row.get("primaryContactName"),"").trim(),"phone",value(row.get("primaryContactPhone"),""),
+                "position",value(row.get("primaryContactPosition"),""),"primaryContact","1");
+    }
+
+    private void saveSource(long id, Map<String,Object> row) {
+        jdbc.update("UPDATE oa_merchant SET source_detail=?,source_note=?,region_code=? WHERE id=? AND tenant_id=?",
+                row.get("sourceDetail"),row.get("sourceNote"),row.get("regionCode"),id,systemService.requireCurrentUser().tenantId());
+    }
+
     private Map<String, Object> importError(int row, String name, String reason) {
         Map<String, Object> error = new LinkedHashMap<>();
         error.put("row", row);
@@ -181,12 +242,19 @@ public class MerchantController {
     }
 
     private List<Map<String, Object>> filteredCustomers(Map<String, String> query) {
-        StringBuilder where = new StringBuilder("WHERE m.status = '0'");
+        StringBuilder where = new StringBuilder("WHERE m.status = '0' AND m.tenant_id = ?");
         List<Object> args = new ArrayList<>();
+        args.add(systemService.requireCurrentUser().tenantId());
         appendContains(where, args, query, "name", "m.name LIKE ?");
         appendEquals(where, args, query, "industry", "m.industry = ?");
         appendEquals(where, args, query, "companyScale", "m.company_scale = ?");
-        appendEquals(where, args, query, "region", "m.region = ?");
+        if(text(query.get("regionCode"))&&query.get("regionCode").matches("[0-9]{6}")){
+            String code=query.get("regionCode");
+            where.append(" AND (m.region_code LIKE ? OR m.region LIKE ?)");
+            args.add(code.substring(0,code.endsWith("0000")?2:code.endsWith("00")?4:6)+"%");
+            args.add(query.getOrDefault("region",code)+"%");
+        } else appendEquals(where, args, query, "region", "m.region = ?");
+        appendEquals(where,args,query,"sourceDetail","m.source_detail = ?");
         appendEquals(where, args, query, "enterpriseNature", "m.enterprise_nature = ?");
         appendEquals(where, args, query, "customerSource", "m.customer_source = ?");
         appendEquals(where, args, query, "cooperationStatus", "m.cooperation_status = ?");
@@ -198,6 +266,13 @@ public class MerchantController {
         List<Map<String, Object>> rows = JdbcMaps.camelCase(jdbc.queryForList("""
                 SELECT m.*, d.dept_name AS owner_dept_name, u.dept_id AS owner_dept_id,
                        (SELECT COUNT(*) FROM oa_merchant_contact c WHERE c.merchant_id = m.id) AS contact_count,
+                       (SELECT COUNT(*) FROM oa_recruit_job j WHERE j.customer_id=m.id) AS job_count,
+                       (SELECT COUNT(*) FROM oa_crm_contract c WHERE c.customer_id=m.id AND c.effective_version>0) AS signed_count,
+                       (SELECT c.name FROM oa_merchant_contact c WHERE c.merchant_id=m.id
+                        ORDER BY c.primary_contact DESC,c.id LIMIT 1) AS primary_contact_name,
+                       (SELECT c.position FROM oa_merchant_contact c WHERE c.merchant_id=m.id ORDER BY c.primary_contact DESC,c.id LIMIT 1) AS primary_contact_position,
+                       (SELECT c.phone FROM oa_merchant_contact c WHERE c.merchant_id=m.id ORDER BY c.primary_contact DESC,c.id LIMIT 1) AS primary_contact_phone,
+                       (SELECT f.content FROM oa_customer_followup f WHERE f.merchant_id=m.id AND f.tenant_id=m.tenant_id ORDER BY f.followup_time DESC,f.id DESC LIMIT 1) AS last_followup_result,
                        (SELECT COUNT(*) FROM oa_merchant_collaborator co WHERE co.merchant_id = m.id) AS collaborator_count,
                        (SELECT f.next_plan FROM oa_customer_followup f
                         WHERE f.merchant_id = m.id AND f.tenant_id = m.tenant_id
@@ -222,6 +297,7 @@ public class MerchantController {
         }
         decorateCustomerLabels(rows);
         rows.forEach(this::decorateCustomer);
+        pipeline.enrich(rows);
         return rows;
     }
 
@@ -275,13 +351,17 @@ public class MerchantController {
                 WHERE c.merchant_id = ? ORDER BY c.id
                 """, id)));
         merchant.put("followups", followups(id));
+        pipeline.enrich(List.of(merchant));
+        pipeline.guideContracts(List.of(merchant));
         return ApiResult.ok(merchant);
     }
 
     @PostMapping("/project/merchant")
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "add")
     public Map<String, Object> create(@RequestBody Map<String, Object> body) {
+        if (value(body.get("name"),"").isBlank()) throw new ApiException(400,"请填写公司名称");
+        if (body.containsKey("sales")) jdbc.queryForList("SELECT module_id FROM sys_module WHERE module_id=? FOR UPDATE",CUSTOMER_MODULE_ID);
         validateDuplicate(body, 0L);
         body = normalizeCustomerDictionaries(body, null);
         String serial = customerSerials.next();
@@ -325,15 +405,21 @@ public class MerchantController {
                 value(body.get("remark"), ""),
                 value(body.get("attachment"), ""),
                 AuthContext.username());
-        Long id = jdbc.queryForObject("SELECT id FROM oa_merchant WHERE serial = ?", Long.class, serial);
+        Long id = jdbc.queryForObject("SELECT id FROM oa_merchant WHERE tenant_id=? AND serial=?", Long.class,
+                systemService.requireCurrentUser().tenantId(),serial);
+        profile.customerFields(body,Map.of(),false);
+        saveSource(id,body);
         saveChildren(id, body);
         saveCollaborators(id, body);
         followupReminders.synchronizeCustomer(id);
-        return ApiResult.ok(id);
+        var response=ApiResult.ok(id);
+        if (body.get("sales") instanceof Map<?,?> sales)
+            response.put("salesStatus",pipeline.submit(id,sales,false,false));
+        return response;
     }
 
     @PutMapping("/project/merchant")
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "edit")
     public Map<String, Object> update(@RequestBody Map<String, Object> body) {
         long id = number(body.get("id"), 0L);
@@ -385,13 +471,27 @@ public class MerchantController {
         jdbc.update("DELETE FROM oa_merchant_account WHERE merchant_id = ?", id);
         jdbc.update("DELETE FROM oa_merchant_contact WHERE merchant_id = ?", id);
         jdbc.update("DELETE FROM oa_merchant_collaborator WHERE merchant_id = ?", id);
+        profile.customerFields(body,customer,false);
+        saveSource(id,body);
         saveChildren(id, body);
         saveCollaborators(id, body);
         contracts.syncCustomer(id);
         contracts.syncOwnership(id);
+        pipeline.syncOwner(id);
         if (recruitment.managedCustomer(id)) recruitment.syncCustomer(id);
         followupReminders.synchronizeCustomer(id);
-        return ApiResult.ok(id);
+        var response=ApiResult.ok(id);
+        if (body.get("sales") instanceof Map<?,?> sales)
+            response.put("salesStatus",pipeline.submit(id,sales,false,false));
+        return response;
+    }
+
+    @PostMapping("/project/merchant/{id}/opportunity")
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "access")
+    public Map<String,Object> startOpportunity(@PathVariable Long id,@RequestBody Map<String,Object> body) {
+        requireAccessibleMerchant(id);
+        return ApiResult.ok(Map.of("status",pipeline.submit(id,body,false,Boolean.TRUE.equals(body.get("reactivate")))));
     }
 
     @DeleteMapping("/project/merchant/{id:\\d+}")
@@ -407,14 +507,11 @@ public class MerchantController {
                 "SELECT COUNT(*) FROM oa_customer_followup WHERE merchant_id = ?",
                 Long.class,
                 id);
-        Long opportunityCount = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM biz_record WHERE payload_json LIKE ?",
-                Long.class,
-                "%\"customerId\":" + id + "%");
+        boolean hasOpportunity = CustomerOpportunityStore.current(opportunities.all()).containsKey(id);
         boolean draft = Set.of("草稿", "潜在客户")
                 .contains(String.valueOf(customer.get("cooperationStatus")));
         if (!draft || (followupCount != null && followupCount > 0L)
-                || (opportunityCount != null && opportunityCount > 0L)) {
+                || hasOpportunity) {
             jdbc.update("UPDATE oa_merchant SET status = '1', update_time = CURRENT_TIMESTAMP WHERE id = ?", id);
             followupReminders.synchronizeCustomer(id);
             return ApiResult.ok(Map.of("deleted", false, "disabled", true));
@@ -445,13 +542,20 @@ public class MerchantController {
         if (followupTime == null) {
             followupTime = Timestamp.valueOf(LocalDateTime.now());
         }
+        if (body.containsKey("advanceTo")) {
+            var target=String.valueOf(body.get("advanceTo"));
+            if (!Set.of("需求确认","方案报价","商务谈判").contains(target))
+                throw new ApiException(400,"请选择下一阶段，赢单或输单请单独确认");
+            business.getObject().addStage(Map.of("businessId",body.get("opportunityId"),"state",target,
+                    "remark",content,"recordTime",followupTime.toLocalDateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))));
+        }
         jdbc.update("""
                 INSERT INTO oa_customer_followup (
                     tenant_id, merchant_id, followup_time, method, content, next_plan,
                     next_followup_time, owner_user_id, owner_user_name, create_by
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                1L,
+                systemService.requireCurrentUser().tenantId(),
                 id,
                 followupTime,
                 value(body.get("method"), "电话"),
@@ -468,6 +572,13 @@ public class MerchantController {
 
     public void validateFollowup(Long id, Map<String, Object> body) {
         requireAccessibleMerchant(id);
+        if (body.containsKey("advanceTo")) {
+            if (!systemService.hasModuleAction(AuthContext.userId(),340590L,"track"))
+                throw new ApiException(403,"没有推进商机的权限");
+            var sale=CustomerOpportunityStore.current(opportunities.all()).get(id);
+            if (sale==null || number(body.get("opportunityId"),0)!=number(sale.get("id"),0))
+                throw new ApiException(409,"当前商机已变化，请刷新后重试");
+        }
         dateTime(body.get("followupTime"));
         dateTime(body.get("nextFollowupTime"));
     }
@@ -504,6 +615,7 @@ public class MerchantController {
         jdbc.update("DELETE FROM oa_merchant_collaborator WHERE merchant_id = ?", id);
         saveCollaborators(id, body);
         contracts.syncOwnership(id);
+        pipeline.syncOwner(id);
         followupReminders.synchronizeCustomer(id);
         return ApiResult.ok();
     }
@@ -519,6 +631,7 @@ public class MerchantController {
                     public_pool = '1', assigned_at = CURRENT_TIMESTAMP, update_time = CURRENT_TIMESTAMP
                 WHERE id = ?
                 """, id);
+        pipeline.syncOwner(id);
         followupReminders.synchronizeCustomer(id);
         return ApiResult.ok();
     }
@@ -527,6 +640,7 @@ public class MerchantController {
     @Transactional
     @RequiresModuleAction(moduleId = CUSTOMER_MODULE_ID, action = "access")
     public Map<String, Object> claim(@PathVariable Long id) {
+        opportunities.customer(id);
         Map<String, Object> customer = requireAccessibleMerchant(id);
         if (!"1".equals(String.valueOf(customer.get("publicPool")))) {
             throw new ApiException(400, "该客户不在公海");
@@ -536,6 +650,7 @@ public class MerchantController {
                     public_pool = '0', assigned_at = CURRENT_TIMESTAMP, update_time = CURRENT_TIMESTAMP
                 WHERE id = ?
                 """, AuthContext.userId(), nickName(AuthContext.userId()), id);
+        pipeline.syncOwner(id);
         followupReminders.synchronizeCustomer(id);
         return ApiResult.ok();
     }
@@ -558,6 +673,7 @@ public class MerchantController {
                 WHERE owner_user_id = ?
                 """, toUserId, nickName(toUserId), fromUserId);
         affectedCustomers.forEach(contracts::syncOwnership);
+        affectedCustomers.forEach(pipeline::syncOwner);
         affectedCustomers.forEach(followupReminders::synchronizeCustomer);
         return ApiResult.ok(count);
     }
@@ -692,10 +808,11 @@ public class MerchantController {
         String name = value(body.get("name"), "").trim();
         String taxNumber = value(body.get("taxNumber"), "").trim();
         List<Object> args = new ArrayList<>();
+        args.add(systemService.requireCurrentUser().tenantId());
         args.add(currentId);
         args.add(name);
         StringBuilder where = new StringBuilder(
-                "WHERE id <> ? AND (LOWER(TRIM(name)) = LOWER(?)");
+                "WHERE tenant_id=? AND id <> ? AND (LOWER(TRIM(name)) = LOWER(?)");
         if (text(taxNumber)) {
             where.append(" OR (tax_number IS NOT NULL AND tax_number <> '' AND tax_number = ?)");
             args.add(taxNumber);
@@ -712,8 +829,10 @@ public class MerchantController {
     }
 
     private void decorateCustomer(Map<String, Object> row) {
-        row.put("recruitmentManaged", recruitment.managedCustomer(number(row.get("id"), 0L)));
-        row.put("contractManaged", contracts.managedCustomer(number(row.get("id"), 0L)));
+        row.put("recruitmentManaged", row.containsKey("jobCount") ? number(row.remove("jobCount"),0L)>0
+                : recruitment.managedCustomer(number(row.get("id"), 0L)));
+        row.put("contractManaged", row.containsKey("signedCount") ? number(row.remove("signedCount"),0L)>0
+                : contracts.managedCustomer(number(row.get("id"), 0L)));
         row.put("publicPool", "1".equals(String.valueOf(row.get("publicPool"))) ? "1" : "0");
         row.put("createTime", formatted(row.get("createTime")));
         row.put("assignedAt", formatted(row.get("assignedAt")));

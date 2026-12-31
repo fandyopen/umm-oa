@@ -5,6 +5,10 @@
       <p>{{ data.partyAName || data.customerName || project.customerName }} · {{ data.contractName || project.contractName }}</p>
     </div>
     <a-descriptions bordered size="small" :column="2">
+      <a-descriptions-item v-if="data.salesContact" label="客户对接人">{{ data.salesContact }}</a-descriptions-item>
+      <a-descriptions-item v-if="data.customerFiles && data.customerFiles.length" label="客户相关资料">
+        <a v-for="file in data.customerFiles" :key="file.url" :href="file.url" target="_blank" rel="noopener noreferrer" class="tw-mr-4">{{ file.name }}</a>
+      </a-descriptions-item>
       <a-descriptions-item label="甲方公司">{{ data.partyAName || data.customerName || project.customerName || '—' }}</a-descriptions-item>
       <a-descriptions-item label="乙方主体">{{ data.partyBName || '—' }}</a-descriptions-item>
       <a-descriptions-item label="合作类型"

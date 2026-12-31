@@ -111,11 +111,16 @@ public class PersonalWorkspaceService {
     }
     private Map<Long,Map<String,Object>> filtered(Map<Long,Map<String,Object>> projects,Map<String,String> q){var result=new LinkedHashMap<Long,Map<String,Object>>();projects.forEach((id,p)->{if(common(p,q))result.put(id,p);});return result;}
     public Map<Long,Long> contractProjectCounts(String perspective,Collection<Long> contracts){
-        access(Area.parse(perspective));var counts=new LinkedHashMap<Long,Long>();if(contracts.isEmpty())return counts;
+        var counts=new LinkedHashMap<Long,Long>();
+        for(var row:visibleContractProjects(perspective,contracts))counts.merge(num(row.get("contractId")),1L,Long::sum);
+        return counts;
+    }
+    public List<Map<String,Object>> visibleContractProjects(String perspective,Collection<Long> contracts){
+        access(Area.parse(perspective));var counts=new ArrayList<Map<String,Object>>();if(contracts.isEmpty())return counts;
         long actor=AuthContext.userId();var args=new ArrayList<Object>();args.add(tenant());args.addAll(contracts);
-        var selected=rows("SELECT p.id,p.contract_id FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id AND c.tenant_id=p.tenant_id JOIN oa_merchant m ON m.id=p.customer_id AND m.tenant_id=p.tenant_id WHERE p.tenant_id=? AND p.deleted=0 AND p.contract_id IN ("+String.join(",",Collections.nCopies(contracts.size(),"?"))+")",args.toArray());
+        var selected=rows("SELECT p.id,p.contract_id,p.name,p.service_settings_json FROM oa_delivery_project p JOIN oa_crm_contract c ON c.id=p.contract_id AND c.tenant_id=p.tenant_id JOIN oa_merchant m ON m.id=p.customer_id AND m.tenant_id=p.tenant_id WHERE p.tenant_id=? AND p.deleted=0 AND p.contract_id IN ("+String.join(",",Collections.nCopies(contracts.size(),"?"))+")",args.toArray());
         var relations=participation.relations(selected.stream().map(p->num(p.get("id"))).toList(),tenant(),Set.of(actor));
-        for(var project:selected)if(!relations.getOrDefault(num(project.get("id")),Map.of()).getOrDefault(actor,Set.of()).isEmpty())counts.merge(num(project.get("contractId")),1L,Long::sum);
+        for(var project:selected)if(!relations.getOrDefault(num(project.get("id")),Map.of()).getOrDefault(actor,Set.of()).isEmpty())counts.add(project);
         return counts;
     }
     public Set<Long> contractScope(String perspective,Map<String,String> query){

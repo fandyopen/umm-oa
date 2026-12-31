@@ -1,0 +1,27 @@
+[data-oa-pending] {
+  cursor: progress !important;
+}
+
+[data-oa-pending]:not(.ant-btn-loading):not(.is-loading):not(input)::before {
+  content: '';
+  display: inline-block;
+  position: static;
+  width: 1em;
+  height: 1em;
+  margin: 0 .4em 0 0;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+  opacity: 1;
+  vertical-align: -.15em;
+  animation: oa-action-spin .75s linear infinite;
+}
+
+@keyframes oa-action-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-oa-pending]::before { animation: none !important; }
+}

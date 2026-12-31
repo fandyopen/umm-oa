@@ -40,6 +40,10 @@ export function listCustomerOwners(query) {
   })
 }
 
+export function startCustomerOpportunity(id, data) {
+  return request({ url: `/project/merchant/${id}/opportunity`, method: 'post', data })
+}
+
 export function getCustomer(id) {
   return request({
     url: `/project/merchant/${id}`,

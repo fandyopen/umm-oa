@@ -43,7 +43,7 @@ export default {
         return
       }
       this.saving = true
-      assignCustomer(this.customer.id, {
+      return assignCustomer(this.customer.id, {
         ownerUserId: this.ownerUserId,
         collaboratorIds: this.collaboratorIds
       })

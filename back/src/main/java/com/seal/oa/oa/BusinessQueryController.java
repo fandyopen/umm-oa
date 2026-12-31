@@ -39,8 +39,10 @@ public class BusinessQueryController {
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
 
+    @org.springframework.beans.factory.annotation.Autowired private OpportunityProfile profile;
+    @org.springframework.beans.factory.annotation.Autowired private CustomerFollowupReminderService customerReminders;
     private final SystemService system;
-    private final ParityRecordService parityRecords;
+    private final CustomerOpportunityStore store;
     private final DataScopeService dataScopeService;
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
@@ -48,14 +50,14 @@ public class BusinessQueryController {
 
     public BusinessQueryController(
             SystemService system,
-            ParityRecordService parityRecords,
+            CustomerOpportunityStore store,
             DataScopeService dataScopeService,
             JdbcTemplate jdbc,
             ObjectMapper objectMapper,
             BusinessFollowupReminderService followupReminders
     ) {
         this.system = system;
-        this.parityRecords = parityRecords;
+        this.store = store;
         this.dataScopeService = dataScopeService;
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
@@ -65,10 +67,11 @@ public class BusinessQueryController {
     @GetMapping("/list")
     @RequiresModuleAction(moduleId = 340590L, action = "access")
     @com.seal.oa.workflow.PendingWorkflowView({"opportunity"}) public Map<String, Object> list(@RequestParam Map<String, String> query) {
-        List<Map<String, Object>> rows = parityRecords.rows(MODULE).stream()
+        List<Map<String, Object>> rows = store.all().stream()
                 .filter(row -> contains(row, "name", query.get("name")))
                 .filter(row -> contains(row, "code", query.get("code")))
-                .filter(row -> contains(row, "customerId", query.get("customerId")))
+                .filter(row -> query.getOrDefault("customerId","").isBlank()
+                        || query.get("customerId").equals(value(row.get("customerId"),"")))
                 .filter(row -> contains(row, "customerName", query.get("customerName")))
                 .filter(row -> contains(row, "stage", query.get("stage")))
                 .filter(row -> contains(row, "ownerUserName", query.get("ownerUserName")))
@@ -112,23 +115,37 @@ public class BusinessQueryController {
     @RequiresModuleAction(moduleId = 340590L, action = "add")
     @com.seal.oa.workflow.WorkflowEndpoint(name = "新增商机", validator = "validateCreate")
     public Map<String, Object> create(@RequestBody Map<String, Object> body) {
+        long customerId=number(body.get("customerId"),0);
+        Map<String,Object> customer=customerId>0 ? requireCustomer(customerId) : null;
         // 商机使用兼容业务编号；串行分配，防止并发新建共用编号并串发负责人待办。
         jdbc.queryForList("SELECT module_id FROM sys_module WHERE module_id = ? FOR UPDATE", 340590L);
-        long lastRecordId = parityRecords.rows(MODULE).stream()
+        var all=store.all();
+        if (customer!=null) {
+            var current=CustomerOpportunityStore.current(all).get(customerId);
+            if (current!=null && (!CustomerOpportunityStore.ended(current) || !Boolean.TRUE.equals(body.get("reactivated"))
+                    || number(body.get("previousOpportunityId"),0)!=number(current.get("id"),0))) {
+                throw new ApiException(409,"该客户已有商机，请刷新后继续推进或从已结束的商机重新激活");
+            }
+        }
+        long lastRecordId = all.stream()
                 .map(row -> number(row.get("id"), 0L))
                 .max(Long::compareTo)
                 .orElse(0L);
         Long lastReminderId = jdbc.queryForObject("SELECT MAX(business_id) FROM oa_todo WHERE business_type = ?",
                 Long.class, BusinessFollowupReminderService.BUSINESS_TYPE);
         // 删除后的商机编号仍被待办历史引用，不能复用给另一条商机。
-        long id = Math.max(lastRecordId, lastReminderId == null ? 0L : lastReminderId) + 1L;
+        Long lastContractId = jdbc.queryForObject("SELECT MAX(opportunity_id) FROM oa_crm_contract", Long.class);
+        long id = Math.max(Math.max(lastRecordId, number(lastReminderId,0)),number(lastContractId,0)) + 1L;
         Map<String, Object> payload = new LinkedHashMap<>(body);
         payload.put("id", id);
-        payload.putIfAbsent("code", "SJ-" + LocalDateTime.now()
-                .format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")));
+        if (value(payload.get("code"),"").isBlank()) payload.put("code","SJ-" + LocalDateTime.now()
+                .format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + "-" + id);
         payload.put("stage", ACTIVE_STAGES.get(0));
         payload.put("businessState", ACTIVE_STAGES.get(0));
-        assignSalesOwner(payload);
+        if (customer!=null) {
+            CustomerOpportunityStore.align(payload,customer);
+            payload.put("statusLabel","推进中");
+        } else assignSalesOwner(payload);
         payload.put("createBy", AuthContext.username());
         payload.put("createTime", LocalDateTime.now().toString());
         payload.put("sealBusinessStages", List.of(Map.of(
@@ -137,6 +154,10 @@ public class BusinessQueryController {
                 "remark", value(body.get("remark"), ""),
                 "attachment", ""
         )));
+        if (customer!=null) {
+            payload.putAll(profile.normalize(body,Map.of(),false));
+            profile.recordQuote(payload,Map.of());
+        }
         insertRecord(payload);
         followupReminders.synchronize(payload);
         return ApiResult.ok(id);
@@ -160,8 +181,19 @@ public class BusinessQueryController {
         for (String key : List.of("stage", "businessState", "sealBusinessStages")) {
             changes.remove(key);
         }
+        long customerId = number(existing.get("customerId"),0);
+        if (changes.containsKey("customerId") && customerId!=number(changes.get("customerId"),0))
+            throw new ApiException(409,"不能变更商机关联的客户");
+        if (customerId>0) {
+            var latest=CustomerOpportunityStore.current(store.all()).get(customerId);
+            if (latest==null || number(latest.get("id"),0)!=id) throw new ApiException(409,"历史商机只读，请刷新后编辑当前商机");
+            for (var field : List.of("reactivated","previousOpportunityId","statusLabel","createBy","createTime")) changes.remove(field);
+            CustomerOpportunityStore.align(changes,requireCustomer(customerId));
+            changes.putAll(profile.normalize(body,existing,false));
+            profile.recordQuote(changes,existing);
+        }
         existing.putAll(changes);
-        assignSalesOwner(existing);
+        if (customerId==0) assignSalesOwner(existing);
         existing.put("id", id);
         replaceRecord(id, existing);
         followupReminders.synchronize(existing);
@@ -170,7 +202,18 @@ public class BusinessQueryController {
 
     public void validateCreate(Map<String, Object> body) {
         if (value(body.get("name"), "").isBlank()) throw new ApiException(400, "请输入商机名称");
-        assignSalesOwner(new LinkedHashMap<>(body));
+        long customerId=number(body.get("customerId"),0);
+        if (customerId>0) requireCustomer(customerId);
+        else assignSalesOwner(new LinkedHashMap<>(body));
+    }
+
+    private Map<String,Object> requireCustomer(long id) {
+        var customer=store.customer(id);
+        if (!"0".equals(customer.get("status")) || "1".equals(customer.get("publicPool")))
+            throw new ApiException(409,"请先领取有效客户再操作商机");
+        if (!dataScopeService.canAccess(AuthContext.userId(),customer.get("deptId"),customer.get("ownerUserId")))
+            throw new ApiException(403,"无权操作关联客户");
+        return customer;
     }
 
     public void validateUpdate(Map<String, Object> body) {
@@ -188,11 +231,9 @@ public class BusinessQueryController {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @RequiresModuleAction(moduleId = 340590L, action = "remove")
     public Map<String, Object> delete(@PathVariable String id) {
-        lockOpportunity(number(id, 0L));
-        jdbc.update("""
-                DELETE FROM biz_record
-                WHERE module = ? AND (business_key = ? OR payload_json LIKE ?)
-                """, MODULE, MODULE + ":" + id, "%\"id\":" + id + ",%");
+        var row=lockOpportunity(number(id, 0L));
+        if (number(row.get("customerId"),0)>0) throw new ApiException(409,"请在客户商机中管理关联客户，保留商机历史");
+        store.delete(number(id,0L));
         followupReminders.cancel(number(id, 0L));
         return ApiResult.ok();
     }
@@ -207,13 +248,20 @@ public class BusinessQueryController {
             opportunity = lockOpportunity(businessId);
         } else {
             String code = value(body.get("businessCode"), "");
-            List<Map<String, Object>> matches = parityRecords.rows(MODULE).stream()
+            List<Map<String, Object>> matches = store.all().stream()
                     .filter(this::canAccess)
                     .filter(row -> code.equals(value(row.get("code"), "")))
                     .toList();
             if (matches.isEmpty()) throw new ApiException(404, "商机不存在");
             if (matches.size() > 1) throw new ApiException(400, "商机编码重复，请刷新页面后重试");
             opportunity = lockOpportunity(number(matches.get(0).get("id"), 0L));
+        }
+        long linkedCustomer=number(opportunity.get("customerId"),0);
+        if (linkedCustomer>0) {
+            var latest=CustomerOpportunityStore.current(store.all()).get(linkedCustomer);
+            if (latest==null || number(latest.get("id"),0)!=number(opportunity.get("id"),0))
+                throw new ApiException(409,"历史商机只读，请从客户商机进入当前商机");
+            requireCustomer(linkedCustomer);
         }
         String current = currentStage(opportunity);
         String target = value(body.get("state"), "");
@@ -236,15 +284,17 @@ public class BusinessQueryController {
         opportunity.put("sealBusinessStages", stages);
         opportunity.put("stage", target);
         opportunity.put("businessState", target);
+        opportunity.put("statusLabel",List.of("赢单","输单").contains(target)?"已"+target:"推进中");
         replaceRecord(number(opportunity.get("id"), 0L), opportunity);
         followupReminders.synchronize(opportunity);
+        if(linkedCustomer>0&&List.of("赢单","输单").contains(target)) customerReminders.synchronizeCustomer(linkedCustomer);
         return ApiResult.ok();
     }
 
     @DeleteMapping("/stage/{stageId}")
     @RequiresModuleAction(moduleId = 340590L, action = "edit")
     public Map<String, Object> deleteStage(@PathVariable Long stageId) {
-        for (Map<String, Object> opportunity : parityRecords.rows(MODULE)) {
+        for (Map<String, Object> opportunity : store.all()) {
             if (!canAccess(opportunity)) {
                 continue;
             }
@@ -282,16 +332,17 @@ public class BusinessQueryController {
     }
 
     private Map<String, Object> lockOpportunity(long id) {
-        requireAccessibleOpportunity(String.valueOf(id));
-        jdbc.queryForList("""
-                SELECT id FROM biz_record
-                WHERE module = ? AND (business_key = ? OR payload_json LIKE ?) FOR UPDATE
-                """, MODULE, MODULE + ":" + id, "%\"id\":" + id + ",%");
-        return requireAccessibleOpportunity(String.valueOf(id));
+        // 客户、商机统一按客户在先的顺序加锁，避免与移交或同步资料互相等待。
+        var before=requireAccessibleOpportunity(String.valueOf(id));
+        long customerId=number(before.get("customerId"),0);
+        if (customerId>0) requireCustomer(customerId);
+        var row=store.locked(id);
+        if (!canAccess(row)) throw new ApiException(403,"无权访问该商机");
+        return row;
     }
 
     private Map<String, Object> requireOpportunity(String id) {
-        return parityRecords.rows(MODULE).stream()
+        return store.all().stream()
                 .filter(row -> id.equals(String.valueOf(row.get("id"))))
                 .findFirst()
                 .orElseThrow(() -> new ApiException(404, "商机不存在"));
@@ -377,22 +428,8 @@ public class BusinessQueryController {
     }
 
     private void replaceRecord(long payloadId, Map<String, Object> payload) {
-        try {
-            int updated = jdbc.update("""
-                    UPDATE biz_record SET payload_json = ?, business_key = ?
-                    WHERE module = ? AND (business_key = ? OR payload_json LIKE ?)
-                    """,
-                    objectMapper.writeValueAsString(payload),
-                    MODULE + ":" + payloadId,
-                    MODULE,
-                    MODULE + ":" + payloadId,
-                    "%\"id\":" + payloadId + ",%");
-            if (updated == 0) {
-                insertRecord(payload);
-            }
-        } catch (Exception exception) {
-            throw new ApiException(400, "商机数据保存失败");
-        }
+        if (payloadId!=number(payload.get("id"),0)) throw new ApiException(409,"商机编号不匹配");
+        store.save(payload);
     }
 
     private boolean contains(Map<String, Object> row, String key, String query) {

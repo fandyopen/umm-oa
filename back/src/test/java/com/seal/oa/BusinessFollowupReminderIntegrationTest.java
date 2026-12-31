@@ -156,6 +156,24 @@ class BusinessFollowupReminderIntegrationTest {
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM oa_todo WHERE business_type=?", Integer.class, TYPE));
     }
 
+    @Test void customerFormUsesConfiguredApprovalWithoutDuplicatingReminders() throws Exception {
+        configureCreateApproval();
+        var result=call(admin,post("/project/merchant"),Map.of("name","统一审批客户","ownerUserId",9801,
+                "sales",Map.of("expectedAmount",2500,"requirement","按月派遣")),200);
+        assertEquals("pendingApproval",result.path("salesStatus").asText());
+        long customerId=result.path("data").asLong();
+        var customer=call(admin,get("/project/merchant/"+customerId),null,200).path("data");
+        assertEquals("新增商机审批中",customer.path("salesPending").asText());
+        assertFalse(customer.has("opportunityId"));
+        var request=jdbc.queryForMap("SELECT process_task_id,process_instance_id FROM oa_workflow_request WHERE module_id=340590 AND status='running'");
+        call(peer,post("/activiti/process/complete"),Map.of("taskId",request.get("process_task_id"),
+                "instanceId",request.get("process_instance_id"),"variables",Map.of("pass",true)),200);
+        customer=call(admin,get("/project/merchant/"+customerId),null,200).path("data");
+        assertTrue(customer.path("opportunityId").asLong()>0);
+        assertEquals(2500,customer.path("expectedAmount").asInt());
+        assertEquals(0,count(customer.path("opportunityId").asLong(),"todo"));
+    }
+
     void configureCreateApproval() throws Exception {
         actions.updateAction(340590, "add", Map.of("handlerKey", WorkflowApiRegistry.HANDLER, "configJson", Map.of("endpoint", "POST /project/business"), "flowDesignEnabled", true));
         Map<String, Object> process = Map.of("nodes", List.of(Map.of("id", "start", "type", "start", "name", "发起人"), Map.of("id", "review", "type", "approval", "name", "审核", "approver", "opportunity-owner-9802"), Map.of("id", "end", "type", "end", "name", "结束")), "edges", List.of(Map.of("source", "start", "target", "review"), Map.of("source", "review", "target", "end")));

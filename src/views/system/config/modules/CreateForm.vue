@@ -106,16 +106,16 @@ export default {
     },
     /** 提交按钮 */
     submitForm: function () {
-      this.$refs.form.validate(valid => {
+      return new Promise(resolve => this.$refs.form.validate(resolve)).then(valid => {
         if (valid) {
           if (this.form.configId !== undefined) {
-            updateConfig(this.form).then(response => {
+            return updateConfig(this.form).then(response => {
               this.$message.success('修改成功', 3)
               this.open = false
               this.$emit('ok')
             })
           } else {
-            addConfig(this.form).then(response => {
+            return addConfig(this.form).then(response => {
               this.$message.success('新增成功', 3)
               this.open = false
               this.$emit('ok')

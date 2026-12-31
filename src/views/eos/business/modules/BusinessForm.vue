@@ -208,11 +208,11 @@ export default {
       return this.customers.find(customer => customer.name === name)?.id || null
     },
     handleSubmit() {
-      this.$refs.form.validate(valid => {
+      return new Promise(resolve => this.$refs.form.validate(resolve)).then(valid => {
         if (!valid) return
         if (!this.form.ownerUserId) return this.$message.warning('请选择商机负责人')
         this.saving = true
-        this.submitConfiguredAction(this.isUpdate ? 'edit' : 'add', {
+        return this.submitConfiguredAction(this.isUpdate ? 'edit' : 'add', {
           ...this.form,
           expectedCloseDate: this.form.expectedCloseDate || '',
           businessState: this.form.stage,

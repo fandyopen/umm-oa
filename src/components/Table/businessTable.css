@@ -1,0 +1,23 @@
+.oa-business-table .ant-table-body > table > .ant-table-thead {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #fff;
+}
+
+.oa-business-table .ant-table-thead > tr > th.oa-table-action,
+.oa-business-table .ant-table-tbody > tr > td.oa-table-action {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background-color: var(--umm-card-bg, #fff);
+  box-shadow: -5px 0 8px -6px rgba(21, 58, 76, .3);
+}
+
+.oa-business-table .ant-table-thead > tr > th.oa-table-action {
+  background-color: var(--umm-primary-soft, #eaf8f6);
+}
+
+.oa-business-table .ant-table-tbody > tr.ant-table-row-selected > td.oa-table-action {
+  background-color: var(--umm-primary-soft, #eaf8f6);
+}

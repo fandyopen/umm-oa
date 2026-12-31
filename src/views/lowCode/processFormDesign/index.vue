@@ -72,14 +72,14 @@ export default {
       const p1 = getCmpData('basicSetting')
       const p2 = getCmpData('formDesign')
       const p3 = getCmpData('processDesign')
-      Promise.all([p1, p2, p3])
+      return Promise.all([p1, p2, p3])
         .then(res => {
           const param = {
             basicSetting: res[0].formData,
             formData: res[1].formData,
             processData: res[2].formData
           }
-          this.sendToServer(param)
+          return this.sendToServer(param)
         })
         .catch(err => {
           err.target && (this.activeStep = err.target)
@@ -97,7 +97,7 @@ export default {
           formData: param.formData,
           processData: param.processData
         }
-        createdFrom(data).then(res => {
+        return createdFrom(data).then(res => {
           if (res.code === 200) {
             this.$router.push({
               path: '/saas/app/' + this.$route.params.id
@@ -115,7 +115,7 @@ export default {
           formData: param.formData,
           processData: param.processData
         }
-        updateForm(data).then(res => {
+        return updateForm(data).then(res => {
           if (res.code === 200) {
             this.$router.push({
               path: '/saas/app/' + this.$route.params.id

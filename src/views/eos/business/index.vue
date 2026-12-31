@@ -3,7 +3,7 @@
     <a-card :bordered="false">
       <div class="page-intro">
         <div>
-          <h2>商机管理</h2>
+          <h2>客户商机</h2>
           <p>将客户潜在需求推进为正式合作，跟踪阶段、预计成交时间和负责人。</p>
         </div>
         <a-button type="primary" icon="plus" @click="handleAdd" v-hasModuleAction="moduleActionBinding('opportunity', 'add')" :loading="!!moduleActionBusy.openForm">新增商机</a-button>

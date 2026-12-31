@@ -55,7 +55,7 @@ export default {
   },
   methods: {
     deleteItem(text, record) {
-      deleteFormItem({ tenantAppId: this.$route.params.id, formId: this.formId, dataId: record._id }).then(res => {
+      return deleteFormItem({ tenantAppId: this.$route.params.id, formId: this.formId, dataId: record._id }).then(res => {
         if (res.code === 200) {
           this.$refs.table.refresh()
           this.$message.success('删除成功')

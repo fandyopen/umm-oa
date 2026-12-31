@@ -43,7 +43,7 @@ export default {
         return
       }
       this.saving = true
-      handoverCustomers({
+      return handoverCustomers({
         fromUserId: this.fromUserId,
         toUserId: this.toUserId
       })

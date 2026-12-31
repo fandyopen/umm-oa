@@ -2,6 +2,7 @@ import path from 'path-browserify'
 import fs from 'fs'
 import { defineConfig, loadEnv } from 'vite'
 import { createVuePlugin } from 'vite-plugin-vue2'
+import { actionEvents } from './tools/action-events.mjs'
 import { createHtmlPlugin } from 'vite-plugin-html'
 import styleImport from 'vite-plugin-style-import'
 import replace from '@rollup/plugin-replace'
@@ -85,7 +86,8 @@ export default ({ mode }) => {
     },
     plugins: [
       createVuePlugin({
-        jsx: true
+        jsx: true,
+        vueTemplateOptions: { compilerOptions: { modules: [actionEvents] } }
       }),
       AntdMomentResolver(),
       eslintPlugin(),

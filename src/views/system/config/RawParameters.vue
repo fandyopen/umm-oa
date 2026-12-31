@@ -266,7 +266,7 @@ export default {
     },
     /** 清理缓存按钮操作 */
     handleClearCache() {
-      clearCache().then(response => {
+      return clearCache().then(response => {
         this.$message.success('清理成功', 3)
       })
     }

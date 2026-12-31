@@ -208,7 +208,7 @@ export default {
     },
     submit() {
       if (this.saving || this.generatingCode) return
-      this.$refs.actionForm.validate(async valid => {
+      return new Promise(resolve => this.$refs.actionForm.validate(resolve)).then(async valid => {
         if (!valid) return
         if (this.executionMode === 'api') {
           try { this.$refs.apiConfig.validate() }

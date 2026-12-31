@@ -135,7 +135,7 @@
       <NewApp @createBlock="createBlock" @createTemplate="createTemplate" @createService="createService" />
     </a-modal>
     <!-- 创建空白应用弹窗 -->
-    <a-modal v-model="BlockModal" title="创建空白应用" @ok="() => handleOk(showUpdate)" :width="550">
+    <a-modal v-model="BlockModal" title="创建空白应用" @ok="handleOk(showUpdate)" :width="550">
       <div class="blockCantainer">
         <div class="name">应用名称</div>
         <a-input placeholder="给应用命名，例如 “客户管理系统”" v-model="newAppName" />
@@ -275,7 +275,7 @@ export default {
         if (!this.newAppName) {
           return this.$message.warning('请输入应用名称')
         } else {
-          createdNewApp({
+          return createdNewApp({
             appName: this.newAppName,
             icon: this.activeIcon,
             tenantAppId: this.AppItemId
@@ -292,7 +292,7 @@ export default {
           tenantAppId: this.AppItemId,
           icon: this.activeIcon
         }
-        updateApp(this.tenantApp).then(res => {
+        return updateApp(this.tenantApp).then(res => {
           if (res.code === 200) {
             this.BlockModal = false
             this.initAppList()
@@ -354,7 +354,7 @@ export default {
         tenantAppId: this.AppItemId,
         appName: this.EditNewAppName
       }
-      updateApp(this.tenantApp).then(res => {
+      return updateApp(this.tenantApp).then(res => {
         if (res.code === 200) {
           this.EditAppNameVisible = false
           this.EditNewAppName = ''
@@ -367,7 +367,7 @@ export default {
     /* 删除应用 */
     deleteAppItem(item) {
       this.AppItemId = item.tenantAppId
-      deleteAppItem(this.AppItemId).then(res => {
+      return deleteAppItem(this.AppItemId).then(res => {
         if (res.code === 200) {
           this.initAppList()
           return this.$message.warning('删除成功')

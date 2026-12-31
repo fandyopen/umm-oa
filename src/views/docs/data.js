@@ -96,18 +96,6 @@ export const routeMapEntries = [
     permission: ''
   },
   {
-    related: ['src/views/eos/business/modules/BusinessForm.vue', 'src/views/eos/business/modules/BusinessDetail.vue', 'src/views/eos/business/modules/BusinessStageForm.vue'],
-    api: ['src/api/eos/business/business.js', 'src/api/workflow/action.js'],
-    backend: ['BusinessQueryController', 'WorkflowActionController'],
-    note: '商机列表、跟进阶段和转化动作',
-    group: '客户与合同',
-    menu: '商机管理',
-    route: '/crm/opportunities',
-    component: 'eos/business/index',
-    file: 'src/views/eos/business/index.vue',
-    permission: 'project:business:list'
-  },
-  {
     related: [],
     api: ['src/api/eos/crm/index.js'],
     backend: ['CrmController'],
@@ -120,12 +108,12 @@ export const routeMapEntries = [
     permission: 'project:analysis:list'
   },
   {
-    related: ['src/views/eos/crm/customer/modules/CustomerForm.vue', 'src/components/IndustrySelect/index.vue', 'src/components/RegionSelect/index.vue'],
-    api: ['src/api/eos/crm/index.js', 'src/api/eos/merchant/merchant.js'],
-    backend: ['MerchantController', 'CrmController'],
-    note: '客户档案、行业地区选择、导入导出与客户跟进',
+    related: ['src/views/eos/crm/customer/modules/CustomerForm.vue', 'src/views/eos/business/modules/BusinessStageForm.vue', 'src/components/IndustrySelect/index.vue', 'src/components/RegionSelect/index.vue'],
+    api: ['src/api/eos/crm/index.js', 'src/api/eos/business/business.js', 'src/api/workflow/action.js'],
+    backend: ['MerchantController', 'CustomerPipelineService', 'BusinessQueryController', 'CrmController'],
+    note: '客户建档、导入导出、跟进、阶段推进、签约与交接引导',
     group: '客户与合同',
-    menu: '客户档案',
+    menu: '客户商机',
     route: '/crm/customers',
     component: 'eos/crm/customer/index',
     file: 'src/views/eos/crm/customer/index.vue',

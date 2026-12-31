@@ -78,6 +78,21 @@ function menuRoutes(routes) {
     })
   }
   collect(routes)
+  // Preserve the original permission IDs and legacy reminder links.
+  if (paths.has('/crm/customers')) {
+    const mergeCrm = items => items.forEach(item => {
+      if (item.component === 'eos/crm/customer/index') {
+        item.moduleName = item.menuName = '客户商机'
+        item.meta = { ...item.meta, title: '客户商机' }
+      }
+      if (item.component === 'eos/business/index') {
+        item.hidden = true
+        item.redirect = to => ({ path: '/crm/customers', query: to.query })
+      }
+      if (item.children) mergeCrm(item.children)
+    })
+    mergeCrm(routes)
+  }
   // Keep database menu metadata authoritative and avoid duplicate route paths.
   return indexRouterMap.concat(routes, deliveryCompatibilityRoutes(routes), crmWorkspaceCompatibilityRoutes(routes), personalWorkspaceCompatibilityRoutes(routes), personalTaskRouterMap.filter(route => !paths.has(route.path)), [{
     path: '/system/docs', name: 'LegacyDocs', component: 'RouteView', hidden: true,

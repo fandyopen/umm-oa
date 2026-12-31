@@ -140,7 +140,7 @@ export default {
       this.visible = true
     },
     handleOk() {
-      this._addEnterprise({ name: this.EnterpriseName }).then(res => {
+      return this._addEnterprise({ name: this.EnterpriseName }).then(res => {
         if (res.code === 200) this.$router.go(0)
       })
     },
@@ -149,7 +149,7 @@ export default {
       this.visible = false
     },
     handleChange(id) {
-      this._toggleEnterprise(id).then(res => {
+      return this._toggleEnterprise(id).then(res => {
         if (res.code === 200) this.$router.go(0)
       })
     },

@@ -3,38 +3,40 @@
     <div class="hr-heading">
       <div>
         <h2>{{ selfMode ? '我的考勤' : '员工考勤表' }}</h2>
-        <p>可生成正常考勤、手工调整或导入覆盖，核对并确认后用于工资核算。</p>
+        <p>{{ selfMode ? '按月份查看本人已确认的考勤。' : '每月每类考勤只保留一份。月度汇总确认后用于工资核算。' }}</p>
       </div>
       <a-space v-if="!selfMode"
-        ><a-button v-if="kind !== 'leave' && showModuleAction('attendance', 'generate')" type="primary" icon="calendar" @click="openGenerate">生成正常考勤</a-button><hr-template-downloads /><a-dropdown
+        ><a-button v-if="kind !== 'leave' && showModuleAction('attendance', 'generate')" type="primary" icon="calendar" @click="openGenerate" :disabled="loading">{{ detail ? '重新生成考勤' : '生成正常考勤' }}</a-button><hr-template-downloads /><a-dropdown
           ><a-button icon="download">下载考勤模板<a-icon type="down" /></a-button
           ><a-menu slot="overlay" @click="downloadTemplate"
             ><a-menu-item key="monthly">月度汇总模板</a-menu-item><a-menu-item key="daily">每日考勤模板</a-menu-item><a-menu-item key="leave">请假记录模板</a-menu-item></a-menu
           ></a-dropdown
-        ><a-button v-if="showModuleAction('attendance', 'import')" icon="upload" @click="openImport">导入 / 覆盖考勤</a-button></a-space
+        ><a-button v-if="showModuleAction('attendance', 'import')" icon="upload" @click="openImport" :disabled="loading">导入 / 覆盖考勤</a-button></a-space
       >
     </div>
-    <payroll-progress v-if="!selfMode && kind === 'monthly' && !loading" :progress="progress" :scope="period + (detail ? ' · 考勤 #' + detail.id : '')">
+    <payroll-progress v-if="!selfMode && kind === 'monthly' && !loading" :progress="progress" :scope="period + ' · 月度汇总'">
       <a-button v-if="detail && detail.status === 'confirmed' && showModuleAction('payroll')" type="primary" size="small" @click="goPayroll">前往工资管理<a-icon type="right" /></a-button>
     </payroll-progress>
     <div class="hr-toolbar">
       <a-month-picker v-model="period" format="YYYY-MM" value-format="YYYY-MM" :allow-clear="false" placeholder="考勤月份" @change="load" /><a-select v-model="kind" class="tw-w-40" @change="load"
         ><a-select-option value="monthly">月度汇总</a-select-option><a-select-option value="daily">每日考勤</a-select-option><a-select-option value="leave">请假记录</a-select-option></a-select
-      ><a-select v-model="batchId" class="tw-min-w-[280px]" placeholder="选择考勤批次" @change="loadDetail"
-        ><a-select-option v-for="b in batches" :key="b.id" :value="b.id">{{ b.period }} · #{{ b.id }} · {{ statusNames[b.status] }}</a-select-option></a-select
-      ><a-button icon="reload" @click="load">刷新</a-button>
+      >
+      <template v-if="detail">
+        <a-tag :color="detail.status === 'confirmed' ? 'green' : 'orange'">{{ detail.status === 'confirmed' ? '已确认' : '待确认' }}</a-tag>
+        <span class="hr-note">{{ memberCount }} 人<span v-if="kind !== 'monthly'"> · {{ detail.rows.length }} 条记录</span></span>
+      </template>
+      <span v-else-if="!loading" class="hr-note">{{ selfMode ? '暂无已确认考勤' : '暂无考勤' }}</span>
+      <a-button icon="reload" :loading="loading" @click="load">刷新</a-button>
     </div>
     <template v-if="detail"
-      ><div class="hr-toolbar">
-        <business-record-delete v-if="!selfMode" kind="attendance" :record="detail" @deleted="attendanceDeleted" /><a-tag>{{ statusNames[detail.status] }}</a-tag
-        ><span class="hr-note">批次 #{{ detail.id }} · 版本 {{ detail.revision }} · {{ detail.rows.length }} 条记录</span
-        ><a-button v-if="!selfMode && detail.status === 'draft' && showModuleAction('attendance', 'confirm')" type="primary" @click="confirm">确认本期考勤</a-button
+      ><div v-if="!selfMode || kind === 'daily'" class="hr-toolbar">
+        <business-record-delete v-if="!selfMode" kind="attendance" :record="detail" @deleted="attendanceDeleted" />
+        <a-button v-if="!selfMode && detail.status === 'draft' && showModuleAction('attendance', 'confirm')" type="primary" @click="confirm">确认本期考勤</a-button
         ><a-button v-if="!selfMode && showModuleAction('attendance', 'export')" icon="export" @click="exportRows">导出考勤报表</a-button
         ><a-radio-group v-if="kind === 'daily'" v-model="dailyView" button-style="solid"><a-radio-button value="calendar">员工考勤日历</a-radio-button><a-radio-button value="table">明细表</a-radio-button></a-radio-group>
       </div>
-      <a-alert v-if="!selfMode && kind !== 'monthly' && detail.status === 'draft'" type="info" show-icon message="当前考勤尚未确认，暂不能用于工资核算。核对数据后点击“确认本期考勤”。" class="tw-mb-4" />
-      <a-alert v-if="!selfMode && kind !== 'monthly' && detail.status === 'confirmed'" type="success" show-icon message="本批次已确认。生成内部工资还需确认本月的月度汇总考勤。" class="tw-mb-4" />
-      <a-alert v-if="detail.status === 'superseded'" type="warning" show-icon message="这是历史版本，已有新的考勤数据；历史工资保留原始引用，新工资应使用已确认版本。" class="tw-mb-4" />
+      <a-alert v-if="!selfMode && kind !== 'monthly' && detail.status === 'draft'" type="info" show-icon message="请核对并确认，确认后员工可查看本人记录。工资核算会读取本月的月度汇总。" class="tw-mb-4" />
+      <a-alert v-if="!selfMode && kind !== 'monthly' && detail.status === 'confirmed'" type="success" show-icon message="该项考勤已确认。生成内部工资时，系统自动读取本月已确认的月度汇总。" class="tw-mb-4" />
       <a-table
         v-if="kind !== 'daily' || dailyView === 'table'"
         :loading="loading"
@@ -53,7 +55,7 @@
           ></template
         ></a-table
       > </template
-    ><a-empty v-else :description="selfMode ? '暂无已确认的考勤数据' : '暂无考勤数据，可生成正常考勤或导入考勤文件'" />
+    ><a-empty v-else-if="!loading" :description="selfMode ? '暂无已确认的考勤数据' : '暂无考勤数据，可生成正常考勤或导入考勤文件'" />
     <hr-excel-import
       v-if="importVisible"
       :visible="importVisible"
@@ -65,17 +67,18 @@
       @close="importVisible = false"
       @done="reloadImported"
     />
-    <a-modal :visible="generateVisible" title="生成正常考勤" :confirm-loading="saving" @ok="generate" @cancel="generateVisible = false">
+    <a-modal :visible="generateVisible" :title="generateForm.baseBatchId ? '重新生成考勤' : '生成正常考勤'" :ok-text="generateForm.baseBatchId ? '确认覆盖' : '生成考勤'" :confirm-loading="saving" @ok="generate" @cancel="generateVisible = false">
       <p>{{ generateForm.period }} · {{ statusNames[generateForm.kind] }}，根据当前有权限查看的在职成员生成。</p>
       <a-form-model layout="vertical">
         <a-form-model-item label="每周工作日"><a-checkbox-group v-model="generateForm.workdays" :options="weekdayOptions" /></a-form-model-item>
         <a-form-model-item label="每日标准工时"><a-input-number v-model="generateForm.hoursPerDay" :min="0.5" :max="24" :step="0.5" /></a-form-model-item>
       </a-form-model>
-      <a-alert type="info" show-icon message="默认周一至周五正常出勤，异常和加班为0；应出勤天数按任职日期计算，月薪折算仍参考整月排班。法定节假日、调休和实际异常请生成后调整。已有考勤会保留，生成结果需核对并确认。" />
+      <a-alert v-if="generateForm.baseBatchId" type="warning" show-icon class="tw-mb-4" message="将覆盖本月该类型的全部考勤，手工调整和导入的记录也会被替换。请先导出需要保留的数据，生成后重新核对并确认。" />
+      <a-alert type="info" show-icon message="默认周一至周五正常出勤，异常和加班为0；应出勤天数按任职日期计算，月薪折算仍参考整月排班。法定节假日、调休和实际异常请生成后调整。" />
     </a-modal>
     <a-modal :visible="editVisible" title="修改考勤" :confirm-loading="saving" @ok="saveEdit" @cancel="editVisible = false">
       <p>{{ editForm.employeeNo }} · {{ editForm.employeeName }} · {{ editForm.workDate || editForm.period }}</p>
-      <a-alert v-if="editConfirmed" type="info" show-icon message="已确认考勤修改后生成新草稿，重新确认后生效；已有工资保留原始记录并提示重新核算。" class="tw-mb-4" />
+      <a-alert v-if="editConfirmed" type="info" show-icon message="修改后本表将恢复待确认。月度汇总重新确认后，已有工资草稿需重新核算。" class="tw-mb-4" />
       <a-form-model layout="vertical" class="hr-form-grid">
         <a-form-model-item v-for="field in editFields" :key="field.key" :label="field.label">
           <a-input-number v-if="field.type === 'number'" v-model="editForm[field.key]" :min="0" :precision="['lateCount', 'earlyCount', 'missingCount'].includes(field.key) ? 0 : 2" class="tw-w-full" />
@@ -116,7 +119,7 @@ export default {
     loading: false,
     importVisible: false,
     importContext: {},
-    importedBatchId: null,
+    loadRequest: 0,
     dailyView: 'calendar',
     day: null,
     statusNames,
@@ -132,6 +135,9 @@ export default {
     saving: false
   }),
   computed: {
+    memberCount() {
+      return new Set(this.detail.rows.map(row => row.userId)).size
+    },
     progress() {
       if (this.detail?.status === 'confirmed' && !this.monthlyPayroll) {
         return { ...payrollProgress({ period: this.period, attendance: this.detail }), title: '月度考勤已确认', hint: '请人事在工资管理中核对本月工资进度。' }
@@ -142,7 +148,8 @@ export default {
       return !this.selfMode && this.detail && ['draft', 'confirmed'].includes(this.detail.status) && this.showModuleAction('attendance', 'edit')
     },
     importNotice() {
-      return this.importContext.baseBatchId ? '将按员工编号及日期覆盖所选批次的匹配记录，保留其他记录。已确认批次生成新草稿，重新确认后用于工资核算。' : '导入后生成考勤草稿；核对并确认后用于工资核算。'
+      const key = { monthly: '员工编号', daily: '员工编号和日期', leave: '员工编号和审批实例编号' }[this.importContext.kind]
+      return this.importContext.baseBatchId ? '按' + key + '更新匹配记录，新增未匹配的记录，保留表中其他记录。修改后需重新确认。' : '导入后请核对并确认本月考勤。'
     },
     editFields() {
       return getTemplateSchema(this.editKind).fields.filter(f => !['employeeNo', 'employeeName', 'dingtalkUserId', 'period', 'workDate', 'leaveId'].includes(f.key))
@@ -187,7 +194,7 @@ export default {
     this.applyAttendanceLocation()
   },
   activated() {
-    if (!this.selfMode && !this.loading && this.kind === 'monthly') this.load(this.batchId)
+    if (!this.selfMode && !this.loading && this.kind === 'monthly') this.load()
   },
   watch: {
     '$route.fullPath'() {
@@ -204,41 +211,44 @@ export default {
       this.load()
     },
     async attendanceDeleted() { this.detail = null; this.batchId = undefined; await this.load() },
-    async load(preferredId) {
+    async load() {
+      const request = ++this.loadRequest
       if (!this.period) {
+        this.loading = false
         this.batches = []
         this.batchId = undefined
         this.detail = null
         return
       }
       this.loading = true
+      this.batchId = undefined
       this.detail = null
       this.monthlyPayroll = null
       const { period, kind } = this
       try {
         const response = await hr(this.selfMode ? '/self/attendance' : '/attendance', 'get', { period, kind })
-        if (period !== this.period || kind !== this.kind) return
-        this.batches = (response.data || []).filter(b => b.period === this.period && b.kind === this.kind)
-        this.batchId = this.batches.find(b => b.id === preferredId)?.id || this.batches.find(b => b.status === 'draft')?.id || this.batches.find(b => b.status === 'confirmed')?.id || this.batches[0]?.id
-        if (this.batchId) await this.loadDetail()
+        if (request !== this.loadRequest) return
+        this.batches = (response.data || []).filter(b => b.period === period && b.kind === kind && ['draft', 'confirmed'].includes(b.status))
+        this.batchId = this.batches[0]?.id
+        if (this.batchId) await this.loadDetail(request)
         else this.detail = null
       } finally {
-        if (period === this.period && kind === this.kind) this.loading = false
+        if (request === this.loadRequest) this.loading = false
       }
     },
-    async loadDetail() {
+    async loadDetail(request) {
       if (!this.batchId) return
       const { period, batchId, kind } = this
       this.monthlyPayroll = null
       const response = await hr((this.selfMode ? '/self' : '') + '/attendance/' + batchId)
-      if (period !== this.period || kind !== this.kind || batchId !== this.batchId) return
+      if (request !== this.loadRequest || batchId !== this.batchId) return
       this.detail = response.data
       if (this.selfMode || kind !== 'monthly' || this.detail.status !== 'confirmed') return
       try {
         await this.ensureModuleContexts(['payroll'])
         if (!this.canViewModule('payroll')) return
         const { data } = await hr('/payroll', 'get', { period, batchType: 'regular' }, true)
-        if (period === this.period && kind === this.kind && batchId === this.batchId) {
+        if (request === this.loadRequest && batchId === this.batchId) {
           this.monthlyPayroll = (data || []).find(row => row.attendanceId === batchId || row.attendanceChanged) || null
         }
       } catch {
@@ -248,30 +258,24 @@ export default {
     async openImport() {
       if (!this.period) return this.$message.warning('请选择月份')
       if (!(await this.checkModuleAction({ module: 'attendance', action: 'import', label: '导入考勤' }))) return
-      this.importContext = { period: this.period, kind: this.kind }
-      if (this.detail && ['draft', 'confirmed'].includes(this.detail.status)) {
-        this.importContext.baseBatchId = this.detail.id
-        this.importContext.revision = this.detail.revision
-      }
+      this.importContext = { period: this.period, kind: this.kind, baseBatchId: this.detail?.id || 0, revision: this.detail?.revision }
       this.importVisible = true
     },
     preview(payload) {
       return hr('/attendance/preview', 'post', payload)
     },
     async commit(payload) {
-      const response = await hr('/attendance', 'post', payload)
-      this.importedBatchId = response.data.id
-      return response
+      return hr('/attendance', 'post', payload)
     },
     async reloadImported() {
       this.period = this.importContext.period
       this.kind = this.importContext.kind
-      await this.load(this.importedBatchId)
+      await this.load()
     },
     async openGenerate() {
       if (!this.period) return this.$message.warning('请选择月份')
       if (!(await this.checkModuleAction({ module: 'attendance', action: 'generate', label: '生成正常考勤' }))) return
-      this.generateForm = { period: this.period, kind: this.kind, workdays: [1, 2, 3, 4, 5], hoursPerDay: 8 }
+      this.generateForm = { period: this.period, kind: this.kind, baseBatchId: this.detail?.id || 0, revision: this.detail?.revision, workdays: [1, 2, 3, 4, 5], hoursPerDay: 8 }
       this.generateVisible = true
     },
     async generate() {
@@ -283,8 +287,8 @@ export default {
         this.period = response.data.period
         this.kind = response.data.kind
         this.generateVisible = false
-        await this.load(response.data.id)
-        this.$message.success('正常考勤已生成，请核对后确认')
+        await this.load()
+        this.$message.success(response.data.status === 'confirmed' ? '内容未变化，考勤仍为已确认' : '正常考勤已生成，请核对后确认')
       } finally {
         this.saving = false
       }
@@ -306,8 +310,8 @@ export default {
         this.period = response.data.period
         this.kind = response.data.kind
         this.editVisible = false
-        await this.load(response.data.id)
-        this.$message.success('考勤修改已保存，请核对后确认')
+        await this.load()
+        this.$message.success(response.data.status === 'confirmed' ? '内容未变化，考勤仍为已确认' : '考勤修改已保存，请核对后确认')
       } finally {
         this.saving = false
       }
@@ -316,11 +320,11 @@ export default {
       const batchId = this.batchId
       const revision = this.detail.revision
       this.$antdconfirm({
-        title: '确认此批考勤用于制薪？',
-        content: '同范围旧版本将保留为历史版本，已生成工资会提示考勤变化。',
+        title: '确认 ' + this.period + ' 的' + statusNames[this.kind] + '？',
+        content: this.kind === 'monthly' ? '确认后用于本月工资核算。若上次核算后调整过考勤，请重新核算工资草稿。' : '确认后员工可以查看本人记录。工资核算只读取已确认的月度汇总。',
         onOk: async () => {
           await hr('/attendance/' + batchId + '/confirm', 'post', { revision })
-          await this.load(batchId)
+          await this.load()
           this.$message.success('考勤已确认')
         }
       })

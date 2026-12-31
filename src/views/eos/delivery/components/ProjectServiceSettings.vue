@@ -16,6 +16,7 @@
       </a-select>
     </a-form-model-item>
     <a-form-model-item v-if="rule && rule.management" label="管理费计量单位" required><a-select :value="config.managementFeeUnit" allow-clear placeholder="选择元/人/月、天、时或次" @change="v=>setConfig('managementFeeUnit',v)"><a-select-option v-for="item in feeUnits" :key="item.value" :value="item.value">{{ item.label }}</a-select-option></a-select></a-form-model-item>
+    <a-form-model-item v-if="rule && rule.management" label="签约服务单价"><a-input-number :value="config.signedUnitPrice" :min="0" :precision="2" placeholder="选填" @change="v=>setConfig('signedUnitPrice',v)" /> {{ (feeUnits.find(item => item.value === config.managementFeeUnit) || {}).label }}</a-form-model-item>
     <a-form-model-item v-if="rule && rule.percentage" label="代发服务费比例（%）"><a-input-number :value="config.serviceFeePercent" :min="0" :max="100" :precision="2" @change="v=>setConfig('serviceFeePercent',v)" /></a-form-model-item>
     <a-form-model-item v-if="rule && rule.management && !rule.percentage" label="客户计价口径" class="wide"><a-radio-group :value="config.pricingMode" @change="e=>setConfig('pricingMode',e.target.value)"><a-radio value="separate">管理费另收，代付费用另加</a-radio><a-radio value="bundled">综合含税报价，已含人工保险</a-radio></a-radio-group></a-form-model-item>
     <p v-if="!rules.length" class="hint">{{ dictionaryError ? '字典加载失败，请刷新重试。' : '暂无启用的服务费规则，可在系统数据字典 ServiceFeeRules 中维护。' }}</p>

@@ -565,7 +565,7 @@ export default {
         if (!this.editNameVal) {
           return this.$message.error('输入要修改的名称')
         } else {
-          editDeptName({ deptId: this.selectTreeNodeId, deptName: this.editNameVal })
+          return editDeptName({ deptId: this.selectTreeNodeId, deptName: this.editNameVal })
             .then(res => {
               if (res.code === 200) {
                 this.visible = false
@@ -590,7 +590,7 @@ export default {
         if (this.selectTreeNodeId === null) {
           return this.$message.warning('请选择部门后删除')
         }
-        delDept(this.selectTreeNodeId)
+        return delDept(this.selectTreeNodeId)
           .then(res => {
             if (res.code === 200) {
               this.$emit('saveSuccess')
@@ -618,11 +618,11 @@ export default {
     },
     /* 邀请成员提交 */
     onSubmit() {
-      this.$refs.ruleForm.validate(valid => {
+      return new Promise(resolve => this.$refs.ruleForm.validate(resolve)).then(valid => {
         if (valid) {
           if (!this.inviteCompanyDirect && !this.rData) return this.$message.warning('请选择部门，或将成员归属切换为公司直属')
           const params = { ...this.form, countryCode: this.countryCode, deptId: this.inviteCompanyDirect ? null : this.rData, companyDirect: this.inviteCompanyDirect }
-          this.submitConfiguredAction('invite', params, '邀请成员').then(res => {
+          return this.submitConfiguredAction('invite', params, '邀请成员').then(res => {
             if (res && res.code === 200) {
               this.form = {}
               this.countryCode = 86
@@ -703,7 +703,7 @@ export default {
       if (this.selectedRowKeys.length === 0) {
         return this.$message.warning('选择需要转为离职的成员')
       }
-      this.submitConfiguredAction('dismiss', { userIds: this.selectedRowKeys }, '转为离职').then(res => {
+      return this.submitConfiguredAction('dismiss', { userIds: this.selectedRowKeys }, '转为离职').then(res => {
         if (res && res.code === 200) {
           this.selectedRowKeys = []
           this.$refs.table.refresh()
