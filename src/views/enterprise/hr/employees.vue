@@ -4,23 +4,30 @@
       <div class="hr-heading">
         <div>
           <h2>员工档案</h2>
-          <p>统一维护任职资料，薪资按生效日期留存版本。</p>
+          <p>{{ isInternalTab ? '统一维护内部员工任职资料，薪资按生效日期留存版本。' : '查询和导出项目员工基本信息。' }}</p>
         </div>
-        <a-space
+        <a-space v-if="isInternalTab"
           ><hr-template-downloads /><a-button v-if="showModuleAction('employees', 'profile_import')" icon="import" @click="openImport('employee')">导入员工信息</a-button><a-button v-if="showModuleAction('employees', 'salary_manage')" @click="openImport('salary')">导入薪资标准</a-button
           ></a-space
         >
       </div>
+      <a-tabs :active-key="activeWorkforceTab" class="employee-kind-tabs" @change="changeWorkforceTab">
+        <a-tab-pane key="internal" tab="内部员工" />
+        <a-tab-pane key="outsourced" tab="项目员工" />
+      </a-tabs>
       <div class="hr-toolbar">
-        <a-select v-model="query.workforceType" allow-clear placeholder="内部 / 项目员工" class="tw-w-[160px]" @change="load"><a-select-option value="internal">内部员工</a-select-option><a-select-option value="outsourced">项目员工</a-select-option></a-select><a-input-search v-model="query.assignmentKeyword" placeholder="所属客户 / 项目" class="tw-w-[200px]" @search="load" /><a-input-search v-model="query.keyword" placeholder="手机号 / 姓名 / 员工编号" class="tw-w-[280px]" @search="load" /><a-select v-model="query.status" allow-clear placeholder="任职状态" class="tw-w-[140px]" @change="load"
+        <a-input-search v-if="!isInternalTab" v-model="query.assignmentKeyword" placeholder="所属客户 / 项目" class="tw-w-[200px]" @search="load" /><a-input-search v-model="query.keyword" placeholder="手机号 / 姓名 / 员工编号" class="tw-w-[280px]" @search="load" /><a-select v-model="query.status" allow-clear placeholder="任职状态" class="tw-w-[140px]" @change="load"
           ><a-select-option value="active">在职</a-select-option><a-select-option value="leaving">待离职</a-select-option><a-select-option value="departed">已离职</a-select-option></a-select
         ><a-button icon="reload" @click="load">刷新</a-button>
-        <a-button v-if="showModuleAction('employees', 'export')" icon="export" @click="exportSalaries">导出薪资标准</a-button>
+        <template v-if="isInternalTab">
+          <a-button v-if="showModuleAction('employees', 'export') && showModuleAction('employees', 'salary_export')" icon="export" @click="exportSalaries">导出薪资历史</a-button>
+          <a-button v-if="showModuleAction('employees', 'export') && showModuleAction('employees', 'salary_export') && showModuleAction('employees', 'salary_manage')" icon="download" @click="exportSalaryImportTemplate">导出全员薪资导入表</a-button>
+        </template>
         <a-button v-if="showModuleAction('employees', 'export')" icon="export" @click="exportEmployees">导出员工信息</a-button>
-        <a-button v-if="showModuleAction('employees', 'salary_submit')" icon="check-square" :disabled="!selectedRowKeys.length" :loading="batchSubmitting" @click="batchSubmitSalary">批量提交薪资审批<span v-if="selectedRowKeys.length">（{{ selectedRowKeys.length }}）</span></a-button>
+        <a-button v-if="isInternalTab && showModuleAction('employees', 'salary_submit')" icon="check-square" :disabled="!selectedRowKeys.length" :loading="batchSubmitting" @click="batchSubmitSalary">批量提交薪资审批<span v-if="selectedRowKeys.length">（{{ selectedRowKeys.length }}）</span></a-button>
       </div>
-      <a-table :loading="loading" :data-source="rows" row-key="userId" :pagination="{ pageSize: 15 }" :row-selection="canSubmitSalary ? rowSelection : undefined"
-        ><a-table-column title="员工编号" data-index="employeeNo" /><a-table-column title="姓名" data-index="nickName" /><a-table-column title="部门" data-index="deptName" /><a-table-column title="人员类别"><template slot-scope="_, r"><a-tag>{{ r.workforceType === 'outsourced' ? '项目员工' : '内部员工' }}</a-tag></template></a-table-column><a-table-column
+      <a-table :loading="loading" :data-source="rows" row-key="userId" :pagination="{ pageSize: 15 }" :row-selection="isInternalTab && canSubmitSalary ? rowSelection : undefined"
+        ><a-table-column title="员工编号" data-index="employeeNo" /><a-table-column title="姓名" data-index="nickName" /><a-table-column title="部门" data-index="deptName" /><a-table-column v-if="isInternalTab" title="人员类别"><template slot-scope="_, r"><a-tag>{{ r.workforceType === 'outsourced' ? '项目员工' : '内部员工' }}</a-tag></template></a-table-column><a-table-column
           title="手机"
           data-index="phonenumber"
         /><a-table-column title="工作地"><template slot-scope="_, row">{{ row.workProvince }} / {{ row.workCity }}</template></a-table-column><a-table-column title="入职日期" data-index="entryDate"
@@ -29,9 +36,9 @@
           ><template slot-scope="_, row"
             ><a-tag>{{ statusNames[row.employmentStatus] }}</a-tag><pending-workflow :record="row" /></template
           ></a-table-column
-        ><a-table-column v-if="canViewSalaryStatus" title="薪资状态" data-index="salaryStatus"
+        ><a-table-column v-if="isInternalTab && canViewSalaryStatus" title="薪资状态" data-index="salaryStatus"
           ><template slot-scope="value"><a-tag v-if="value" :color="salaryStatusColor(value)">{{ statusNames[value] || value }}</a-tag><span v-else>未设置</span></template></a-table-column
-        ><a-table-column title="操作" fixed="right" :width="110"
+        ><a-table-column v-if="isInternalTab" title="操作" fixed="right" :width="110"
           ><template slot-scope="_, row"><a-button type="link" @click="open(row)">查看档案</a-button></template></a-table-column
         ></a-table
       >
@@ -161,9 +168,9 @@
 import { withModuleContexts } from '/src/utils/moduleContext.js'
 import { hr } from '/src/api/enterprise/hr.js'
 import HrTemplateDownloads from '/src/components/HrTemplateDownloads/index.vue'
-import { employeeRecords, salaryStandardRecords } from './reports.js'
+import { employeeRecords, salaryStandardRecords, salaryImportRecords, projectEmployeeRecords } from './reports.js'
 import HrExcelImport from '/src/components/HrExcelImport/index.vue'
-import { exportTemplate } from './templates.js'
+import { exportProjectEmployeeReport, exportTemplate } from './templates.js'
 import { statusNames, eventNames, dateText, fileBody } from './hrShared.js'
 import { loadEmploymentTypes } from './employmentTypes.js'
 import { saveAs } from 'file-saver'
@@ -191,6 +198,7 @@ export default {
     importType: '',
     statusNames,
     eventNames,
+    activeWorkforceTab: 'internal',
     profileFields: [
       { key: 'employeeNo', label: '员工编号（系统自动生成）', max: 9 },
       { key: 'positionName', label: '职位', max: 200 },
@@ -212,6 +220,9 @@ export default {
     ]
   }),
   computed: {
+    isInternalTab() {
+      return this.activeWorkforceTab === 'internal'
+    },
     canSubmitSalary() {
       return this.canModule('employees', 'salary_submit')
     },
@@ -229,6 +240,7 @@ export default {
     }
   },
   mounted() {
+    this.query.workforceType = this.activeWorkforceTab
     this.loadTypes()
     this.loadLocations()
     this.load()
@@ -236,11 +248,19 @@ export default {
   },
   methods: {
     dateText,
+    changeWorkforceTab(tab) {
+      if (!['internal', 'outsourced'].includes(tab) || tab === this.activeWorkforceTab) return
+      this.activeWorkforceTab = tab
+      this.query.workforceType = tab
+      this.query.assignmentKeyword = ''
+      this.employee = null
+      this.load()
+    },
     onSelectChange(keys) {
       this.selectedRowKeys = keys
     },
     salaryStatusColor(status) {
-      return { draft: 'default', rejected: 'red', approving: 'blue', confirmed: 'green', superseded: 'default' }[status] || 'default'
+      return { draft: 'orange', rejected: 'red', approving: 'blue', confirmed: 'green', superseded: 'default' }[status] || 'default'
     },
     async loadLocations() {
       this.locationsLoading = true
@@ -288,6 +308,7 @@ export default {
     },
     async reloadSalaries() { this.setEmployee((await hr('/employees/' + this.employee.userId)).data) },
     async open(row) {
+      if (!this.isInternalTab) return
       this.setEmployee((await hr('/employees/' + row.userId)).data)
       this.tab = 'profile'
     },
@@ -410,13 +431,34 @@ export default {
     },
     async exportEmployees() {
       if (!(await this.checkModuleAction({ module: 'employees', action: 'export', label: '导出员工信息' }))) return
+      if (!this.isInternalTab) {
+        const response = await hr('/reports/employees', 'get', this.query)
+        await exportProjectEmployeeReport(projectEmployeeRecords(response.data || []))
+        return
+      }
       const response = await hr('/reports/employees', 'get', this.query)
       await exportTemplate('employeeReport', employeeRecords(response.data || []))
     },
     async exportSalaries() {
       if (!(await this.checkModuleAction({ module: 'employees', action: 'export', label: '导出薪资标准' }))) return
+      if (!(await this.checkModuleAction({ module: 'employees', action: 'salary_export', label: '导出薪资信息' }))) return
       const response = await hr('/reports/salaries', 'get', this.query)
       await exportTemplate('salaryReport', salaryStandardRecords(response.data || []))
+    },
+    async exportSalaryImportTemplate() {
+      if (!(await this.checkModuleAction({ module: 'employees', action: 'export', label: '导出薪资导入表' }))) return
+      if (!(await this.checkModuleAction({ module: 'employees', action: 'salary_export', label: '导出薪资信息' }))) return
+      try {
+        const filters = { workforceType: 'internal' }
+        const [employeeResponse, salaryResponse] = await Promise.all([
+          hr('/reports/employees', 'get', filters),
+          hr('/reports/salaries', 'get', filters)
+        ])
+        const rows = salaryImportRecords(employeeResponse.data || [], salaryResponse.data || [])
+        await exportTemplate('salary', rows, '全员薪资导入表')
+      } catch (error) {
+        this.$message.error(error.message || '全员薪资导入表导出失败')
+      }
     },
     async upload(file) {
       if (file.size > 10 * 1024 * 1024) {

@@ -10,6 +10,42 @@ export function salaryStandardRecords(rows) {
     status: statusNames[row.status] || row.status
   }))
 }
+export function salaryImportRecords(rows, salaryRows = []) {
+  const latestSalaryByEmployee = new Map()
+  salaryRows.forEach(row => {
+    const key = row.employeeNo
+    if (key && !latestSalaryByEmployee.has(key)) latestSalaryByEmployee.set(key, row)
+  })
+  return rows.filter(row => row.workforceType !== 'outsourced').map(row => {
+    const current = latestSalaryByEmployee.get(row.employeeNo) || row
+    return {
+      employeeNo: row.employeeNo || '',
+      employeeName: row.employeeName || row.nickName || '',
+      effectiveDate: current.effectiveDate || '',
+      payType: current.payType || '',
+      baseAmount: current.baseAmount ?? '',
+      allowance: current.allowance ?? 0,
+      reason: current.reason || '员工薪资导入'
+    }
+  })
+}
+export function projectEmployeeRecords(rows) {
+  return rows.map(row => ({
+    employeeNo: row.employeeNo || '',
+    employeeName: row.nickName || row.employeeName || '',
+    deptName: row.deptName || '',
+    positionName: row.positionName || '',
+    phonenumber: row.phonenumber || '',
+    workLocation: [row.workProvince, row.workCity].filter(Boolean).join(' / '),
+    entryDate: row.entryDate || '',
+    employmentStatus: statusNames[row.employmentStatus] || row.employmentStatus || '',
+    effectiveDate: row.effectiveDate || '',
+    payType: row.payType || '',
+    baseAmount: row.baseAmount ?? '',
+    allowance: row.allowance ?? '',
+    salaryDescription: row.salaryDescription || ''
+  }))
+}
 export function changeRecords(rows) {
   return rows.map(row => ({ ...row, eventType: eventNames[row.eventType] || row.eventType, status: statusNames[row.status] || row.status }))
 }

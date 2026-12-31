@@ -14,7 +14,7 @@ const schemaFor = type => {
 const hrType = process.argv.find(arg => arg.startsWith('--hr-type='))?.slice('--hr-type='.length)
 if (hrType && !types.includes(hrType)) throw new Error('Unknown HR template: ' + hrType)
 const employmentTypes = '直接聘用（direct）、劳务派遣（dispatch）、实习（internship）、劳务合作（labor）'
-const general = '空模板不含示例人员；前500行的编号、银行卡、日期等字段已设为文本。超过500行请复制已有空白行格式。工号或已绑定钉钉人员ID用于匹配，不能仅凭姓名。缺失数据不能默认当零；工资调整回传必须使用实际批次导出文件。'
+const general = '空模板不含示例人员；前500行的编号、银行卡、日期等字段已设为文本。超过500行请复制已有空白行格式。员工编号用于匹配，不能仅凭姓名。缺失数据不能默认当零；工资调整回传必须使用实际批次导出文件。'
 const col = index => {
   let result = ''
   for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) result = String.fromCharCode(65 + ((n - 1) % 26)) + result

@@ -19,7 +19,6 @@ public final class PayrollCalculator {
             Map<String, Object> employee,
             Map<String, Object> attendance,
             List<Map<String, Object>> salaries,
-            List<Map<String, Object>> daily,
             Map<String, Object> rules) {
         YearMonth month = YearMonth.parse(period);
         var periods =
@@ -49,109 +48,42 @@ public final class PayrollCalculator {
         BigDecimal overtimeRate = nonnegative(rules.get("overtimeMultiplier"), "加班倍率"),
                 late = nonnegative(rules.get("latePenalty"), "迟到每次扣款"),
                 early = nonnegative(rules.get("earlyPenalty"), "早退每次扣款");
-        BigDecimal required = positive(attendance.get("requiredDays"), "本月应出勤天数"),
-                divisor = required.multiply(hours);
+        BigDecimal required = positive(attendance.get("requiredDays"), "任职期间应出勤天数"),
+                fullSchedule = attendance.get("fullScheduleDays") == null
+                        ? required
+                        : positive(attendance.get("fullScheduleDays"), "整月排班天数"),
+                divisor = fullSchedule.multiply(hours);
         if (nonnegative(attendance.get("missingCount"), "缺卡次数").signum() > 0)
             throw new ApiException(409, "考勤存在未处理缺卡，请在钉钉处理后重新导入");
         // One standard per payroll month: use the latest approved effective date up to month end.
         if (salaries.isEmpty() && (employee.get("importedBaseAmount") != null || employee.get("importedAllowance") != null))
             throw new ApiException(409, "导入的薪资尚未生效，请在员工档案中新增定薪，补齐生效日期和计薪方式后提交审批");
         var initial = salary(salaries, month.atEndOfMonth());
-        boolean segmented =
-                periods.size() > 1
-                        || !from.equals(month.atDay(1))
-                        || !to.equals(month.atEndOfMonth());
         BigDecimal base = BigDecimal.ZERO,
                 allowance = BigDecimal.ZERO,
                 overtime = BigDecimal.ZERO,
                 deductions = BigDecimal.ZERO;
         List<Map<String, Object>> segments = new ArrayList<>();
-        if (segmented) {
-            if (daily.isEmpty()) throw new ApiException(409, "月中入离职或多段任职需要已确认的每日考勤，用于按实际任职期间折算工资");
-            BigDecimal scheduledTotal = BigDecimal.ZERO;
-            Set<LocalDate> seen = new HashSet<>();
-            for (var row : daily) {
-                LocalDate day = date(row.get("workDate"));
-                if (!YearMonth.from(day).equals(month) || !seen.add(day))
-                    throw new ApiException(400, "每日考勤日期重复或不属于本月");
-                BigDecimal scheduled = nonnegative(row.get("scheduledHours"), "排班工时");
-                scheduledTotal = scheduledTotal.add(scheduled);
-                if (periods.stream()
-                        .noneMatch(
-                                p ->
-                                        !day.isBefore(date(p.get("entryDate")))
-                                                && (p.get("exitDate") == null
-                                                        || !day.isAfter(date(p.get("exitDate"))))))
-                    continue;
-                if (optionalMoney(row.get("missingCount")).signum() > 0)
-                    throw new ApiException(409, "每日考勤存在未处理缺卡");
-                var s = initial;
-                BigDecimal paid = payable(row, scheduled, hours, personal, sick, absence, true);
-                BigDecimal hourly =
-                        "daily".equals(s.get("payType"))
-                                ? number(s.get("baseAmount"), "日薪")
-                                        .divide(hours, 12, RoundingMode.HALF_UP)
-                                : number(s.get("baseAmount"), "月薪")
-                                        .divide(divisor, 12, RoundingMode.HALF_UP);
-                BigDecimal amount = hourly.multiply(paid),
-                        fixed =
-                                number(s.get("allowance"), "补贴")
-                                        .multiply(paid)
-                                        .divide(divisor, 12, RoundingMode.HALF_UP);
-                base = base.add(amount);
-                allowance = allowance.add(fixed);
-                overtime =
-                        overtime.add(
-                                hourly.multiply(optionalMoney(row.get("overtimeHours")))
-                                        .multiply(overtimeRate));
-                deductions =
-                        deductions
-                                .add(optionalMoney(row.get("lateCount")).multiply(late))
-                                .add(optionalMoney(row.get("earlyCount")).multiply(early));
-                segments.add(
-                        Map.of(
-                                "date",
-                                day.toString(),
-                                "salaryId",
-                                s.get("id"),
-                                "paidHours",
-                                paid,
-                                "baseAmount",
-                                money(amount)));
-            }
-            if (scheduledTotal.subtract(divisor).abs().compareTo(new BigDecimal("0.05")) > 0)
-                throw new ApiException(409, "每日排班工时总数与月度应出勤不一致，请补齐全月明细");
-        } else {
-            BigDecimal paid = payable(attendance, divisor, hours, personal, sick, absence, false);
-            BigDecimal hourly =
-                    "daily".equals(initial.get("payType"))
-                            ? number(initial.get("baseAmount"), "日薪")
-                                    .divide(hours, 12, RoundingMode.HALF_UP)
-                            : number(initial.get("baseAmount"), "月薪")
-                                    .divide(divisor, 12, RoundingMode.HALF_UP);
-            base = hourly.multiply(paid);
-            allowance =
-                    number(initial.get("allowance"), "补贴")
-                            .multiply(paid)
-                            .divide(divisor, 12, RoundingMode.HALF_UP);
-            overtime =
-                    hourly.multiply(optionalMoney(attendance.get("overtimeHours")))
-                            .multiply(overtimeRate);
-            deductions =
-                    optionalMoney(attendance.get("lateCount"))
-                            .multiply(late)
-                            .add(optionalMoney(attendance.get("earlyCount")).multiply(early));
-            segments.add(
-                    Map.of(
-                            "from",
-                            from.toString(),
-                            "to",
-                            to.toString(),
-                            "salaryId",
-                            initial.get("id"),
-                            "paidHours",
-                            paid));
-        }
+        BigDecimal employedDays = attendance.get("fullScheduleDays") == null
+                && (periods.size() > 1 || !from.equals(month.atDay(1)) || !to.equals(month.atEndOfMonth()))
+                ? inferredEmploymentDays(attendance, hours, fullSchedule)
+                : required;
+        BigDecimal employedSchedule = employedDays.multiply(hours);
+        BigDecimal paid = payable(attendance, employedSchedule, hours, personal, sick, absence);
+        BigDecimal hourly =
+                "daily".equals(initial.get("payType"))
+                        ? number(initial.get("baseAmount"), "日薪")
+                                .divide(hours, 12, RoundingMode.HALF_UP)
+                        : number(initial.get("baseAmount"), "月薪")
+                                .divide(divisor, 12, RoundingMode.HALF_UP);
+        base = hourly.multiply(paid);
+        allowance = number(initial.get("allowance"), "补贴")
+                .multiply(paid).divide(divisor, 12, RoundingMode.HALF_UP);
+        overtime = hourly.multiply(optionalMoney(attendance.get("overtimeHours"))).multiply(overtimeRate);
+        deductions = optionalMoney(attendance.get("lateCount")).multiply(late)
+                .add(optionalMoney(attendance.get("earlyCount")).multiply(early));
+        segments.add(Map.of("from", from.toString(), "to", to.toString(),
+                "salaryId", initial.get("id"), "paidHours", paid));
         var result = new LinkedHashMap<String, Object>();
         result.put("baseAmount", money(base));
         result.put("allowance", money(allowance));
@@ -167,19 +99,12 @@ public final class PayrollCalculator {
             BigDecimal hours,
             BigDecimal personal,
             BigDecimal sick,
-            BigDecimal absence,
-            boolean daily) {
+            BigDecimal absence) {
         BigDecimal ph = nonnegative(r.get("personalLeaveHours"), "事假小时"),
                 sh = nonnegative(r.get("sickLeaveHours"), "病假小时"),
                 paid = nonnegative(r.get("paidLeaveHours"), "带薪假小时");
-        BigDecimal absent =
-                daily
-                        ? nonnegative(r.get("absentHours"), "缺勤小时")
-                        : nonnegative(r.get("absentDays"), "缺勤天数").multiply(hours);
-        BigDecimal actual =
-                daily
-                        ? nonnegative(r.get("actualHours"), "实际出勤小时")
-                        : nonnegative(r.get("actualDays"), "实际出勤天数").multiply(hours);
+        BigDecimal absent = nonnegative(r.get("absentDays"), "缺勤天数").multiply(hours);
+        BigDecimal actual = nonnegative(r.get("actualDays"), "实际出勤天数").multiply(hours);
         if (actual.add(ph)
                         .add(sh)
                         .add(paid)
@@ -192,6 +117,17 @@ public final class PayrollCalculator {
                 .add(ph.multiply(personal))
                 .add(sh.multiply(sick))
                 .add(absent.multiply(absence));
+    }
+
+    private static BigDecimal inferredEmploymentDays(
+            Map<String, Object> attendance, BigDecimal hours, BigDecimal required) {
+        BigDecimal worked = nonnegative(attendance.get("actualDays"), "实际出勤天数")
+                .add(nonnegative(attendance.get("personalLeaveHours"), "事假小时")
+                        .add(nonnegative(attendance.get("sickLeaveHours"), "病假小时"))
+                        .add(nonnegative(attendance.get("paidLeaveHours"), "带薪假小时"))
+                        .divide(hours, 12, RoundingMode.HALF_UP))
+                .add(nonnegative(attendance.get("absentDays"), "缺勤天数"));
+        return worked.min(required);
     }
 
     private static Map<String, Object> salary(List<Map<String, Object>> rows, LocalDate day) {

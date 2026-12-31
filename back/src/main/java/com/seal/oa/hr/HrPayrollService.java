@@ -458,15 +458,6 @@ public class HrPayrollService {
                                                 java.time.YearMonth.parse(period).atEndOfMonth()))
                                         .map(s -> Map.of("id", id(s.get("id")), "revision", id(s.get("revision"))))
                                         .toList(),
-                        "daily",
-                                d.rows(
-                                        "SELECT DISTINCT b.id,b.revision FROM"
-                                            + " oa_hr_attendance_batch b JOIN oa_hr_attendance_row"
-                                            + " r ON r.batch_id=b.id WHERE b.kind='daily' AND"
-                                            + " b.status='confirmed' AND b.period=? AND r.user_id=?"
-                                            + " ORDER BY b.id",
-                                        period,
-                                        user),
                         "employment", employmentPeriods(user, period)));
     }
 
@@ -572,22 +563,10 @@ public class HrPayrollService {
             var e = d.employee(user);
             e.put("employmentPeriods", employmentPeriods(user, period));
             var salaries = d.effectiveSalaries(user);
-            var daily =
-                    d
-                            .rows(
-                                    "SELECT r.data_json FROM oa_hr_attendance_row r JOIN"
-                                        + " oa_hr_attendance_batch b ON b.id=r.batch_id WHERE"
-                                        + " b.period=? AND b.kind='daily' AND b.status='confirmed'"
-                                        + " AND r.user_id=? ORDER BY r.work_date",
-                                    period,
-                                    user)
-                            .stream()
-                            .map(r -> d.object(r.get("dataJson")))
-                            .toList();
             Map<String, Object> amounts;
             BigDecimal gross, net;
             try {
-                amounts = PayrollCalculator.calculate(period, e, a, salaries, daily, rules);
+                amounts = PayrollCalculator.calculate(period, e, a, salaries, rules);
                 gross = number(amounts.get("baseAmount"), "基本工资")
                         .add(number(amounts.get("allowance"), "补贴"))
                         .add(number(amounts.get("overtime"), "加班工资"));

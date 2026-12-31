@@ -151,7 +151,7 @@ export default {
     summary: {},
     scope: '',
     asOf: '',
-    tab: 'people',
+    tab: 'profit',
     rules: { firstFollowupDays: 3, followupIntervalDays: 7, stagnantOpportunityDays: 14 },
     canManageRules: false,
     canViewCommission: false,

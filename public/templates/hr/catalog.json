@@ -190,12 +190,6 @@
           "required": false
         },
         {
-          "key": "dingtalkUserId",
-          "label": "钉钉人员ID",
-          "type": "text",
-          "required": false
-        },
-        {
           "key": "effectiveDate",
           "label": "薪资生效日期",
           "type": "date",
@@ -240,12 +234,6 @@
         {
           "key": "employeeName",
           "label": "员工姓名",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "dingtalkUserId",
-          "label": "钉钉人员ID",
           "type": "text",
           "required": false
         },
@@ -330,12 +318,6 @@
         {
           "key": "employeeName",
           "label": "员工姓名",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "dingtalkUserId",
-          "label": "钉钉人员ID",
           "type": "text",
           "required": false
         },
@@ -442,12 +424,6 @@
           "required": false
         },
         {
-          "key": "dingtalkUserId",
-          "label": "钉钉人员ID",
-          "type": "text",
-          "required": false
-        },
-        {
           "key": "leaveId",
           "label": "钉钉审批实例ID",
           "type": "text",
@@ -516,12 +492,6 @@
         {
           "key": "employeeName",
           "label": "员工姓名",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "dingtalkUserId",
-          "label": "钉钉人员ID",
           "type": "text",
           "required": false
         },
@@ -621,12 +591,6 @@
           "required": false
         },
         {
-          "key": "dingtalkUserId",
-          "label": "钉钉人员ID",
-          "type": "text",
-          "required": false
-        },
-        {
           "key": "adjustment",
           "label": "补发扣回金额",
           "type": "number",
@@ -653,12 +617,6 @@
         {
           "key": "employeeName",
           "label": "员工姓名",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "dingtalkUserId",
-          "label": "钉钉人员ID",
           "type": "text",
           "required": false
         },
@@ -730,12 +688,6 @@
         {
           "key": "employeeName",
           "label": "员工姓名",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "dingtalkUserId",
-          "label": "钉钉人员ID",
           "type": "text",
           "required": false
         },
@@ -934,12 +886,6 @@
         {
           "key": "employeeName",
           "label": "员工姓名",
-          "type": "text",
-          "required": false
-        },
-        {
-          "key": "dingtalkUserId",
-          "label": "钉钉人员ID",
           "type": "text",
           "required": false
         },
@@ -1303,11 +1249,6 @@
       "姓名",
       "员工姓名",
       "员工"
-    ],
-    "dingtalkUserId": [
-      "用户ID",
-      "userid",
-      "钉钉UserId"
     ],
     "workDate": [
       "日期",

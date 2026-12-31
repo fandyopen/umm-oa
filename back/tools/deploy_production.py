@@ -175,6 +175,22 @@ def build(include_frontend: bool, include_backend: bool) -> tuple[pathlib.Path |
     return max(jars, key=lambda p: p.stat().st_mtime), workspace
 
 
+def keychain_password() -> str | None:
+    if sys.platform != "darwin":
+        return None
+    try:
+        result = subprocess.run(
+            ["/usr/bin/security", "find-generic-password", "-a", USER,
+             "-s", f"local.ummoa.deploy.ssh.{HOST}:{PORT}", "-w"],
+            capture_output=True, timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.removesuffix(b"\n").decode("utf-8") or None
+
+
 def connect() -> paramiko.SSHClient:
     client = paramiko.SSHClient()
     client.load_system_host_keys()
@@ -205,8 +221,20 @@ def connect() -> paramiko.SSHClient:
         if password or not (no_key or isinstance(error, paramiko.AuthenticationException)):
             raise
         options.pop("key_filename", None)
-        client.connect(**options, allow_agent=False, look_for_keys=False,
-                       password=getpass.getpass(f"SSH password for {USER}@{HOST}: "))
+        options.update(allow_agent=False, look_for_keys=False)
+        saved = keychain_password()
+        if saved:
+            # Discard any host keys automatically accepted during the key-only attempt.
+            client = paramiko.SSHClient()
+            client.load_system_host_keys()
+            client.set_missing_host_key_policy(paramiko.RejectPolicy())
+            try:
+                client.connect(**options, password=saved)
+            except paramiko.AuthenticationException:
+                client.close()
+                saved = None
+        if not saved:
+            client.connect(**options, password=getpass.getpass(f"SSH password for {USER}@{HOST}: "))
     client.get_transport().set_keepalive(20)
     return client
 

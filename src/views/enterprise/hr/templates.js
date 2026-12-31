@@ -91,7 +91,7 @@ export function buildWorkbook(entries, employmentTypes = []) {
   const book = XLSX.utils.book_new()
   const instructions = [
     ['模板 / 报表', '说明', '字段', '要求'],
-    ['通用说明', '空模板不含示例人员；前500行的编号、银行卡、日期等字段已设为文本。超过500行请复制已有空白行格式。工号或已绑定钉钉人员ID用于匹配，不能仅凭姓名。缺失数据不能默认当零；工资调整回传必须使用实际批次导出文件。']
+    ['通用说明', '空模板不含示例人员；前500行的编号、银行卡、日期等字段已设为文本。超过500行请复制已有空白行格式。员工编号用于匹配，不能仅凭姓名。缺失数据不能默认当零；工资调整回传必须使用实际批次导出文件。']
   ]
   entries.forEach(({ type, records = [], sheetName }) => {
     const schema = templateState.templates[type]
@@ -163,6 +163,24 @@ export async function exportTemplate(type, records = [], filename) {
     return
   }
   return exportWorkbook([{ type, records }], filename || schema.name)
+}
+export function exportProjectEmployeeReport(records, filename = '项目员工信息') {
+  const fields = [
+    ['employeeNo', '员工编号'], ['employeeName', '姓名'], ['deptName', '部门'],
+    ['positionName', '职位'], ['phonenumber', '手机'], ['workLocation', '工作地'],
+    ['entryDate', '入职日期'], ['employmentStatus', '任职状态'],
+    ['effectiveDate', '薪资生效日期'], ['payType', '计薪方式'],
+    ['baseAmount', '工资标准'], ['allowance', '月固定补贴'], ['salaryDescription', '薪资说明']
+  ]
+  const sheet = XLSX.utils.aoa_to_sheet([
+    fields.map(([, label]) => label),
+    ...records.map(row => fields.map(([key]) => row[key] ?? ''))
+  ])
+  sheet['!cols'] = fields.map(([, label]) => ({ wch: Math.max(14, label.length * 2) }))
+  if (records.length) sheet['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: records.length, c: fields.length - 1 } }) }
+  const book = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(book, sheet, '项目员工')
+  saveAs(new Blob([XLSX.write(book, { bookType: 'xlsx', type: 'array', compression: true })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename + '.xlsx')
 }
 export function fillEmployeeTemplate(excel, book, fields, records) {
   const sheet = book.Sheets['数据']

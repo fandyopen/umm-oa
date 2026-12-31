@@ -15,11 +15,12 @@ const {buildWorkbook,convertCell,suggestColumn,normalizeEmploymentStatus,normali
 const {groups:templateGroups}=catalog
 const templates=templatesModule.templateState.templates
 const shared=load('src/views/enterprise/hr/hrShared.js',{},['statusNames','eventNames'])
-const reports=load('src/views/enterprise/hr/reports.js',shared,['employeeRecords','payrollReportEntries','payrollSummary','changeRecords'])
+const reports=load('src/views/enterprise/hr/reports.js',shared,['employeeRecords','salaryImportRecords','projectEmployeeRecords','payrollReportEntries','payrollSummary','changeRecords'])
 
 test('all templates are downloadable in one valid workbook with instructions and empty data',()=>{
   const types=templateGroups.flatMap(g=>g.types)
   assert.deepEqual([...types].sort(),Object.keys(templates).sort())
+  assert.ok(types.every(type=>templates[type].fields.every(field=>field.key!=='dingtalkUserId')))
   assert.equal(types.length,15)
   const restored=XLSX.readFile(new URL('../../public/templates/hr/all.xlsx',import.meta.url),{cellNF:true,sheetStubs:true})
   assert.equal(restored.SheetNames.length,16)
@@ -28,7 +29,9 @@ test('all templates are downloadable in one valid workbook with instructions and
     const single=XLSX.readFile(new URL('../../public/templates/hr/'+type+'.xlsx',import.meta.url),{cellNF:true,sheetStubs:true})
     assert.deepEqual(single.SheetNames,['数据','填写说明'])
     const singleSheet=single.Sheets['数据']
-    assert.deepEqual(XLSX.utils.sheet_to_json(singleSheet,{header:1})[0],templates[type].fields.map(f=>f.label))
+    const singleHeaders=XLSX.utils.sheet_to_json(singleSheet,{header:1})[0]
+    assert.deepEqual(singleHeaders,templates[type].fields.map(f=>f.label))
+    assert.ok(!singleHeaders.includes('钉钉人员ID'))
     const sheet=restored.Sheets[restored.SheetNames[index]]
     assert.deepEqual(XLSX.utils.sheet_to_json(sheet,{header:1})[0],templates[type].fields.map(f=>f.label))
     const filled=XLSX.utils.sheet_to_json(sheet,{header:1,defval:'',raw:true}).slice(1).filter(row=>row.some(value=>value!==''&&value!==null))
@@ -62,6 +65,33 @@ test('salary exports can be imported with the same headers and raw pay types',()
       if (record[field.key]!==undefined) assert.equal(actual,record[field.key])
     }
   }
+})
+test('all-employee salary import export carries identifiers and known salary fields, defaulting only allowance and reason',()=>{
+  assert.deepEqual(reports.salaryImportRecords([
+    {employeeNo:'E001',nickName:'甲',effectiveDate:'2026-10-01',payType:'monthly',baseAmount:8000,allowance:500,reason:'已确认标准'},
+    {employeeNo:'E002',employeeName:'乙',baseAmount:6200},
+    {employeeNo:'P001',employeeName:'项目员工',workforceType:'outsourced',baseAmount:10000}
+  ]),[
+    {employeeNo:'E001',employeeName:'甲',effectiveDate:'2026-10-01',payType:'monthly',baseAmount:8000,allowance:500,reason:'已确认标准'},
+    {employeeNo:'E002',employeeName:'乙',effectiveDate:'',payType:'',baseAmount:6200,allowance:0,reason:'员工薪资导入'}
+  ])
+})
+test('salary import export preserves the current salary record reason and effective fields',()=>{
+  assert.deepEqual(reports.salaryImportRecords([
+    {employeeNo:'E001',nickName:'甲',baseAmount:8000,allowance:500},
+    {employeeNo:'E002',nickName:'乙',baseAmount:6200}
+  ],[
+    {employeeNo:'E001',effectiveDate:'2026-10-01',payType:'monthly',baseAmount:8000,allowance:500,reason:'正式定薪'},
+    {employeeNo:'E001',effectiveDate:'2026-08-01',payType:'monthly',baseAmount:7000,allowance:300,reason:'历史标准'}
+  ]),[
+    {employeeNo:'E001',employeeName:'甲',effectiveDate:'2026-10-01',payType:'monthly',baseAmount:8000,allowance:500,reason:'正式定薪'},
+    {employeeNo:'E002',employeeName:'乙',effectiveDate:'',payType:'',baseAmount:6200,allowance:0,reason:'员工薪资导入'}
+  ])
+})
+test('project employee export includes permitted salary values and excludes payroll management fields',()=>{
+  const row=reports.projectEmployeeRecords([{employeeNo:'P001',nickName:'项目员工',deptName:'项目部',positionName:'技术员',phonenumber:'13800000001',workProvince:'广东省',workCity:'广州市',entryDate:'2026-12-01',employmentStatus:'active',effectiveDate:'2026-12-01',payType:'monthly',baseAmount:9000,allowance:500,salaryDescription:'基础工资',salaryStatus:'confirmed'}])[0]
+  assert.deepEqual(row,{employeeNo:'P001',employeeName:'项目员工',deptName:'项目部',positionName:'技术员',phonenumber:'13800000001',workLocation:'广东省 / 广州市',entryDate:'2026-12-01',employmentStatus:'在职',effectiveDate:'2026-12-01',payType:'monthly',baseAmount:9000,allowance:500,salaryDescription:'基础工资'})
+  assert.equal(Object.keys(row).some(key=>['salaryStatus','reason','salaryId'].includes(key)),false)
 })
 
 test('employee exports preserve the agreed 22 columns and roundtrip protected text values',()=>{

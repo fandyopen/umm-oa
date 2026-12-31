@@ -154,7 +154,7 @@ export default {
     },
     selectSheet() {
       this.matrix = XLSX.utils.sheet_to_json(this.book.Sheets[this.sheetName], { header: 1, defval: '', raw: true })
-      const found = this.matrix.slice(0, 30).findIndex(row => row.some(v => /员工编号|工号|钉钉人员ID/.test(String(v))))
+      const found = this.matrix.slice(0, 30).findIndex(row => row.some(v => /员工编号|工号/.test(String(v))))
       this.headerRow = found >= 0 ? found + 1 : 1
       this.remap()
     },

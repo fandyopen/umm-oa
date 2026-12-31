@@ -71,7 +71,7 @@
         <a-form-model-item label="每周工作日"><a-checkbox-group v-model="generateForm.workdays" :options="weekdayOptions" /></a-form-model-item>
         <a-form-model-item label="每日标准工时"><a-input-number v-model="generateForm.hoursPerDay" :min="0.5" :max="24" :step="0.5" /></a-form-model-item>
       </a-form-model>
-      <a-alert type="info" show-icon message="默认周一至周五正常出勤，异常和加班为0；保留全月排班，实际出勤按任职期间计算。法定节假日、调休和实际异常请生成后调整。已有考勤会保留，生成结果需核对并确认。" />
+      <a-alert type="info" show-icon message="默认周一至周五正常出勤，异常和加班为0；应出勤天数按任职日期计算，月薪折算仍参考整月排班。法定节假日、调休和实际异常请生成后调整。已有考勤会保留，生成结果需核对并确认。" />
     </a-modal>
     <a-modal :visible="editVisible" title="修改考勤" :confirm-loading="saving" @ok="saveEdit" @cancel="editVisible = false">
       <p>{{ editForm.employeeNo }} · {{ editForm.employeeName }} · {{ editForm.workDate || editForm.period }}</p>
@@ -152,6 +152,7 @@ export default {
         { title: '员工编号', dataIndex: 'employeeNo', width: 130, fixed: 'left' },
         { title: '姓名', dataIndex: 'employeeName', width: 100, fixed: 'left' },
         { title: '部门', dataIndex: 'deptName', width: 140 },
+        ...(this.kind === 'monthly' ? [{ title: '任职日期', dataIndex: 'employmentPeriod', width: 170 }] : []),
         ...getTemplateSchema(this.kind)
           .fields.filter(f => !['employeeNo', 'employeeName', 'dingtalkUserId', 'period'].includes(f.key))
           .map(f => ({ title: f.label, dataIndex: f.key, width: 130 })),

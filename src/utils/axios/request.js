@@ -1,9 +1,9 @@
-import Vue from 'vue'
 import axios from 'axios'
 import storage from 'store'
 import { VueAxios } from './axios.js'
 import errorCode from './errorCode.js'
 import { ACCESS_TOKEN } from '/src/store/mutation-types.js'
+import store from '/src/store/index.js'
 
 const notifyError = options => {
   import('ant-design-vue/es/notification').then(module => {
@@ -115,11 +115,12 @@ request.interceptors.response.use(res => {
     //   // onClose: close
     // })
 
-    Vue.prototype.store.dispatch('Logout').then(() => {
-      // location.href = '/index'
-      // 下次登陆系统，能默认打开之前工作路径
-      location.reload()
-    })
+    if (requestUrl !== '/logout') {
+      store.dispatch('Logout').catch(() => {}).finally(() => {
+        // 下次登录系统，能默认打开之前工作路径
+        location.reload()
+      })
+    }
   } else if (code === 500) {
     if (requestUrl !== '/login') {
       notifyError({

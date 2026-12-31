@@ -79,6 +79,10 @@ public class HrAttendanceService {
                 if ("monthly".equals(kind))
                     for (String field : MONTH_FIELDS)
                         r.put(field, nonnegative(input.get(field), field));
+                if ("monthly".equals(kind) && input.containsKey("fullScheduleDays"))
+                    r.put("fullScheduleDays", nonnegative(input.get("fullScheduleDays"), "整月排班天数"));
+                if ("monthly".equals(kind) && input.containsKey("employmentPeriod"))
+                    r.put("employmentPeriod", limited(input.get("employmentPeriod"), 200));
                 if ("daily".equals(kind)) {
                     var day = date(input.get("workDate"));
                     if (!period.equals(YearMonth.from(day).toString()))
@@ -169,13 +173,16 @@ public class HrAttendanceService {
             var employee = d.employee(uid);
             var periods = d.rows("SELECT entry_date,exit_date FROM oa_hr_employment_period WHERE user_id=?", uid);
             if (month.atDay(1).datesUntil(month.plusMonths(1).atDay(1)).noneMatch(day -> employedOn(day, employee, periods))) continue;
-            int required = 0, actual = 0;
+            int required = 0, actual = 0, employmentDays = 0;
             for (int n = 1; n <= month.lengthOfMonth(); n++) {
                 var date = month.atDay(n);
                 boolean working = weekdays.contains((long) date.getDayOfWeek().getValue());
                 boolean employed = employedOn(date, employee, periods);
+                if (working && employed) {
+                    actual++;
+                    employmentDays++;
+                }
                 if (working) required++;
-                if (working && employed) actual++;
                 if ("daily".equals(kind)) {
                     var row = normalRow(employee, DAY_FIELDS);
                     row.put("workDate", date.toString());
@@ -187,8 +194,10 @@ public class HrAttendanceService {
             }
             if ("monthly".equals(kind)) {
                 var row = normalRow(employee, MONTH_FIELDS);
-                row.put("requiredDays", required);
+                row.put("requiredDays", employmentDays);
                 row.put("actualDays", actual);
+                row.put("fullScheduleDays", required);
+                row.put("employmentPeriod", employmentPeriodText(uid, month));
                 rows.add(row);
             }
         }
@@ -213,6 +222,32 @@ public class HrAttendanceService {
                 !day.isBefore(date(p.get("entryDate"))) && (p.get("exitDate") == null || !day.isAfter(date(p.get("exitDate")))));
         LocalDate entry = nullableDate(employee.get("entryDate")), exit = nullableDate(employee.get("exitDate"));
         return (entry == null || !day.isBefore(entry)) && (exit == null || !day.isAfter(exit));
+    }
+
+    private String employmentPeriodText(long user, YearMonth month) {
+        var periods = d.rows(
+                "SELECT entry_date,exit_date FROM oa_hr_employment_period WHERE user_id=? AND"
+                    + " entry_date<=? AND (exit_date IS NULL OR exit_date>=?) ORDER BY entry_date",
+                user, month.atEndOfMonth(), month.atDay(1));
+        if (periods.isEmpty()) {
+            var employee = d.employee(user);
+            LocalDate entry = nullableDate(employee.get("entryDate"));
+            LocalDate exit = nullableDate(employee.get("exitDate"));
+            if (entry == null && exit == null) return "整月在职";
+            periods = List.of(Map.of("entryDate", entry == null ? month.atDay(1) : entry,
+                    "exitDate", exit == null ? "" : exit));
+        }
+        var parts = new ArrayList<String>();
+        for (var period : periods) {
+            LocalDate entry = date(period.get("entryDate"));
+            LocalDate exit = nullableDate(period.get("exitDate"));
+            LocalDate from = entry.isBefore(month.atDay(1)) ? month.atDay(1) : entry;
+            LocalDate to = exit == null || exit.isAfter(month.atEndOfMonth()) ? month.atEndOfMonth() : exit;
+            if (from.equals(month.atDay(1)) && to.equals(month.atEndOfMonth())) parts.add("整月在职");
+            else if (to.equals(month.atEndOfMonth())) parts.add(from + " 起");
+            else parts.add(from + " 至 " + to);
+        }
+        return String.join("；", parts);
     }
 
     @SuppressWarnings("unchecked")
@@ -354,6 +389,12 @@ public class HrAttendanceService {
             throw new ApiException(403, "考勤尚未确认");
         var records = visibleRows(batch, self);
         if (records.isEmpty()) throw new ApiException(403, "没有可查看的员工数据");
+        if ("monthly".equals(row.get("kind"))) {
+            YearMonth month = YearMonth.parse(text(row.get("period")));
+            for (var record : records)
+                if (!record.containsKey("employmentPeriod"))
+                    record.put("employmentPeriod", employmentPeriodText(id(record.get("userId")), month));
+        }
         row.put("rows", records);
         if (self) row.remove("fileId");
         return row;

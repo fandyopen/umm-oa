@@ -167,7 +167,7 @@
       </div>
     </a-drawer>
     <a-modal v-model="generateVisible" centered :body-style="{ maxHeight: 'calc(100vh - 150px)', overflowY: 'auto' }" :mask-closable="!busy" :closable="!busy" :keyboard="!busy" :cancel-button-props="{ props: { disabled: busy } }" :title="generateMode === 'supplement' ? '创建补发或扣回批次' : generateMode === 'recalculate' ? '重新核算内部工资（含提成）' : '生成内部工资（含提成）'" :confirm-loading="busy" :ok-button-props="{ props: { disabled: generateLoading || generateLoadFailed } }" width="700px" @ok="generate"
-      ><a-alert type="info" show-icon message="公司计薪规则按工资月份自动引用，无须每月重复填写。薪资使用本月月底之前最新已确认标准；月中入离职或多段任职仍需要已确认的每日考勤。" class="tw-mb-4" /><a-form-model layout="vertical"
+      ><a-alert type="info" show-icon message="公司计薪规则按工资月份自动引用，无须每月重复填写。薪资使用本月月底之前最新已确认标准；本月入职、离职或任职中断的员工，需要有同月且包含该员工的已确认每日考勤记录才能计算工资。" class="tw-mb-4" /><a-form-model layout="vertical"
         ><a-alert v-if="generateMode !== 'supplement'" type="info" show-icon class="tw-mb-4" message="本月已批准、尚未入薪的提成会自动合并到内部工资，无须另建提成工资表。草稿及审批中的提成需先完成提成审批。"
         /><a-form-model-item label="工资月份"><a-month-picker v-model="generateForm.period" :allow-clear="false" :disabled="generateMode === 'recalculate' || busy" format="YYYY-MM" value-format="YYYY-MM" @change="loadGenerateData" class="tw-w-full" /></a-form-model-item
         ><a-form-model-item v-if="generateMode !== 'supplement'" label="已确认月度考勤"

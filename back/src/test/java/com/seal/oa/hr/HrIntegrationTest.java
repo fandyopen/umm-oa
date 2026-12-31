@@ -422,8 +422,10 @@ class HrIntegrationTest {
         jdbc.update("INSERT INTO oa_hr_employment_period(user_id,entry_date) VALUES(?,'2026-10-15')", user);
         var batch = attendance.generate(Map.of("period", "2026-10", "kind", "monthly"));
         var row = attendanceRow(batch, user);
-        assertEquals(0, number(row.get("requiredDays"), "required").compareTo(new BigDecimal("22")));
+        assertEquals(0, number(row.get("requiredDays"), "required").compareTo(new BigDecimal("12")));
         assertEquals(0, number(row.get("actualDays"), "actual").compareTo(new BigDecimal("12")));
+        assertEquals(0, number(row.get("fullScheduleDays"), "full schedule").compareTo(new BigDecimal("22")));
+        assertEquals("2026-10-15 起", row.get("employmentPeriod"));
         var daily = attendance.generate(Map.of("period", "2026-10", "kind", "daily"));
         var rows = ((List<Map<String, Object>>) daily.get("rows")).stream().filter(r -> id(r.get("userId")) == user).toList();
         assertEquals(31, rows.size());
@@ -1108,22 +1110,21 @@ class HrIntegrationTest {
     }
 
     @Test
-    void midMonthEmploymentStillRequiresDailyEvidence() {
+    void midMonthEmploymentUsesMonthlyAttendanceWithoutDailyEvidence() {
         var profile = employees.detail(user);
         profile.put("entryDate", "2026-10-16");
         employees.save(user, profile);
         salary("2026-01-01", "2200");
-        assertThrows(
-                ApiException.class,
-                () ->
-                        payroll.generate(
-                                Map.of(
-                                        "period",
-                                        "2026-10",
-                                        "attendanceId",
-                                        confirmed(),
-                                        "rules",
-                                        rules())));
+        var generated = attendance.generate(Map.of("period", "2026-10", "kind", "monthly"));
+        var row = ((List<Map<String, Object>>) generated.get("rows")).stream()
+                .filter(r -> id(r.get("userId")) == user).findFirst().orElseThrow();
+        assertEquals(new BigDecimal("11"), row.get("requiredDays"));
+        assertEquals("2026-10-16 起", row.get("employmentPeriod"));
+        attendance.confirm(id(generated.get("id")), Map.of("revision", generated.get("revision")));
+        var batch = payroll.generate(Map.of("period", "2026-10", "attendanceId", generated.get("id"), "rules", rules()));
+        var payrollRow = ((List<Map<String, Object>>) batch.get("rows")).stream()
+                .filter(r -> id(r.get("userId")) == user).findFirst().orElseThrow();
+        assertEquals(new BigDecimal("1100.00"), payrollRow.get("baseAmount"));
     }
 
     @Test

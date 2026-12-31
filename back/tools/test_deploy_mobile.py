@@ -39,6 +39,7 @@ class MobileDeploymentTest(unittest.TestCase):
                       deploy.paramiko.AuthenticationException("Authentication failed")):
             with self.subTest(error=error), patch.dict(deploy.os.environ, {"UMM_OA_SSH_PASSWORD": ""}), \
                     patch.object(deploy.paramiko, "SSHClient") as factory, \
+                    patch.object(deploy, "keychain_password", return_value=None), \
                     patch.object(deploy.getpass, "getpass", return_value="test-value") as prompt:
                 client = factory.return_value
                 client.connect.side_effect = [error, None]
@@ -50,6 +51,36 @@ class MobileDeploymentTest(unittest.TestCase):
                 self.assertFalse(retry["allow_agent"])
                 self.assertFalse(retry["look_for_keys"])
                 self.assertNotIn("key_filename", retry)
+
+    def test_keychain_lookup_is_scoped_to_the_deployment_destination(self):
+        with patch.object(deploy.sys, "platform", "darwin"), patch.object(deploy.subprocess, "run") as run, \
+                patch.object(deploy, "HOST", "example.org"), patch.object(deploy, "PORT", 2222), \
+                patch.object(deploy, "USER", "deploy"):
+            run.return_value = MagicMock(returncode=0, stdout=b"test-value \n")
+            self.assertEqual(deploy.keychain_password(), "test-value ")
+            self.assertEqual(run.call_args.args[0], [
+                "/usr/bin/security", "find-generic-password", "-a", "deploy",
+                "-s", "local.ummoa.deploy.ssh.example.org:2222", "-w",
+            ])
+            run.return_value.returncode = 44
+            self.assertIsNone(deploy.keychain_password())
+
+    def test_keychain_retry_requires_a_known_host_and_prompts_only_if_rejected(self):
+        for rejected in (False, True):
+            initial, retry = MagicMock(), MagicMock()
+            initial.connect.side_effect = deploy.paramiko.SSHException("No authentication methods available")
+            if rejected:
+                retry.connect.side_effect = [deploy.paramiko.AuthenticationException("Rejected"), None]
+            with self.subTest(rejected=rejected), patch.dict(deploy.os.environ, {"UMM_OA_SSH_PASSWORD": ""}), \
+                    patch.object(deploy.paramiko, "SSHClient", side_effect=[initial, retry]), \
+                    patch.object(deploy, "keychain_password", return_value="saved-value"), \
+                    patch.object(deploy.getpass, "getpass", return_value="manual-value") as prompt:
+                self.assertIs(deploy.connect(), retry)
+                retry.load_system_host_keys.assert_called_once()
+                self.assertIsInstance(retry.set_missing_host_key_policy.call_args.args[0], deploy.paramiko.RejectPolicy)
+                self.assertEqual(retry.connect.call_args_list[0].kwargs["password"], "saved-value")
+                self.assertEqual(prompt.call_count, int(rejected))
+                self.assertEqual(retry.connect.call_args.kwargs["password"], "manual-value" if rejected else "saved-value")
 
     def test_transport_errors_do_not_trigger_password_prompt(self):
         with patch.object(deploy.paramiko, "SSHClient") as factory, patch.object(deploy.getpass, "getpass") as prompt:
